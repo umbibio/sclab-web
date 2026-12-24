@@ -1,32 +1,31 @@
-<!-- The Genomes page (docs/contracts/genomes.md): the title and the muted line "Saved in this browser" ("… and on the
-     server" with a kernel), Add ▾ (Organism, Genome, Annotation release, From a GFF/GTF…, a divider, Import…,
-     Export…); two panes: the tree organism › genome (with its strain) › annotation release (320 px; Filter, chips All · Mine · Built-in;
-     built-ins tagged "Built-in", Mine first) and the selected entry's details (built-ins read-only with Duplicate to
-     edit; Mine editable in place, saved on blur, with Delete; the context buttons Add genome / Add annotation release).
-     Dialogs: Delete's ask (its usage), Export, Import's preview with its conflicts, From a GFF/GTF. State:
-     state/genomesPage.svelte.ts. -->
+<!-- The Genomes page, a reference library (layouts/genomes-library-mock.md; docs/contracts/genomes.md, "Reference
+     library"): the library (Add genome, ⋯ Library actions: Import library… / Export library…; the empty state; one
+     row per reference: Name with its muted summary, Genes, Gene sets, Used by; a click opens it), a reference (← Genomes,
+     its name in place, ⋯ Genome actions: Duplicate / Export… / Delete; Components with Add genome ▾ and Add extra
+     sequences…; Gene sets with New gene set, Import… ▾ and the tabs QC | Enrichment), the confirms (Delete, Import
+     library). The assistant and the dialogs: AddGenomeAssistant, GeneSetDialog, ExtraSequencesDialog. Built-in species
+     are not listed here, only suggested in the assistant. State: state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { GENOMES_TEXT as T, ORIGIN, type Chip, type Section } from '../../genomes';
-  import { genomeStore } from '../../state/genomes.svelte';
+  import { collectionRule, componentView, groupTitle, isCollection, checkGenes, refGenes, refSummary, REF_TEXT as T, setRule, setsOf } from '../../references';
   import { genomesPage as pg } from '../../state/genomesPage.svelte';
-  import { firstTerm } from '../../glossary';
-  import { glossaryHover } from '../../state/glossary.svelte';
+  import { library } from '../../state/references.svelte';
   import Icon from '../Icon.svelte';
-  import GenomeFields from './GenomeFields.svelte';
+  import AddGenomeAssistant from './AddGenomeAssistant.svelte';
+  import ExtraSequencesDialog from './ExtraSequencesDialog.svelte';
+  import GeneSetDialog from './GeneSetDialog.svelte';
 
-  let gffInput = $state<HTMLInputElement>();
   let importInput = $state<HTMLInputElement>();
+  let listInput = $state<HTMLInputElement>();
 
   onMount(() => {
     void pg.open();
   });
 
   const rows = $derived(pg.rows);
-  const sel = $derived(pg.entry);
-  const d = $derived(pg.draft);
-  const CHIPS: Chip[] = ['all', 'mine', 'builtin'];
-  const kindName = (s: Section) => (s === 'organisms' ? T.kindOrganism : s === 'genomes' ? T.kindGenome : T.kindAnnotation);
+  const ref = $derived(pg.view === 'ref' ? pg.ref : null);
+  const reg = $derived(pg.reg);
+  const others = $derived(ref ? library.refs.filter((r) => r.id !== ref.id) : []);
 
   function pick(input: HTMLInputElement | undefined, then: (f: File) => void) {
     const f = input?.files?.[0];
@@ -35,121 +34,220 @@
   }
   function esc(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (pg.addOpen) pg.addOpen = false;
-    else if (pg.confirm) pg.confirm = null;
-    else if (pg.exportOpen) pg.exportOpen = false;
-    else if (pg.importing) pg.importing = null;
-    else if (pg.gff) pg.gff = null;
-    else return;
+    if (!pg.escape()) return;
     e.preventDefault();
     e.stopPropagation();
+  }
+  function rowKey(e: KeyboardEvent, id: string) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pg.openRef(id);
+    }
+  }
+  /** a set's count: its genes in the component's gene table (prefix rules counted there) */
+  function setCount(genes: string[], table: string): string {
+    return T.genes(checkGenes(genes, table ? (library.indexes[table] ?? null) : null).n);
   }
 </script>
 
 <svelte:window onkeydowncapture={esc} />
 
 <div class="root" data-genomes-page>
-  <header class="head">
-    <div class="tl">
-      <h1>{T.title}</h1>
-      <span class="mut" data-genomes-saved>{genomeStore.savedLine}</span>
-    </div>
-    <div class="rel">
-      <button type="button" class="btn btn-sm" data-sc="btn-primary" aria-haspopup="menu" aria-expanded={pg.addOpen} data-genomes-add onclick={() => (pg.addOpen = !pg.addOpen)}>
-        {T.add}<Icon name="chevron-down" size={12} />
-      </button>
-      {#if pg.addOpen}
-        <div class="menu right" role="menu" aria-label={T.add} data-genomes-add-menu>
-          <button type="button" role="menuitem" onclick={() => pg.startNew('organisms')}>{T.addOrganism}</button>
-          <button type="button" role="menuitem" onclick={() => pg.startNew('genomes')}>{T.addGenome}</button>
-          <button type="button" role="menuitem" onclick={() => pg.startNew('annotations')}>{T.addAnnotation}</button>
-          <button type="button" role="menuitem" onclick={() => gffInput?.click()}>{T.fromGff}</button>
-          <span class="sep" role="separator"></span>
-          <button type="button" role="menuitem" onclick={() => importInput?.click()}>{T.import}</button>
-          <button type="button" role="menuitem" onclick={() => ((pg.addOpen = false), (pg.exportOpen = true))}>{T.export}</button>
-        </div>
-      {/if}
-      <input bind:this={gffInput} class="hidden" type="file" name="genomes-gff" accept=".gff,.gff3,.gtf,.gz" onchange={() => pick(gffInput, (f) => void pg.pickGff(f))} />
-      <input bind:this={importInput} class="hidden" type="file" name="genomes-import" accept=".json,application/json" onchange={() => pick(importInput, (f) => void pg.pickImport(f))} />
-    </div>
-  </header>
-
-  <div class="body">
-    <nav class="tree" aria-label={T.title}>
-      <div class="tools">
-        <input class="field" data-sc="field" name="genomes-filter" type="search" placeholder={T.filter} aria-label={T.filter} spellcheck="false" autocomplete="off" value={pg.filter} oninput={(e) => pg.setFilter(e.currentTarget.value)} />
-        <div class="chips" role="radiogroup" aria-label={T.filter}>
-          {#each CHIPS as c, i (c)}
-            {#if i > 0}<span class="dot" aria-hidden="true">·</span>{/if}
-            <button type="button" class="chip" role="radio" aria-checked={pg.chip === c} data-genomes-chip={c} onclick={() => pg.setChip(c)}>{T.chips[c]}</button>
-          {/each}
-        </div>
+  {#if ref}
+    {@const genes = refGenes(reg, ref, library.doc.tables)}
+    {@const used = pg.usedBy(ref)}
+    <header class="rhead" data-reference-page>
+      <button type="button" class="link" data-sc="link" data-ref-back onclick={() => pg.backToLib()}>{T.backToLib}</button>
+      <div class="titlerow">
+        <input class="field namefield" data-sc="field" type="text" name="reference-name" aria-label={T.name} spellcheck="false" autocomplete="off" value={ref.name} onchange={(e) => pg.rename(e.currentTarget.value)} />
+        <span class="rel">
+          <button type="button" class="btn btn-sm more" data-sc="btn-secondary" aria-label={T.genomeActions} title={T.genomeActions} aria-haspopup="menu" aria-expanded={pg.menu === 'ref'} data-ref-menu onclick={() => pg.toggleMenu('ref')}><Icon name="ellipsis" size={14} /></button>
+          {#if pg.menu === 'ref'}
+            <div class="menu left" role="menu" aria-label={T.genomeActions}>
+              <button type="button" role="menuitem" data-ref-duplicate onclick={() => pg.duplicate()}>{T.duplicate}</button>
+              <button type="button" role="menuitem" data-ref-export onclick={() => pg.exportRef()}>{T.export}</button>
+              <span class="sep" role="separator"></span>
+              <button type="button" role="menuitem" class="danger" data-ref-delete onclick={() => pg.askDelete()}>{T.delete}</button>
+            </div>
+          {/if}
+        </span>
       </div>
-      {#if pg.emptyMine}
-        <p class="empty mut" role="status" data-genomes-empty>{T.emptyMine}</p>
-      {:else if !rows.length}
-        <p class="empty mut" role="status" data-genomes-nomatch>{T.noMatch}</p>
-      {:else}
-        <ul role="tree" aria-label={T.title} data-genomes-tree>
-          {#each rows as r (r.section + r.id)}
-            <li role="treeitem" aria-level={r.depth + 1} aria-selected={pg.selected === r.id} class="d{r.depth}">
-              <button type="button" class="node" class:on={pg.selected === r.id} data-genomes-node={r.id} data-section={r.section} onclick={() => pg.select(r.id)}>
-                <span class="nm">{r.name}</span>{#if r.strain}<span class="st" data-genomes-strain>{r.strain}</span>{/if}
-                {#if r.builtin}<span class="bi" data-genomes-builtin>{T.builtin}</span>{/if}
-              </button>
-            </li>
+      <span class="mut" data-ref-line>{T.refLine(genes, used)}</span>
+    </header>
+    <div class="rbody">
+      <section class="sec" aria-labelledby="gn-components">
+        <h2 id="gn-components">{T.components}</h2>
+        <div role="table" aria-label={T.components} class="tbl comps" data-ref-components>
+          <div role="row" class="tr th">
+            <span role="columnheader">{T.colSpecies}</span>
+            <span role="columnheader">{T.colStrain}</span>
+            <span role="columnheader">{T.colAssembly}</span>
+            <span role="columnheader">{T.colRelease}</span>
+            <span role="columnheader" class="num">{T.colGenes}</span>
+            <span role="columnheader">{T.colIds}</span>
+          </div>
+          {#each ref.components as c (c.genome)}
+            {@const v = componentView(reg, c)}
+            {@const info = v.table ? library.doc.tables[v.table] : null}
+            <div role="row" class="tr" data-ref-component={c.genome}>
+              <span role="cell">{v.species || v.assembly}</span>
+              <span role="cell" class:mut={!v.strain}>{v.strain || T.dash}</span>
+              <span role="cell">{v.assembly}</span>
+              <span role="cell" class:mut={!v.release}>{v.release || T.dash}</span>
+              <span role="cell" class="num">{info ? info.genes.toLocaleString('en-US') : T.dash}</span>
+              <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\d+$/, '')}…` : T.dash}</span>
+            </div>
           {/each}
-        </ul>
-      {/if}
-    </nav>
-
-    <section class="details" aria-label={d ? kindName(d.section) : T.selectHint} data-genomes-details>
-      {#if d}
-        {@const builtin = !!sel && sel.entry[ORIGIN] === 'preset'}
-        <div class="dhead">
-          <span class="kind mut">{kindName(d.section)}</span>
-          {#if builtin}<span class="bi">{T.builtin}</span>{/if}
+          {#each ref.extras as x (x.id)}
+            {@const f = library.doc.extra_files[x.id]}
+            <div role="row" class="tr" data-ref-extra={x.id}>
+              <span role="cell"><span class="mono sm">{x.name ?? x.id}</span>{#if x.flag}<span class="tag" data-ref-marker>{T.marker}</span>{/if}</span>
+              <span role="cell" class="mut">{T.dash}</span>
+              <span role="cell" class="mut mono sm">{f?.fasta ?? T.dash}</span>
+              <span role="cell" class="mut">{T.dash}</span>
+              <span role="cell" class="num">{x.genes.length.toLocaleString('en-US')}</span>
+              <span role="cell" class="mono sm">{x.genes.join(', ')}</span>
+            </div>
+          {/each}
         </div>
-        {#if pg.replaces}<p class="mut" data-genomes-replaces>{pg.replaces}</p>{/if}
-        <GenomeFields {d} readonly={builtin} onsave={() => void pg.commit()} />
-        <div class="acts" data-genomes-actions>
-          {#if sel && sel.section === 'organisms'}<button type="button" class="btn btn-sm" data-sc="btn-ghost" data-genomes-ctx="genome" onclick={() => pg.startNew('genomes', sel.entry.id)}>{T.ctxAddGenome}</button>{/if}
-          {#if sel && sel.section === 'genomes'}<button type="button" class="btn btn-sm" data-sc="btn-ghost" data-genomes-ctx="annotation" onclick={() => pg.startNew('annotations', sel.entry.id)}>{T.ctxAddAnnotation}</button>{/if}
-          {#if builtin}
-            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-genomes-duplicate onclick={() => void pg.duplicate()}>{T.duplicate}</button>
-          {:else if sel}
-            <button type="button" class="btn btn-sm danger" data-sc="btn-ghost" data-genomes-delete onclick={() => pg.askDelete()}>{T.delete}</button>
+        <div class="foot-row">
+          <span class="rel">
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-haspopup="menu" aria-expanded={pg.menu === 'add'} data-ref-add onclick={() => pg.toggleMenu('add')}>{T.addGenome}<Icon name="chevron-down" size={12} /></button>
+            {#if pg.menu === 'add'}
+              <div class="menu left wide" role="menu" aria-label={T.addGenome} data-ref-add-menu>
+                <button type="button" role="menuitem" data-ref-add-new onclick={() => pg.openWizard('ref')}>{T.newGenome}</button>
+                {#if others.length}
+                  <span class="sep" role="separator"></span>
+                  <span class="mhead" role="presentation">{T.fromLibrary}</span>
+                  {#each others as o (o.id)}
+                    <button type="button" role="menuitem" class="two" data-ref-add-lib={o.id} onclick={() => pg.addFromLibrary(o.id)}><span>{o.name}</span><span class="mut">{refSummary(reg, o)}</span></button>
+                  {/each}
+                {/if}
+              </div>
+            {/if}
+          </span>
+          <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-ref-extra-open onclick={() => pg.openExtra()}>{T.addExtra}</button>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="gn-sets">
+        <div class="sethead">
+          <h2 id="gn-sets">{T.geneSets}</h2>
+          <span class="grow"></span>
+          <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-sets-new onclick={() => pg.newSet()}>{T.newSet}</button>
+          <span class="rel">
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-haspopup="menu" aria-expanded={pg.menu === 'imp'} data-sets-import onclick={() => pg.toggleMenu('imp')}>{T.importSets}<Icon name="chevron-down" size={12} /></button>
+            {#if pg.menu === 'imp'}
+              <div class="menu right" role="menu" aria-label={T.importSetsLabel} data-sets-import-menu>
+                <!-- STAND-IN (sclab batch 2): GAF/OBO import waits for read_gaf / go_collections -->
+                <button type="button" role="menuitem" class="two" disabled aria-disabled="true" data-sets-gaf><span>{T.gafFile}</span><span class="mut">{T.needsSclab}</span></button>
+                <button type="button" role="menuitem" data-sets-text onclick={() => pg.newSet()}>{T.listText}</button>
+                <button type="button" role="menuitem" data-sets-file onclick={() => listInput?.click()}>{T.listFile}</button>
+              </div>
+            {/if}
+            <input bind:this={listInput} class="hidden" type="file" name="gene-list-file" accept=".txt,.csv,.tsv,.list,text/plain" onchange={() => pick(listInput, (f) => void pg.pickListFile(f))} />
+          </span>
+        </div>
+        <div class="tabs" role="tablist" aria-label={T.geneSets}>
+          {#each ['qc', 'enrichment'] as const as t (t)}
+            <button type="button" role="tab" class="tab" data-sc="tab" aria-selected={pg.tab === t} data-sets-tab={t} onclick={() => (pg.tab = t)}>{T.tabs[t]}</button>
+          {/each}
+        </div>
+        {#if pg.tab === 'qc'}<p class="mut hint" data-sets-hint>{T.qcHint}</p>{/if}
+        {#each ref.components as c (c.genome)}
+          {@const v = componentView(reg, c)}
+          {@const items = setsOf(library.sets, c.genome, pg.tab)}
+          <div role="group" aria-label={groupTitle(v)} class="grp" data-sets-group={c.genome}>
+            <h3>{groupTitle(v)}</h3>
+            {#if !items.length}
+              <p class="mut none">{pg.tab === 'qc' ? T.noQc : T.noEnrichment}</p>
+            {:else}
+              <div role="table" aria-label={groupTitle(v)} class="tbl sets">
+                {#each items as s (s.id)}
+                  {#if isCollection(s) || s.source.kind !== 'custom'}
+                    <div role="row" class="tr" data-set={s.id}>
+                      <span role="cell" class="nm">{s.name}</span>
+                      <span role="cell" class="mut sm">{isCollection(s) ? collectionRule(s) : setRule(s.genes)}</span>
+                      <span role="cell" class="num">{isCollection(s) ? T.terms(s.sets.length) : setCount(s.genes, v.table)}</span>
+                      <span role="cell"></span>
+                    </div>
+                  {:else}
+                    <div role="row" class="tr click" data-sc="row" tabindex="-1" data-set={s.id} onclick={() => pg.editSet(s.id)} onkeydown={(e) => e.key === 'Enter' && pg.editSet(s.id)}>
+                      <span role="cell" class="nm">{s.name}</span>
+                      <span role="cell" class="mut sm">{setRule(s.genes)}</span>
+                      <span role="cell" class="num">{setCount(s.genes, v.table)}</span>
+                      <span role="cell" class="end"><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.edit(s.name)} title="Edit" onclick={(e) => (e.stopPropagation(), pg.editSet(s.id))}><Icon name="pen" size={14} /></button></span>
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </section>
+    </div>
+  {:else}
+    <header class="head">
+      <h1>{T.title}</h1>
+      {#if rows.length}
+        <div class="acts rel">
+          <button type="button" class="btn btn-sm" data-sc="btn-primary" data-genomes-add onclick={() => pg.openWizard('lib')}>{T.addGenome}</button>
+          <button type="button" class="btn btn-sm more" data-sc="btn-secondary" aria-label={T.libraryActions} title={T.libraryActions} aria-haspopup="menu" aria-expanded={pg.menu === 'lib'} data-genomes-menu onclick={() => pg.toggleMenu('lib')}><Icon name="ellipsis" size={14} /></button>
+          {#if pg.menu === 'lib'}
+            <div class="menu right" role="menu" aria-label={T.libraryActions} data-genomes-menu-items>
+              <button type="button" role="menuitem" data-genomes-import onclick={() => importInput?.click()}>{T.importLibrary}</button>
+              <button type="button" role="menuitem" data-genomes-export onclick={() => pg.exportLib()}>{T.exportLibrary}</button>
+            </div>
           {/if}
         </div>
-      {:else}
-        <p class="mut" data-genomes-none>{T.selectHint}</p>
       {/if}
-    </section>
-  </div>
+    </header>
+    {#if !rows.length}
+      <div class="empty" role="status" data-genomes-empty>
+        <h2>{T.emptyTitle}</h2>
+        <p class="mut">{T.emptyText}</p>
+        <div class="acts">
+          <button type="button" class="btn" data-sc="btn-primary" data-genomes-add onclick={() => pg.openWizard('lib')}>{T.addGenome}</button>
+          <button type="button" class="btn" data-sc="btn-secondary" data-genomes-import onclick={() => importInput?.click()}>{T.importLibrary}</button>
+        </div>
+      </div>
+    {:else}
+      <div class="scroll">
+        <div role="table" aria-label={T.title} class="tbl lib" data-genomes-table>
+          <div role="row" class="tr th">
+            <span role="columnheader">{T.colName}</span>
+            <span role="columnheader" class="num">{T.colGenes}</span>
+            <span role="columnheader" class="num">{T.colSets}</span>
+            <span role="columnheader">{T.colUsed}</span>
+          </div>
+          {#each rows as r (r.id)}
+            <div role="row" class="tr click" data-sc="row" tabindex="0" aria-label={r.name} data-genomes-row={r.id} onclick={() => pg.openRef(r.id)} onkeydown={(e) => rowKey(e, r.id)}>
+              <span role="cell" class="namecell"><span class="nm">{r.name}</span><span class="mut sm">{r.summary}</span></span>
+              <span role="cell" class="num">{r.genes}</span>
+              <span role="cell" class="num">{r.sets}</span>
+              <span role="cell" class:mut={r.unused}>{r.used}</span>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+  {/if}
+  <input bind:this={importInput} class="hidden" type="file" name="genomes-import" accept=".json,application/json" onchange={() => pick(importInput, (f) => void pg.pickImport(f))} />
 </div>
 
-{#if pg.confirm}
-  <div class="scrim">
-    <div class="dlg" role="alertdialog" aria-modal="true" aria-label={pg.confirm.text} data-genomes-confirm>
-      <p>{pg.confirm.text}</p>
-      <div class="foot">
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.confirm = null)}>{T.cancel}</button>
-        <button type="button" class="btn danger" data-sc="btn-primary" data-genomes-confirm-delete onclick={() => void pg.doDelete()}>{T.delete}</button>
-      </div>
-    </div>
-  </div>
-{/if}
+{#if pg.wiz}<AddGenomeAssistant w={pg.wiz} />{/if}
+{#if pg.gs}<GeneSetDialog d={pg.gs} />{/if}
+{#if pg.ex}<ExtraSequencesDialog d={pg.ex} />{/if}
 
-{#if pg.exportOpen}
+{#if pg.confirm && ref}
+  {@const used = pg.usedBy(ref)}
   <div class="scrim">
-    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-genomes-export" data-genomes-export>
-      <h2 id="sc-genomes-export">{T.exportTitle}</h2>
-      <label class="check"><input type="checkbox" name="genomes-only-mine" bind:checked={pg.onlyMine} />{T.onlyMine}</label>
-      <span class="mono">{T.fileName}</span>
-      <span class="mut">{T.noLinks}</span>
-      <div class="foot">
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.exportOpen = false)}>{T.cancel}</button>
-        <button type="button" class="btn" data-sc="btn-primary" data-genomes-export-go onclick={() => pg.doExport()}>{T.exportBtn}</button>
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="gn-cf-title" data-genomes-confirm>
+      <div class="dhead"><h2 id="gn-cf-title">{T.deleteAsk(ref.name)}</h2><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.close} title={T.close} onclick={() => (pg.confirm = false)}><Icon name="x" size={16} /></button></div>
+      <div class="dbody"><p>{T.deleteUsed(used)}</p></div>
+      <div class="dfoot">
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.confirm = false)}>{T.cancel}</button>
+        <button type="button" class="btn" data-sc="btn-danger" data-genomes-confirm-delete onclick={() => pg.doDelete()}>{T.delete}</button>
       </div>
     </div>
   </div>
@@ -158,82 +256,17 @@
 {#if pg.importing}
   {@const im = pg.importing}
   <div class="scrim">
-    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-genomes-import" data-genomes-import>
-      <h2 id="sc-genomes-import">{T.importTitle} <span class="mono mut">{im.file}</span></h2>
-      <p data-genomes-import-preview>{T.preview(im.plan.counts)}</p>
-      {#if im.plan.errors.length}<p class="err" data-genomes-import-errors>{T.skipped(new Set(im.plan.errors.map((e) => e.id)).size)} · {im.plan.errors[0].message}</p>{/if}
-      {#if im.plan.conflicts.length}
-        <ul class="conf" data-genomes-conflicts>
-          {#each im.plan.conflicts as c (c.section + c.id)}
-            <li>
-              <span class="nm">{c.name}</span>
-              <span class="seg" role="radiogroup" aria-label={c.name}>
-                <button type="button" role="radio" aria-checked={!pg.replace.has(c.id)} onclick={() => pg.setReplace(c.id, false)}>{T.keepMine}</button>
-                <span class="mut">|</span>
-                <button type="button" role="radio" aria-checked={pg.replace.has(c.id)} onclick={() => pg.setReplace(c.id, true)}>{T.replace}</button>
-              </span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="foot">
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="gn-im-title" data-genomes-import-ask>
+      <div class="dhead"><h2 id="gn-im-title">{T.importAsk(im.refs.length)}</h2><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.close} title={T.close} onclick={() => (pg.importing = null)}><Icon name="x" size={16} /></button></div>
+      <div class="dbody"><p>{im.dups.length ? T.alreadyIn(im.dups.length) : T.fromFile(im.file)}</p></div>
+      <div class="dfoot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.importing = null)}>{T.cancel}</button>
-        <button type="button" class="btn" data-sc="btn-primary" data-genomes-import-go onclick={() => void pg.doImport()}>{T.importBtn}</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if pg.gff}
-  {@const g = pg.gff}
-  {@const reg = genomeStore.reg}
-  <div class="scrim">
-    <div class="dlg wide" role="dialog" aria-modal="true" aria-labelledby="sc-genomes-gff" data-genomes-gff>
-      <h2 id="sc-genomes-gff">{T.gffTitle} <span class="mono mut">{g.file}</span></h2>
-      {#if g.line}<p class="mut" data-genomes-gff-line>{g.line}</p>{/if}
-      <fieldset data-gff-block="organism">
-        <legend>{T.kindOrganism}</legend>
-        <select class="field" data-sc="field" name="gff-organism" aria-label={T.kindOrganism} value={g.org} onchange={(e) => pg.setGffOrg(e.currentTarget.value)}>
-          <option value="new">{T.newEntry}</option>
-          {#each reg.organisms as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
-        </select>
-        {#if g.org === 'new'}
-          <input class="field" data-sc="field" name="gff-organism-name" aria-label={T.name} placeholder={T.name} bind:value={g.orgName} />
-          <input class="field mono" data-sc="field" name="gff-organism-taxon" aria-label={T.taxon} placeholder={T.taxon} bind:value={g.orgTaxon} />
+        {#if im.dups.length}
+          <button type="button" class="btn" data-sc="btn-secondary" data-import-replace onclick={() => void pg.doImport('replace')}>{T.replace}</button>
+          <button type="button" class="btn" data-sc="btn-primary" data-import-skip onclick={() => void pg.doImport('skip')}>{T.skipDuplicates}</button>
+        {:else}
+          <button type="button" class="btn" data-sc="btn-primary" data-import-go onclick={() => void pg.doImport('skip')}>{T.import}</button>
         {/if}
-      </fieldset>
-      <fieldset data-gff-block="genome">
-        <legend>{T.kindGenome}</legend>
-        <select class="field" data-sc="field" name="gff-genome" aria-label={T.kindGenome} bind:value={g.genome}>
-          <option value="new">{T.newEntry}</option>
-          {#each reg.genomes.filter((x) => x.organism === g.org) as x (x.id)}<option value={x.id}>{x.name}</option>{/each}
-        </select>
-        {#if g.genome === 'new'}
-          <input class="field" data-sc="field" name="gff-genome-name" aria-label={T.name} placeholder={T.name} bind:value={g.genomeName} />
-          <input class="field mono" data-sc="field" name="gff-genome-prefix" aria-label={T.colStarts} placeholder={T.colStarts} bind:value={g.prefix} />
-        {/if}
-      </fieldset>
-      <fieldset data-gff-block="annotation">
-        <legend use:glossaryHover={firstTerm(T.kindAnnotation)}>{T.kindAnnotation}</legend>
-        <select class="field" data-sc="field" name="gff-release" aria-label={T.kindAnnotation} bind:value={g.release}>
-          <option value="new">{T.newEntry}</option>
-          {#each reg.annotations.filter((a) => a.genome === g.genome) as a (a.id)}<option value={a.id}>{a.release}</option>{/each}
-        </select>
-        {#if g.release === 'new'}
-          <input class="field" data-sc="field" name="gff-release-name" aria-label={T.release} placeholder={T.release} bind:value={g.releaseName} />
-          <input class="field" data-sc="field" name="gff-release-source" aria-label={T.source} placeholder={T.source} bind:value={g.releaseSource} />
-        {/if}
-      </fieldset>
-      <div class="foot">
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.gff = null)}>{T.cancel}</button>
-        <button
-          type="button"
-          class="btn"
-          data-sc="btn-primary"
-          data-genomes-gff-add
-          disabled={pg.gffBusy || (g.org === 'new' && !g.orgName.trim()) || (g.genome === 'new' && !g.genomeName.trim())}
-          onclick={() => void pg.addGff()}>{T.addBtn}</button
-        >
       </div>
     </div>
   </div>
@@ -248,57 +281,84 @@
     background: var(--sc-surface);
   }
   .head {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 52px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--sc-s-4);
-    padding: var(--sc-s-4) var(--sc-s-5) var(--sc-s-3);
+    padding: 0 20px;
     border-bottom: 1px solid var(--sc-line-soft);
-  }
-  .tl {
-    display: flex;
-    align-items: baseline;
-    gap: var(--sc-s-3);
   }
   h1 {
     margin: 0;
-    font-size: var(--sc-fs-lg, 16px);
-    font-weight: var(--sc-fw-semibold, 600);
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
   }
   h2 {
     margin: 0;
-    font-size: var(--sc-fs-lg);
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+  }
+  h3 {
+    margin: var(--sc-s-2) 0 0;
+    padding: 0 var(--sc-s-3) var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink-2);
+    border-bottom: 1px solid var(--sc-line);
+  }
+  p {
+    margin: 0;
   }
   .mut {
     color: var(--sc-muted);
+  }
+  .sm {
     font-size: var(--sc-fs-sm);
   }
   .mono {
     font-family: var(--sc-font-mono, monospace);
   }
-  .err {
-    color: var(--sc-danger);
-    font-size: 12px;
-  }
   .rel {
     position: relative;
+    display: inline-flex;
+  }
+  .acts {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
   }
   .hidden {
     display: none;
   }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+  .grow {
+    flex: 1 1 auto;
+  }
+  .more {
+    width: var(--sc-h-sm);
+    padding: 0;
+  }
+  .link {
+    align-self: flex-start;
+    min-height: 24px;
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    background: transparent;
+    color: var(--sc-link);
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    cursor: pointer;
   }
   .menu {
     position: absolute;
     top: calc(100% + 4px);
-    z-index: 20;
+    z-index: 30;
     display: flex;
     flex-direction: column;
-    min-width: 180px;
-    padding: 4px;
+    min-width: 200px;
+    padding: var(--sc-s-1);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-md);
     background: var(--sc-surface);
@@ -307,233 +367,296 @@
   .menu.right {
     right: 0;
   }
+  .menu.left {
+    left: 0;
+  }
+  .menu.wide {
+    min-width: 280px;
+  }
   .menu button {
-    padding: 6px 10px;
+    min-height: 32px;
+    padding: 0 var(--sc-s-2);
     border: 0;
+    border-radius: var(--sc-r-sm);
     background: transparent;
-    color: inherit;
+    color: var(--sc-ink);
     font: inherit;
     text-align: left;
+    white-space: nowrap;
     cursor: pointer;
   }
-  .menu button:hover {
+  .menu button.two {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 44px;
+    padding: var(--sc-s-1) var(--sc-s-2);
+  }
+  .menu button.two .mut {
+    font-size: var(--sc-fs-sm);
+  }
+  .menu button:hover:not(:disabled) {
     background: var(--sc-surface-2);
+  }
+  .menu button:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .menu .danger {
+    color: var(--sc-danger);
+  }
+  .mhead {
+    padding: var(--sc-s-1) var(--sc-s-2);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
   }
   .sep {
+    display: block;
     height: 1px;
-    margin: 4px 0;
+    margin: var(--sc-s-1) 0;
     background: var(--sc-line-soft);
   }
-  .body {
+  .empty {
     flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-  }
-  .tree {
-    flex: 0 0 320px;
-    width: 320px;
-    min-height: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--sc-line-soft);
-  }
-  .tools {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-2);
-    padding: var(--sc-s-3);
-  }
-  .chips {
-    display: flex;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    gap: var(--sc-s-2);
+    padding: 40px 20px 80px;
+    text-align: center;
   }
-  .chip {
-    padding: 2px 8px;
-    border: 1px solid var(--sc-line);
-    border-radius: 999px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
+  .empty h2 {
+    font-size: var(--sc-fs-lg);
   }
-  .chip[aria-checked='true'] {
-    background: var(--sc-accent-soft);
-    border-color: transparent;
-    color: var(--sc-accent-ink);
+  .empty p {
+    max-width: 420px;
   }
-  .dot {
-    color: var(--sc-muted);
+  .empty .acts {
+    margin-top: var(--sc-s-2);
   }
-  ul[role='tree'] {
+  .scroll {
     flex: 1 1 auto;
     min-height: 0;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-    margin: 0;
-    padding: 0 var(--sc-s-2) var(--sc-s-3);
-    list-style: none;
+    overflow: auto;
+    padding: 0 var(--sc-s-2);
   }
-  .d1 {
-    padding-left: 16px;
-  }
-  .d2 {
-    padding-left: 32px;
-  }
-  .node {
-    width: 100%;
+  .tbl {
     display: flex;
+    flex-direction: column;
+  }
+  .tr {
+    display: grid;
     align-items: center;
-    gap: var(--sc-s-2);
-    padding: 4px 8px;
-    border: 0;
-    border-radius: var(--sc-r-md);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: var(--sc-fs-sm);
-    text-align: left;
-    cursor: pointer;
+    box-sizing: border-box;
+    min-height: 36px;
+    border-bottom: 1px solid var(--sc-line-soft);
   }
-  .node:hover {
-    background: var(--sc-surface-2);
-  }
-  /* the selected row */
-  .node.on {
-    background: var(--sc-row-selected);
-    box-shadow: inset 2px 0 0 var(--sc-accent);
-  }
-  .nm {
+  .tr > span {
     min-width: 0;
+    padding: 0 var(--sc-s-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .st {
-    color: var(--sc-muted);
-    font-size: 11px;
-    white-space: nowrap;
+  .th {
+    min-height: 32px;
+    border-bottom-color: var(--sc-line);
   }
-  .bi {
-    margin-left: auto;
-    color: var(--sc-muted);
-    font-size: 11px;
+  .th > span {
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
   }
-  .empty {
-    padding: 0 var(--sc-s-3);
+  .lib .tr {
+    grid-template-columns: minmax(360px, 1fr) 120px 120px 160px;
   }
-  .details {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: 640px;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
+  .lib .tr:not(.th) {
+    min-height: 56px;
+  }
+  .lib .th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    min-height: 36px;
+    background: var(--sc-surface);
+  }
+  .click {
+    cursor: pointer;
+  }
+  .click:hover {
+    background: var(--sc-surface-2);
+  }
+  .namecell {
     display: flex;
     flex-direction: column;
-    gap: var(--sc-s-3);
-    padding: var(--sc-s-4) var(--sc-s-5);
+    justify-content: center;
+    gap: 2px;
   }
-  .dhead {
+  .namecell .nm,
+  .namecell .mut {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nm {
+    font-weight: var(--sc-fw-medium);
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .rhead {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: var(--sc-s-3) 20px;
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .rhead > .mut {
+    font-size: var(--sc-fs-sm);
+  }
+  .titlerow {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    align-self: stretch;
+  }
+  .namefield {
+    width: 420px;
+    max-width: 100%;
+    height: 36px;
+    margin-left: calc(-1 * var(--sc-s-2));
+    border-color: transparent;
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .rbody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--sc-s-4) 20px 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    max-width: 1000px;
+  }
+  .comps .tr {
+    grid-template-columns: minmax(160px, 1.3fr) minmax(90px, 0.8fr) minmax(110px, 0.9fr) minmax(110px, 0.9fr) 96px minmax(110px, 1fr);
+  }
+  .tag {
+    display: inline-block;
+    margin-left: var(--sc-s-2);
+    padding: 0 6px;
+    border: 1px solid var(--sc-line);
+    border-radius: 3px;
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+    line-height: 18px;
+    vertical-align: middle;
+  }
+  .foot-row,
+  .sethead {
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
   }
-  .dhead .bi {
-    margin-left: 0;
+  .foot-row {
+    padding-top: var(--sc-s-1);
   }
-  .details p {
-    margin: 0;
-  }
-  .acts {
+  .tabs {
     display: flex;
-    flex-wrap: wrap;
     gap: var(--sc-s-1);
+    border-bottom: 1px solid var(--sc-line-soft);
   }
-  .danger {
-    color: var(--sc-danger);
+  .tab {
+    margin-bottom: -1px;
+    padding: 6px var(--sc-s-3);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--sc-muted);
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    cursor: pointer;
+  }
+  .tab[aria-selected='true'] {
+    border-bottom-color: var(--sc-accent);
+    color: var(--sc-ink);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .hint {
+    font-size: var(--sc-fs-sm);
+  }
+  .grp {
+    display: flex;
+    flex-direction: column;
+  }
+  .none {
+    padding: var(--sc-s-2) var(--sc-s-3);
+    font-size: var(--sc-fs-sm);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .sets .tr {
+    grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.6fr) 120px 44px;
+  }
+  .end {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .end .icon-btn {
+    width: 28px;
+    height: 28px;
   }
   .scrim {
     position: fixed;
     inset: 0;
     z-index: 100;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
-    background: var(--sc-scrim, rgba(0, 0, 0, 0.3));
+    padding-top: 72px;
+    box-sizing: border-box;
+    background: var(--sc-scrim);
   }
   .dlg {
-    width: min(420px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
-    overflow-y: auto;
-    scrollbar-gutter: stable;
+    width: 440px;
+    max-width: calc(100vw - 32px);
     display: flex;
     flex-direction: column;
-    gap: var(--sc-s-3);
-    padding: var(--sc-s-4);
+    box-sizing: border-box;
+    border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-xl);
     background: var(--sc-surface);
     box-shadow: var(--sc-shadow-2);
-    font-size: var(--sc-fs-sm);
   }
-  .dlg.wide {
-    width: min(520px, calc(100vw - 32px));
+  .dhead {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3) var(--sc-s-3) var(--sc-s-3) var(--sc-s-4);
+    border-bottom: 1px solid var(--sc-line-soft);
   }
-  .dlg p {
-    margin: 0;
+  .dhead h2 {
+    flex: 1 1 auto;
+    font-size: var(--sc-fs-lg);
   }
-  .foot {
+  .dbody {
+    padding: var(--sc-s-4);
+    color: var(--sc-ink-2);
+  }
+  .dfoot {
     display: flex;
     justify-content: flex-end;
     gap: var(--sc-s-2);
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: var(--sc-s-2);
-  }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-2);
-    margin: 0;
-    padding: var(--sc-s-2) var(--sc-s-3) var(--sc-s-3);
-    border: 1px solid var(--sc-line-soft);
-    border-radius: var(--sc-r-md);
-  }
-  legend {
-    color: var(--sc-muted);
-    font-size: 12px;
-  }
-  .conf {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .conf li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sc-s-2);
-  }
-  .seg {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .seg button {
-    padding: 0 4px;
-    border: 0;
-    background: transparent;
-    color: var(--sc-muted);
-    font: inherit;
-    cursor: pointer;
-  }
-  .seg button[aria-checked='true'] {
-    color: var(--sc-accent-ink);
-    font-weight: var(--sc-fw-semibold, 600);
+    padding: var(--sc-s-3) var(--sc-s-4);
+    border-top: 1px solid var(--sc-line-soft);
   }
 </style>
