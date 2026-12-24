@@ -1,0 +1,36 @@
+# Styles: tokens and the style lint
+
+`npm run test:css-style` reads the `<style>` blocks of every .svelte file under src/ and every src/**/*.css, except `src/styles/tokens.css` (where the values are defined). `npm run test:css-vars` checks that the tokens used exist.
+
+## Use tokens
+
+| What | Use |
+| --- | --- |
+| Colours, also in shadows | the semantic `--sc-*` colours (`--sc-ink`, `--sc-muted`, `--sc-surface`, `--sc-line`, `--sc-accent`, ...); `transparent`, `currentColor` and `inherit` are fine |
+| Shadows | `--sc-shadow-1`, `-2`, `-3` |
+| Font size | `--sc-fs-sm` (12), `--sc-fs-md` (14), `--sc-fs-lg` (16); no `xl`, `2xl` or px |
+| Radius | `--sc-r-sm`, `-md`, `-lg`, `-xl`; `0` and percentages are fine |
+| margin, padding, gap, inset | `--sc-s-1` ... `--sc-s-12` (4 to 48 px); `0` and a `calc()` with a token are fine |
+
+A fallback inside `var(--sc-x, ...)` is not checked.
+
+No unscoped styles:
+
+- In a component, `:global(.x)` or `:global(svg)` needs a local part: `.wrap :global(svg)`.
+- In a global CSS file, a class selector can't start with a one-word class (`.field`, `.bar`, `.row`); give it a prefix (`.sc-row`) or a hyphenated name.
+
+## Allowlist
+
+`scripts/css-style-allow.json` holds the exceptions. An entry matches by file, selector, property and value, never by line number:
+
+```json
+{"file":"src/lib/ui/x/Y.svelte","selector":".tag","property":"padding","value":"0 6px","reason":"matches the plot's own tick labels"}
+```
+
+- `selector` is the one the lint prints, `value` the whole declared value. For an unscoped selector, `property` is `global` or `generic-class`.
+- `pattern` (a regular expression tested against the source line) can replace `selector`.
+- `reason` is required.
+
+Entries reading "baseline 2026-12-24 · to fix" are the violations that predate the lint; remove them as they are fixed. After fixing some, `node scripts/test-css-style.mjs --write-baseline` drops the entries that match nothing. It also adds every unlisted violation as baseline, so run the lint first and see that it passes.
+
+Every run writes the count per file to `$TMPDIR/css-style-summary.txt`.
