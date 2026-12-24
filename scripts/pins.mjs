@@ -2,8 +2,8 @@
 // (kernel-env.mjs) and the local server's install commands (server-pins.mjs → src/lib/serverSetup/pins.ts) are built
 // from, and the kernel env's Python. Change them here; then `npm run server:pins -- --constraints`.
 
-/** pinned sclab commit: 0.5.0.dev90 (develop 006ed8f; the tag is local to scLab Dev's checkout) */
-export const SCLAB_REF = '006ed8f';
+/** pinned sclab commit: 0.5.0.dev92 (develop 3cd8433; the tag is local to scLab Dev's checkout) */
+export const SCLAB_REF = '3cd8433';
 /** the kernel env's Python (uv venv --python) */
 export const PYTHON = '3.12';
 /** where users' installs fetch sclab from (public) */

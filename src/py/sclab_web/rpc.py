@@ -1476,8 +1476,9 @@ def steps_list():
     session = _session()
     out = []
     for st in session.steps():
-        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel
-        if st.get("hidden") or st.get("name") == dataset_info.STEP:
+        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel;
+        # steps without an app panel yet (_UNRELEASED)
+        if st.get("hidden") or st.get("name") == dataset_info.STEP or st.get("name") in _UNRELEASED:
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
         st["unavailable"] = _r_text(st.get("unavailable"))
@@ -1492,10 +1493,15 @@ def steps_list():
         return out
     _slot_plots(session, out)
     # hidden steps shown inside another step's panel (combine_doublets) are installed, not missing
-    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs}
+    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs} | _UNRELEASED
     out += _missing_steps(session, listed)
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
+
+
+# sclab steps the app has no panel for yet (waiting for mocks): left out of the step list, as the Info editor's step.
+# Gene Set Scores (sclab 0.5.0.dev92); sclab's Enrichment step when it lands.
+_UNRELEASED = frozenset({"gene_set_scores", "enrichment", "gene_set_enrichment"})
 
 
 # Hidden steps (sclab: shown inside another step's panel; Session.steps() leaves them out), by the step whose

@@ -30,7 +30,7 @@ npm run build
 ```json
 {
   "pyodide": "314.0.7",
-  "sclab": "0.5.0.dev90",
+  "sclab": "0.5.0.dev92",
   "files": [
     { "name": "pyodide.mjs", "group": "core", "bytes": 17931, "sha256": "…" },
     { "name": "numpy-….whl", "group": "packages", "bytes": 123, "sha256": "…" }
