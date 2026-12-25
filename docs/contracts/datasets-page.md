@@ -8,8 +8,9 @@ the Info tab's in `InfoTab.svelte`.
 Code: `src/lib/storage/records.ts` (entries, sections, lineage views, export/import, migration; pure),
 `src/lib/state/records.svelte.ts` (the store, hooks from the session), `src/lib/state/datasetsPage.svelte.ts` (the
 page's view model), `src/lib/ui/datasets/{DatasetsPage,DatasetView,SummaryTab,InfoTab,ColumnPicker}.svelte`.
-Stand-ins: `src/lib/lineage.ts`, `src/py/sclab_web/lineage.py`. Tests: `npm run test:datasets-page-ui`,
-`tests/py/test_lineage.py`.
+Lineage: sclab's (`sclab.lineage`), through `src/py/sclab_web/lineage.py` (rpc `lineage.read` / `write` /
+`save_as`); `src/lib/lineage.ts` reads it (the mock's mirror: `src/lib/backend/mockLineage.ts`). Tests: `npm run
+test:datasets-page-ui`, `tests/py/test_lineage.py`, `npm run smoke` and `check:kernel` with a dataset.
 
 ## Records
 
@@ -18,17 +19,29 @@ session list (`datasets.list`) is per page; a session dataset links to its entry
 its own copy of the info (`info`), the last-read Samples and History, its browser copy (`copy`), its source as a label
 (never a query string, a key or a presigned URL), its tables, the columns chosen for "Add on open", and its lineage.
 
-- **Raw source**: opened from a source with no successful History step. Identified by content: the file's SHA-256
-  (streamed in the worker, `file.sha256`) and the content signature (`lineage.signature`). Opening the same file
-  (hash, e.g. after a reload) or a re-saved one (the signature of a raw entry) finds its entry: "Recognized … · info
+- **Raw source**: opened from a source with no successful History step. Identified by content: sclab's record of it
+  (`read_adata(..., file_name=)` hashes the file and signs its content; the app reads it with `lineage.read`). Opening
+  the same file (hash, e.g. after a reload; only while the data is still its raw content) or a re-saved one (the
+  signature of a raw entry) finds its entry, and the entry's record is written into the data (`lineage.write`, the
+  re-saved file joining its sources); a file the app saved carries its entry's record and finds that entry by id (a
+  file saved under a new name: the entry made from it). "Recognized … · info
   restored" only when a value was written ("Recognized …" otherwise; not written: kept as edits for the next load), the entry keeps its name, a new file joins its sources.
   When the entry's browser copy is that file plus only Edit Dataset Info steps, the reopened dataset writes to it on
   Unload (one Stored row); a copy with other steps is left alone. An empty info read never replaces an entry's info.
 - **Ordinary save** (Save…, Export…, under the entry's name) and a step: the same entry; when the content changed,
-  `{content_signature, history_hash, step}` is appended to `lineage.content_history`, the id stays.
-- **Save under a new name**: a new entry (new id, `derived_from` "processed" with the History range), the session
-  dataset moves to it; the old entry keeps its record without the data. Merge: a new entry (`merge_input` per input,
-  with the label column's value). Duplicate: a new "processed" entry.
+  `{content_signature, history_hash, step}` is appended to `lineage.content_history`, the id stays (sclab after a step
+  that changes cells, genes or counts; `lineage.read` with `refresh` when the dataset leaves or is saved).
+- **Save under a new name**: a new entry (sclab's `save_as`: new id, `derived_from` "processed"; the app adds the
+  History range, `steps`, which sclab leaves null, and writes it back), the session dataset moves to it; the old entry
+  keeps its record without the data. The file written has the old id (the save comes first). Merge: a new entry
+  (sclab's `merge_datasets` record: `merge_input` per input, by the label column's value; an input read again from its
+  file got a new id there, so the app sets each to its input's entry and writes it back). Duplicate: a new "processed"
+  entry, its record made app-side (the copy is not the open dataset), written into its data on its next load.
+- **The data carries its entry's record**: on open, on a load (browser copy, source, a kernel's dataset made current)
+  and when it leaves, the app reads the data's record; another id (a duplicate, a source read again, Start over, a copy
+  of an older app) gets the entry's written in (`lineage.write`: sclab's validate, then signed again); an entry with a
+  placeholder record (made before its data was read: a migrated browser copy, a session dataset not linked yet) takes
+  the data's record under its id.
 - **Unload** keeps the last saved browser copy: the dataset becomes Stored and stays in the list. One with no browser
   copy yet gets one first (nothing to lose: no ask). Unsaved changes since a copy ask "Unsaved changes are lost". A
   kernel frees its memory (no browser copy there).
@@ -96,27 +109,30 @@ On the page's storage read (`browserCopies.refresh`), every browser copy with no
 shape, source label, saved time from its `.json` record). The dataset info inside the copies is unchanged; the entry
 reads it on its next load. An entry whose copy is gone is marked "Browser copy lost".
 
-## Lineage stand-in (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`)
+## Lineage (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`, sclab 0.5.0.dev96)
 
-sclab 0.5.0.dev95 has `sclab.lineage`; until the app pins it, the record is kept app-side only (never written into
-`uns`). Shapes in `src/lib/lineage.ts` ("STAND-IN (sclab lineage)"), the same as sclab's: activity `load` · `save_as` ·
-`merge` · `split`; `content_history` starts with the creation signature, `step` is a History index (null before
-any); an unhashable source has `id` and `file_sha256` null; a split part has no sources. `cs1` is byte-compatible with
-`sclab.lineage.content_signature` (`tests/py/test_lineage.py::test_cs1_matches_sclab`): sha256 of
-`b"cs1\n<n_obs>\n<n_vars>\n"`, the sorted obs names joined by `\n`, `b"\n\0\n"`, the sorted var names likewise,
-`b"\n\0\n"`, the total of layer `counts` (else X) as ASCII: an exact int when every value is integral, else
-`repr(math.fsum(...))`. `history_hash` is sclab's (`_history.history_hash`).
+sclab makes and keeps the record; the stand-ins are gone (`lineage.signature`, `file.sha256`, the record builders of
+`src/lib/lineage.ts`). `read_adata(path, file_name=<the name shown>)` makes it for a raw file (sha256 of the file, or of
+a folder's manifest; sclab hashes it, also in the browser), the steps append content changes, `lineage.refresh` /
+`save_as` / `merge_datasets` as above. rpc: `lineage.read {refresh}` → `{record}` (null: none; not signed again in
+view only), `lineage.write {record}` (ValueError when sclab's `validate` refuses), `lineage.save_as {name}`. Each
+entry keeps a copy of its data's record for the list while the data is not open.
 
-Swap at the pin: `read_adata(..., file_sha256, file_name)` makes the record on load, `lineage.read` / `refresh` /
-`save_as` replace the builders in `src/lib/lineage.ts`, `peek_sclab` reads a stored file's record, `split_by_input`
-enables Split…; `src/py/sclab_web/lineage.py`'s `signature` goes.
+Kept app-side (`src/lib/lineage.ts`, no Python): `placeholder` (an entry whose data has not been read: replaced by the
+data's record on its next load), `duplicateOf` (Duplicate: the copy is written in browser storage, or beside the open
+dataset in a kernel, not opened), `forSclab` (a placeholder's content changes without a History hash left out before
+`lineage.write`), and the readers over the record (`fileHashes`, `rawContent`, `rawSignatures`, `parseLineage`) that the
+list, the chain and records import use for datasets not open. `table.columns` stays the app's (sclab has no column
+picker).
 
 ## Not built
 
 - The Attach Metadata step's Source redesign (In this browser · Upload · URL · S3 · Server, the inline picker): step
   panels are out of scope here. Attaching from the Datasets page goes through the column picker.
-- Split… (needs sclab's `split_by_input`).
+- Split… (Mockups' Split dialog): sclab's `split_by_input` is in the pin (dev95); the dialog, the parts written as
+  browser copies and their entries are not built yet.
 - The gene-ID line for a dataset not open (it needs the data: shown for the open one, the Genomes page's wording).
-- Tables of other datasets (Show tables for other datasets) and attaching another dataset's columns (needs
-  `peek_sclab`).
+- Tables of other datasets (Show tables for other datasets) and attaching another dataset's columns: `peek_sclab` (in
+  the pin) would read a stored file's columns and record without its data; not used yet. Browser copies found without
+  an entry (migration) predate the records, so they carry no record for it to read.
 - Per-sample species is not written into the data (no sclab field); it lives in the records.

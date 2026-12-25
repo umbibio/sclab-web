@@ -3,10 +3,12 @@
 // (state/datasets.svelte.ts) link to their entry (`DsRecord.entry`) and report here what happens to them: opened (a raw
 // file known by its exact hash, a re-saved one by its content signature), left (shape, History, info, samples,
 // signature), a browser copy written, saved (under the same name: the same entry; under a new one: a new entry), merged,
-// duplicated, split, renamed, removed. The lineage record of each entry is built by the stand-in module (src/lib/lineage.ts).
+// duplicated, split, renamed, removed. The lineage record of each entry is sclab's (src/lib/lineage.ts): read from the open
+// dataset (lineage.read), the entry's written into it when the data was linked to another entry (lineage.write), a new
+// one on Save under a new name (lineage.save_as).
 import type { DsRecord } from './datasets.svelte';
-import type { HistoryEntry, LineageSignature } from '../backend';
-import { contentChanged, fileHashes, mintId, onLoad, merged as mergedLineage, rawSignatures, saveAs as saveAsLineage, type LineageCells, type LineageRecord } from '../lineage';
+import type { HistoryEntry } from '../backend';
+import { duplicateOf, fileHashes, forSclab, isPlaceholder, mintId, parseLineage, placeholder, rawContent, rawSignatures, type LineageRecord } from '../lineage';
 import {
   dayText,
   DSP_TEXT as T,
@@ -161,7 +163,7 @@ class Records {
 
   /** A stand-in entry for a session dataset not linked yet (not stored). */
   blankFor(r: DsRecord): DatasetEntry {
-    return this.blank(r, { ...onLoad(null, null), id: `session:${r.id}` });
+    return this.blank(r, { ...placeholder(), id: `session:${r.id}` });
   }
 
   /** History details (a few params). */
@@ -184,7 +186,7 @@ class Records {
   ensure(r: DsRecord): DatasetEntry {
     const e = this.of(r);
     if (e) return e;
-    const made = this.add(this.blank(r, onLoad(null, null)));
+    const made = this.add(this.blank(r, placeholder()));
     r.entry = made.id;
     return made;
   }
@@ -195,8 +197,32 @@ class Records {
     this.linkedElsewhere = fn;
   }
 
-  private signature(): Promise<LineageSignature | null> {
-    return runtime.backend.call('lineage.signature', {}).catch(() => null);
+  /** The open dataset's lineage record (sclab's); `refresh`: signed again first. null: none, or it can't be read. */
+  private read(refresh = false): Promise<LineageRecord | null> {
+    return runtime.backend.call('lineage.read', { refresh }).then((x) => parseLineage(x.record), () => null);
+  }
+
+  /** `rec` made the open dataset's record (validated and signed again by sclab): as stored; null when refused. */
+  private write(rec: LineageRecord): Promise<LineageRecord | null> {
+    return runtime.backend.call('lineage.write', { record: $state.snapshot(forSclab(rec)) as unknown as Record<string, unknown> }).then((x) => parseLineage(x.record), () => null);
+  }
+
+  /** The open dataset (linked to entry `id`) carries the entry's record: its own when it is the entry's (`refresh`:
+   *  signed again), else the entry's written into it (a placeholder entry takes the data's record under its id). The
+   *  entry keeps what sclab stored. */
+  private async sync(id: string, refresh: boolean): Promise<void> {
+    const e = this.get(id);
+    if (!e) return;
+    const got = await this.read(refresh);
+    let rec = got;
+    if (!got || got.id !== e.id) rec = await this.write(got && isPlaceholder(e.lineage) ? { ...got, id: e.id } : e.lineage);
+    if (rec && rec.id === id) this.update(id, (x) => void (x.lineage = rec));
+  }
+
+  /** Loaded from its browser copy or source, or made current again: the data carries the entry's record. */
+  linked(r: DsRecord): Promise<void> {
+    const e = this.of(r);
+    return e ? this.track(this.sync(e.id, false)) : Promise.resolve();
   }
 
   // ---------------------------------------------------------------- hooks from the session
@@ -213,18 +239,23 @@ class Records {
     const src = r.source;
     const file = src?.kind === 'file' ? src.file : null;
     const summary = dataset.summary;
-    const [sha, sig] = await Promise.all([
-      file ? runtime.backend.call('file.sha256', { file }).then((x) => x.sha256, () => null) : Promise.resolve(null),
-      this.signature(),
-    ]);
+    // sclab's record: made by read_adata for a raw file (its sha256 and name), or the one the file carries
+    const rec = await this.read();
     const fileName = file?.name ?? (src ? (entrySource(src)?.label ?? '') : '');
     const free = (e: DatasetEntry) => !this.linkedElsewhere(e.id, r);
     let e = r.entry ? this.get(r.entry) : undefined;
     let recognized: DatasetEntry | undefined;
-    // the same file (exact hash) after a reload: its entry, as a re-saved one
+    if (!e && rec) {
+      // a file saved by the app carries its entry's record: that entry (a file saved under a new name, before the new
+      // entry took its record: the entry made from it then)
+      const savedAs = this.list.find((x) => free(x) && x.lineage.activity.type === 'save_as' && x.lineage.derived_from[0]?.id === rec.id && x.lineage.derived_from[0]?.content_signature === rec.content_signature);
+      e = savedAs ?? this.list.find((x) => free(x) && x.id === rec.id);
+    }
+    // the raw content: the same file (exact hash) after a reload, or a re-saved one (the signature of a raw entry)
+    const sha = rec && rawContent(rec) ? (rec.sources[0]?.file_sha256 ?? null) : null;
     if (!e && sha) recognized = e = this.list.find((x) => free(x) && fileHashes(x.lineage).includes(sha));
-    if (!e && sig) {
-      recognized = this.list.find((x) => free(x) && x.raw && rawSignatures(x.lineage).includes(sig.content_signature));
+    if (!e && rec?.content_signature) {
+      recognized = this.list.find((x) => free(x) && x.raw && rawSignatures(x.lineage).includes(rec.content_signature!));
       e = recognized;
     }
     // Open… / Load on an entry: what opened now is linked to it
@@ -241,15 +272,19 @@ class Records {
       const was = e.openedAt;
       const prevName = e.name;
       r.entry = e.id;
+      // a re-saved file joins the entry's sources (sclab's source of it: its hash and name)
+      const joins = recognized && sha && !fileHashes(e.lineage).includes(sha) ? rec!.sources.filter((x) => x.file_sha256 === sha) : [];
       this.update(e.id, (x) => {
         x.source = entrySource(src) ?? x.source;
         x.openedAt = Date.now();
         x.shape = summary ? [summary.n_obs, summary.n_vars] : x.shape;
         x.copyLost = undefined;
         x.sourceMissing = undefined;
-        if (recognized && sha && !fileHashes(x.lineage).includes(sha) && x.lineage.sources[0]) x.lineage = { ...x.lineage, sources: [{ ...x.lineage.sources[0] }, { ...x.lineage.sources[0], id: `urn:sha256:${sha}`, file_sha256: sha, file_name: fileName, size: file?.size ?? null }] };
+        if (joins.length) x.lineage = { ...x.lineage, sources: [...x.lineage.sources, ...joins] };
         x.events = [...x.events, recognized ? { ...event, details: T.recognizedHist(fileName, n, prevName) } : event];
       });
+      // the data carries the entry's record from now on (its id; signed again)
+      await this.sync(e.id, false);
       if (r.name !== prevName) hooks.rename(prevName);
       this.adoptCopy(r, e);
       if (recognized) {
@@ -270,7 +305,13 @@ class Records {
       return;
     }
     const raw = !!src && done(summary?.history).length === 0;
-    const lineage = onLoad(src ? { file_sha256: sha, file_name: fileName, size: file?.size ?? (src.kind === 'server' ? src.bytes : null) } : null, sig);
+    // sclab's record (none: an sclab that keeps none; the next sync fills the placeholder). Its id taken by an entry
+    // linked to another session dataset (the same saved file opened twice): this one gets an id of its own
+    let lineage = rec ?? placeholder(src ? fileName : null);
+    if (this.get(lineage.id)) {
+      const own = { ...lineage, id: mintId() };
+      lineage = (rec ? await this.write(own) : null) ?? own;
+    }
     const made = this.add({ ...this.blank(r, lineage, raw), events: [event], loadSteps: done(summary?.history).length });
     r.entry = made.id;
   }
@@ -316,14 +357,9 @@ class Records {
       if (extra.samples !== undefined) x.samples = extra.samples;
       if (extra.checklist?.length) x.checklist = extra.checklist;
     });
-    if (!s || s.lazy) return Promise.resolve();
-    return this.track(
-      this.signature().then((sig) => {
-        if (!sig) return;
-        const last = done(s.history).at(-1);
-        this.update(e.id, (x) => (x.lineage = contentChanged(x.lineage, sig)));
-      }),
-    );
+    if (!s) return Promise.resolve();
+    // the content signed again (not in view only), or the entry's record written into the data
+    return this.track(this.sync(e.id, !s.lazy));
   }
 
   /** Its browser copy was written (or is gone: null). */
@@ -341,10 +377,16 @@ class Records {
     if (!name || name === e.name || name === baseName(e.name)) return this.captured(r);
     return this.track(
       (async () => {
-        const sig = await this.signature();
+        // the data carries this entry's record, signed now; then sclab's save_as: a new id, "processed" from it
+        await this.sync(e.id, true);
+        const got = await runtime.backend.call('lineage.save_as', { name: e.name }).then((x) => parseLineage(x.record), () => null);
         const s = dataset.summary;
         const total = done(s?.history).length;
-        const lin = saveAsLineage(e.lineage, e.name, sig, { from: Math.min(e.loadSteps ?? 0, total), to: total });
+        let lin = got ?? duplicateOf(e.lineage, e.name, total);
+        // the History entries it was made with (sclab's save_as records none): the ones since its load
+        const p = lin.derived_from[0];
+        const hash = lin.content_history.at(-1)?.history_hash;
+        if (got && p && !p.steps && typeof hash === 'string') lin = (await this.write({ ...lin, derived_from: [{ ...p, steps: { from: Math.min(e.loadSteps ?? 0, total), to: total, history_hash: hash } }, ...lin.derived_from.slice(1)] })) ?? lin;
         const made = this.add({ ...this.blank(r, lin), name, source: null, events: [], info: e.info, loadSteps: total, tables: e.tables.map((t) => ({ ...t })) });
         // the old entry keeps its record; the data (and browser copy) go with the session dataset
         this.update(e.id, { copy: null });
@@ -356,22 +398,31 @@ class Records {
     );
   }
 
-  /** A merge made `r` from `inputs` (each with its value in the label column). */
+  /** A merge made `r` from `inputs` (each with its value in the label column): sclab's record of it (merge_datasets:
+   *  a merge_input per input, by its value), each input's id the input's entry (an input read again from its file got
+   *  a new one there). */
   merged(r: DsRecord, inputs: { rec: DsRecord; value: string }[], label: string): Promise<void> {
     return this.track(
       (async () => {
-        const sig = await this.signature();
-        const lin = mergedLineage(
-          inputs.map((i) => ({ rec: this.ensure(i.rec).lineage, name: i.rec.name, cells: { label, value: i.value, barcode: { suffix: `-${i.value}` } } as LineageCells })),
-          sig,
-        );
+        const got = await this.read();
+        const byValue = new Map(inputs.map((i) => [i.value, this.ensure(i.rec)]));
+        let lin: LineageRecord;
+        if (got) {
+          const parents = got.derived_from.map((p) => {
+            const e = p.cells ? byValue.get(p.cells.value) : undefined;
+            return e && p.id !== e.id ? { ...p, id: e.id } : p;
+          });
+          lin = parents.some((p, k) => p !== got.derived_from[k]) ? ((await this.write({ ...got, derived_from: parents })) ?? { ...got, derived_from: parents }) : got;
+        } else {
+          lin = { ...placeholder(), activity: { type: 'merge', sclab_version: null }, derived_from: inputs.map((i) => ({ id: this.ensure(i.rec).id, content_signature: null, name: i.value, relation: 'merge_input' as const, steps: null, cells: { label, value: i.value, barcode: { suffix: `-${i.value}` } } })) };
+        }
         // the cells each input gave (its value's count in the label column)
-        const got = await runtime.backend.call('dataset_info.samples', { by: label, columns: [] }).catch(() => null);
+        const res = await runtime.backend.call('dataset_info.samples', { by: label, columns: [] }).catch(() => null);
         const inputCells: Record<string, number> = {};
-        inputs.forEach((i, k) => {
-          const n = got?.rows.find((x) => x.key === i.value)?.n;
-          if (n != null) inputCells[lin.derived_from[k].id] = n;
-        });
+        for (const p of lin.derived_from) {
+          const n = res?.rows.find((x) => x.key === p.cells?.value)?.n;
+          if (n != null && p.id) inputCells[p.id] = n;
+        }
         const made = this.add({ ...this.blank(r, lin), events: [], ...(Object.keys(inputCells).length ? { inputCells } : {}) });
         r.entry = made.id;
       })(),
@@ -382,7 +433,8 @@ class Records {
    *  copy's storage id; set at once, so a storage read under way doesn't take the copy for one with no entry). */
   duplicated(src: DsRecord, made: DsRecord, copy: string | null = null) {
     const e = this.ensure(src);
-    const lin = saveAsLineage(e.lineage, e.name, null, { from: e.history.length, to: e.history.length });
+    // the copy is not the open dataset: its record made here, written into its data on its next load
+    const lin = duplicateOf(e.lineage, e.name, e.history.length);
     const stored = copy && made.copy != null ? { id: copy, bytes: made.copy, saved_at: new Date().toISOString() } : null;
     const x = this.add({ ...this.blank(made, lin), copy: stored, loadSteps: e.history.length, info: e.info, history: e.history.map((h) => ({ ...h })), samples: e.samples, tables: e.tables.map((t) => ({ ...t })) });
     made.entry = x.id;
@@ -468,7 +520,8 @@ class Records {
   /** The stored copies now in storage: copies stored before records (or whose entry went) become Stored entries; an
    *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). */
   syncCopies(copies: StoredCopy[], keep: (copyId: string) => boolean = () => false) {
-    const added = migrateCopies(this.list, copies, (c) => ({ ...onLoad(c.source ? { file_sha256: null, file_name: c.source.label, size: null } : null, null), id: mintId() }));
+    // their data not read: a placeholder record each, the data's own on the next load
+    const added = migrateCopies(this.list, copies, (c) => placeholder(c.source?.label ?? null));
     let changed = added.length > 0;
     const ids = new Set(copies.map((c) => c.id));
     const next = [...this.list, ...added].map((e) => {

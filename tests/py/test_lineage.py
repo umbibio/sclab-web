@@ -1,8 +1,10 @@
-"""The Datasets page's identity stand-in (sclab_web.lineage; docs/contracts/datasets-page.md): the content signature
-of a re-saved file is the same, another file's differs; the count total; the column picker's columns. Synthetic data
-only."""
+"""The Datasets page's lineage over sclab (sclab_web.lineage; docs/contracts/datasets-page.md): the record sclab makes
+on open (the file's hash and the name shown), a re-saved file's same signature, refresh, an entry's record written into
+the data, save as; the column picker's columns. Synthetic data only."""
 
 from __future__ import annotations
+
+import hashlib
 
 import anndata as ad
 import numpy as np
@@ -10,7 +12,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from sclab_web import lineage, rpc
+from sclab_web import rpc
 
 
 def call(method, **kw):
@@ -32,50 +34,53 @@ def _reset():
     rpc.S.__init__()
 
 
-def test_signature_survives_a_resave(tmp_path):
+def test_record_made_on_open(tmp_path):
+    """sclab's read_adata makes the record of a raw file: its sha256 and the name the app shows (not the staged
+    path's); a re-saved copy (other bytes, the same content) gets another id and file hash, the same signature."""
     a = _adata()
-    p1, p2 = tmp_path / "raw.h5ad", tmp_path / "resaved.h5ad"
+    p1, p2 = tmp_path / "staged-1.h5ad", tmp_path / "resaved.h5ad"
     a.write_h5ad(p1)
     b = a[np.random.default_rng(1).permutation(a.n_obs)].copy()  # another order, compressed: other bytes
     b.write_h5ad(p2, compression="gzip")
-    assert p1.read_bytes() != p2.read_bytes()
     call("dataset.open", path=str(p1), name="raw.h5ad")
-    s1 = call("lineage.signature")
+    r1 = call("lineage.read")["record"]
+    assert r1["schema"] == "sclab.lineage/1" and r1["activity"]["type"] == "load"
+    (src,) = r1["sources"]
+    assert src["file_name"] == "raw.h5ad" and src["file_sha256"] == hashlib.sha256(p1.read_bytes()).hexdigest()
+    assert src["id"] == f"urn:sha256:{src['file_sha256']}" and src["content_signature"] == r1["content_signature"]
+    assert r1["signature_layer"] == "counts" and len(r1["content_history"]) == 1
     call("dataset.open", path=str(p2), name="resaved.h5ad")
-    s2 = call("lineage.signature")
-    assert s1["content_signature"] == s2["content_signature"]
-    assert s1["content_signature"].startswith("cs1:") and len(s1["content_signature"]) == 4 + 64
-    assert s1["signature_layer"] == "counts"
-    assert len(s1["history_hash"]) == 64
+    r2 = call("lineage.read")["record"]
+    assert r2["content_signature"] == r1["content_signature"]
+    assert r2["id"] != r1["id"] and r2["sources"][0]["file_sha256"] != src["file_sha256"]
 
 
-def test_signature_changes_with_content():
+def test_refresh_write_and_save_as(tmp_path):
     a = _adata()
-    b = a[:-1].copy()
-    assert lineage.content_signature(a)[0] != lineage.content_signature(b)[0]
-    c = a.copy()
-    c.layers["counts"] = c.layers["counts"] * 2
-    assert lineage.content_signature(a)[0] != lineage.content_signature(c)[0]
-
-
-def test_count_total():
-    a = _adata()
-    layer, total = lineage.count_total(a)
-    assert layer == "counts" and total == str(int(a.layers["counts"].sum()))
-    del a.layers["counts"]
-    a.X = sp.csr_matrix(a.X.toarray() / 3.0)
-    layer, total = lineage.count_total(a)
-    assert layer == "X"
-    import math
-
-    assert total == repr(math.fsum(a.X.data.astype(np.float64).tolist()))
-
-
-def test_history_hash_follows_steps():
-    h0 = lineage.history_hash([])
-    h1 = lineage.history_hash([{"step": "qc", "params": {"min_genes": 1}}])
-    h2 = lineage.history_hash([{"step": "qc", "params": {"min_genes": 1}}, {"step": "pca", "params": {}, "status": "failed"}])
-    assert h0 != h1 and h1 == h2
+    p = tmp_path / "a.h5ad"
+    a.write_h5ad(p)
+    call("dataset.open", path=str(p), name="a.h5ad")
+    first = call("lineage.read")["record"]
+    assert call("lineage.read", refresh=True)["record"] == first, "same content: nothing appended"
+    rpc.S.adata.layers["counts"] = rpc.S.adata.layers["counts"] * 2  # outside sclab's steps
+    got = call("lineage.read", refresh=True)["record"]
+    assert got["id"] == first["id"] and len(got["content_history"]) == 2 and got["content_signature"] != first["content_signature"]
+    # an entry's record written into the data (a recognized file): its id, signed again
+    entry = {**first, "id": "urn:uuid:00000000-0000-4000-8000-00000000000a"}
+    w = call("lineage.write", record=entry)["record"]
+    assert w["id"] == entry["id"] and w["content_signature"] == got["content_signature"] and len(w["content_history"]) == 2
+    with pytest.raises(ValueError, match="Not a lineage record"):
+        call("lineage.write", record={**entry, "id": "session:d1"})
+    # save under a new name: a new id, processed from the old one
+    s = call("lineage.save_as", name="a")["record"]
+    assert s["id"] != entry["id"] and s["activity"]["type"] == "save_as"
+    assert [(d["id"], d["relation"], d["name"]) for d in s["derived_from"]] == [(entry["id"], "processed", "a")]
+    assert call("lineage.read")["record"] == s
+    # saved and read again: the record travels with the file
+    out = tmp_path / "b.h5ad"
+    rpc.S.adata.write_h5ad(out)
+    call("dataset.open", path=str(out), name="b.h5ad")
+    assert call("lineage.read")["record"]["id"] == s["id"]
 
 
 def test_table_columns(tmp_path):
@@ -94,22 +99,3 @@ def test_table_columns(tmp_path):
     assert cols["score"]["type"] == "number"
     # donor: in the dataset, other values for cells 20..29
     assert cols["donor"]["in_dataset"] and cols["donor"]["differs"]
-
-
-def test_cs1_matches_sclab():
-    """Byte-compatible with sclab.lineage.content_signature (sclab >= 0.5.0.dev95); skipped on an older sclab."""
-    import anndata as ad
-    import numpy as np
-    import pytest
-    import scipy.sparse as sp
-
-    L = pytest.importorskip("sclab.lineage")
-    rng = np.random.default_rng(1)
-    a = ad.AnnData(sp.csr_matrix(rng.poisson(1, (30, 20)).astype(np.float32)))
-    a.obs_names = [f"c{i}" for i in range(30)]
-    a.var_names = [f"g{i}" for i in range(20)]
-    b = a.copy()
-    b.layers["counts"] = b.X.copy()
-    b.X = sp.csr_matrix(np.log1p(b.X.toarray()))
-    for x in (a, b, ad.AnnData(rng.normal(size=(5, 4))), a[::-1].copy()):
-        assert lineage.content_signature(x)[0] == L.content_signature(x)

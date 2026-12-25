@@ -1,5 +1,5 @@
 // Entry for scripts/test-datasets-page-ui.mjs: the Datasets page (list, dataset view, column picker), the records store
-// and the lineage stand-in, with the stores and the mock backend, bundled as a server (SSR) build so the components
+// and the lineage record helpers, with the stores and the mock backend, bundled as a server (SSR) build so the components
 // render to HTML with the same stores.
 export { render } from 'svelte/server';
 export { dataset } from '../src/lib/state/dataset.svelte';
@@ -14,6 +14,6 @@ export { s3connect } from '../src/lib/state/s3connect.svelte';
 export { dsInfo } from '../src/lib/state/datasetInfo.svelte';
 export { openPending } from '../src/lib/state/session';
 export { exportRecords, parseRecords, migrateCopies, sectionOf, entrySource, differsFromRaw, RECORDS_FILE } from '../src/lib/storage/records';
-export { onLoad, contentChanged, saveAs, LINEAGE_SCHEMA } from '../src/lib/lineage';
+export { placeholder, duplicateOf, LINEAGE_SCHEMA } from '../src/lib/lineage';
 export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';
 export { default as ColumnPicker } from '../src/lib/ui/datasets/ColumnPicker.svelte';

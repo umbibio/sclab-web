@@ -1,13 +1,15 @@
-// STAND-IN (sclab lineage): the dataset lineage record, schema "sclab.lineage/1", as sclab keeps it in
-// uns["sclab"]["lineage"] since sclab 0.5.0.dev95 (sclab.lineage; the same shapes and cs1 bytes). Until sclab has it, the app builds the record here and keeps
-// it app-side, in the dataset's entry of the records store (state/records.svelte.ts); nothing is written into uns.
-// Swap: sclab's load / save_as / merge / split return this record (and sclab.io.peek_sclab reads it from a file); the
-// functions below then read it instead of building it, and the rpc's lineage.signature (src/py/sclab_web/lineage.py)
-// goes. Every place that builds a record is in this module.
+// The dataset lineage record, schema "sclab.lineage/1", as sclab keeps it in uns["sclab"]["lineage"] (sclab.lineage,
+// sclab 0.5.0.dev95+). sclab makes and updates it (read_adata of a raw file, steps, refresh, save_as, merge_datasets);
+// the app reads it through the rpc (lineage.read / write / save_as) and keeps a copy in each dataset's entry of the
+// records store (state/records.svelte.ts), for the Datasets page's lists while the data is not open.
+//
+// Built here, without Python, only what no open dataset can give: a placeholder for an entry whose data hasn't been
+// read yet (a browser copy of an older app found in storage, a session dataset not linked yet), replaced by the data's
+// own record on its next load; and Duplicate's record (the copy is made in browser storage, or beside the open dataset
+// in a kernel, and is not the open dataset), written into the copy's data on its next load.
 //
 // The id follows the list entry: a new one only on a load from a raw file, Save as (a new name), a merge or a split. A
 // step in the same entry keeps the id; only the content signature changes (appended to content_history).
-import { Sha256 } from './storage/sha256';
 
 export const LINEAGE_SCHEMA = 'sclab.lineage/1';
 
@@ -15,7 +17,7 @@ export const LINEAGE_SCHEMA = 'sclab.lineage/1';
 export interface LineageSource {
   id: string | null;
   file_sha256: string | null;
-  file_name: string;
+  file_name: string | null;
   size: number | null;
   content_signature: string | null;
   role: 'raw';
@@ -52,23 +54,12 @@ export interface LineageRecord {
   id: string;
   content_signature: string | null;
   /** "counts" when that layer exists, else "X" (the layer name is not hashed) */
-  signature_layer: 'counts' | 'X' | null;
+  signature_layer: string | null;
   created: string;
   sources: LineageSource[];
   derived_from: LineageParent[];
   content_history: ContentChange[];
   activity: { type: 'load' | 'save_as' | 'merge' | 'split'; sclab_version: string | null };
-}
-
-/** What lineage.signature answers (the rpc's stand-in; sclab later). */
-export interface Signature {
-  content_signature: string;
-  signature_layer: 'counts' | 'X';
-  history_hash: string;
-  n_obs: number;
-  n_vars: number;
-  /** the index of the last History entry (null: none) */
-  step?: number | null;
 }
 
 /** A new entry id: urn:uuid:<uuid4>. */
@@ -84,76 +75,58 @@ export function mintId(): string {
 
 const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-function base(type: LineageRecord['activity']['type'], sig: Signature | null, version: string | null): LineageRecord {
+/** An entry's record before its data was read (no Python): a new id, activity load, the source's name if known, no
+ *  signature. The data's own record replaces it on the next load (state/records.svelte.ts, `sync`). */
+export function placeholder(fileName: string | null = null): LineageRecord {
   return {
     schema: LINEAGE_SCHEMA,
     id: mintId(),
-    content_signature: sig?.content_signature ?? null,
-    signature_layer: sig?.signature_layer ?? null,
+    content_signature: null,
+    signature_layer: null,
     created: now(),
-    sources: [],
+    sources: fileName ? [{ id: null, file_sha256: null, file_name: fileName, size: null, content_signature: null, role: 'raw' }] : [],
     derived_from: [],
-    // starts with the signature the record was created with
-    content_history: [{ content_signature: sig?.content_signature ?? null, history_hash: sig?.history_hash ?? null, step: sig?.step ?? null }],
-    activity: { type, sclab_version: version },
+    content_history: [],
+    activity: { type: 'load', sclab_version: null },
   };
 }
 
-/** A load. `file`: the raw file's hash and name (the app passes them; null for a source that is not one file). */
-export function onLoad(file: { file_sha256: string | null; file_name: string; size: number | null } | null, sig: Signature | null, version: string | null = null): LineageRecord {
-  const r = base('load', sig, version);
-  if (file) r.sources = [{ id: file.file_sha256 ? `urn:sha256:${file.file_sha256}` : null, ...file, content_signature: sig?.content_signature ?? null, role: 'raw' }];
-  return r;
+/** A placeholder: nothing known of the data yet (no signature, no parent). */
+export const isPlaceholder = (rec: LineageRecord) => !rec.content_signature && !rec.derived_from.length && !rec.content_history.some((c) => c.content_signature);
+
+/** Duplicate of `rec` (named `name`): a new id, "processed" from it with no steps, its content and sources, as sclab's
+ *  save_as makes it (the copy is not the open dataset; written into its data on its next load). */
+export function duplicateOf(rec: LineageRecord, name: string, steps: number): LineageRecord {
+  const last = rec.content_history.at(-1);
+  return {
+    schema: LINEAGE_SCHEMA,
+    id: mintId(),
+    content_signature: rec.content_signature,
+    signature_layer: rec.signature_layer,
+    created: now(),
+    sources: rec.sources.map((s) => ({ ...s })),
+    derived_from: [{ id: rec.id, content_signature: rec.content_signature, name, relation: 'processed', steps: last?.history_hash ? { from: steps, to: steps, history_hash: last.history_hash } : null, cells: null }],
+    content_history: last ? [{ ...last }] : [],
+    activity: { type: 'save_as', sclab_version: rec.activity.sclab_version },
+  };
 }
 
-/** The content changed within the same entry (a step): the id stays, the change is appended. Same content: unchanged. */
-export function contentChanged(rec: LineageRecord, sig: Signature): LineageRecord {
-  if (rec.content_signature === sig.content_signature) return rec;
+/** The record as sclab's validate takes it (lineage.write): content changes without a History hash (a placeholder's)
+ *  left out, parent ids that aren't urn:uuid ids null. */
+export function forSclab(rec: LineageRecord): LineageRecord {
+  const uuid = (id: string | null) => (id && /^urn:uuid:/.test(id) ? id : null);
   return {
     ...rec,
-    content_signature: sig.content_signature,
-    signature_layer: sig.signature_layer,
-    content_history: [...rec.content_history, { content_signature: sig.content_signature, history_hash: sig.history_hash, step: sig.step ?? null }],
+    content_history: rec.content_history.filter((c) => typeof c.history_hash === 'string'),
+    derived_from: rec.derived_from.map((p) => ({ ...p, id: uuid(p.id) as string, steps: p.steps && typeof p.steps.history_hash === 'string' ? p.steps : null })),
   };
-}
-
-/** Save as `name`: a new id, derived from the old one ("processed", the History entries `from`..`to`). */
-export function saveAs(rec: LineageRecord, oldName: string, sig: Signature | null, steps: { from: number; to: number }): LineageRecord {
-  const r = base('save_as', sig ?? null, rec.activity.sclab_version);
-  r.content_signature = sig?.content_signature ?? rec.content_signature;
-  r.signature_layer = sig?.signature_layer ?? rec.signature_layer;
-  r.sources = rec.sources.map((s) => ({ ...s }));
-  r.derived_from = [{ id: rec.id, content_signature: rec.content_signature, name: oldName, relation: 'processed', steps: { ...steps, history_hash: sig?.history_hash ?? null }, cells: null }];
-  return r;
-}
-
-/** A merge of `inputs` (each with the label column's value and the barcode suffix it got). */
-export function merged(inputs: { rec: LineageRecord | null; name: string; cells: LineageCells }[], sig: Signature | null): LineageRecord {
-  const r = base('merge', sig, null);
-  const key = (x: LineageSource) => x.id ?? `${x.file_name}|${x.size}`;
-  r.sources = inputs.flatMap((i) => i.rec?.sources ?? []).filter((s, k, all) => all.findIndex((x) => key(x) === key(s)) === k);
-  r.derived_from = inputs.map((i) => ({ id: i.rec?.id ?? '', content_signature: i.rec?.content_signature ?? null, name: i.name, relation: 'merge_input' as const, steps: null, cells: { ...i.cells } }));
-  return r;
-}
-
-/** One output of a split by input: the cells of `cells.value` in label column `cells.label` of `parent`. */
-export function splitOf(parent: LineageRecord, parentName: string, cells: LineageCells, sig: Signature | null): LineageRecord {
-  const r = base('split', sig, parent.activity.sclab_version);
-  // a split part has no sources: its derived_from leads to them
-  r.derived_from = [{ id: parent.id, content_signature: parent.content_signature, name: parentName, relation: 'split_of', steps: null, cells: { ...cells } }];
-  return r;
-}
-
-/** "sha256:<hex>" of a set of barcodes (sorted, one per line). */
-export function barcodeSet(barcodes: string[]): string {
-  const h = new Sha256();
-  const enc = new TextEncoder();
-  for (const b of [...barcodes].sort()) h.update(enc.encode(`${b}\n`));
-  return `sha256:${h.hex()}`;
 }
 
 /** The record's raw file hashes (its sources'). */
 export const fileHashes = (rec: LineageRecord) => rec.sources.map((s) => s.file_sha256).filter((x): x is string => !!x);
+
+/** The data is its raw source's content (unchanged since that file was read): the signature of its first source. */
+export const rawContent = (rec: LineageRecord) => !!rec.content_signature && rec.sources[0]?.content_signature === rec.content_signature;
 
 /** The signatures a raw file was known by: the source's own, and the record's first content (before any step). */
 export function rawSignatures(rec: LineageRecord): string[] {
@@ -162,7 +135,8 @@ export function rawSignatures(rec: LineageRecord): string[] {
   return [...new Set(out)];
 }
 
-/** A plain copy that parses back (records export / import). null: not a lineage record this version reads. */
+/** A plain copy that parses back (sclab's record through the rpc; records export / import). null: not a lineage record
+ *  this version reads. */
 export function parseLineage(x: unknown): LineageRecord | null {
   const r = x as LineageRecord;
   if (!r || r.schema !== LINEAGE_SCHEMA || typeof r.id !== 'string' || !Array.isArray(r.sources) || !Array.isArray(r.derived_from)) return null;

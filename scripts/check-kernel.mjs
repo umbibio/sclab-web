@@ -392,6 +392,10 @@ try {
   };
   const s0 = await timed('dataset.open', () => b.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } }, { onEvent: evOf('open') }));
   assert(s0.n_obs > 0 && s0.history.length === 0 && s0.obsm.length === 0, `2. dataset.open: ${s0.n_obs} x ${s0.n_vars}, no history, no obsm`);
+  // the lineage record sclab's read_adata made (docs/contracts/datasets-page.md): the file's sha256 and the name sent
+  const lin0 = (await b.call('lineage.read', {})).record;
+  const sha0 = createHash('sha256').update(readFileSync(dataPath)).digest('hex');
+  assert(lin0?.activity?.type === 'load' && lin0.sources[0]?.file_sha256 === sha0 && lin0.sources[0]?.file_name === basename(dataPath) && /^cs1:[0-9a-f]{64}$/.test(lin0.content_signature), `2. lineage.read: the record of the file (${lin0?.id})`);
   let prev = s0;
   let hist = 0;
   for (const step of ['qc', 'preprocess', 'pca', 'neighbors', 'umap', 'cluster']) {
@@ -679,6 +683,7 @@ try {
     const sB = await timed('dataset.open B (a second one, A stays)', () => b.call('dataset.open', { staged: { path: dataPath, name: 'second.h5ad' } }));
     const idB = sB.live_id;
     assert(idB && idB !== idA && sB.history.length === 0, `9. B opened with its own id (${idB}), no history`);
+    const linB = (await b.call('lineage.read', {})).record;
     let lv = await b.call('dataset.live', {});
     same([lv.active, lv.datasets.map((d) => d.id)], [idB, [idA, idB]], '9. dataset.live: both in memory, B active');
     assert(lv.datasets.every((d) => d.bytes > 0 && d.lazy === false), `9. sizes reported (${lv.datasets.map((d) => d.bytes).join(', ')} bytes)`);
@@ -686,6 +691,8 @@ try {
     const back = await b.call('dataset.activate', { id: idA });
     const ms = Date.now() - t0;
     assert(back.live_id === idA && JSON.stringify(back.history.map((h) => h.step)) === JSON.stringify(qc.summary.history.map((h) => h.step)), `9. activate A: its History as left (${back.history.map((h) => h.step).join(', ')}), ${ms} ms`);
+    const linA = (await b.call('lineage.read', { refresh: true })).record;
+    assert(linA?.id && linB?.id && linA.id !== linB.id && linB.sources[0]?.file_name === 'second.h5ad', '9. each dataset in memory keeps its own lineage record');
     const col = await b.call('plot.color', { column: 'total_counts' });
     assert(col.kind === 'numeric' && col.values.length === N, '9. plot.color on A after the switch');
     const toB = await b.call('dataset.activate', { id: idB });
