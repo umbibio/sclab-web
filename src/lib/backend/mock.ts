@@ -1,6 +1,7 @@
 // MockBackend: no Python. Fakes boot phases, a dataset and step panels shaped exactly like the
 // real protocol, so UI work doesn't wait 30-70 s for Pyodide. Select with ?backend=mock.
 import { makeRecord, type CopyRecord, type StoredCopies } from '../storage/copies';
+import { Sha256, sha256File } from '../storage/sha256';
 import type { Backend, CallOptions } from './backend';
 import {
   BackendError,
@@ -1285,6 +1286,22 @@ export class MockBackend implements Backend {
 
   /** Attach Metadata's tables (table.upload), by path: their text */
   private tables = new Map<string, string>();
+  /** local files staged (dataset.stage), by path; the content key read from the open file (lineage.signature) */
+  private stagedFiles = new Map<string, Blob>();
+  private contentKey = '';
+
+  private async readContentKey(file: Blob | undefined) {
+    let head = '';
+    try {
+      head = file ? await file.slice(0, 200).text() : '';
+    } catch {
+      head = '';
+    }
+    const m = /^#mock-content:([^\n]*)/.exec(head);
+    this.contentKey = m ? m[1].replace(/ raw$/, '') : '';
+    // a keyed file holds its own History: none (raw) or the file's
+    if (m) MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...(/ raw$/.test(m[1]) ? [] : (JSON.parse(JSON.stringify(BASE_HISTORY)) as HistoryEntry[])));
+  }
   /** obs columns Attach Metadata added: their categories (dropped on open) */
   private attached = new Map<string, string[]>();
 
@@ -2890,6 +2907,7 @@ export class MockBackend implements Backend {
         }
         await this.work(400, src.kind === 'url' ? 'Downloading' : 'Reading file', opts);
         const name = src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
+        if (src.kind === 'file') this.stagedFiles.set(`/data/${name}`, src.file);
         result = { path: `/data/${name}`, name, bytes: src.kind === 'file' ? src.file.size : 94_859_278 };
         break;
       }
@@ -2952,6 +2970,9 @@ export class MockBackend implements Backend {
         // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
+        // the content signature's stand-in key (lineage.signature): a first line "#mock-content:<key>[ raw]" of the
+        // file; " raw": a file with no History
+        await this.readContentKey(p.source?.kind === 'file' ? p.source.file : p.staged ? this.stagedFiles.get(p.staged.path) : undefined);
         this.views = MOCK_VIEWS; // the file's views
         // a file with no X or no counts layer (mockExpression): the choice sent, else the backend's defaults (then the
         // old warning toast, for "nox")
@@ -3422,6 +3443,52 @@ export class MockBackend implements Backend {
         if (!ann.size) throw valueError(`No GO annotations in ${gafName}`);
         const collections = goCollections(ann, onto, p.component ?? null, gafName);
         result = { collections, terms: Object.fromEntries(collections.map((c) => [c.source.kind === 'gaf' ? c.source.namespace : '', c.sets.length])), genes: ann.size, go_release: onto.data_version };
+        break;
+      }
+      case 'lineage.signature': {
+        // STAND-IN (sclab lineage): the content is the mock's file key, its shape and the data steps run since
+        await sleep(10);
+        if (this.lazy) throw valueError('Open in view only · no content signature');
+        const done = MOCK_SUMMARY.history.filter((h) => !h.status || h.status === 'success');
+        const enc = new TextEncoder();
+        const hex = (t: string) => new Sha256().update(enc.encode(t)).hex();
+        result = {
+          content_signature: `cs1:${hex(`${this.contentKey}|${MOCK_SUMMARY.n_obs}|${MOCK_SUMMARY.n_vars}|${done.filter((h) => !['dataset_info', 'Edit Dataset Info'].includes(h.step)).map((h) => h.step).join(',')}`)}`,
+          signature_layer: 'counts',
+          history_hash: hex(JSON.stringify(done.map((h) => ({ step: h.step, params: h.params })))),
+          step: MOCK_SUMMARY.history.length ? MOCK_SUMMARY.history.length - 1 : null,
+          n_obs: MOCK_SUMMARY.n_obs,
+          n_vars: MOCK_SUMMARY.n_vars,
+        };
+        break;
+      }
+      case 'file.sha256': {
+        const file = p.file as Blob;
+        result = { sha256: await sha256File(file, (d, t) => opts?.onEvent?.({ type: 'progress', label: 'Reading', done: d, total: t })), bytes: file.size };
+        break;
+      }
+      case 'table.columns': {
+        await sleep(20);
+        const t = this.readTable(p.path);
+        const pv = this.preview({ path: p.path, on: p.on ?? null, key: null, target: 'obs' });
+        const j = t.columns.indexOf(pv.on);
+        const have = new Set(MOCK_SUMMARY.obs.map((c) => c.name));
+        result = {
+          name: pv.name,
+          on: pv.on,
+          n_rows: pv.n_rows,
+          matched: pv.matched ?? 0,
+          total: pv.total,
+          columns: t.columns
+            .filter((_, k) => k !== j)
+            .map((name) => {
+              const k = t.columns.indexOf(name);
+              const vals = t.rows.map((r) => r[k] ?? '').filter((v) => v !== '');
+              const num = vals.length > 0 && vals.every((v) => /^-?\d+(\.\d+)?(e-?\d+)?$/i.test(v));
+              const uniq = [...new Set(vals)];
+              return { name, type: num ? 'number' : uniq.length <= Math.max(50, vals.length / 2) ? 'category' : 'text', samples: uniq.slice(0, 3), in_dataset: have.has(name), differs: have.has(name) && name !== 'sample_id' } as const;
+            }),
+        };
         break;
       }
       case 'dataset_info.samples':

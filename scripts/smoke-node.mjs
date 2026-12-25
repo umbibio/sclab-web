@@ -49,6 +49,14 @@ if (data) {
   console.log(`${s.name}: ${s.n_obs} x ${s.n_vars}, X ${s.x_dtype}${s.x_sparse ? ' sparse' : ''} (${s.x_name ?? 'X'})`);
   console.log(`layers: ${s.layers.join(', ')} | obsm: ${s.obsm.map((o) => `${o.key}(${o.width})`).join(', ')}`);
   console.log(`obs: ${s.obs.length} columns | history: ${s.history.map((h) => h.step).join(' → ') || '(none)'}`);
+  // the lineage stand-in (docs/contracts/datasets-page.md): the content signature; a table's columns (the column picker)
+  const sig = await call('lineage.signature');
+  if (!/^cs1:[0-9a-f]{64}$/.test(sig.content_signature) || sig.n_obs !== s.n_obs || !['counts', 'X'].includes(sig.signature_layer)) throw new Error(`lineage.signature: ${JSON.stringify(sig)}`);
+  py.FS.mkdirTree('/tables');
+  await py.runPythonAsync("from sclab_web import rpc as _r\nimport pandas as _pd\n_a = _r._adata()\n_n = min(50, _a.n_obs)\n_pd.DataFrame({'barcode': list(_a.obs_names[:_n]), 'smoke_label': ['T'] * _n}).to_csv('/tables/t.csv', index=False)");
+  const tc = await call('table.columns', { path: '/tables/t.csv' });
+  if (tc.matched !== Math.min(50, s.n_obs) || tc.columns.map((c) => c.name).join() !== 'smoke_label' || tc.columns[0].in_dataset) throw new Error(`table.columns: ${JSON.stringify(tc)}`);
+  lap(`lineage.signature ${sig.content_signature.slice(0, 16)}… (${sig.signature_layer}), table.columns ${tc.matched}/${tc.total}`);
   const steps = await call('steps.list');
   console.log('steps', steps.map((x) => `${x.order}:${x.name}[${x.category}]${x.available ? '' : ' (unavailable)'}`).join(' '));
   const de = await call('step.panel_state', { step: 'differential_expression', params: { method: 'pseudobulk_deseq2' } });

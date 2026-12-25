@@ -118,12 +118,12 @@ export function duplicateCheck(used: number | null | undefined, limit: number | 
   return { ask: after / limit > MEM_WARN, after };
 }
 
-/** "pbmc-12k copy", then "pbmc-12k copy 2", … (case-insensitive against the names in use). */
+/** "pbmc-12k copy", then "pbmc-12k copy (2)", … (case-insensitive against the names in use). */
 export function copyName(name: string, taken: readonly string[]): string {
   const used = (n: string) => taken.some((t) => t.toLowerCase() === n.toLowerCase());
   const base = DS_TEXT.copyName(name);
   if (!used(base)) return base;
-  for (let i = 2; ; i++) if (!used(`${base} ${i}`)) return `${base} ${i}`;
+  for (let i = 2; ; i++) if (!used(`${base} (${i})`)) return `${base} (${i})`;
 }
 
 // ---------------------------------------------------------------- Files page: kinds

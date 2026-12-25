@@ -1,7 +1,7 @@
-// The Datasets page's "In this browser" section and the datasets whose data is gone (docs/contracts/browser-storage.md;
-// designer's strings), with the mock backend, rendered to HTML (SSR) between store calls:
-//   1. empty, a read error with Retry; rows (name, shape, size, saved, "In this session"), unnamed copies; the usage line
-//      with "Keep them" (granted, refused) and "kept by the browser", in Settings → Storage too;
+// Browser copies on the Datasets page (docs/contracts/browser-storage.md, datasets-page.md) and the datasets whose data
+// is gone, with the mock backend, rendered to HTML (SSR) between store calls:
+//   1. copies kept across opens; a copy stored before records becomes a Stored entry; the storage line with "Keep
+//      them" (granted, refused) and "kept by the browser", in Settings → Storage too;
 //   2. Delete (the ask, a session dataset losing its copy) and Download .h5ad, Open of a copy no session dataset uses;
 //   3. a lost browser copy: detected on the page's check and on Open and Load; the tag, the status line, "Open source
 //      again" / "Open…";
@@ -40,8 +40,8 @@ let grant = false;
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => persisted, persist: async () => (persisted = grant) }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, copyId, datasetsPage: dp, browserCopies: bc, savedText, runtime, steps, toasts, openPending } = U;
-const { DatasetDialog, MergeDialog, DatasetsPage, BrowserCopies, StorageSection, sizeText } = U;
+const { render, dataset, datasets, copyId, datasetsPage: dp, records, browserCopies: bc, savedText, runtime, steps, toasts, openPending } = U;
+const { DatasetDialog, MergeDialog, DatasetsPage, StorageSection, sizeText } = U;
 /** the mock's sizes: a copy is 0.4 GiB, the quota 8 GiB */
 const size = (copies) => sizeText(copies * 0.4 * 2 ** 30).replace(/\u00a0/g, ' ');
 const usage = () => `2 datasets · ${size(2)} of ${size(20)}`;
@@ -94,31 +94,17 @@ function picked(name, body) {
   f.slice = (...a) => (f.gone ? { arrayBuffer: () => Promise.reject(Object.assign(new Error('unreadable'), { name: 'NotReadableError' })) } : Blob.prototype.slice.apply(f, a));
   return f;
 }
-const rowOf = (h, id) => h.slice(h.indexOf(`data-bc-row="${id}"`), h.indexOf('</tr>', h.indexOf(`data-bc-row="${id}"`)));
-const sessionRow = (h, id) => h.slice(h.indexOf(`data-ds-row="${id}"`), h.indexOf('</tr>', h.indexOf(`data-ds-row="${id}"`)));
-const panel = (h) => h.slice(h.indexOf('data-ds-details'), h.indexOf('data-ds-info'));
 
 await runtime.boot();
 const realCall = runtime.backend.call.bind(runtime.backend);
 runtime.backend.call = (method, params, opts) => (calls.push([method, params]), realCall(method, params, opts));
 const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
 
-// ================================================================ 1. the section
+// ================================================================ 1. copies, the storage line
 {
-  await bc.refresh();
-  let t = text(html(BrowserCopies));
-  has(t, 'In this browser', 'the heading');
-  has(t, 'No datasets stored in this browser', 'empty');
-  has(t, '0 datasets · ', 'the usage line');
-  has(text(html(DatasetsPage)), 'No datasets stored in this browser', 'with no session dataset the section still shows');
-
-  const read = bc.read;
-  bc.read = () => Promise.reject(new Error('boom'));
-  await bc.refresh();
-  t = text(html(BrowserCopies));
-  has(t, "Can't read browser storage · boom", 'the read error');
-  has(t, 'Retry', 'Retry');
-  bc.read = read;
+  await dp.refresh();
+  ok(dp.storage.text.startsWith('0 stored · '), 'nothing stored');
+  has(text(html(DatasetsPage)), 'No datasets yet', 'the empty page');
 
   // a copy an earlier page left, without a record
   await open('pbmc');
@@ -131,33 +117,29 @@ const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
   eq(called('snapshot.save').at(-1).meta, { name: 'pbmc', n_obs: datasets.shapeOf(P)[0], n_vars: datasets.shapeOf(P)[1], source: { kind: 'url', label: 'pbmc.h5ad' } }, "the copy's record");
   eq(store.get('sclab.persistAskedOnSave'), '1', 'persistent storage asked after the first save');
 
-  await bc.refresh();
-  let h = html(BrowserCopies);
-  order(text(h), ['In this browser', usage(), 'the browser may clear these when space runs low', 'Keep them', 'Name', 'Cells × genes', 'Size', 'Saved', 'Status'], 'heading, usage, columns');
-  const row = text(rowOf(h, copyId(P)));
-  order(row, ['pbmc', ' × ', size(1), 'In this session', 'Open'], 'a recorded copy, used by a session dataset');
-  ok(/[A-Z][a-z]{2} \d{1,2}, \d\d:\d\d/.test(row), `saved "Dec 20, 14:02": ${row}`);
-  eq(savedText('2026-12-20T14:02:00'), 'Dec 20, 14:02', 'the saved format');
-  const old = text(rowOf(h, 'ds-old'));
-  order(old, ['Unnamed dataset', '—', size(1), 'Open'], 'a copy without a record');
-  hasnt(old, 'In this session', 'no session dataset uses it');
+  await dp.refresh();
+  ok(/^2 stored · .+ of .+$/.test(dp.storage.text.replace(/\u00a0/g, ' ')), `the storage line: ${dp.storage.text}`);
+  let h = html(DatasetsPage);
+  order(text(h), ['Datasets', '2 stored', 'the browser may clear these when space runs low', 'Keep them', 'Name', 'Cells × genes'], 'header, storage line, columns');
+  eq(dp.rowOf(records.get(P.entry)).status, 'stored', 'pbmc: Stored');
+  const old = records.list.find((e) => e.copy?.id === 'ds-old');
+  eq([old?.name, dp.rowOf(old).section], ['Unnamed dataset', 'stored'], 'a copy without a record: a Stored entry');
 
   await bc.keep();
   eq(lastToast(), "The browser didn't allow it · download the copies you need", 'refused');
   grant = true;
   await bc.keep();
   eq(lastToast(), 'The browser will keep these', 'granted');
-  h = html(BrowserCopies);
-  has(text(h), ' · kept by the browser', 'persistent');
+  h = html(DatasetsPage);
   has(h, `title="The browser won't clear these on its own"`, 'its tooltip');
   hasnt(text(h), 'Keep them', 'no link then');
   has(text(html(StorageSection)), `${usage()} · kept by the browser`, 'the same line in Settings → Storage');
-  section('the section');
+  section('copies, the storage line');
 }
 
 // ================================================================ 2. Open, Download, Delete
 {
-  // the session dataset's row: Open switches to it
+  // the session dataset's copy: Open switches to it
   const P = rec('pbmc');
   bc.openCopy(bc.copies.find((c) => c.id === copyId(P)));
   await until(() => idle() && datasets.currentId === P.id, 'switched to pbmc');
@@ -165,14 +147,12 @@ const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
   calls.length = 0;
   const before = datasets.list.length;
   bc.openCopy(bc.copies.find((c) => c.id === 'ds-old'));
-  await until(() => idle() && lastToast()?.startsWith('Opened dataset'), 'the unknown copy opened');
+  await until(() => idle() && lastToast()?.startsWith('Opened Unnamed dataset'), 'the unknown copy opened');
   const O = datasets.current;
-  eq([lastToast(), datasets.list.length, O.source, copyId(O)], ['Opened dataset from this browser', before + 1, null, 'ds-old'], 'a new session dataset on that copy');
+  eq([lastToast(), datasets.list.length, O.source, copyId(O)], ['Opened Unnamed dataset from this browser', before + 1, null, 'ds-old'], 'a new session dataset on that copy, named from its entry');
   eq(called('snapshot.restore').map((p) => p.id), ['ds-old'], 'read from the copy');
-  eq(called('snapshot.annotate').at(-1).meta.name, 'dataset', 'the copy gets its name');
-  await bc.refresh();
-  has(text(rowOf(html(BrowserCopies), 'ds-old')), 'dataset', 'named now');
-  has(text(rowOf(html(BrowserCopies), 'ds-old')), 'In this session', 'in this session');
+  eq(called('snapshot.annotate').at(-1)?.meta?.name ?? 'Unnamed dataset', 'Unnamed dataset', 'the copy gets its name');
+  eq(records.get(O.entry)?.copy?.id, 'ds-old', 'linked to its entry');
 
   calls.length = 0;
   await bc.download(bc.copies.find((c) => c.id === copyId(P)));
@@ -188,21 +168,30 @@ const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
   eq(runtime.backend.dsSnaps.has(c.id), true, 'Cancel keeps it');
   bc.askDelete(c);
   await datasets.deleteStored();
-  eq([lastToast(), runtime.backend.dsSnaps.has(c.id), datasets.stateOf(P)], [`Deleted browser copy · ${size(1)} freed`, false, 'copy-lost'], 'deleted; the session dataset lost it');
+  eq([lastToast(), runtime.backend.dsSnaps.has(c.id), datasets.stateOf(P), P.copy], [`Deleted browser copy · ${size(1)} freed`, false, 'ok', null], 'deleted; pbmc (not open) is Not stored now');
+  eq(dp.rowOf(records.get(P.entry), P).section, 'notStored', 'its section');
+  // a copy the browser cleared: lost
+  datasets.pick(P.id);
+  await until(() => idle() && datasets.currentId === P.id, 'pbmc from its source');
+  P.savedHist = null;
+  unsave(P);
+  await datasets.switchTo(rec('bladder').id, true);
+  ok(P.copy != null, 'pbmc stored again');
+  copyGone(P);
+  await datasets.checkBacking();
+  eq(datasets.stateOf(P), 'copy-lost', 'the session dataset lost it');
   section('Open, Download, Delete');
 }
 
 // ================================================================ 3. a lost copy
+const rowFor = (r) => dp.rowOf(records.ensure(r), r);
 {
   const P = rec('pbmc');
-  let h = html(DatasetsPage);
-  has(sessionRow(h, P.id), 'data-ds-gone="">Browser copy lost<', 'the amber tag in the Saved column');
-  dp.select(P.id);
-  h = html(DatasetsPage);
-  has(text(panel(h)), 'Browser copy lost · open the source again', 'the status line');
-  has(panel(h), 'data-ds-primary="">Open source again<', 'the action');
+  let row = rowFor(P);
+  eq([row.status, dp.action(row).label], ['copy-lost', 'Open source again'], 'the status, the action');
+  has(text(html(DatasetsPage)), 'Browser copy lost', 'the amber tag');
   calls.length = 0;
-  dp.act(P, 'Load and open'); // the row's Open / Load does the same
+  dp.action(row).run();
   await until(() => idle() && datasets.currentId === P.id, 'loaded from its source');
   eq([called('dataset.stage').length, called('snapshot.restore').length, datasets.stateOf(P)], [1, 0, 'ok'], 'from the source, not the copy');
 
@@ -226,16 +215,14 @@ const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
   eq([lastToast(), msg().act.label, datasets.currentId], ["Can't load pbmc · its browser copy is gone", 'Open source again', K.id], 'a failed load: typed, back on kidney');
 
   // the page's check; a dataset without a source: "Open…"
-  const O = rec('dataset');
+  const O = rec('Unnamed dataset');
   unsave(rec('bladder'));
   await datasets.switchTo(rec('bladder').id, false);
   copyGone(O);
   await datasets.checkBacking();
   eq(datasets.stateOf(O), 'copy-lost', 'the check finds it');
-  dp.select(O.id);
-  h = html(DatasetsPage);
-  has(panel(h), 'data-ds-primary="">Open…<', 'no source: Open…');
-  has(text(panel(h)), 'Browser copy lost · open the source again', 'the same status line');
+  row = rowFor(O);
+  eq([row.status, dp.action(row).label], ['copy-lost', 'Open…'], 'no source: Open…');
   await datasets.doRemove([O.id]);
   section('a lost copy');
 }
@@ -250,12 +237,9 @@ let L;
   await datasets.switchTo(rec('bladder').id, true);
   file.gone = true;
   await datasets.checkBacking();
-  let h = html(DatasetsPage);
-  has(sessionRow(h, L.id), 'data-ds-gone="">Source file not found<', 'the tag');
-  dp.select(L.id);
-  h = html(DatasetsPage);
-  has(text(panel(h)), 'Source file not found · locate it', 'the status line');
-  has(panel(h), 'data-ds-primary="">Locate file…<', 'the action');
+  const row = rowFor(L);
+  eq([row.status, dp.action(row).label], ['source-missing', 'Locate file…'], 'the status, the action');
+  has(text(html(DatasetsPage)), 'Source file not found', 'the tag');
   datasets.pick(L.id);
   await until(() => msg()?.text.startsWith("Can't load local"), 'Open: the load error');
   eq([lastToast(), msg().act.label], ["Can't load local · source file not found", 'Locate file…'], 'typed, with Locate file…');

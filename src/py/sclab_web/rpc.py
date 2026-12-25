@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header
+from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -2915,6 +2915,44 @@ def dataset_info_samples(by: str, columns: list | None = None):
     """The Samples tab's rows for row column ``by`` (sclab_web.dataset_info.samples): each row's key (as sclab's
     mappings match it) and cell count, and per column each row's value, ``{"mixed": n, "missing": m}`` or None."""
     return dataset_info.samples(_session().adata, by, columns)
+
+
+@method("lineage.signature")
+def lineage_signature():
+    """STAND-IN (sclab lineage): the open dataset's content signature (``cs1:<hex>``), ``signature_layer``, the
+    History hash and its shape (sclab_web.lineage.signature). The app keeps the lineage record (src/lib/lineage.ts);
+    nothing is written into the dataset. A dataset open in view only (X not read): ValueError."""
+    from sclab import read_step_history
+
+    adata = _adata()
+    if getattr(adata, "isbacked", False) or (S.live is not None and S.live.store is not None):
+        raise ValueError("Open in view only · no content signature")
+    try:
+        hist = list(read_step_history(adata))
+    except Exception:
+        hist = []
+    return lineage.signature(adata, hist)
+
+
+@method("table.columns")
+def table_columns(path: str, on: str | None = None):
+    """The Datasets page's column picker: the cell table at ``path`` (a library path, as Attach Metadata's ``path``)
+    matched to the open dataset's cells on ``on`` (None: the column holding the most cell names); per other column
+    its type tag, sample values, and whether the dataset has it with other values (sclab_web.lineage.table_columns).
+    An unreadable table raises ValueError with the reason."""
+    from sclab.io import read_table
+
+    try:
+        table = read_table(path)
+    except (OSError, ImportError, ValueError) as e:
+        raise ValueError(_table_error(e, path)) from None
+    import os
+
+    import pandas as pd
+
+    if not isinstance(table.index, pd.RangeIndex):
+        table = table.reset_index()
+    return {"name": os.path.basename(path), **lineage.table_columns(_adata(), table, on)}
 
 
 @method("selection.store")

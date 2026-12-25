@@ -1,5 +1,9 @@
 # Dataset info (spec from Mockups, 2026-12-20)
 
+> 2026-12-24 (docs/contracts/datasets-page.md): the Info sub-page and its Dataset / Samples editors are replaced by
+> the dataset view's Info tab (species, reference, description, publishing) and a read-only Samples tab. The record,
+> the `dataset_info` rpc and the History step below are unchanged.
+
 User decisions (2026-12-20): CELLxGENE field names; no required fields (checklist only); sclab owns the record
 (`sclab.dataset_info`: CELLxGENE keys where the current schema puts them, ours in `uns["sclab"]["dataset_info"]`,
 per-sample values as `{"from": col, "map": {...}}`, `check()`, `cellxgene_check()`, History step `dataset_info`,

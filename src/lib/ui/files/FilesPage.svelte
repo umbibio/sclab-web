@@ -372,23 +372,23 @@
           {:else}
             <button type="button" class="dname mono" title={T.rename} data-fp-name onclick={() => pg.startName(p)}>{p.it.name}</button>
           {/if}
-          <div class="field"><span class="lbl">{T.kind}</span><span>{KIND_NAMES[p.kind]}</span></div>
-          <div class="field">
+          <div class="pfield"><span class="lbl">{T.kind}</span><span>{KIND_NAMES[p.kind]}</span></div>
+          <div class="pfield">
             <span class="lbl">{T.genome}</span>
             <span class="chips">
               {#each p.it.tags as t (t)}<span class="tag" class:guess={!!p.it.guess}>{tagName(t)}</span>{/each}
               <button type="button" class="link" data-sc="link" data-fp-genomes onclick={() => pg.editGenomes(p)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
-          {#if p.organisms.length}<div class="field"><span class="lbl">{T.organism}</span><span>{p.organisms.join(', ')}</span></div>{/if}
-          <label class="field">
+          {#if p.organisms.length}<div class="pfield"><span class="lbl">{T.organism}</span><span>{p.organisms.join(', ')}</span></div>{/if}
+          <label class="pfield">
             <span class="lbl">{T.notes}</span>
             {#key p.it.key}
               <textarea data-sc="field" name="files-page-notes" rows="3" placeholder={T.notesPlaceholder} value={p.notes} onblur={(e) => void pg.setNotes(p, e.currentTarget.value)}></textarea>
             {/key}
           </label>
           {#if p.madeFrom}
-            <div class="field" data-fp-made-from>
+            <div class="pfield" data-fp-made-from>
               {#if src}
                 <button type="button" class="link" data-sc="link" onclick={() => pg.open(src)}>{T.madeFrom(p.madeFrom)}</button>
               {:else}
@@ -396,12 +396,12 @@
               {/if}
             </div>
           {/if}
-          {#if meta?.source}<div class="field"><span class="mut" data-fp-source-opts>{GT.sourceOpts(meta.source)}</span></div>{/if}
-          {#if meta?.hosted}<div class="field" data-fp-hosted><span class="lbl">{GT.hostedFrom}</span><span>{GT.hostedName(meta.hosted)}</span></div>{/if}
-          {#if p.license}<div class="field"><span>{T.license(p.license)}</span></div>{/if}
-          {#if meta?.hosted?.citation}<div class="field"><span class="lbl">{T.citation}</span><span class="mut">{meta.hosted.citation}</span></div>{/if}
-          {#if p.it.sha256}<div class="field"><span class="mono mut" use:glossaryHover={glossaryEntry('fingerprint')} data-fp-fingerprint>{T.fingerprint(p.it.sha256)}</span></div>{/if}
-          <div class="field">
+          {#if meta?.source}<div class="pfield"><span class="mut" data-fp-source-opts>{GT.sourceOpts(meta.source)}</span></div>{/if}
+          {#if meta?.hosted}<div class="pfield" data-fp-hosted><span class="lbl">{GT.hostedFrom}</span><span>{GT.hostedName(meta.hosted)}</span></div>{/if}
+          {#if p.license}<div class="pfield"><span>{T.license(p.license)}</span></div>{/if}
+          {#if meta?.hosted?.citation}<div class="pfield"><span class="lbl">{T.citation}</span><span class="mut">{meta.hosted.citation}</span></div>{/if}
+          {#if p.it.sha256}<div class="pfield"><span class="mono mut" use:glossaryHover={glossaryEntry('fingerprint')} data-fp-fingerprint>{T.fingerprint(p.it.sha256)}</span></div>{/if}
+          <div class="pfield">
             <span class="lbl">{T.locations}</span>
             {#each p.it.locations as l (l)}
               {@const n = locSize(p, l)}
@@ -410,7 +410,7 @@
               </span>
             {/each}
           </div>
-          <div class="field">
+          <div class="pfield">
             <span class="lbl">{T.usedBy}</span>
             {#if p.it.used.length}
               <ul class="used" data-fp-used>
@@ -423,7 +423,7 @@
             {/if}
           </div>
           {#if p.it.server && !p.it.server.store && pg.folders.length > 1}
-            <label class="field">
+            <label class="pfield">
               <span class="lbl">{T.folder}</span>
               <select data-sc="field" name="files-page-folder" data-fp-folder value={folderOf(p.it.server.path)} onchange={(e) => void pg.moveTo(p, e.currentTarget.value)}>
                 {#each pg.folders as f (f.path)}<option value={f.path}>{f.label}</option>{/each}
@@ -444,14 +444,14 @@
         {@const total = panel.many.reduce((s, p) => s + (p.it.size ?? 0), 0)}
         <aside class="details" aria-label={T.nFiles(panel.many.length)} data-fp-details-many>
           <h2 class="dname">{T.nFiles(panel.many.length)}</h2>
-          <div class="field">
+          <div class="pfield">
             <span class="lbl">{T.genome}</span>
             <span class="chips">
               {#each panel.many[0].it.tags.filter((t) => panel.many.every((p) => p.it.tags.includes(t))) as t (t)}<span class="tag">{tagName(t)}</span>{/each}
               <button type="button" class="link" data-sc="link" data-fp-genomes-all onclick={() => pg.setGenomeAll(panel.many)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
-          <div class="field"><span class="lbl">{T.colSize}</span><span data-fp-total>{T.totalSize(total)}</span></div>
+          <div class="pfield"><span class="lbl">{T.colSize}</span><span data-fp-total>{T.totalSize(total)}</span></div>
         </aside>
       {/if}
     </div>
@@ -862,7 +862,7 @@
     color: var(--sc-danger);
     font-size: 12px;
   }
-  .field {
+  .pfield {
     display: flex;
     flex-direction: column;
     gap: 4px;

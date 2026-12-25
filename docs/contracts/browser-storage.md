@@ -8,7 +8,7 @@ fingerprint), `src/lib/state/datasets.svelte.ts`, `src/lib/state/browserCopies.s
 
 `sclab-datasets/<id>.h5ad` is a dataset's browser copy; `sclab-datasets/<id>.json` is its record. Ids are
 `ds-<page>-<n>` (`<page>` is random per page load), so one page's copies never overwrite another's. Copies stay until
-Unload, Remove or Delete: opening the first dataset of a page no longer deletes the copies of earlier pages.
+Remove or Delete (Unload keeps the copy): opening the first dataset of a page no longer deletes the copies of earlier pages.
 
 ```json
 { "v": 1, "id": "ds-k3f9qa-d1", "name": "pbmc", "n_obs": 3000, "n_vars": 2000, "bytes": 12345,
@@ -20,7 +20,7 @@ Unload, Remove or Delete: opening the first dataset of a page no longer deletes 
 - Written by `snapshot.save` / `snapshot.copy` (`meta`). The old record is removed before the data is replaced; a failed
   write removes the partial copy. Writing the record is best effort.
 - `snapshot.annotate` changes `name` / `source` (rename, a new source); with `meta` it writes the record of a copy that
-  has none (opened from "In this browser"), `saved_at` the file's.
+  has none (a copy stored before records), `saved_at` the file's.
 - `snapshot.delete` removes the record with the copy.
 
 ## Listing
@@ -68,8 +68,10 @@ merge; the current dataset stays.
 from the original · use it anyway?" (Cancel / Use it). The fingerprint is taken when the file is opened: size and
 SHA-256 of the file, or of 16 parts of 1 MB for a file over 16 MB.
 
-## "In this browser"
+## On the Datasets page
 
-The designer's strings are `BROWSER_TEXT`. Below the session table (not with a Jupyter kernel, which reads no browser
-copy); the usage line is also in Settings → Storage. Open of a copy no session dataset uses makes a new one (named from
-the record, else "dataset").
+The "In this browser" section is gone (docs/contracts/datasets-page.md): every browser copy is an entry of the
+Datasets page's list (Stored when not loaded); copies stored before the records are migrated on the page's storage
+read. Unload keeps the last saved browser copy (the dataset becomes Stored); Delete browser copy (Storage tab) and
+Remove from list… delete it. The usage line ("4 stored · 2.9 GB of 10.9 GB", "Keep them") is in the page's toolbar,
+the Storage tab and Settings → Storage.

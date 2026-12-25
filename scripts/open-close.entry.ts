@@ -1,5 +1,5 @@
 // Entry for scripts/test-open-close.mjs: Open dataset…, the No-dataset state and Unload, bundled for node.
-export { datasets, OPEN_TITLE } from '../src/lib/state/datasets.svelte';
+export { datasets, OPEN_TITLE, copyId } from '../src/lib/state/datasets.svelte';
 export { sizeText } from '../src/lib/memory';
 export { dataset } from '../src/lib/state/dataset.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';

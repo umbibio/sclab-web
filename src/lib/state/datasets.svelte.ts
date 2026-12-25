@@ -37,6 +37,7 @@ import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, withScales, type PlotControls } from './plots.svelte';
 import { storagePersist } from './storagePersist.svelte';
+import { records } from './records.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { bytesPair, LOAD_TITLE, steps, type H5adCopy } from './steps.svelte';
@@ -119,6 +120,8 @@ export interface DsRecord {
   /** its dataset info when last current (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts): the title, the
    *  genome assemblies, the checklist's count */
   infoBrief?: { title: string; genomes: string[]; done: number; total: number } | null;
+  /** its entry in the records store (state/records.svelte.ts; the lineage record's id) */
+  entry?: string;
 }
 
 /** "Not enough kernel memory": the other live datasets to unload before `run` goes on (an open, a load, a merge's
@@ -184,6 +187,8 @@ export const DS_ACT_TEXT = {
   removeTitle: (name: string) => `Remove ${name}?`,
   removeTitleN: (n: number) => `Remove ${n} datasets?`,
   lost: 'unsaved changes are lost',
+  /** Unload with unsaved changes (Datasets page 2026-12-24) */
+  lostAll: 'Unsaved changes are lost',
   noSource: 'it has no source file, so it leaves the list · save it first to keep it',
   removeLine: "its History and restore points go too · the file itself isn't touched",
   removeLineN: "their History and restore points go too · the files aren't touched",
@@ -311,7 +316,9 @@ class Datasets {
   pickFile: () => Promise<File | null> = () => pickFile();
 
   constructor() {
-    steps.exportedHooks.push(() => this.markSaved());
+    steps.exportedHooks.push((file) => this.markSaved(file));
+    records.setLinked((id, r) => this.list.some((d) => d !== r && d.entry === id));
+    records.label = (e) => steps.historyLabel(e.step, e.slot, e.slot_label);
     runtime.keepKernel = () => this.list.some((d) => d.id !== this.currentId && d.live != null);
     runtime.onDataLost = () => this.lostAll();
     setLiveOthers(() => this.liveRecs.filter((d) => d.id !== this.currentId));
@@ -454,6 +461,8 @@ class Datasets {
     if ((r.backing ?? 'ok') === b) return;
     r.backing = b;
     if (b !== 'ok') log.event(`${r.name} · ${backingTag(b)}`);
+    // the records keep "Source file not found" past this session
+    if (r.entry && (b === 'source-missing' || b === 'ok')) records.update(r.entry, { sourceMissing: b === 'source-missing' ? true : undefined });
   }
 
   /** A load or a merge input of `r` failed: when what it read is gone, `r` is marked and the error is the typed one that
@@ -587,6 +596,7 @@ class Datasets {
       adopting: true,
       openedAt: Date.now(),
       savedAt: null,
+      ...(records.list.find((e) => e.copy?.id === c.id) ? { entry: records.list.find((e) => e.copy?.id === c.id)!.id, name: records.list.find((e) => e.copy?.id === c.id)!.name } : {}),
     };
     this.list = [...this.list, rec];
     await this.switchTo(rec.id, false, true);
@@ -599,6 +609,42 @@ class Datasets {
     }
     await this.measure(r);
     toasts.push('success', BROWSER_TEXT.opened(r.name));
+  }
+
+  /** A stored copy listed for the session without reading it (the Datasets page's Load, Download, Duplicate of an entry
+   *  not in this session): its session dataset, linked to `entry`. */
+  listStored(c: StoredCopy, entry: string): DsRecord {
+    const had = this.list.find((d) => d.entry === entry) ?? this.sessionOf(c.id);
+    if (had) return had;
+    const rec: DsRecord = {
+      id: `d${++this.seq}`,
+      name: this.uniqueName(c.name ?? 'dataset'),
+      source: null,
+      info: null,
+      maxBarcodes: null,
+      lazy: false,
+      shape: [c.n_obs ?? 0, c.n_vars ?? 0],
+      bytes: 0,
+      openSecs: null,
+      openShape: null,
+      openHistLen: 0,
+      copy: c.bytes,
+      copyKey: c.id,
+      copyHist: 0,
+      baseHist: 0,
+      savedHist: null,
+      edit: '',
+      parents: null,
+      plot: null,
+      live: null,
+      storedSource: c.source,
+      adopting: true,
+      openedAt: Date.now(),
+      savedAt: null,
+      entry,
+    };
+    this.list = [...this.list, rec];
+    return this.rec(rec.id)!;
   }
 
   askDeleteCopy(copy: StoredCopy) {
@@ -614,7 +660,8 @@ class Datasets {
     this.writes++;
     await this.deleteCopy(d.copy.id);
     if (r && r.id === this.currentId) Object.assign(r, { copy: null, copyHist: 0 });
-    else if (r) this.setBacking(r, 'copy-lost');
+    else if (r) Object.assign(r, { copy: null, copyHist: 0, backing: 'ok' as Backing });
+    for (const e of records.list.filter((x) => x.copy?.id === d.copy.id)) records.dropCopy(e.id);
     toasts.push('info', BROWSER_TEXT.deleted(sizeText(d.copy.bytes)));
   }
 
@@ -1095,13 +1142,37 @@ class Datasets {
       expression: reopenChoice(s.expression),
       openedAt: Date.now(),
       savedAt: null,
+      ...(old?.entry ? { entry: old.entry } : {}),
     };
     this.list = old ? this.list.map((d) => (d.id === old.id ? r : d)) : [...this.list, r];
     this.currentId = r.id;
     this.lastId = null;
     await this.measure(this.current!); // the list's own (reactive) record, not the plain object
     void this.noteFingerprint(this.current!);
+    // its entry in the records: the same raw file, a re-saved one (content signature), else a new one
+    const cur = this.current!;
+    void records.opened(cur, { rename: (name) => void this.setName(cur.id, name), restoreInfo: (info) => this.restoreInfo(cur.id, info) });
   }
+
+  /** A name given by the records (a recognized file keeps its entry's name; Save as a new name). */
+  async setName(id: string, name: string) {
+    const r = this.rec(id);
+    if (!r || !name || r.name === name) return;
+    r.name = this.list.some((d) => d !== r && d.name.toLowerCase() === name.toLowerCase()) ? this.uniqueName(name) : name;
+    records.renamed(r);
+    if (r.copy != null) this.annotate(r, { name: r.name });
+    if (r.id === this.currentId && !steps.busy) {
+      try {
+        dataset.summary = await runtime.backend.call('dataset.rename', { name: r.name });
+      } catch {
+        /* the record has the name */
+      }
+    }
+  }
+
+  /** Info kept in the records (a recognized raw file; edits made on the Info tab while it was not open) written into
+   *  the current dataset (state/datasetInfo.svelte.ts saves through sclab's dataset_info step). */
+  restoreInfo: (id: string, info: Record<string, unknown>) => Promise<number | false> = async () => false;
 
   private uniqueName(base: string): string {
     const used = (n: string) => this.list.some((d) => d.name.toLowerCase() === n.toLowerCase());
@@ -1137,6 +1208,7 @@ class Datasets {
     r.copy = info.bytes;
     r.copyHist = doneLen(dataset.summary?.history);
     r.backing = 'ok';
+    records.copySaved(r, { id: copyId(r), bytes: info.bytes });
     this.stored++;
     this.seed(r);
     void storagePersist.afterSave();
@@ -1167,6 +1239,7 @@ class Datasets {
     r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited };
     if (this.noStore) r.live = dataset.summary?.live_id ?? r.live;
     await this.measure(r);
+    void records.captured(r, records.snapshotInfo());
   }
 
   /** Leave the current dataset: written to browser storage first when it must be; then nothing is current. */
@@ -1218,6 +1291,13 @@ class Datasets {
     r.backing = 'ok';
     await this.prepare(r);
     if (from === 'copy') this.seed(r);
+    // the records: opened now; info edited on the Info tab while it was not open goes into the data
+    const e = records.of(r);
+    if (e) {
+      records.entered(e.id);
+      // once this load's job is over (Edit Dataset Info is a step of its own)
+      void records.applyEdits(e.id, (info) => this.restoreInfo(r.id, info));
+    }
   }
 
   /** Read `r` from its source (staged first): Python's open dataset is replaced (a kernel adds it to its datasets in
@@ -1601,6 +1681,7 @@ class Datasets {
     if (nameError(t, this.list, r.id)) return;
     this.rename = null;
     r.name = t;
+    records.renamed(r);
     if (r.copy != null) this.annotate(r, { name: t });
     if (r.id === this.currentId && !steps.busy) {
       try {
@@ -1646,9 +1727,11 @@ class Datasets {
   }
 
   /** The current dataset was exported: Saved. */
-  private markSaved() {
+  private markSaved(file?: string) {
     const r = this.current;
     if (r) Object.assign(r, { savedHist: doneLen(dataset.summary?.history), savedAt: Date.now() });
+    // the records: the same name updates its entry; a new name is a new entry made from it
+    if (r) void records.saved(r, file, (name) => void this.setName(r.id, name));
     // the kernel keeps it too: another tab's Running kernels reads it as saved
     if (r && this.noStore) void runtime.backend.call('dataset.mark_saved', {}).catch(() => {});
   }
@@ -1679,8 +1762,13 @@ class Datasets {
   unloadBlock(r: DsRecord): string {
     if (r.id === this.currentId) return this.block;
     if (this.isParked(r)) return KC_NA;
-    if (!this.isLoaded(r)) return DS_ACT_TEXT.alreadyUnloaded;
+    if (!this.isOpen(r)) return DS_ACT_TEXT.alreadyUnloaded;
     return '';
+  }
+
+  /** Open: in memory (the current one; live in a kernel). A browser copy alone is Stored, not open. */
+  isOpen(r: DsRecord): boolean {
+    return r.id === this.currentId || this.isLive(r);
   }
 
   /** Why Remove is off for `r` ('' = on): the current one while a step runs. */
@@ -1698,12 +1786,18 @@ class Datasets {
   private nextLoaded(from: DsRecord, skip: string[]): DsRecord | undefined {
     const at = this.list.indexOf(from);
     const order = [...this.list.slice(at + 1), ...this.list.slice(0, Math.max(0, at))];
-    return order.find((d) => !skip.includes(d.id) && d.id !== from.id && this.isLoaded(d));
+    return order.find((d) => !skip.includes(d.id) && d.id !== from.id && this.isOpen(d));
   }
 
   /** Not loaded: nothing stored, nothing in memory; it reloads from its source (History from there). */
   private toNotLoaded(r: DsRecord) {
     Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null, live: null, lost: false, backing: 'ok' as Backing });
+  }
+
+  /** Unloaded (docs/contracts/datasets-page.md): out of memory; its last saved browser copy stays (Stored), else it
+   *  reloads from its source, else it is a record only. Unsaved changes are gone: it is as its copy holds it. */
+  private toUnloaded(r: DsRecord) {
+    Object.assign(r, { savedHist: null, edit: '' as EditState, live: null, lost: false, backing: 'ok' as Backing, baseHist: r.copy != null ? r.copyHist : r.baseHist });
   }
 
   /**
@@ -1716,7 +1810,8 @@ class Datasets {
     const rows = this.rows(typeof ids === 'string' ? [ids] : ids, (d) => this.unloadBlock(d));
     if (!rows.length) return null;
     this.closeMenu();
-    if (rows.some((d) => !d.source || this.editOf(d) === 'Modified')) {
+    // a dataset with no browser copy gets one (nothing is lost); changes since a copy are
+    if (rows.some((d) => this.editOf(d) === 'Modified' && !this.copiedOnUnload(d))) {
       this.dialog = { kind: 'unload', ids: rows.map((d) => d.id) };
       return null;
     }
@@ -1738,40 +1833,47 @@ class Datasets {
     const others = rows.filter((x) => x !== cur);
     let freed = 0;
     try {
-      if (this.noStore) {
-        const live = others.filter((x) => this.isLive(x));
-        if (live.length) freed += await this.unloadLive(live);
-      } else {
-        for (const x of others) {
-          freed += x.copy ?? 0;
-          await this.deleteCopy(copyId(x));
-        }
-      }
+      // a kernel's memory frees; browser copies stay (Stored)
+      const live = others.filter((x) => this.isLive(x));
+      if (live.length) freed += await this.unloadLive(live);
     } catch (e) {
       toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
       return;
     }
     if (cur) {
       views.autosave();
+      // Unload keeps the last browser copy (Stored); one with none is written first
+      if (this.copiedOnUnload(cur)) {
+        try {
+          await this.writeCopy(cur);
+        } catch (e) {
+          toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+          return;
+        }
+      }
       await this.measure(cur);
-      freed += cur.bytes + (this.noStore ? 0 : (cur.copy ?? 0));
-      if (cur.copy != null) await this.deleteCopy(copyId(cur));
+      freed += cur.bytes;
+      // what the page shows of it while not open
+      await this.capture(cur);
       steps.dropBefore(cur.id);
       await this.toNone(true);
       this.lastId = null;
     }
     for (const x of rows) {
-      this.toNotLoaded(x);
+      this.toUnloaded(x);
       log.event(`Unloaded ${x.name}`);
     }
-    const gone = rows.filter((x) => !x.source);
-    if (gone.length) this.list = this.list.filter((x) => !gone.includes(x));
-    let text = rows.length > 1 ? DS_ACT_TEXT.unloadedN(rows.length, freed) : gone.length ? DS_ACT_TEXT.unloadedGone(rows[0].name) : DS_ACT_TEXT.unloaded(rows[0].name, freed);
+    let text = rows.length > 1 ? DS_ACT_TEXT.unloadedN(rows.length, freed) : DS_ACT_TEXT.unloaded(rows[0].name, freed);
     if (next) {
       await this.switchTo(next.id, false, true);
       if (this.currentId === next.id) text += DS_ACT_TEXT.switched(next.name);
     }
     toasts.push('info', text);
+  }
+
+  /** Unload writes `r`'s browser copy first: the current one, with none yet, where browser storage is used. */
+  private copiedOnUnload(r: DsRecord): boolean {
+    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy;
   }
 
   /** Remove (one or several): always asks. */
@@ -1802,6 +1904,7 @@ class Datasets {
     for (const x of rows) {
       steps.dropBefore(x.id); // its History before a start over goes with it
       if (x.copy != null) void this.deleteCopy(copyId(x));
+      if (x.entry) records.remove(x.entry);
       log.event(`Removed ${x.name}`);
     }
     if (live.length) void runtime.backend.call('dataset.unload', { ids: live }).catch(() => {});
@@ -1850,7 +1953,7 @@ class Datasets {
     if (rows.length === 1) {
       const r = rows[0];
       if (d.kind === 'unload') {
-        return { kind: 'unload', title: T.unloadTitle(r.name), line: r.source ? T.lost : T.noSource, note: '', save: r.id };
+        return { kind: 'unload', title: T.unloadTitle(r.name), line: T.lostAll, note: '', save: r.id };
       }
       const kids = this.kids(r.id).map((k) => k.name);
       return {
@@ -1863,9 +1966,9 @@ class Datasets {
     }
     if (d.kind === 'remove') return { kind: 'remove', title: T.removeTitleN(rows.length), line: T.removeLineN, note: '', save: null };
     // several to unload: only the clauses that apply
-    const u = rows.filter((x) => x.source && unsaved(x)).length;
-    const g = rows.filter((x) => !x.source).length;
-    const parts = [...(u ? [T.unsavedN(u)] : []), ...(g ? [T.noSourceN(g)] : []), ...(u && !g ? [T.theyreLost] : [])];
+    // (nothing leaves the list: an unloaded dataset stays as its browser copy or its record)
+    const u = rows.filter((x) => unsaved(x)).length;
+    const parts = u ? [T.unsavedN(u), T.theyreLost] : [];
     return { kind: 'unload', title: T.unloadTitleN(rows.length), line: parts.join(' · '), note: '', save: null };
   }
 
@@ -1905,7 +2008,8 @@ class Datasets {
     const r = this.rec(id);
     if (!r || this.dupBlock(r)) return null;
     this.closeMenu();
-    const name = copyName(r.name, this.list.map((d) => d.name));
+    // against the records too: an earlier copy not in this session (after a reload) keeps its name
+    const name = copyName(r.name, [...this.list.map((d) => d.name), ...records.list.map((e) => e.name)]);
     const cur = r.id === this.currentId;
     if (cur) await this.measure(r);
     const t = steps.beginDatasetJob({ kind: 'switch', title: 'Duplicating dataset', cancel: false, name }, DS_TEXT.duplicating(r.name));
@@ -1959,14 +2063,17 @@ class Datasets {
     steps.copyBefore(r.id, nid);
     const at = this.list.findIndex((d) => d.id === r.id);
     this.writes++; // the list gets the new copy now: a check under way doesn't know it
-    this.stored++;
     const l = [...this.list];
     l.splice(at < 0 ? l.length : at + 1, 0, copy);
     this.list = l;
+    // its entry (with the browser copy) before the storage read that `stored` starts
+    const made = this.rec(nid);
+    if (made) records.duplicated(r, made, made.copy != null ? copyId(made) : null);
+    this.stored++;
     if (steps.datasetJobIs(t)) steps.endDatasetJob();
     log.event(`Duplicated ${r.name} as ${name}`);
     toasts.push('success', DS_TEXT.duplicated(name));
-    return this.rec(nid) ?? null;
+    return made ?? null;
   }
 
   // ---------------------------------------------------------------- merge
@@ -2218,6 +2325,8 @@ class Datasets {
       this.list = [...this.list, r];
       r = this.list[this.list.length - 1]; // the list's own (reactive) record
       dataset.adopt({ source: null, info: null, maxBarcodes: null, summary, openHistLen: r.openHistLen, openSecs: null, openShape: r.openShape });
+      // its entry: a merge of the inputs' entries (the label column's value of each)
+      await records.merged(r, recs.map((d) => ({ rec: d, value: m.vals[d.id] ?? d.name })), label);
       this.currentId = r.id;
       this.lastId = null;
       await this.prepare(r);

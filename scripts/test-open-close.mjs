@@ -31,7 +31,7 @@ globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {}, set download(v) {} }), body: { appendChild() {} } };
-const { datasets, dataset, runtime, steps, toasts, ui, openPending, sizeText, OPEN_TITLE } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { datasets, dataset, runtime, steps, toasts, ui, openPending, sizeText, OPEN_TITLE, copyId } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -126,25 +126,28 @@ await c;
 await until(() => !steps.busy, 'cancel done');
 eq([names(), datasets.current?.name, lastToast(), dataset.pending, datasets.loaderOpen], [['pbmc', 'pbmc (2)', 'bladder'], 'bladder', 'Opening canceled · back to bladder', null, false], 'Cancel: back to bladder, no kidney record');
 
-// ---------- Unload of the current dataset: the next loaded one becomes current ----------
+// ---------- Unload of the current dataset frees it, its browser copy written when it has none (Stored); nothing
+// else is read (docs/contracts/datasets-page.md) ----------
 const bladder = datasets.current;
 const pbmc2 = datasets.list.find((d) => d.name === 'pbmc (2)');
 eq([datasets.editOf(bladder), pbmc2.copy != null], ['', true], 'bladder is clean, pbmc (2) in browser storage');
 calls.length = 0;
 await datasets.unload(bladder.id);
-eq([datasets.dialog, datasets.currentId, bladder.copy, datasets.notLoaded(bladder), calls.includes('snapshot.save'), calls.includes('dataset.close')], [null, pbmc2.id, null, true, false, true], 'clean: no ask, freed, Not loaded, the next loaded one (pbmc (2)) is current');
-eq(lastToast(), `Unloaded bladder · ${sizeText(bladder.bytes)} freed · switched to pbmc (2)`, 'toast: freed, switched to');
+eq([datasets.dialog, datasets.currentId, bladder.copy != null, datasets.notLoaded(bladder), calls.includes('snapshot.save'), calls.includes('dataset.close')], [null, null, true, false, true, true], 'clean, no copy: no ask, its copy written (Stored), freed, no stored one is read');
+eq(lastToast(), `Unloaded bladder · ${sizeText(bladder.bytes)} freed`, 'toast: freed');
+datasets.pick(pbmc2.id);
+await until(() => !steps.busy && datasets.currentId === pbmc2.id, 'pbmc (2) from its browser copy');
 
 // ---------- Unload with unsaved changes asks; none left: the empty state ----------
 eq(datasets.editOf(pbmc2), 'Modified', 'pbmc (2) has unsaved changes');
 datasets.unload(pbmc2.id);
-eq([datasets.dialog, datasets.askView], [{ kind: 'unload', ids: [pbmc2.id] }, { kind: 'unload', title: 'Unload pbmc (2)?', line: 'unsaved changes are lost', note: '', save: pbmc2.id }], 'the ask: Cancel / Save… / Unload');
+eq([datasets.dialog, datasets.askView], [{ kind: 'unload', ids: [pbmc2.id] }, { kind: 'unload', title: 'Unload pbmc (2)?', line: 'Unsaved changes are lost', note: '', save: pbmc2.id }], 'the ask: Cancel / Save… / Unload');
 datasets.closeDialog();
 eq([datasets.currentId, datasets.dialog], [pbmc2.id, null], 'Cancel: nothing changes');
 datasets.unload(pbmc2.id);
 calls.length = 0;
 await datasets.doUnload();
-eq([datasets.none, pbmc2.copy, pbmc2.edit, datasets.notLoaded(pbmc2), calls.includes('snapshot.delete'), calls.includes('snapshot.save')], [true, null, '', true, true, false], 'Unload: the copy deleted, nothing saved, Not loaded');
+eq([datasets.none, pbmc2.copy != null, pbmc2.edit, calls.includes('snapshot.delete'), calls.includes('snapshot.save')], [true, true, '', false, false], 'Unload: the last saved copy kept (Stored), nothing saved');
 eq(/^Unloaded pbmc \(2\) · .+ freed$/.test(lastToast()), true, 'toast "Unloaded pbmc (2) · … freed"');
 
 // ---------- the No-dataset state ----------
@@ -167,8 +170,12 @@ eq([datasets.current?.name, lastToast(), datasets.none], ['liver', 'Opened liver
 const liver = datasets.current;
 liver.baseHist = -1;
 datasets.unload(liver.id);
-await datasets.doUnload();
-eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver')], [true, null, '', true, true], 'Unload (sourced, unsaved): Not loaded');
+await until(() => datasets.none, 'liver unloaded');
+eq([datasets.dialog, liver.copy != null], [null, true], 'Unload (no copy yet, unsaved): no ask, its copy written');
+// its browser copy deleted: Not loaded
+datasets.askDeleteCopy({ id: copyId(liver), name: liver.name, n_obs: null, n_vars: null, bytes: liver.copy, saved_at: '' });
+await datasets.deleteStored();
+eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver')], [true, null, '', true, true], 'its copy deleted (sourced): Not loaded');
 const namesBefore = names();
 await openFromLoader('http://example.test/liver.h5ad');
 const liver1 = datasets.current;
@@ -184,12 +191,12 @@ eq([datasets.current.name, liver1.copy != null, liver1.edit], ['liver (2)', true
 // a clean current dataset opened again stays a new entry too (it is loaded, not Not loaded)
 await openFromLoader('http://example.test/liver.h5ad');
 eq(datasets.current.name, 'liver (3)', 'the current dataset opened again: another entry');
-// Remove (asks), several at once: they leave the list; the current one switches to the next loaded (liver, in storage)
+// Remove (asks), several at once: they leave the list; only an open dataset becomes current (liver is stored: none)
 const extra = datasets.list.filter((d) => ['liver (2)', 'liver (3)', 'kidney'].includes(d.name)).map((d) => d.id);
 datasets.remove(extra);
 eq(datasets.askView, { kind: 'remove', title: 'Remove 3 datasets?', line: "their History and restore points go too · the files aren't touched", note: '', save: null }, 'bulk Remove: the ask');
 await datasets.doRemove();
-eq([names().some((x) => /liver \(|kidney/.test(x)), datasets.current?.name, lastToast()], [false, 'liver', 'Removed 3 datasets · switched to liver'], 'removed; switched to liver');
+eq([names().some((x) => /liver \(|kidney/.test(x)), datasets.current?.name, lastToast()], [false, undefined, 'Removed 3 datasets'], 'removed; nothing read from storage');
 eq(toasts.msgs[toasts.msgs.length - 1].act ?? null, null, 'no Undo on the toast');
 liver1.baseHist = doneHist();
 await datasets.unload(liver1.id);
@@ -209,11 +216,11 @@ const merged = datasets.current;
 eq([merged.source, datasets.editOf(merged)], [null, 'Modified'], 'merged: no source, Modified');
 const before = names().length;
 datasets.unload(merged.id);
-eq(datasets.askView, { kind: 'unload', title: 'Unload merged?', line: 'it has no source file, so it leaves the list · save it first to keep it', note: '', save: merged.id }, 'merged: the no-source ask, Save… offered');
+eq(datasets.askView, { kind: 'unload', title: 'Unload merged?', line: 'Unsaved changes are lost', note: '', save: merged.id }, 'merged: the ask, Save… offered');
 calls.length = 0;
 await datasets.doUnload();
-eq([names().length, names().includes('merged'), calls.includes('snapshot.save')], [before - 1, false, false], 'Unload (merged): removed from the list, nothing saved');
-eq([lastToast(), datasets.none], ['Unloaded merged · removed from the list', true], 'toast "Unloaded merged · removed from the list"; none loaded: No dataset');
+eq([names().length, names().includes('merged'), calls.includes('snapshot.save')], [before, true, false], 'Unload (merged): it stays in the list (a record), nothing saved');
+eq([lastToast(), datasets.none], [`Unloaded merged · ${sizeText(merged.bytes)} freed`, true], 'toast "Unloaded merged · … freed"; none loaded: No dataset');
 
 // ---------- Remove of the only dataset lands on No dataset, an empty list ----------
 datasets.list = datasets.list.slice(0, 1);

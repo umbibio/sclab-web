@@ -195,7 +195,7 @@ class ServerSave {
       const res = await runtime.backend.call('dataset.save_server', { path, fmt: spec.fmt, replace: spec.replace });
       if (!steps.serverSaveIs(id)) return;
       steps.endServerSave(id);
-      for (const h of steps.exportedHooks) h();
+      for (const h of steps.exportedHooks) h(path.split('/').pop());
       // a dataset without a source (a merge, one adopted from the kernel): the saved .h5ad is its source now
       if (spec.fmt === 'h5ad') {
         const dir = res.path.split('/').slice(0, -1).join('/');

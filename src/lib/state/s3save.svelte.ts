@@ -469,7 +469,7 @@ class S3Save {
       if (!steps.s3SaveIs(id)) return;
       steps.endS3Save(id);
       if (copy) copy.done();
-      else for (const h of steps.exportedHooks) h();
+      else for (const h of steps.exportedHooks) h(spec.file);
       // a dataset without a source (a merge): the saved .h5ad is its source now
       if (spec.fmt === 'h5ad') {
         const dir = { ...spec.conn, prefix: spec.folder };
