@@ -31,7 +31,7 @@ globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {}, set download(v) {} }), body: { appendChild() {} } };
-const { datasets, dataset, runtime, steps, toasts, ui, openPending, sizeText, OPEN_TITLE } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { datasets, dataset, runtime, steps, toasts, ui, openPending, sizeText, OPEN_TITLE, copyId } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -126,13 +126,14 @@ await c;
 await until(() => !steps.busy, 'cancel done');
 eq([names(), datasets.current?.name, lastToast(), dataset.pending, datasets.loaderOpen], [['pbmc', 'pbmc (2)', 'bladder'], 'bladder', 'Opening canceled · back to bladder', null, false], 'Cancel: back to bladder, no kidney record');
 
-// ---------- Unload of the current dataset frees it; nothing else is read (docs/contracts/datasets-page.md) ----------
+// ---------- Unload of the current dataset frees it, its browser copy written when it has none (Stored); nothing
+// else is read (docs/contracts/datasets-page.md) ----------
 const bladder = datasets.current;
 const pbmc2 = datasets.list.find((d) => d.name === 'pbmc (2)');
 eq([datasets.editOf(bladder), pbmc2.copy != null], ['', true], 'bladder is clean, pbmc (2) in browser storage');
 calls.length = 0;
 await datasets.unload(bladder.id);
-eq([datasets.dialog, datasets.currentId, bladder.copy, datasets.notLoaded(bladder), calls.includes('snapshot.save'), calls.includes('dataset.close')], [null, null, null, true, false, true], 'clean: no ask, freed, Not loaded, no stored one is read');
+eq([datasets.dialog, datasets.currentId, bladder.copy != null, datasets.notLoaded(bladder), calls.includes('snapshot.save'), calls.includes('dataset.close')], [null, null, true, false, true, true], 'clean, no copy: no ask, its copy written (Stored), freed, no stored one is read');
 eq(lastToast(), `Unloaded bladder · ${sizeText(bladder.bytes)} freed`, 'toast: freed');
 datasets.pick(pbmc2.id);
 await until(() => !steps.busy && datasets.currentId === pbmc2.id, 'pbmc (2) from its browser copy');
@@ -169,8 +170,12 @@ eq([datasets.current?.name, lastToast(), datasets.none], ['liver', 'Opened liver
 const liver = datasets.current;
 liver.baseHist = -1;
 datasets.unload(liver.id);
-await datasets.doUnload();
-eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver')], [true, null, '', true, true], 'Unload (sourced, unsaved): Not loaded');
+await until(() => datasets.none, 'liver unloaded');
+eq([datasets.dialog, liver.copy != null], [null, true], 'Unload (no copy yet, unsaved): no ask, its copy written');
+// its browser copy deleted: Not loaded
+datasets.askDeleteCopy({ id: copyId(liver), name: liver.name, n_obs: null, n_vars: null, bytes: liver.copy, saved_at: '' });
+await datasets.deleteStored();
+eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver')], [true, null, '', true, true], 'its copy deleted (sourced): Not loaded');
 const namesBefore = names();
 await openFromLoader('http://example.test/liver.h5ad');
 const liver1 = datasets.current;

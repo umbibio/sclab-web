@@ -169,7 +169,7 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   eq(datasets.unload(G.id) instanceof Promise, true, 'saved: no ask');
   await until(() => idle() && datasets.currentId == null, 'lung unloaded');
   ok(/^Unloaded lung · [\d.]+ (GB|MB) freed$/.test(lastToast()), `no "switched to" with nothing else open · ${lastToast()}`);
-  eq([datasets.notLoaded(G), datasets.list.includes(G)], [true, true], 'lung Not loaded, in the list');
+  eq([G.copy != null, datasets.notLoaded(G), datasets.list.includes(G)], [true, false, true], 'lung: its browser copy written (Stored), in the list');
 
   // a merged dataset (no source): it stays in the list as a record
   datasets.pick(P.id);

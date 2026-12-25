@@ -128,8 +128,9 @@
   .btn-sm {
     font-size: var(--sc-fs-sm);
   }
-  .self-start {
+  .link.self-start {
     align-self: flex-start;
+    font-size: var(--sc-fs-sm);
   }
   .form {
     max-width: 760px;
