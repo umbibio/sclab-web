@@ -52,6 +52,8 @@ import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
+import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
+import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
@@ -589,6 +591,34 @@ export const MOCK_STEPS: StepSchema[] = [
     params: [
       P({ type: 'Choice', name: 'method', label: 'Method', default: 'wilcoxon', options: ['wilcoxon', 't-test', 'pseudobulk_deseq2'] }),
       P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } }),
+    ] }),
+  // sclab 0.5.0.dev94's Gene Set Scores and Enrichment (rpc steps.list: labels "Gene sets", "Enrichment"; mockGeneSetSteps.ts)
+  STEP({ name: 'gene_set_scores', description: 'Gene set scores', label: 'Gene sets', short_label: 'Gene sets', category: 'processing', order: 15, pipeline: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Data', name: 'sets', label: 'Gene sets' }),
+      P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'Layers' }, default: { source: 'CountsLayer' } }),
+      P({ type: 'Data', name: 'reference', label: 'Reference' }),
+      P({ type: 'Data', name: 'registry', label: 'Genome registry' }),
+    ] }),
+  STEP({ name: 'enrichment', description: 'Gene-set enrichment', label: 'Enrichment', short_label: 'Enrichment', order: 1000, pipeline: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Choice', name: 'method', label: 'Method', default: 'ora', options: ['ora', 'gsea'] }),
+      P({ type: 'Data', name: 'collections', label: 'Gene-set collections' }),
+      P({ type: 'Data', name: 'gene_lists', label: 'Gene lists' }),
+      P({ type: 'Choice', name: 'de_key', label: 'DE result', omit_hidden: true }),
+      P({ type: 'Choice', name: 'contrasts', label: 'Contrasts', multiple: true, default: [], omit_hidden: true }),
+      P({ type: 'Choice', name: 'direction', label: 'Genes', default: 'both', options: ['both', 'up', 'down'], omit_hidden: true }),
+      P({ type: 'Float', name: 'padj', label: 'Max padj', default: 0.05, omit_hidden: true }),
+      P({ type: 'Float', name: 'logfc', label: 'Min |logFC|', default: 1.0, omit_hidden: true }),
+      P({ type: 'Choice', name: 'alternative', label: 'Test', default: 'greater', options: ['greater', 'two-sided'], omit_hidden: true }),
+      P({ type: 'Choice', name: 'rank_by', label: 'Rank by', default: 'signed_p', options: ['signed_p', 'logFC', 'score'], omit_hidden: true }),
+      P({ type: 'Int', name: 'nperm', label: 'Permutations', default: 10000, omit_hidden: true }),
+      P({ type: 'Int', name: 'seed', label: 'Seed', default: 0, omit_hidden: true }),
+      P({ type: 'Int', name: 'min_size', label: 'Min set size', default: 3 }),
+      P({ type: 'Int', name: 'max_size', label: 'Max set size', default: 0 }),
+      P({ type: 'Float', name: 'alpha', label: 'q_global <', default: 0.05 }),
+      P({ type: 'File', name: 'ontology_path', label: 'Ontology', accept: ['.obo', '.obo.gz'], kind: 'ontology' }),
+      P({ type: 'Text', name: 'name', label: 'Name', default: '' }),
     ] }),
 ];
 // Guided Pseudotime (sclab dev30: headless; mockPseudotime.ts)
@@ -1535,6 +1565,8 @@ export class MockBackend implements Backend {
 
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
+  /** gene_sets.stage (docs/contracts/enrichment.md) */
+  private staged = new MockStaged();
   private varFrame: MockFrame | null = null;
   private varIds = false;
   private varNames = true;
@@ -1553,6 +1585,41 @@ export class MockBackend implements Backend {
   private gp = new MockPseudotime();
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
+  /** the DE results (Enrichment's de_key), oldest first */
+  private deList(): { key: string; group_key: string | null; groups: string[] }[] {
+    return [...this.results.values()].filter((r) => r.info.kind === 'de').map((r) => ({ key: r.info.key, group_key: (r.info.params.group_key as string | undefined) ?? null, groups: r.info.groups }));
+  }
+
+  /** Gene Set Scores' run: its % columns in obs (gene_set_columns), the History params' `columns`, the toast */
+  private geneSetScores(params: Record<string, unknown>, entry: HistoryEntry): string {
+    const obs = (this.obsFrame ??= mockObs());
+    const r = gsRun(params, new Set(MOCK_SUMMARY.obs.map((o) => o.name)));
+    for (const col of Object.keys(r.columns)) {
+      obs.cols = obs.cols.filter((c) => c.name !== col);
+      obs.cols.push({ name: col, kind: 'number', dtype: 'float32', values: pctValues(obs.index.length, col) });
+      MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'numeric', dtype: 'float32' }];
+    }
+    MOCK_SUMMARY.gene_set_columns = { ...(MOCK_SUMMARY.gene_set_columns ?? {}), ...r.columns };
+    this.framesDirty = true;
+    entry.params = { ...Object.fromEntries(Object.entries(entry.params ?? {}).filter(([k]) => k !== 'registry')), columns: r.columns };
+    return r.done;
+  }
+
+  /** QC's gene set filters after the QC run (rpc: filter_rows {column: {le: v}}, an entry of its own): the cells kept
+   *  in the same share as the synthetic frame's; refused when none would be left; the toast counts the whole run's */
+  private qcFilterRun(filters: Record<string, number>, nObs0: number): string {
+    const obs = (this.obsFrame ??= mockObs());
+    const cols = Object.fromEntries(obs.cols.filter((c) => c.name in filters).map((c) => [c.name, c.values as (number | null)[]]));
+    const kept = keptByFilters(obs.index.length, cols, filters).filter(Boolean).length;
+    if (!kept) throw valueError(QC_NO_CELLS);
+    const before: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+    MOCK_SUMMARY.n_obs = Math.max(1, Math.round((MOCK_SUMMARY.n_obs * kept) / obs.index.length));
+    const f = Object.fromEntries(Object.entries(filters).map(([c, v]) => [c, { le: v }]));
+    MOCK_SUMMARY.history.push({ step: 'Filter rows', params: { filters: f }, status: 'success', time: new Date().toISOString(), shape_before: before, shape_after: [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars] });
+    const n = nObs0 - MOCK_SUMMARY.n_obs;
+    return `QC · ${n.toLocaleString('en-US')} ${n === 1 ? 'cell' : 'cells'} removed`;
+  }
+
   private addDE(historyId: number, groupKey: string, name = '') {
     // like sclab: differential_expression[_<name>], numbered when taken; labelled with the name (rpc _de_label)
     const base = name ? `differential_expression_${name}` : 'differential_expression';
@@ -1930,6 +1997,14 @@ export class MockBackend implements Backend {
   /** the next open: back to the file's cells and columns */
   private resetSelectionEdits() {
     this.dsInfo.reset();
+    mockEnrichmentReset(); // another dataset: no Enrichment results
+    // Gene Set Scores' columns (mockGeneSetSteps.ts)
+    const gsc = MOCK_SUMMARY.gene_set_columns;
+    if (gsc) {
+      MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !(c.name in gsc));
+      delete MOCK_SUMMARY.gene_set_columns;
+      this.framesDirty = true;
+    }
     if (this.geneInfoDirty) {
       MOCK_SUMMARY.var_columns = [...BASE_VAR];
       this.varFrame = null;
@@ -3066,7 +3141,13 @@ export class MockBackend implements Backend {
         if (p.slot && !slot) throw new BackendError({ type: 'ValueError', message: `Slot '${p.slot}' is not a slot of '${step.name}'` });
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
+        const sent = p.params;
+        p.params = this.staged.resolve(p.params);
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
+        if (step.name === 'gene_set_scores') panel.reason = gsReason(p.params ?? {}) ?? panel.reason;
+        if (step.name === 'enrichment') adaptEnrichment(panel, p.params ?? {}, this.deList());
+        // staged stubs answer as sent
+        for (const [k, v] of Object.entries(sent ?? {})) if (Array.isArray(v) && v.some((x) => x && typeof x === 'object' && '$staged' in x) && panel.params[k]) panel.params[k] = { ...panel.params[k], value: v };
         if (step.name === GP) {
           // the selections (sclab dev53): Cells before Order, the fit subset after the Order reasons
           const base = gpReason(panel, this.lazy, MOCK_SUMMARY.obs.some((o) => o.name === 'total_counts'));
@@ -3133,6 +3214,16 @@ export class MockBackend implements Backend {
         // rpc refuses every step but Layer roles until the roles are set, and the steps that need counts without them
         if (this.rolesPending() && p.step !== ROLES_STEP) throw valueError(SET_ROLES_FIRST);
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
+        p.params = this.staged.resolve(p.params) ?? {};
+        if (p.step === 'gene_set_scores') {
+          const why = gsReason(p.params ?? {});
+          if (why) throw valueError(why);
+        }
+        if (p.step === 'enrichment') {
+          const panel = adaptEnrichment(mockPanel(MOCK_STEPS.find((s) => s.name === 'enrichment')!, p.params), p.params ?? {}, this.deList());
+          if (panel.reason) throw valueError(panel.reason);
+        }
+        const nObs0 = MOCK_SUMMARY.n_obs;
         // rpc refuses QC filters that would leave no cells, before anything changes
         if (p.step === 'qc') {
           const qc = mockPanel(MOCK_STEPS.find((s) => s.name === 'qc')!, p.params);
@@ -3196,14 +3287,35 @@ export class MockBackend implements Backend {
           this.subsampled = true;
         }
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden', String(p.params?.name ?? '').trim());
+        let done: string | null = null;
+        if (p.step === 'gene_set_scores') done = this.geneSetScores(p.params ?? {}, entry);
+        if (p.step === 'enrichment') {
+          const deKey = typeof p.params?.de_key === 'string' ? p.params.de_key : (this.deList().at(-1)?.key ?? null);
+          const de = p.params?.gene_lists != null ? null : (this.deList().find((d) => d.key === deKey) ?? null);
+          const r = mockEnrichmentRun(p.params ?? {}, de, MOCK_SUMMARY.history.length - 1);
+          entry.params = { ...entry.params, key_added: r.key };
+          done = r.nSig ? `Enrichment · ${r.nSig.toLocaleString('en-US')} significant ${r.nSig === 1 ? 'term' : 'terms'}` : 'Enrichment · no significant terms';
+        }
+        const qcf = (p as { qc_filters?: Record<string, number> }).qc_filters;
+        if (p.step === 'qc' && qcf && Object.keys(qcf).length) done = this.qcFilterRun(qcf, nObs0);
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
         result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry, plot: this.runPlot(p.step, p.slot) };
         if (p.step === GENE_INFO_STEP && params) (result as { done?: string | null }).done = geneInfoDone(params);
+        if (done) (result as { done?: string | null }).done = done;
         if (attachedLooks.length) (result as { looks_categorical?: string[] }).looks_categorical = attachedLooks;
         break;
       case 'results.list':
-        result = [...this.results.values()].map((r) => r.info);
+        result = [...[...this.results.values()].map((r) => r.info), ...mockEnrichmentResults()];
+        break;
+      case 'enrichment.view':
+        result = mockEnrichmentView(p as ParamsOf<'enrichment.view'>);
+        break;
+      case 'enrichment.top':
+        result = mockEnrichmentTop(p as ParamsOf<'enrichment.top'>);
+        break;
+      case 'enrichment.table':
+        result = mockEnrichmentTable(p as ParamsOf<'enrichment.table'>);
         break;
       case 'result.dot_rows': {
         const r = this.results.get(p.key);
@@ -3300,8 +3412,21 @@ export class MockBackend implements Backend {
         result = { genes: parseGeneList(String(p.text ?? '')) };
         break;
       case 'gene_sets.match':
-        result = matchGenes(p.genes as string[], p.var_names as string[]);
+        result = matchGenes(p.genes as string[], (p.var_names as string[] | null | undefined) ?? this.vf().index);
         break;
+      case 'gene_sets.stage':
+        result = this.staged.stage(String(p.key), p.item);
+        break;
+      case 'qc.filter_stats': {
+        const obs = (this.obsFrame ??= mockObs());
+        result = {
+          columns: (p.columns as string[]).map((c) => {
+            const col = obs.cols.find((x) => x.name === c && x.kind === 'number');
+            return filterStat(c, col ? (col.values as (number | null)[]) : null, (p.max as Record<string, number | null> | undefined)?.[c]);
+          }),
+        };
+        break;
+      }
       case 'gene_sets.go': {
         const gaf = this.tables.get(String(p.gaf));
         const obo = this.tables.get(String(p.obo));
@@ -3608,6 +3733,7 @@ export class MockBackend implements Backend {
         break;
       case 'result.delete':
         this.results.delete(p.key);
+        mockEnrichmentDelete(p.key);
         result = { deleted: p.key };
         break;
       case 'snapshot.status':

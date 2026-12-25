@@ -143,6 +143,10 @@ export interface DatasetSummary {
   /** an example dataset of the deploy (`dataset.example`, kept in its uns): the Example tag and its credit; absent for
    *  any other dataset */
   example?: ExampleMark;
+  /** Gene Set Scores' columns still in obs: column → the set, genome or extra id it scores (sclab's map in
+   *  uns["sclab"]["gene_set_scores"]: "gene_set:Mitochondrial", "builtin:GRCh38", "extra:GFP", "GO:0006412"); absent
+   *  when none. Labels ("% Mitochondrial") are the app's (src/lib/geneSetScores.ts). */
+  gene_set_columns?: Record<string, string>;
 }
 
 /** The example dataset a dataset is (demo/demo.json's fields, src/lib/examples.ts), as `dataset.example` marked it. */
@@ -521,7 +525,7 @@ export interface ResultInfo {
   key: string;
   /** "sctype": the cell types of a scType label column (no contrasts, identities or cut-off; rows: cell_type, cells,
    *  median_score with saved scores) */
-  kind: 'de' | 'sctype';
+  kind: 'de' | 'sctype' | 'enrichment';
   /** the name given to the run ("wt vs ko", " · 2" when repeated), else "DE · leiden · wilcoxon" */
   name: string;
   /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
@@ -542,6 +546,90 @@ export interface ResultInfo {
   columns: { name: string; kind: ColumnKind | 'category' }[];
   /** the dot plot's Rows choice by obs column, as saved in the dataset (`result.dot_rows`); no entry: all groups */
   dot_rows?: Record<string, DotRows>;
+  /** kind "enrichment" (sclab's Enrichment step: uns["enrichment[_<name>]"], sclab.tools.enrichment's table) */
+  enrichment?: EnrichmentInfo;
+}
+
+/** An Enrichment result (docs/contracts/enrichment.md). `params` holds the run's params (History's, collections and
+ *  gene lists left out: `collections` here, `lists`). */
+export interface EnrichmentInfo {
+  method: 'ora' | 'gsea';
+  /** the significance threshold (q_global below it) */
+  alpha: number;
+  /** rows of the table */
+  n_tests: number;
+  /** rows with `significant` */
+  n_sig: number;
+  /** the lists in table order: `id` = list, or "list|direction" for a DE list of ORA ("2_vs_rest|up"); `list` the
+   *  table's list (a contrast, "<identity>: <contrast>", or a gene list's name); direction "up" / "down" / null */
+  lists: { id: string; list: string; direction: 'up' | 'down' | null }[];
+  /** the collections tested, in the run's order: `short` "GO BP" for a GO collection (its namespace), else its name;
+   *  `component` the genome id (null unknown) */
+  collections: { id: string; name: string; short: string; component: string | null }[];
+  /** some set is a GO term ("GO:…"): Leaf terms only applies */
+  has_go: boolean;
+  /** the DE result tested (its uns key) and its group column; null for gene lists */
+  de: { key: string; group_key: string | null } | null;
+}
+
+/** A row of an Enrichment result's view (`enrichment.view`). Counts and scores null when NA. */
+export interface EnrichmentRow {
+  /** EnrichmentInfo.lists[].id */
+  list: string;
+  /** EnrichmentInfo.collections[].id */
+  collection: string;
+  set_id: string;
+  set_name: string;
+  /** ORA: genes of the list in the set, and the set's size (within the background) */
+  k: number | null;
+  K: number | null;
+  /** GSEA: the set's size in the ranking, and its leading edge's length */
+  size: number | null;
+  n_le: number | null;
+  odds_ratio: number | null;
+  NES: number | null;
+  q: number | null;
+  q_global: number | null;
+  significant: boolean;
+  /** null: not a GO term, or no ontology */
+  leaf: boolean | null;
+  /** ORA: the genes found; GSEA: [] */
+  genes: string[];
+  /** GSEA: the leading edge; ORA: [] */
+  leading_edge: string[];
+}
+
+/** A cell of the Dots plot: genes found (GSEA: leading edge length), q, significant; null: not tested in that list. */
+export type EnrichmentDot = { k: number; q: number; significant: boolean } | null;
+
+/** `enrichment.view`: one filtered, sorted page and the plot's numbers. The plot follows every filter but
+ *  Significant only. */
+export interface EnrichmentView {
+  /** rows after every filter */
+  total: number;
+  /** rows after the filters but Significant only */
+  base: number;
+  rows: EnrichmentRow[];
+  /** Dots: the top 20 terms by their best q over the base rows (one per collection and set), × the lists shown */
+  dots: { lists: string[]; terms: { collection: string; set_id: string; set_name: string }[]; cells: EnrichmentDot[][] };
+  /** Bars: per list shown, its 8 base rows with the lowest q */
+  bars: { list: string; rows: { collection: string; set_id: string; set_name: string; q: number; significant: boolean }[] }[];
+  /** the largest −log10 q of the base rows, rounded up (at least 1); the largest dot count (at least 1) */
+  q_max: number;
+  k_max: number;
+}
+
+/** `qc.filter_stats`: a QC filter card's numbers for a gene set column. */
+export interface QcFilterStat {
+  column: string;
+  /** in obs and numeric */
+  present: boolean;
+  /** the violin's axis end: a round number at or above the column's largest value */
+  top: number;
+  /** 40 counts of the values from 0 to `top` (NaN left out) */
+  bins: number[];
+  /** cells the ≤ value removes (above it, or NaN); null without a value */
+  over: number | null;
 }
 
 /** Which groups a dot plot shows as rows, when not all: the tested groups and the reference, or a list. */
@@ -1897,6 +1985,8 @@ export interface Methods {
   'workflow.forget': { params: { name: string }; result: { name: string } };
   /** `unset`: values the app dropped (sclab dev32 said they are no longer offered): sclab forgets them, so they follow
    *  their defaults again (a headless Session keeps every value it was sent). */
+  /** Params may hold staged gene sets (`{"$staged": key}`, `gene_sets.stage`) in a list value (Enrichment's
+   *  `collections`): sclab gets the staged items, the answer's values show the stubs as sent. */
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string; unset?: string[] }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). The Columns panel's basic steps (scLab Dev, agreed
    *  2026-12-07; all on axis "obs" | "var", each one History entry): `drop_columns {axis, columns}`; `add_column {axis,
@@ -1907,7 +1997,11 @@ export interface Methods {
    *  before anything changes: nothing is recorded, no failed History entry (sclab 0.5.0.dev57; as filter_rows).
    *  `to_categorical {axis, column}` (sclab 0.5.0.dev86): a number column (int, float, nullable Int) becomes an unordered
    *  categorical of its values as text in numeric order, missing stays missing; ValueError for bool, categorical, text. */
-  'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
+  /** `qc_filters` (QC only, docs/contracts/enrichment.md): obs column → the largest value kept; after QC the run keeps
+   *  the cells at or below each (filter_rows {filters: {column: {le: v}}}, its own History entry) and answers `done`
+   *  "QC · N cells removed" (the cells the whole run removed). Staged gene sets as in step.panel_state. `done`: Gene
+   *  Set Scores "Gene sets · 5 columns added · 2 replaced", Enrichment "Enrichment · 42 significant terms". */
+  'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string; qc_filters?: Record<string, number> }; result: StepResult };
   /** The Datasets page's Info editor (docs/contracts/dataset-info.md): sclab's Session.dataset_info() plus the Samples rows
    *  of `by` (else sample_id, then batch) with `columns`' values. Edits: step.run of `dataset_info` ({info}). */
   'dataset_info.get': { params: { by?: string | null; columns?: string[]; registry?: GenomesFileWire | null }; result: DatasetInfoData };
@@ -1989,6 +2083,20 @@ export interface Methods {
   'packages.list': { params: Record<string, never>; result: PackageList };
   /** Results in the open dataset. */
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
+  /** An Enrichment result's page (docs/contracts/enrichment.md): rows of `list` (EnrichmentInfo.lists id; null all) and
+   *  `collection` (null all), `significant_only`, `leaf_only` (leaf true), `query` (set name or id, case-insensitive);
+   *  sorted by `sort` ("term" set_name, "list", "genes" k or leading edge length, "effect" odds_ratio or NES, "q",
+   *  "q_global"), ties by q, NA last; `offset`, `limit`. */
+  'enrichment.view': {
+    params: { key: string; significant_only?: boolean; leaf_only?: boolean; list?: string | null; collection?: string | null; query?: string; sort?: string; desc?: boolean; offset?: number; limit?: number };
+    result: EnrichmentView;
+  };
+  /** The `n` significant rows with the lowest q per list (the inspector's Results tab), lists in EnrichmentInfo order. */
+  'enrichment.top': { params: { key: string; n?: number }; result: { lists: { id: string; rows: { collection: string; set_id: string; set_name: string; q: number }[] }[] } };
+  /** The table as stored (sclab's columns in order, genes and leading_edge ";"-joined, NA null), paged: Export TSV. */
+  'enrichment.table': { params: { key: string; offset?: number; limit?: number }; result: { columns: string[]; rows: (string | number | boolean | null)[][]; total: number } };
+  /** QC's gene set filter cards: per column its violin's bins and the cells above `max[column]`. */
+  'qc.filter_stats': { params: { columns: string[]; max?: Record<string, number | null> }; result: { columns: QcFilterStat[] } };
   /** One group of a result, searched (gene substring, or the substring of its value in the var columns `label_cols`:
    *  symbols, descriptions), sorted and paged. */
   'result.table': {
@@ -2354,8 +2462,13 @@ export interface Methods {
   'gene_sets.validate': { params: { items: GeneSetWire[] }; result: { errors: (string | null)[] } };
   /** parse_gene_list: a pasted list's genes. */
   'gene_sets.parse': { params: { text: string }; result: { genes: string[] } };
-  /** match: which `var_names` the list names (versions stripped both ways), the list's genes naming none. */
-  'gene_sets.match': { params: { genes: string[]; var_names: string[] }; result: { matched: string[]; unmatched: string[] } };
+  /** match: which `var_names` the list names (versions stripped both ways), the list's genes naming none. No
+   *  `var_names`: the open dataset's. */
+  'gene_sets.match': { params: { genes: string[]; var_names?: string[] | null }; result: { matched: string[]; unmatched: string[] } };
+  /** Keep a gene set or collection in Python under `key` (the app's: id and a hash of the content), so step.panel_state
+   *  and step.run take `{"$staged": key}` for it instead of its MBs on every edit. For this Python process only; an
+   *  unknown key raises KeyError "Gene sets not staged · <key>". */
+  'gene_sets.stage': { params: { key: string; item: GeneSetWire }; result: { key: string } };
   /** read_obo + read_gaf + go_collections of two Files paths (sclab's defaults): the collections BP, MF, CC (ids
    *  "go:BP:<gaf_name>"), their term counts, the annotated genes, the OBO's data-version. Progress "Reading <file>". */
   'gene_sets.go': {

@@ -1,0 +1,256 @@
+// Gene sets, QC's gene set Filters and Enrichment (docs/contracts/enrichment.md; enrichment-mock.md) in node over the
+// mock backend, no DOM: the pure rules (sclab's score column names, Writes, field checks, Run reasons in the mock's
+// order, the estimate line), then the panels: a reference with two genomes and an extra, its QC sets, a Gene sets run
+// (columns, toast, "replaces"), the QC cards (cells over, the amber error, Check the Filters, a run's toast), the Color
+// picker's labels, and Enrichment (DE result, contrasts, collections staged, GSEA's set sizes and estimate, Gene lists,
+// a run: its toast and its result). Synthetic data only.
+//
+//   node scripts/test-gene-set-steps.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'gene-set-steps-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  publicDir: false,
+  plugins: [svelte()],
+  define: { __APP_VERSION__: JSON.stringify('0.1.0-dev.0') },
+  ssr: { noExternal: true },
+  build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/gene-set-steps.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'ui.js' } } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock', origin: 'http://localhost:5173', href: 'http://localhost:5173/?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+const sess = new Map();
+globalThis.sessionStorage = { getItem: (k) => sess.get(k) ?? null, setItem: (k, v) => sess.set(k, String(v)), removeItem: (k) => sess.delete(k) };
+globalThis.document = { getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
+Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
+
+const U = await import(pathToFileURL(join(out, 'ui.js')).href);
+const { rowParams, plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel } = U;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const until = async (cond, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`timed out: ${what}`);
+};
+const decode = (h) => h.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const text = (h) => decode(h.replace(/<!--[^>]*-->/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+const panelText = () => text(render(StepPanel, { props: {} }).body).replace(/\u00a0/g, ' ');
+const has = (t, s, what) => eq(t.includes(s), true, `${what}: "${s}"`);
+const lastToast = () => toasts.msgs.at(-1)?.text ?? '';
+const settle = async (key) => {
+  await new Promise((r) => setTimeout(r, 400));
+  await until(() => !steps.refreshing[key], 'panel refreshed');
+};
+
+// ---------------------------------------------------------------- pure
+eq(G.scoreColumns(['gene_set:Mitochondrial', 'builtin:GRCh38', 'extra:GFP', 'GO:0006412', 'gene_set:Mitochondrial']), ['pct_counts_gene_set_Mitochondrial', 'pct_counts_builtin_GRCh38', 'pct_counts_extra_GFP', 'pct_counts_GO_0006412', 'pct_counts_gene_set_Mitochondrial_2'], "sclab's score_columns");
+eq(G.writesOf([{ id: 'gene_set:Mito', label: '% Mito' }], [{ id: 'builtin:ME49', label: '% T. gondii' }], new Set(['pct_counts_builtin_ME49'])), [
+  { id: 'gene_set:Mito', label: '% Mito', col: 'pct_counts_gene_set_Mito', rep: false },
+  { id: 'builtin:ME49', label: '% T. gondii', col: 'pct_counts_builtin_ME49', rep: true },
+], 'Writes: sets then genomes, existing ones replaced');
+eq(G.geneSetHistoryParams('gene_set_scores', { sets: [{ id: 'gene_set:Mito', name: 'Mitochondrial', genes: ['a', 'b'] }], layer: 'counts', registry: { version: 2 }, columns: { pct_counts_gene_set_Mito: 'gene_set:Mito' } }),
+  { sets: ['Mitochondrial (2 genes)'], layer: 'counts', columns: ['pct_counts_gene_set_Mito'] }, 'History: Gene sets by name and count, no library');
+eq(G.geneSetHistoryParams('enrichment', { method: 'ora', collections: [{ id: 'c', name: 'Markers A', sets: [{ id: 's', genes: { __summary__: 'list', len: 60 } }] }], gene_lists: { Mine: ['x'] } }),
+  { method: 'ora', collections: ['Markers A (1 set)'], gene_lists: ['Mine (1 gene)'] }, 'History: Enrichment collections and gene lists by name and count');
+eq(G.geneSetHistoryParams('pca', { n: 1 }), null, 'History: other steps untouched');
+{
+  const SP = (id) => ({ 'builtin:GRCh38': 'Human', 'builtin:ME49': 'T. gondii' })[id] ?? id;
+  const go = (comp) => ({ id: `go_bp:${comp}`, name: 'GO · biological process', component: comp, sets: [{}, {}] });
+  eq(G.geneSetHistoryParams('enrichment', { collections: [go('builtin:GRCh38'), go('builtin:ME49')] }, SP).collections,
+    ['GO · biological process · Human (2 sets)', 'GO · biological process · T. gondii (2 sets)'], 'History: collections of one name, the species');
+  eq(G.geneSetHistoryParams('enrichment', { collections: [go('builtin:GRCh38'), { id: 'm', name: 'Markers', component: 'builtin:GRCh38', sets: [{}] }] }, SP).collections,
+    ['GO · biological process (2 sets)', 'Markers (1 set)'], 'History: no collision, names alone');
+}
+eq([G.probErr('0.05'), G.probErr('0'), G.probErr('1.5'), G.nonnegErr('-1'), G.permErr('10,000'), G.permErr('50'), G.seedErr('1.5')], ['', 'Use a number above 0, up to 1', 'Use a number above 0, up to 1', 'Use 0 or more', '', 'Use a whole number from 100', 'Use a whole number'], 'field errors');
+eq([G.sizeErr('3', ''), G.sizeErr('15', '500'), G.sizeErr('0', ''), G.sizeErr('20', '10'), G.sizeErr('', '')], ['', '', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min'], 'Set size: an empty max is no maximum');
+eq([G.sizeDefaults('ora'), G.sizeDefaults('gsea')], [{ min: '3', max: '' }, { min: '15', max: '500' }], "sclab's set size defaults");
+const R = (o) => G.enrichReason({ fromDe: true, lists: 3, hasColl: true, collOn: 1, errors: [], ...o });
+eq([R({ lists: 0 }), R({ fromDe: false, lists: 0 }), R({ hasColl: false }), R({ collOn: 0 }), R({ errors: [['Set size', 'x']] }), R({})], ['Choose a contrast', 'Choose a list or paste genes', 'No collections · add them on the Genomes page', 'Choose a collection', 'Check Set size', ''], "Run's reasons in the mock's order");
+const L = (o) => G.estimateLine({ method: 'gsea', contrasts: 3, perms: 10000, seconds: null, browser: true, ...o })?.text.replace(/\u00a0/g, ' ');
+eq(L({ method: 'ora' }), 'Under 5 s', 'ORA');
+eq(L({ perms: 1000 }), 'About 8 s · 3 contrasts × 1,000 permutations · in the browser', 'GSEA at 1,000');
+eq(L({}), 'About 1 min · 3 contrasts × 10,000 permutations · in the browser', 'GSEA at 10,000');
+eq([L({ contrasts: 10 }), G.estimateLine({ method: 'gsea', contrasts: 10, perms: 10000, seconds: null, browser: true }).warn], ['About 3 min in the browser · fewer permutations or a server is faster', true], 'over 2 min: amber');
+eq(L({ contrasts: 10, browser: false }), 'About 3 min · fewer permutations or a server is faster', 'a kernel: no "in the browser"');
+eq(G.deLabel({ name: 'DE · leiden · wilcoxon', groups: ['2_vs_rest', '5_vs_rest', '9_vs_rest'], params: { group_key: 'leiden' } }), 'DE · leiden · 3 groups vs rest', 'DE result label');
+eq(G.contrastLabel('leiden', '2_vs_rest'), 'leiden 2 vs rest', 'contrast label');
+eq(G.autoName('ora', ['GO BP', 'GO BP', 'Bradyzoite markers']), 'Enrichment · ORA · GO BP + Bradyzoite markers', 'automatic name');
+eq([G.qcValue(''), G.qcValue('20'), G.qcValue('120')], [{ has: false, ok: true, value: null }, { has: true, ok: true, value: 20 }, { has: true, ok: false, value: null }], 'QC filter values');
+eq(G.violinPath([0, 2, 4]).startsWith('M0 18 L'), true, 'violin path');
+
+// ---------------------------------------------------------------- the mock: a dataset with a reference
+await runtime.boot();
+const mock = runtime.backend;
+mock.runMs = 50;
+await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+await openPending(null);
+await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
+const key = (name) => steps.items.find((i) => i.step.name === name)?.key;
+const [GS, QC, EN] = ['gene_set_scores', 'qc', 'enrichment'].map(key);
+eq([!!GS, !!EN, steps.label(GS), steps.label(EN)], [true, true, 'Gene sets', 'Enrichment'], 'both steps listed');
+
+// no reference yet: the note, Score each genome off, Run's reason
+steps.sel = GS;
+await until(() => steps.panels[GS], 'gs panel');
+await dsInfo.load();
+let t = panelText();
+has(t, 'This dataset has no reference', 'no reference');
+has(t, 'Open Genomes', 'no reference: Open Genomes');
+has(t, 'Nothing · needs a reference', 'Writes');
+eq(steps.reasons(GS).blocked, 'Needs a reference', 'no reference: Run');
+
+await library.putRef({ id: 'reference:hp', name: 'Human + T. gondii', components: [{ genome: 'builtin:GRCh38', annotation: null }, { genome: 'builtin:ME49', annotation: null }], extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP'] }] });
+eq(await library.putSet({ id: 'gene_set:Mitochondrial', name: 'Mitochondrial', kind: 'qc', component: 'builtin:GRCh38', genes: ['MT-CO1', 'MT-ND1'], source: { kind: 'custom' } }, ['MT-*']), '', 'a QC set');
+eq(await library.putSet({ id: 'gene_set:Apicoplast', name: 'Apicoplast', kind: 'qc', component: 'builtin:ME49', genes: ['CD3E', 'LYZ', 'NKG7'], source: { kind: 'custom' } }), '', 'a QC set of the parasite');
+eq(await library.putSet({ id: 'gene_set:Bradyzoite markers', name: 'Bradyzoite markers', kind: 'enrichment', component: 'builtin:ME49', genes: ['CD3E', 'CD8A', 'MS4A1', 'GNLY'], source: { kind: 'custom' } }), '', 'an enrichment set');
+const w = await mock.call('step.run', { step: 'dataset_info', params: { info: { reference: 'reference:hp' } } });
+dataset.summary = w.summary;
+await dsInfo.load();
+eq(refContext()?.comps.map((c) => c.head), ['Human · GRCh38', 'T. gondii · ME49'], 'group heads');
+geneSetsUi.apply(GS); // the panel's effect (no effects in a server render)
+await settle(GS);
+t = panelText();
+has(t, 'Reference · Human + T. gondii', 'the lead');
+has(t, 'Gene sets 2 of 2', 'the count');
+has(t, 'Mitochondrial Names start with MT- · 2 genes', 'a set row');
+has(t, '% Mitochondrial · pct_counts_gene_set_Mitochondrial', 'Writes');
+has(t, '% T. gondii · pct_counts_builtin_ME49', 'Writes: a genome');
+has(t, '% GFP · pct_counts_extra_GFP', 'Writes: an extra');
+eq(steps.values[GS].reference, 'reference:hp', 'reference sent');
+eq(steps.reasons(GS).blocked, null, 'Run on');
+geneSetsUi.toggle(GS, 'gene_set:Mitochondrial');
+geneSetsUi.toggle(GS, 'gene_set:Apicoplast');
+geneSetsUi.setGenome(GS, false);
+eq(steps.reasons(GS).blocked, 'Choose a gene set or Score each genome', 'nothing chosen');
+has(panelText(), 'Nothing · choose a gene set', 'Writes: nothing');
+geneSetsUi.toggle(GS, 'gene_set:Mitochondrial');
+geneSetsUi.toggle(GS, 'gene_set:Apicoplast');
+geneSetsUi.setGenome(GS, true);
+await settle(GS);
+eq(await steps.run(GS), true, 'Gene sets run');
+eq(lastToast(), 'Gene sets · 5 columns added', 'its toast');
+eq(scoreColumns().map((c) => c.label), ['% Mitochondrial', '% Apicoplast', '% Human', '% T. gondii', '% GFP'], 'gene set columns, labelled');
+has(panelText(), 'pct_counts_gene_set_Mitochondrial replaces', 'Writes: replaces once there');
+geneSetsUi.setGenome(GS, false);
+await settle(GS);
+eq(await steps.run(GS), true, 'a second run');
+eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
+
+// ---------------------------------------------------------------- QC's Filters
+steps.sel = QC;
+await until(() => steps.panels[QC], 'qc panel');
+eq(qcFilters.cards(QC).map((c) => c.label), ['% Mitochondrial', '% Apicoplast'], "the sets' cards; the genomes' through + Add filter");
+eq(qcFilters.addable(QC).map((c) => c.label), ['% Human', '% T. gondii', '% GFP'], '+ Add filter');
+qcFilters.set(QC, 'pct_counts_gene_set_Mitochondrial', '20');
+qcFilters.fetch(QC, true);
+await until(() => qcFilters.stats.pct_counts_gene_set_Mitochondrial?.over != null, 'stats');
+t = panelText();
+has(t, 'Filters 2 filters', 'Filters');
+has(t, 'cells over', 'cells over');
+qcFilters.set(QC, 'pct_counts_gene_set_Apicoplast', '120');
+has(panelText(), 'Use a number from 0 to 100', 'amber error');
+eq(steps.reasons(QC).blocked, 'Check the Filters', 'Run reason');
+qcFilters.remove(QC, 'pct_counts_gene_set_Apicoplast');
+eq(steps.reasons(QC).blocked, null, 'removed: Run on');
+qcFilters.add(QC, 'pct_counts_builtin_GRCh38');
+eq(qcFilters.cards(QC).map((c) => c.label), ['% Mitochondrial', '% Human'], 'added');
+const nBefore = MOCK_SUMMARY.n_obs;
+steps.setValue(QC, 'min_counts', 0);
+await settle(QC);
+eq(await steps.run(QC), true, 'QC run with a filter');
+eq(/^QC · [\d,]+ cells? removed$/.test(lastToast()), true, `QC toast (${lastToast()})`);
+eq(dataset.summary.history.at(-1).step, 'Filter rows', 'the filter as its own History entry');
+eq(MOCK_SUMMARY.n_obs < nBefore, true, 'cells removed');
+
+// ---------------------------------------------------------------- Enrichment
+steps.sel = EN;
+await until(() => steps.panels[EN], 'en panel');
+await results.reload();
+await settle(EN);
+eq(steps.reasons(EN).blocked != null, true, 'no DE result: blocked');
+steps.setValue(key('differential_expression'), 'groupby', 'leiden');
+eq(await steps.run(key('differential_expression')), true, 'DE');
+await results.reload();
+steps.sel = EN;
+enrichUi.setDe(EN, results.list.filter((r) => r.kind === 'de').at(-1).key);
+await settle(EN);
+t = panelText();
+has(t, 'Method ORA GSEA', 'Method');
+has(t, 'DE result DE · leiden · 9 groups vs rest', 'DE result');
+has(t, 'Contrasts 9 of 9', 'contrasts');
+has(t, 'leiden 0 vs rest', 'a contrast');
+has(t, 'Collections 0 of 1', 'collections: the custom set as one');
+has(t, 'Bradyzoite markers 4 genes', 'its row');
+eq(steps.reasons(EN).blocked, 'Choose a collection', 'none chosen');
+enrichUi.toggleColl(EN, enrichUi.chosen(EN)[0] ?? enrichUi.collections(refContext())[0].items[0]);
+await until(() => Array.isArray(steps.values[EN]?.collections), 'collections sent');
+eq(steps.values[EN].collections[0].$staged.startsWith('collection:gene_set:Bradyzoite markers#'), true, 'staged stub sent');
+await settle(EN);
+eq(steps.panels[EN].params.collections.value, steps.values[EN].collections, 'the panel answers the stubs as sent');
+eq(steps.reasons(EN).blocked, null, 'Run on');
+has(panelText(), 'Under 5 s', 'ORA estimate');
+eq(enrichUi.autoName(EN), 'Enrichment · ORA · Bradyzoite markers', 'Name placeholder: one collection, no species');
+for (const c of enrichUi.contrastOptions(EN)) enrichUi.toggleContrast(EN, c);
+eq(steps.reasons(EN).blocked, 'Choose a contrast', 'no contrast');
+for (const c of enrichUi.contrastOptions(EN).slice(0, 3)) enrichUi.toggleContrast(EN, c);
+eq(steps.values[EN].contrasts.length, 3, 'three contrasts sent');
+enrichUi.setMethod(EN, 'gsea');
+eq([enrichUi.of(EN).raw.min, enrichUi.of(EN).raw.max, steps.values[EN].min_size, steps.values[EN].max_size], ['15', '500', 15, 500], 'GSEA: set sizes reset');
+await settle(EN);
+has(panelText(), '3 contrasts × 10,000 permutations · in the browser', 'GSEA estimate');
+enrichUi.setRaw(EN, 'nperm', '50');
+eq(steps.reasons(EN).blocked, 'Check Permutations', 'bad permutations');
+has(panelText(), 'Use a whole number from 100', 'the field error');
+enrichUi.setRaw(EN, 'nperm', '1000');
+enrichUi.setFrom(EN, 'lists');
+eq(enrichUi.fromDe(EN), true, 'GSEA keeps DE result');
+enrichUi.setMethod(EN, 'ora');
+eq([enrichUi.of(EN).raw.min, enrichUi.of(EN).raw.max], ['3', ''], 'ORA: set sizes reset');
+enrichUi.setFrom(EN, 'lists');
+eq(steps.reasons(EN).blocked, 'Choose a list or paste genes', 'Gene lists: none');
+enrichUi.toggleList(EN, 'gene_set:Apicoplast');
+eq([steps.reasons(EN).blocked, Object.keys(steps.values[EN].gene_lists)], [null, ['Apicoplast']], 'a list ticked');
+enrichUi.setPaste(EN, 'CD3E\nLYZ\nNOPE1');
+await until(() => enrichUi.of(EN).found, 'found');
+eq(enrichUi.of(EN).found, { found: 2, n: 3 }, 'pasted: found');
+has(panelText(), '2 of 3 genes found', 'found line');
+eq(Object.keys(steps.values[EN].gene_lists), ['Apicoplast', 'Pasted genes'], 'gene lists sent');
+enrichUi.setFrom(EN, 'de');
+eq(steps.values[EN].gene_lists, null, 'back to DE: no gene lists');
+await settle(EN);
+eq(await steps.run(EN), true, 'Enrichment run');
+eq(/^Enrichment · (no significant terms|[\d,]+ significant terms?)$/.test(lastToast()), true, `its toast (${lastToast()})`);
+await results.reload();
+eq(results.list.some((r) => r.kind === 'enrichment'), true, 'the result listed');
+await until(() => plots.tabs.some((x) => x.kind === 'enrichment'), 'the result opened in a plot tab');
+
+// History: the mock's Enrichment entry (its description "Gene-set enrichment") is summarised by the step's name; any
+// big value is cut whatever the step
+const enEntry = MOCK_SUMMARY.history.findLast((h) => steps.list.find((x) => x.name === 'enrichment')?.description === h.step);
+eq(!!enEntry, true, 'History: the mock records Enrichment under its description');
+const enText = rowParams(enEntry.step, enEntry.params);
+eq([enText.length < 2000, enText.includes('"genes"'), /collections=\[.*\(\d[\d,]* sets?\)/.test(enText)], [true, false, true], `History: Enrichment short (${enText.length} chars)`);
+const big = rowParams('Some step', { table: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, 'x'.repeat(20)])), ids: Array.from({ length: 500 }, (_, i) => i), note: 'y'.repeat(5000), n: 3 });
+eq(big, `table={300 keys}, ids=[500 items], note=${'y'.repeat(200)}…, n=3`, 'History: big values cut');
+
+console.log(`test-gene-set-steps: ${n} checks passed`);
+process.exit(0);

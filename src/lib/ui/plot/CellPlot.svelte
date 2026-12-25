@@ -47,6 +47,7 @@
      run leaves as usual, the others grey and small as the selection draws them (it wins over the selection, not over
      Guided Pseudotime's cell use), and the hint "Preview · 71 cells stay". -->
 <script lang="ts">
+  import { scoreColumns } from '../../state/geneSetSteps.svelte';
   import { fmtCount } from '../../nb';
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
@@ -544,7 +545,8 @@
         ? 'initial order'
         : color?.kind === 'numeric' && color.gene
           ? geneLabels.short(color.gene)
-          : (color?.column ?? ''),
+          : // a Gene sets column: its label ("% Mitochondrial", enrichment-mock.md "Plot tab")
+            (scoreColumns().find((g) => g.col === color?.column)?.label ?? color?.column ?? ''),
   );
   const USE_LABELS = { fit: 'Fit', ordered: 'Ordered', unused: 'Not used' } as const;
   const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
