@@ -17,3 +17,4 @@ export { mockEnrichmentRun, mockEnrichmentReset } from '../src/lib/backend/mockE
 export { default as EnrichmentView } from '../src/lib/ui/results/EnrichmentView.svelte';
 export { default as EnrichmentCompact } from '../src/lib/ui/results/EnrichmentCompact.svelte';
 export { default as PlotArea } from '../src/lib/ui/workspace/PlotArea.svelte';
+export { default as EnrichmentFigure } from '../src/lib/ui/results/EnrichmentFigure.svelte';

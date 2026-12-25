@@ -45,7 +45,7 @@ Object.defineProperty(globalThis, 'navigator', {
 });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, steps, results, plots, toasts, openPending, enrichmentViews, openEnrichment, mockEnrichmentRun, EnrichmentView, EnrichmentCompact, PlotArea } = U;
+const { render, runtime, dataset, steps, results, plots, toasts, openPending, enrichmentViews, openEnrichment, mockEnrichmentRun, EnrichmentView, EnrichmentCompact, PlotArea, EnrichmentFigure } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -125,6 +125,18 @@ eq(U.tsvText(['a', 'b'], [[1, null], ['x\ty', true]]), 'a\tb\n1\t\nx y\ttrue\n',
 eq([U.firstDesc('genes'), U.firstDesc('effect'), U.firstDesc('q'), U.firstDesc('term')], [true, true, false, false], 'sort: counts and effects largest first');
 eq(U.tableColumns(false).map((c) => [c.label, c.tip]), [['Term', 'Term'], ['List', 'List'], ['Genes', 'Genes found of the set size'], ['Odds ratio', 'Odds ratio'], ['q', 'q within the list and collection'], ['q (all lists)', 'q across every list and collection']], 'columns and tooltips (ORA)');
 eq(U.tableColumns(true).map((c) => c.label), ['Term', 'List', 'Leading edge', 'NES', 'q', 'q (all lists)'], 'columns (GSEA)');
+
+// Dots with many lists: the head and the rows share one template (equal widths), the rotated heads' overhang a trailing
+// track of it, no padding of their own
+for (const n of [6, 12, 20]) {
+  const ids = Array.from({ length: n }, (_, i) => `cell_type type${i}|up`);
+  const fv = { q_max: 3, k_max: 9, bars: [], dots: { lists: ids, terms: [{ collection: 'c', set_id: 's', set_name: 'a term' }], cells: [ids.map(() => ({ k: 3, q: 0.01, significant: true }))] } };
+  const fh = clean(render(EnrichmentFigure, { props: { view: fv, fig: 'dots', labels: Object.fromEntries(ids.map((l) => [l, l])) } }).body);
+  const head = /class="headrow[^"]*" style="grid-template-columns:([^;"]*);?([^"]*)"/.exec(fh);
+  const rows = [...fh.matchAll(/class="row[^"]*" style="grid-template-columns:([^;"]*)"/g)].map((m) => m[1]);
+  eq([!!head, rows.length > 0 && rows.every((r) => r === head?.[1]), /padding/.test(head?.[2] ?? ''), fh.includes('class="rt')], [true, true, false, true], `Dots ${n} lists: head and rows one template (same width), no head padding, rotated`);
+  eq(new RegExp(`repeat\\(${n},var\\(--sc-w-col-sm\\)\\) \\d+px$`).test(head?.[1] ?? ''), true, `Dots ${n} lists: 72px columns and the rise as a trailing track`);
+}
 
 // ---------------------------------------------------------------- the mock backend
 await runtime.boot();

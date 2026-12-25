@@ -37,7 +37,11 @@
   const rotate = $derived(many && headW > COL - 8);
   /** the rotated heads' rise (and overhang past the last column) */
   const rise = $derived(rotate ? Math.ceil(Math.min(ROT_MAX, headW) * Math.SQRT1_2) + 16 : 0);
-  const colTpl = $derived(many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`);
+  // one template for the head and every row (same width, no sideways overflow of its own): rotated heads overhang into
+  // a trailing track of the rise, rounded once above
+  const colTpl = $derived(
+    many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))${rotate ? ` ${rise}px` : ''}` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`,
+  );
   const dotStyle = (k: number, q: number, sig: boolean) => {
     const d = dotSize(k, kMax);
     return `width:${d}px;height:${d}px;background:${qRampColor(lq(q) / qMax)};${sig ? '' : 'opacity:.35;'}`;
@@ -52,7 +56,7 @@
 {#if fig === 'dots'}
   <div class="dots">
     <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" >
-      <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px;padding-right:${rise}px` : ''}">
+      <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px` : ''}">
         <span class="corner"></span>
         {#each view.dots.lists as l (l)}
           <span class="colhead" title={label(l)}>{#if rotate}<span class="rt">{head(l)}</span>{:else}{head(l)}{/if}</span>
@@ -150,6 +154,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* the rotated heads never widen the scroller: clipped at the head's box (clip, not hidden: the corner stays sticky) */
+  .headrow.rot {
+    overflow: clip;
   }
   .rot .colhead {
     position: relative;
