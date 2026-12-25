@@ -92,6 +92,14 @@ const EI = { ...E, lists: [{ id: 'T: 3_vs_rest|up', list: 'T: 3_vs_rest', direct
 eq(Object.values(U.shortListLabels(EI)), ['leiden 3 · up', 'leiden 4 · down'], 'short labels: the identity every list shares left out');
 eq(U.shortListParts(EI)['T: 4_vs_rest|down'], { base: 'leiden 4', dir: 'down' }, 'short parts: base and direction apart');
 eq(Object.values(U.collLabels(E, (id) => id.replace('builtin:', ''))), ['GO BP · GRCh38', 'GO BP · ME49', 'Bradyzoite markers'], 'collection labels: the genome when the short name repeats');
+const SP = (id) => ({ 'builtin:GRCh38': 'Human', 'builtin:ME49': 'T. gondii' })[id] ?? id;
+eq(Object.values(U.collLabels(E, SP)), ['GO BP · Human', 'GO BP · T. gondii', 'Bradyzoite markers'], 'collection labels: names collide, the species');
+const E1 = { ...E, collections: [E.collections[0], E.collections[2]] };
+eq(Object.values(U.collLabels(E1, SP)), ['GO BP', 'Bradyzoite markers'], 'collection labels: no collision, short');
+const RI = (e, name, params = {}) => ({ key: 'enrichment', kind: 'enrichment', name, params, enrichment: { ...e, method: 'ora' } });
+eq(U.resultTitle(RI(E, 'Enrichment · ORA · GO BP + Bradyzoite markers (2)'), SP), 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers (2)', 'title: names collide, the species; (2) kept');
+eq(U.resultTitle(RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers'), SP), 'Enrichment · ORA · GO BP + Bradyzoite markers', 'title: no collision, as named');
+eq(U.resultTitle(RI(E, 'mine', { name: 'mine' }), SP), 'mine', 'title: a Name the user gave stays');
 eq(U.enrichmentMeta(E), '3 lists · 2,416 tests · 42 significant', 'meta');
 eq(U.exportFileName('Enrichment · ORA · GO BP'), 'enrichment_ora_go_bp.tsv', 'export file name');
 const ora = { kind: 'enrichment', params: { method: 'ora', de_key: 'differential_expression', direction: 'both', padj: 0.05, logfc: 1, alternative: 'greater', min_size: 3, max_size: 0, alpha: 0.05 }, enrichment: E };
@@ -159,7 +167,7 @@ await enrichmentViews.load('enrichment');
 const view = () => clean(render(EnrichmentView, { props: { info: info() } }).body);
 let h = view();
 let t = text(h);
-for (const s of ['Enrichment · ORA · GO BP', '6 lists · 306 tests · 42 significant', 'Export TSV', 'Significant only', 'Leaf terms only', 'All lists', 'leiden 2 · up', 'leiden 9 · down', 'All collections', 'GO BP · GRCh38', 'GO BP · ME49', '42 of 306', 'Plot', 'Dots', 'Bars', 'Top 20 terms by q', 'Genes found', '−log10 q', 'Not significant', 'Term', 'Odds ratio', 'q (all lists)', 'response to type II interferon'])
+for (const s of ['Enrichment · ORA · GO BP', '6 lists · 306 tests · 42 significant', 'Export TSV', 'Significant only', 'Leaf terms only', 'All lists', 'leiden 2 · up', 'leiden 9 · down', 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii', 'All collections', 'GO BP · Human', 'GO BP · T. gondii', '42 of 306', 'Plot', 'Dots', 'Bars', 'Top 20 terms by q', 'Genes found', '−log10 q', 'Not significant', 'Term', 'Odds ratio', 'q (all lists)', 'response to type II interferon'])
   has(t, s, 'view');
 has(h, 'aria-label="Result actions"', 'view');
 has(h, 'title="Genes found of the set size"', 'view: header tooltip');
@@ -170,6 +178,12 @@ const deName = results.list.find((r) => r.key === DE.key)?.name ?? 'DE';
 has(t, `${deName} · both · adjusted p below 0.05 · |log2 fold change| above 1.0 · one-sided · set size 3 or more · q below 0.05`, 'view: summary (the DE result\'s name)');
 has(h, 'title="leiden 2 · up · 12 genes · q ', 'view: dot tooltip');
 has(h, '<span class="rt', 'view: 6 lists, heads wider than a column: rotated');
+hasNot(h, 'max-height', 'view: the plot has no height cap (at most 20 rows), so no vertical scrollbar');
+{
+  const css = (await import('node:fs')).readFileSync(new URL('../src/lib/ui/results/EnrichmentFigure.svelte', import.meta.url), 'utf8');
+  const grid = /\n  \.grid \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  eq([/overflow-x:\s*auto/.test(grid), /overflow-y:\s*hidden/.test(grid), /scrollbar-gutter/.test(grid)], [true, true, false], 'Dots grid: scrolls sideways only, no gutter reserved');
+}
 has(h, 'title="No significant narrower term in this list"', 'view: leaf tag');
 hasNot(t, 'Show more', 'view: 42 rows, all shown');
 

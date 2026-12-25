@@ -116,9 +116,11 @@ With no DE result, sclab's own reason shows instead ("Run Differential Expressio
 
 The result's name is the run's Name, or "Enrichment · ORA · GO BP + Bradyzoite markers". A rerun adds a result; a name that repeats gets " (2)", " (3)" in run order ("Enrichment · ORA · GO BP (2)"), whatever number the key has.
 
+Collections whose names collide carry their species, only then: the Collection filter ("GO BP · Human", "GO BP · T. gondii"), the header of a result without a Name ("Enrichment · ORA · GO BP · Human + GO BP · T. gondii", resultTitle) and History ("GO · biological process · Human (1,204 sets)"). The step's Collections list is grouped by genome and stays as is.
+
 Opening a result (a run, View results, a term in the inspector) also selects it in the inspector's Results tab.
 
-Lists: the Dots column heads and the table's List column leave out the "<identity> · " every list shares; the direction stays visible ("leiden 2 · up"). The full label is the tooltip. With 6 or more lists the columns are 72px; heads rotate 45° when one is wider than its column. The legend has its own column. The grid is one scroller: its height counts the head (20 rows show), the head stays on top and the term labels on the left.
+Lists: the Dots column heads and the table's List column leave out the "<identity> · " every list shares; the direction stays visible ("leiden 2 · up"). The full label is the tooltip. With 6 or more lists the columns are 72px; heads rotate 45° when one is wider than its column. The legend has its own column. The grid scrolls sideways only (at most 20 rows, so its height is its content's, head included); the term labels stay on the left.
 
 Expanded rows show the genes as chips with "Copy genes": ORA the genes found, GSEA the leading edge.
 

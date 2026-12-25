@@ -19,6 +19,7 @@ import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
 import { geneSetHistoryParams } from '../../geneSetSteps';
+import { genomeName } from '../../state/geneSetSteps.svelte';
 import { burstText, bursts, INFO_STEP, INFO_TEXT, INFO_TITLE } from '../../datasetInfo';
 
 /** A gene param (its name says gene: gene, genes, marker_genes, gene_input): each known gene as "SAG1 (TGME49_233460)"
@@ -136,7 +137,7 @@ const plain = (text: string | null): Segment[] | null => (text === null ? null :
  *  records (sclab: the description, "Gene Set Scores"; the mock's "Gene-set enrichment"). */
 function gsSegments(step: string, p: Record<string, unknown> | null | undefined): Segment[] | null {
   const name = steps.list.find((x) => x.name === step || x.description === step || x.label === step)?.name ?? step;
-  const short = geneSetHistoryParams(name, p);
+  const short = geneSetHistoryParams(name, p, genomeName);
   return short ? fmtParamSegments(short) : null;
 }
 

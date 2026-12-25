@@ -16,6 +16,7 @@
     fmtQ,
     genesText,
     listLabels,
+    resultTitle,
     shortListLabels,
     shortListParts,
     moreText,
@@ -27,7 +28,7 @@
   } from '../../state/enrichment';
   import { deLabel } from '../../geneSetSteps';
   import { enrichmentViews } from '../../state/enrichmentView.svelte';
-  import { tagName } from '../../state/genomes.svelte';
+  import { genomeName } from '../../state/geneSetSteps.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { results } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -48,7 +49,8 @@
   const lists = $derived(e ? listLabels(e) : {});
   const shortLists = $derived(e ? shortListLabels(e) : {});
   const shortParts = $derived(e ? shortListParts(e) : {});
-  const colls = $derived(e ? collLabels(e, tagName) : {});
+  const colls = $derived(e ? collLabels(e, genomeName) : {});
+  const title = $derived(resultTitle(info, genomeName));
   const deName = $derived.by(() => {
     const de = e?.de ? results.list.find((r) => r.key === e.de?.key) : undefined;
     return de ? deLabel(de) : null;
@@ -154,11 +156,11 @@
 <svelte:window onkeydowncapture={docKey} />
 
 {#if e}
-  <section class="rv" aria-label={info.name} data-enrichment-result="1">
+  <section class="rv" aria-label={title} data-enrichment-result="1">
     <header class="head">
       <div class="headrow">
         <Icon name="table" size={16} style="color:var(--sc-ink-2)" />
-        <h2 class="name" title={info.name}>{info.name}</h2>
+        <h2 class="name" title={title}>{title}</h2>
         <span class="meta">{enrichmentMeta(e)}</span>
         <span class="grow" aria-hidden="true"></span>
         {#if !viewer}
@@ -191,8 +193,8 @@
             </div>
           {/if}
           {#if confirming}
-            <div class="confirm" role="alertdialog" aria-label="Delete {info.name}">
-              <strong>Delete {info.name}?</strong>
+            <div class="confirm" role="alertdialog" aria-label="Delete {title}">
+              <strong>Delete {title}?</strong>
               <span class="cap">Removes {info.key} from the dataset</span>
               <div class="act">
                 <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>

@@ -75,8 +75,9 @@ export function shortListParts(e: EnrichmentInfo): Record<string, { base: string
 export const shortListLabels = (e: EnrichmentInfo): Record<string, string> =>
   Object.fromEntries(Object.entries(shortListParts(e)).map(([id, p]) => [id, p.dir ? `${p.base} · ${p.dir}` : p.base]));
 
-/** Labels of the collections by id: the short name ("GO BP", a custom collection's name), with " · <genome>" when
- *  another collection has the same short name ("GO BP · GRCh38", "GO BP · ME49"). `genome` names a component. */
+/** Labels of the collections by id: the short name ("GO BP", a custom collection's name), with " · <species>" when
+ *  another collection has the same short name ("GO BP · Human", "GO BP · T. gondii"). `genome` names a component
+ *  (state/geneSetSteps genomeName: the species' short name). */
 export function collLabels(e: EnrichmentInfo, genome: (id: string) => string = (id) => id): Record<string, string> {
   const out: Record<string, string> = {};
   for (const c of e.collections) {
@@ -84,6 +85,18 @@ export function collLabels(e: EnrichmentInfo, genome: (id: string) => string = (
     out[c.id] = shared && c.component ? `${c.short} · ${genome(c.component)}` : c.short;
   }
   return out;
+}
+
+/** A result's title (the view's header, its plot tab): an automatic name ("Enrichment · ORA · GO BP", the run without a
+ *  Name) is made again from collLabels, so collections whose names collide carry their species ("Enrichment · ORA ·
+ *  GO BP · Human + GO BP · T. gondii"), its " (2)" kept; a Name the user gave stays. */
+export function resultTitle(info: ResultInfo, genome?: (id: string) => string): string {
+  const e = info.enrichment;
+  if (!e || String(info.params?.name ?? '').trim()) return info.name;
+  const labels = [...new Set(e.collections.map((c) => collLabels(e, genome)[c.id]))];
+  if (!labels.length) return info.name;
+  const rep = / \(\d+\)$/.exec(info.name)?.[0] ?? '';
+  return `Enrichment · ${e.method === 'gsea' ? 'GSEA' : 'ORA'} · ${labels.join(' + ')}${rep}`;
 }
 
 /** The muted id after a term: its GO id, else "custom set". */

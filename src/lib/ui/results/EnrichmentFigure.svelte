@@ -37,8 +37,6 @@
   const rotate = $derived(many && headW > COL - 8);
   /** the rotated heads' rise (and overhang past the last column) */
   const rise = $derived(rotate ? Math.ceil(Math.min(ROT_MAX, headW) * Math.SQRT1_2) + 16 : 0);
-  /** the grid's height: 20 rows and a plain head in 340px; the rotated heads' rise and the sideways scrollbar on top */
-  const gridMax = $derived(340 + (rotate ? rise - 20 : 0) + (many ? 16 : 0));
   const colTpl = $derived(many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`);
   const dotStyle = (k: number, q: number, sig: boolean) => {
     const d = dotSize(k, kMax);
@@ -53,7 +51,7 @@
 
 {#if fig === 'dots'}
   <div class="dots">
-    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" style="max-height:{gridMax}px">
+    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" >
       <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px;padding-right:${rise}px` : ''}">
         <span class="corner"></span>
         {#each view.dots.lists as l (l)}
@@ -111,14 +109,15 @@
     align-items: flex-start;
     gap: var(--sc-s-6);
   }
-  /* the one scroller, both ways: the head stays on top, the term labels on the left, the legend outside */
+  /* sideways only: the plot has at most 20 rows (enrichment.view's top 20 terms), so its height is the content's, head
+     included, with no vertical scrollbar; the term labels stay on the left, the legend outside */
   .grid {
     flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    overflow: auto;
-    scrollbar-gutter: stable;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .headrow,
   .row {

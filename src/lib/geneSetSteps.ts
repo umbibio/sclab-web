@@ -303,23 +303,28 @@ const setText = (s: unknown) => {
   const n = geneCount((s as Record<string, unknown>).genes);
   return n === null ? nameOf(s as Record<string, unknown>) : `${nameOf(s as Record<string, unknown>)} (${plural(n, 'gene')})`;
 };
-const collText = (c: unknown) => {
+/** A collection: its name, " · <species>" when another collection of the run has the same name, its set count. */
+const collText = (c: unknown, all: unknown[], genome: (id: string) => string) => {
   if (!c || typeof c !== 'object') return String(c);
-  const sets = (c as Record<string, unknown>).sets;
-  return Array.isArray(sets) ? `${nameOf(c as Record<string, unknown>)} (${plural(sets.length, 'set')})` : nameOf(c as Record<string, unknown>);
+  const o = c as Record<string, unknown>;
+  const comp = o.component ?? o.genome;
+  const shared = all.some((d) => d !== c && !!d && typeof d === 'object' && nameOf(d as Record<string, unknown>) === nameOf(o));
+  const name = shared && typeof comp === 'string' && comp ? `${nameOf(o)} · ${genome(comp)}` : nameOf(o);
+  return Array.isArray(o.sets) ? `${name} (${plural(o.sets.length, 'set')})` : name;
 };
 
 /** Gene sets' and Enrichment's History params as History shows them (the entry keeps them whole): sets, collections and
- *  gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"), the written columns by name, the
+ *  gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"; two collections of one name with
+ *  their species: "GO · biological process · Human (1,204 sets)"), the written columns by name, the
  *  genome library left out. Other steps: null. */
-export function geneSetHistoryParams(step: string, p: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+export function geneSetHistoryParams(step: string, p: Record<string, unknown> | null | undefined, genome: (id: string) => string = (id) => id): Record<string, unknown> | null {
   const k = step.trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (!p || (k !== 'gene_set_scores' && k !== 'gene_sets' && k !== 'enrichment')) return null;
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(p)) {
     if (key === 'registry') continue;
     if (key === 'sets' && Array.isArray(v)) out[key] = v.map(setText);
-    else if (key === 'collections' && Array.isArray(v)) out[key] = v.map(collText);
+    else if (key === 'collections' && Array.isArray(v)) out[key] = v.map((c) => collText(c, v, genome));
     else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);
     else if (key === 'gene_lists' && v && typeof v === 'object') out[key] = Object.entries(v).map(([n, g]) => setText({ name: n, genes: g }));
     else if (key === 'columns' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.keys(v);

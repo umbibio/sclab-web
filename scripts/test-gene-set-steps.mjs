@@ -72,6 +72,14 @@ eq(G.geneSetHistoryParams('gene_set_scores', { sets: [{ id: 'gene_set:Mito', nam
 eq(G.geneSetHistoryParams('enrichment', { method: 'ora', collections: [{ id: 'c', name: 'Markers A', sets: [{ id: 's', genes: { __summary__: 'list', len: 60 } }] }], gene_lists: { Mine: ['x'] } }),
   { method: 'ora', collections: ['Markers A (1 set)'], gene_lists: ['Mine (1 gene)'] }, 'History: Enrichment collections and gene lists by name and count');
 eq(G.geneSetHistoryParams('pca', { n: 1 }), null, 'History: other steps untouched');
+{
+  const SP = (id) => ({ 'builtin:GRCh38': 'Human', 'builtin:ME49': 'T. gondii' })[id] ?? id;
+  const go = (comp) => ({ id: `go_bp:${comp}`, name: 'GO · biological process', component: comp, sets: [{}, {}] });
+  eq(G.geneSetHistoryParams('enrichment', { collections: [go('builtin:GRCh38'), go('builtin:ME49')] }, SP).collections,
+    ['GO · biological process · Human (2 sets)', 'GO · biological process · T. gondii (2 sets)'], 'History: collections of one name, the species');
+  eq(G.geneSetHistoryParams('enrichment', { collections: [go('builtin:GRCh38'), { id: 'm', name: 'Markers', component: 'builtin:GRCh38', sets: [{}] }] }, SP).collections,
+    ['GO · biological process (2 sets)', 'Markers (1 set)'], 'History: no collision, names alone');
+}
 eq([G.probErr('0.05'), G.probErr('0'), G.probErr('1.5'), G.nonnegErr('-1'), G.permErr('10,000'), G.permErr('50'), G.seedErr('1.5')], ['', 'Use a number above 0, up to 1', 'Use a number above 0, up to 1', 'Use 0 or more', '', 'Use a whole number from 100', 'Use a whole number'], 'field errors');
 eq([G.sizeErr('3', ''), G.sizeErr('15', '500'), G.sizeErr('0', ''), G.sizeErr('20', '10'), G.sizeErr('', '')], ['', '', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min'], 'Set size: an empty max is no maximum');
 eq([G.sizeDefaults('ora'), G.sizeDefaults('gsea')], [{ min: '3', max: '' }, { min: '15', max: '500' }], "sclab's set size defaults");
