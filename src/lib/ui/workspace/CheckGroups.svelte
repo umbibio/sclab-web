@@ -45,7 +45,7 @@
           <label class="row" title={[r.name, r.meta].filter(Boolean).join(' · ')}>
             <input type="checkbox" name="{id}-{r.id}" data-sc="check" checked={r.on} disabled={locked} onchange={() => ontoggle(r.id)} />
             <span class="name">{r.name}</span>
-            {#if r.meta}<span class="meta">{r.meta}</span>{/if}
+            {#if r.meta}<span class="meta sc-num">{r.meta}</span>{/if}
           </label>
         {/each}
       {/each}
