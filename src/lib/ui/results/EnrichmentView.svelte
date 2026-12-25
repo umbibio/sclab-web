@@ -16,7 +16,6 @@
     fmtQ,
     genesText,
     listLabels,
-    resultTitle,
     shortListLabels,
     shortListParts,
     moreText,
@@ -50,7 +49,7 @@
   const shortLists = $derived(e ? shortListLabels(e) : {});
   const shortParts = $derived(e ? shortListParts(e) : {});
   const colls = $derived(e ? collLabels(e, genomeName) : {});
-  const title = $derived(resultTitle(info, genomeName));
+  const title = $derived(info.name);
   const deName = $derived.by(() => {
     const de = e?.de ? results.list.find((r) => r.key === e.de?.key) : undefined;
     return de ? deLabel(de) : null;

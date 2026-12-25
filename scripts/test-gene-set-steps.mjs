@@ -208,6 +208,7 @@ await settle(EN);
 eq(steps.panels[EN].params.collections.value, steps.values[EN].collections, 'the panel answers the stubs as sent');
 eq(steps.reasons(EN).blocked, null, 'Run on');
 has(panelText(), 'Under 5 s', 'ORA estimate');
+eq(enrichUi.autoName(EN), 'Enrichment · ORA · Bradyzoite markers', 'Name placeholder: one collection, no species');
 for (const c of enrichUi.contrastOptions(EN)) enrichUi.toggleContrast(EN, c);
 eq(steps.reasons(EN).blocked, 'Choose a contrast', 'no contrast');
 for (const c of enrichUi.contrastOptions(EN).slice(0, 3)) enrichUi.toggleContrast(EN, c);

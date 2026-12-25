@@ -97,9 +97,17 @@ eq(Object.values(U.collLabels(E, SP)), ['GO BP · Human', 'GO BP · T. gondii', 
 const E1 = { ...E, collections: [E.collections[0], E.collections[2]] };
 eq(Object.values(U.collLabels(E1, SP)), ['GO BP', 'Bradyzoite markers'], 'collection labels: no collision, short');
 const RI = (e, name, params = {}) => ({ key: 'enrichment', kind: 'enrichment', name, params, enrichment: { ...e, method: 'ora' } });
-eq(U.resultTitle(RI(E, 'Enrichment · ORA · GO BP + Bradyzoite markers (2)'), SP), 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers (2)', 'title: names collide, the species; (2) kept');
-eq(U.resultTitle(RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers'), SP), 'Enrichment · ORA · GO BP + Bradyzoite markers', 'title: no collision, as named');
-eq(U.resultTitle(RI(E, 'mine', { name: 'mine' }), SP), 'mine', 'title: a Name the user gave stays');
+// result names (enrichmentNames): species only when collections collide, " (2)" for a repeat, a typed Name as typed
+const named = U.N.nameEnrichmentResults([
+  RI(E, 'Enrichment · ORA · GO BP + Bradyzoite markers'),
+  RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers (2)'),
+  RI(E, 'Enrichment · ORA · GO BP + Bradyzoite markers (3)'),
+  RI(E1, 'mine', { name: 'mine' }),
+  { key: 'de', kind: 'de', name: 'DE · leiden', params: {} },
+], SP).map((r) => r.name);
+eq(named, ['Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'Enrichment · ORA · GO BP + Bradyzoite markers', 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers (2)', 'mine', 'DE · leiden'], 'names: collide with species, no collision short, repeats (2), typed Name and other kinds kept');
+eq(U.N.defaultName('gsea', E1.collections, SP), 'Enrichment · GSEA · GO BP + Bradyzoite markers', 'default name: no collision');
+eq(U.N.defaultName('ora', E.collections, SP), 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'default name: collision');
 eq(U.enrichmentMeta(E), '3 lists · 2,416 tests · 42 significant', 'meta');
 eq(U.exportFileName('Enrichment · ORA · GO BP'), 'enrichment_ora_go_bp.tsv', 'export file name');
 const ora = { kind: 'enrichment', params: { method: 'ora', de_key: 'differential_expression', direction: 'both', padj: 0.05, logfc: 1, alternative: 'greater', min_size: 3, max_size: 0, alpha: 0.05 }, enrichment: E };
@@ -156,12 +164,12 @@ eq([tab.total, tab.rows.length, tab.columns.slice(0, 4), tab.columns.length], [3
 // ---------------------------------------------------------------- the view (plot tab)
 const info = () => results.list.find((r) => r.key === 'enrichment');
 openEnrichment('enrichment');
-eq([plots.active?.kind, plots.label(plots.active)], ['enrichment', 'Enrichment · ORA · GO BP'], 'tab: opened, named after the result');
+eq([plots.active?.kind, plots.label(plots.active)], ['enrichment', 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii'], 'tab: opened, named after the result (colliding collections with their species)');
 const tabs0 = plots.tabs.length;
 openEnrichment('enrichment');
 eq(plots.tabs.length, tabs0, 'tab: opening again focuses it');
 const pa = clean(render(PlotArea, { props: {} }).body);
-has(pa, 'aria-label="Close Enrichment · ORA · GO BP"', 'tab: ×');
+has(pa, 'aria-label="Close Enrichment · ORA · GO BP · Human + GO BP · T. gondii"', 'tab: ×');
 
 await enrichmentViews.load('enrichment');
 const view = () => clean(render(EnrichmentView, { props: { info: info() } }).body);
@@ -239,7 +247,7 @@ openEnrichment('enrichment');
 eq(plots.active?.kind, 'enrichment', 'back to the result tab');
 
 await enrichmentViews.exportTsv(opened);
-eq([saved.at(-1), lastToast()], ['enrichment_ora_go_bp.tsv', 'Exported enrichment_ora_go_bp.tsv'], 'Export TSV: file and toast');
+eq([saved.at(-1), lastToast()], ['enrichment_ora_go_bp_human_go_bp_t_gondii.tsv', 'Exported enrichment_ora_go_bp_human_go_bp_t_gondii.tsv'], 'Export TSV: file and toast');
 
 // ---------------------------------------------------------------- the inspector's compact view
 await enrichmentViews.loadTop('enrichment');

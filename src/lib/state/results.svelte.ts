@@ -4,7 +4,9 @@
 // the views (`result.table`, `result.volcano`); only the lookup here changes when sclab's registry lands.
 import type { DotPlotData, DotRows, ResultInfo, ResultTable } from '../backend';
 import { baseName, saveText } from '../download';
+import { nameEnrichmentResults, speciesName } from '../enrichmentNames';
 import { dataset } from './dataset.svelte';
+import { genomeStore } from './genomes.svelte';
 import { plots } from './plots.svelte';
 import { plotPresets } from './plotPresets.svelte';
 import { resultViews } from './resultViews.svelte';
@@ -179,7 +181,9 @@ class Results {
     }
   }
 
-  private apply(list: ResultInfo[]) {
+  private apply(raw: ResultInfo[]) {
+    // Enrichment results without a Name: named as enrichmentNames does (species when collections collide, " (2)")
+    const list = nameEnrichmentResults(raw, (id) => speciesName(genomeStore.reg, id));
     const views: Record<string, ResultViewState> = {};
     for (const r of list) {
       const old = this.views[r.key];

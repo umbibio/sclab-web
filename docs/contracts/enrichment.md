@@ -114,9 +114,9 @@ With no DE result, sclab's own reason shows instead ("Run Differential Expressio
 - collections, with `short`: "GO BP", or the collection's name
 - `has_go`, `de`, `alpha`, `n_tests`, `n_sig`
 
-The result's name is the run's Name, or "Enrichment · ORA · GO BP + Bradyzoite markers". A rerun adds a result; a name that repeats gets " (2)", " (3)" in run order ("Enrichment · ORA · GO BP (2)"), whatever number the key has.
+The result's name is the run's Name, as typed. Without one the app names it (`src/lib/enrichmentNames.ts`, pure, used by the results store for the list, the plot tab, the header, Export TSV and the delete toast, and by the step for the Name placeholder): "Enrichment · ORA · GO BP + Bradyzoite markers", colliding collections with their species ("GO BP · Human + GO BP · T. gondii"), and a name already taken by an earlier result gets " (2)", " (3)". The rpc's own `name` (species unknown to it) is replaced on the list's arrival. A rerun adds a result.
 
-Collections whose names collide carry their species, only then: the Collection filter ("GO BP · Human", "GO BP · T. gondii"), the header of a result without a Name ("Enrichment · ORA · GO BP · Human + GO BP · T. gondii", resultTitle) and History ("GO · biological process · Human (1,204 sets)"). The step's Collections list is grouped by genome and stays as is.
+Collections whose names collide carry their species, only then: the Collection filter ("GO BP · Human", "GO BP · T. gondii"), the name of a result without a Name ("Enrichment · ORA · GO BP · Human + GO BP · T. gondii") and History ("GO · biological process · Human (1,204 sets)"). The step's Collections list is grouped by genome and stays as is.
 
 Opening a result (a run, View results, a term in the inspector) also selects it in the inspector's Results tab.
 

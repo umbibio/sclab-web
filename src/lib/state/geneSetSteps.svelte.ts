@@ -4,7 +4,6 @@
 // Run reasons sclab doesn't give, and the gene set columns' labels ("% Mitochondrial"). Strings: src/lib/geneSetSteps.ts.
 import type { GeneSetWire, QcFilterStat, ResultInfo } from '../backend';
 import {
-  autoName,
   collShort,
   enrichReason,
   fieldErrors,
@@ -23,8 +22,9 @@ import {
   type EnrichFields,
   type WriteLine,
 } from '../geneSetSteps';
+import { defaultName, speciesName } from '../enrichmentNames';
 import { genomeById } from '../genomes';
-import { COMMON_NAMES, componentView, isCollection, shortName, type GeneSet, type GeneSetCollection, type Reference } from '../references';
+import { componentView, isCollection, type GeneSet, type GeneSetCollection, type Reference } from '../references';
 import { dataset } from './dataset.svelte';
 import { openEnrichment } from './enrichmentView.svelte';
 import { dsInfo } from './datasetInfo.svelte';
@@ -40,14 +40,8 @@ export const QC_STEP = 'qc';
 
 // ---------------------------------------------------------------- the reference and its names
 
-const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
-
 /** A genome's name in labels: its common name ("Human"), else the species shortened ("T. gondii"), else its id */
-export function genomeName(id: string): string {
-  const g = genomeById(genomeStore.reg, id);
-  if (!g) return id.replace(/^[a-z_]+:/, '');
-  return cap(COMMON_NAMES[g.organism] ?? '') || shortName(g.organism_name) || g.name;
-}
+export const genomeName = (id: string): string => speciesName(genomeStore.reg, id);
 
 export interface RefComp {
   genome: string;
@@ -529,7 +523,8 @@ class EnrichUi {
 
   autoName(key: string): string {
     const ch = this.chosen(key);
-    return ch.length ? autoName(this.method(key), ch.map((c) => collShort(c.item))) : '';
+    // as the result will be named (enrichmentNames): colliding collections with their species
+    return ch.length ? defaultName(this.method(key), ch.map((c) => ({ id: c.id, short: collShort(c.item), component: c.item.component })), genomeName) : '';
   }
 
   block(key: string): string | null {

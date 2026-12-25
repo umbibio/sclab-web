@@ -10,6 +10,7 @@ export { plots } from '../src/lib/state/plots.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { openPending } from '../src/lib/state/session';
 export * from '../src/lib/state/enrichment';
+export * as N from '../src/lib/enrichmentNames';
 export { enrichmentViews, openEnrichment } from '../src/lib/state/enrichmentView.svelte';
 export { qRampColor } from '../src/lib/plot/colormaps';
 export { mockEnrichmentRun, mockEnrichmentReset } from '../src/lib/backend/mockEnrichment';
