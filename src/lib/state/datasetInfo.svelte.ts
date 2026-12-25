@@ -267,8 +267,13 @@ class DatasetInfoState {
 
   // ------------------------------------------------------------------ saving
 
+  /** Each save as asked (before it runs): the Datasets page keeps it in the dataset's record too, so a reload or a
+   *  crash before the next browser copy keeps it. */
+  onSave: (info: Info) => void = () => {};
+
   /** Set fields (sclab.dataset_info.write: the named ones only; null removes). Queued: one save runs at a time. */
   save(info: Info): Promise<void> {
+    this.onSave(info);
     Object.assign(this.pending, info);
     return this.flush();
   }

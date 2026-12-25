@@ -21,7 +21,7 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
 - **Raw source**: opened from a source with no successful History step. Identified by content: the file's SHA-256
   (streamed in the worker, `file.sha256`) and the content signature (`lineage.signature`). Opening the same file
   (hash, e.g. after a reload) or a re-saved one (the signature of a raw entry) finds its entry: "Recognized … · info
-  restored" (not written: kept as edits for the next load), the entry keeps its name, a new file joins its sources.
+  restored" only when a value was written ("Recognized …" otherwise; not written: kept as edits for the next load), the entry keeps its name, a new file joins its sources.
   When the entry's browser copy is that file plus only Edit Dataset Info steps, the reopened dataset writes to it on
   Unload (one Stored row); a copy with other steps is left alone. An empty info read never replaces an entry's info.
 - **Ordinary save** (Save…, Export…, under the entry's name) and a step: the same entry; when the content changed,
@@ -35,6 +35,8 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
 - **Info differs**: a processed entry's description (title, description, tissue, assay, suspension type, donor,
   development stage) differs from its raw record's: "Differs from the raw source · Update source · Keep". Keep
   remembers the raw record's info; a change there shows the line again.
+- The open dataset: each Info save goes into its entry too (as edits, `infoEdits`), so a reload or a crash before
+  the next browser copy keeps it; the next load writes what the data lacks.
 - A dataset not open: Info tab edits are kept in its entry (`infoEdits`, null = removed) and written through Edit
   Dataset Info once its load is over (the values only: an obs column's summary as `dataset_info.get` reads it is never
   sent); the entry drops them when the step succeeded.
@@ -51,11 +53,13 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   species field). The strains also go into obs `strain` when every sample has at most one (the open dataset's through
   Edit Dataset Info, one map from the sample column; another's on its next load); a sample with two strains keeps
   them in the record only. Removing a species in Info that samples were set to use asks "2 samples use Toxoplasma
-  gondii · remove it from them too?" ("1 sample uses … · remove it from that sample too?"); samples left at the
-  default follow Info.
+  gondii · remove it from them too?" ("1 sample uses … · remove it from that sample too?"), Cancel / Remove (Cancel
+  keeps it); samples left at the default follow Info. Any removal: the toast "Removed Toxoplasma gondii · Undo"
+  (Undo puts back Info and every sample's setting, strains included). The popover closes on Escape, a click outside
+  or a second click on its cell.
 - **Reference not in the library**: Info and the list show its name as last seen (`refName`, "GRCh38 · Ensembl 110")
   with muted "· not in your library"; Add genome… opens the assistant with that name filled in.
-- **Duplicate**: one new entry, with its browser copy (linked before the storage read, so the copy never migrates as
+- **Duplicate**: one new entry ("pbmc-12k copy", then "pbmc-12k copy (2)", against the records' names too), with its browser copy (linked before the storage read, so the copy never migrates as
   an entry of its own); copying stored data (a browser copy, or the current dataset written there) asks nothing; a second
   copy in a kernel's memory asks only when it would go over the memory limit.
 
@@ -67,6 +71,9 @@ segments All · Open · Stored · Not stored filter them; the filter text matche
 Actions by status: Analyze (current), Switch to, Load, Open source again (row button "Open source"), Locate file…,
 Open… (a record: the file opened next is linked to it, then its Add on open columns are attached). ⋯: Download
 .h5ad, Duplicate, Unload, Remove from list…. List ⋯: Merge…, Export list…, Export records…, Import records….
+
+Escape closes the top one only (a confirm or the column picker, then a popover or menu, the checklist), focus back
+on what opened it; with none open, the dataset view goes back. A dialog of another part of the app handles its own.
 
 Columns (Mockups 2026-12-24): Name (the rest, min 240 px) · Cells × genes 136 px right-aligned · Species 168 px ·
 Reference 192 px · Status 184 px (short tags, full text in the tooltip) · Last opened 96 px (`--sc-w-col-md`, muted

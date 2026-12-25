@@ -49,11 +49,30 @@
   const store = $derived(dp.storage);
   const conf = $derived(dp.confirmView);
 
+  // a popover, menu or dialog closed (Escape, Cancel, outside): focus goes back to what opened it
+  let opener: HTMLElement | null = null;
+  let wasOpen = false;
+  $effect(() => {
+    const open = !!(dp.confirm || dp.picker || dp.pop || dp.menu || dsInfo.checkOpen);
+    const at = dp.pop?.at;
+    if (open && !wasOpen) opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : at != null ? (document.querySelector<HTMLElement>(at ? `[data-dsv-species="${CSS.escape(at)}"]` : '[data-dsv-bulk]') ?? null) : null;
+    if (!open && wasOpen) {
+      const o = opener;
+      opener = null;
+      const a = document.activeElement;
+      if (o?.isConnected && (!a || a === document.body || !a.isConnected)) queueMicrotask(() => o.focus());
+    }
+    wasOpen = open;
+  });
+
   function winDown(e: PointerEvent) {
     if (dp.menu && !(e.target as Element | null)?.closest?.('[data-dsp-menu]')) dp.menu = null;
   }
   function winKey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
+    // a dialog of another part of the app (S3 access, the Add genome assistant) handles its own Escape
+    const modal = document.querySelector('[aria-modal="true"]');
+    if (modal && !modal.closest('[data-dsp-confirm], [data-dsp-picker]')) return;
     if (dp.escape()) {
       e.preventDefault();
       e.stopPropagation();

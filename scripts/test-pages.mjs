@@ -225,7 +225,7 @@ const by = (name) => page.find((p) => p.it.name === name);
   eq(P.DS_TEXT.dupConfirm('pbmc-12k', 1.4 * GB, 3.5 * GB, 4 * GB), `Duplicate pbmc-12k? · uses about 1.4${NB}GB · 3.5 of 4.0${NB}GB after`, 'the confirm line');
   eq(P.DS_TEXT.duplicated('pbmc-12k copy'), 'Duplicated as pbmc-12k copy', 'the toast');
   eq(P.copyName('pbmc-12k', ['pbmc-12k']), 'pbmc-12k copy', 'copy name');
-  eq(P.copyName('pbmc-12k', ['pbmc-12k', 'PBMC-12k copy']), 'pbmc-12k copy 2', 'copy name taken: copy 2');
+  eq(P.copyName('pbmc-12k', ['pbmc-12k', 'PBMC-12k copy']), 'pbmc-12k copy (2)', 'copy name taken: copy (2)');
   eq(P.DS_TEXT.fingerprint('3f2a' + '0'.repeat(56) + '9c1d'), 'Fingerprint 3f2a…9c1d', 'Fingerprint 3f2a…9c1d');
   console.log('ok Datasets page: Saved, Duplicate');
 }

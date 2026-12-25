@@ -491,14 +491,33 @@ records.load();
   await dp.applyPop(row);
   row = dp.rowOf(records.get(lost.id));
   eq([dp.sampleSpecies(row, 's1').length, records.get(lost.id).infoEdits?.strain], [2, before], 'two strains on a sample: in the record only');
-  // removing a species in Info that samples use asks
+  // Escape closes the popover only (the dataset view stays), then the checklist, then the view goes back
+  dp.openPop(row, ['s1']);
+  eq([dp.escape(), dp.pop, dp.view], [true, null, lost.id], 'Escape: the popover closes, the view stays');
+  dsInfo.checkOpen = true;
+  eq([dp.escape(), dsInfo.checkOpen, dp.view], [true, false, lost.id], 'Escape: the checklist closes, the view stays');
+  // removing a species in Info that samples use asks; Cancel keeps it
+  const orgs2 = [{ organism: 'Homo sapiens' }, { organism: 'Toxoplasma gondii' }];
+  const setBefore = structuredClone(records.get(lost.id).sampleSpecies);
   let removed = false;
-  dp.removeSpecies(row, 'Toxoplasma gondii', 'Toxoplasma gondii', () => (removed = true));
-  eq([dp.confirm?.kind, dp.confirmView?.title, removed], ['species', '2 samples use Toxoplasma gondii · remove it from them too?', false], 'removing a used species asks');
+  const dropTg = () => ((removed = true), records.setInfo(lost.id, { organisms: [{ organism: 'Homo sapiens' }] }, true));
+  const putBack = () => records.setInfo(lost.id, { organisms: orgs2 }, true);
+  dp.removeSpecies(row, 'Toxoplasma gondii', 'Toxoplasma gondii', dropTg, putBack);
+  eq([dp.confirm?.kind, dp.confirmView?.title, dp.confirmView?.buttons.map((b) => b.label), removed], ['species', '2 samples use Toxoplasma gondii · remove it from them too?', ['Cancel', 'Remove'], false], 'removing a used species asks: Cancel / Remove');
+  eq([dp.escape(), dp.confirm, dp.view, removed], [true, null, lost.id, false], 'Escape (or Cancel): the confirm closes, the species stays');
+  dp.removeSpecies(row, 'Toxoplasma gondii', 'Toxoplasma gondii', dropTg, putBack);
   dp.confirmView.buttons.at(-1).run();
   await settle();
   row = dp.rowOf(records.get(lost.id));
   ok(removed && !dp.sampleSpecies(row, 's1').some((x) => x.species === 'Toxoplasma gondii') && dp.sampleSpecies(row, 's2').length === 0, 'removed, and from the samples');
+  const undoToast = toasts.msgs.at(-1);
+  eq([undoToast.text, undoToast.act?.label], ['Removed Toxoplasma gondii', 'Undo'], 'the toast "Removed Toxoplasma gondii · Undo"');
+  undoToast.act.run();
+  await settle();
+  eq([records.get(lost.id).info.organisms, records.get(lost.id).sampleSpecies], [orgs2, setBefore], 'Undo: Info and every sample (strains too) as before');
+  row = dp.rowOf(records.get(lost.id));
+  await dp.setSamples(row, { s2: [{ species: 'Toxoplasma gondii' }] });
+  row = dp.rowOf(records.get(lost.id));
   dp.removeSpecies(row, 'Homo sapiens', 'Homo sapiens', () => {});
   eq(dp.confirmView?.title, '1 sample uses Homo sapiens · remove it from that sample too?', 'singular');
   dp.confirm = null;
@@ -523,16 +542,20 @@ records.load();
   await settle();
   await dp.refresh(); // the storage read after it: the new copy already has its entry
   const dup = records.list.at(-1);
+  eq(dup.name, 'gamma copy', 'its name');
   eq([dp.confirm, records.list.length, dup.copy?.id === copyId(datasets.list.find((d) => d.entry === dup.id)), dp.statusOf(dup, undefined)], [null, n0 + 1, true, 'stored'], 'Duplicate: no ask, exactly one new entry, Stored (its browser copy)');
+  datasets.list = datasets.list.filter((d) => d.entry !== dup.id); // a reload: the first copy only in the records
   await dp.duplicate(dp.rowOf(records.get(g.entry)));
   await settle();
   await dp.refresh();
-  eq(records.list.length, n0 + 2, 'a second Duplicate: one more entry');
+  eq([records.list.length, records.list.at(-1).name], [n0 + 2, 'gamma copy (2)'], 'a second Duplicate: one more entry, numbered');
   // the same file opened again after a reload: its entry (info restored), its browser copy kept, one row
   const d1 = await openFile(file('delta.h5ad', 'delta'));
   const de = records.get(d1.entry);
   await dsInfo.ensure();
-  await dsInfo.save({ title: 'Delta run' }); // an Edit Dataset Info step: the copy is the file + its info
+  const saving = dsInfo.save({ title: 'Delta run' }); // an Edit Dataset Info step: the copy is the file + its info
+  eq(records.get(de.id).info?.title, 'Delta run', 'Info typed on the open dataset: in its record at once');
+  await saving;
   await settle();
   await datasets.unload(d1.id);
   await until(() => !datasets.isOpen(d1) && idle(), 'delta unloaded');
@@ -547,6 +570,18 @@ records.load();
   await until(() => !datasets.isOpen(d2) && idle(), 'delta unloaded again');
   await dp.refresh();
   eq([records.list.length, records.list.filter((e) => e.name === 'delta').length, records.get(de.id).info?.title, dp.statusOf(records.get(de.id), undefined)], [n1, 1, 'Delta run', 'stored'], 'Unload: one Stored row, its info kept');
+  // nothing to restore: no "info restored"
+  const p1 = await openFile(file('eps.h5ad', 'eps'));
+  await datasets.unload(p1.id);
+  await until(() => !datasets.isOpen(p1) && idle(), 'eps unloaded');
+  records.update(p1.entry, (x) => void Object.assign(x, { info: null, infoEdits: undefined }));
+  datasets.list = datasets.list.filter((d) => d.id !== p1.id);
+  const p2 = await openFile(file('eps.h5ad', 'eps'));
+  await until(() => idle(), 'eps reopened');
+  const rec = toasts.msgs.map((t) => t.text).filter((t) => t.startsWith('Recognized eps')).at(-1) ?? '';
+  eq([p2.entry, /^Recognized eps\.h5ad · opened .+ as eps$/.test(rec)], [p1.entry, true], 'reopened, nothing restored: no "info restored"');
+  await datasets.unload(p2.id);
+  await until(() => !datasets.isOpen(p2) && idle(), 'eps unloaded again');
   // an empty read never replaces the info
   records.captured(d2, { info: { title: '' } });
   eq(records.get(de.id).info?.title, 'Delta run', 'an empty capture keeps the info');

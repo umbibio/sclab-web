@@ -35,6 +35,9 @@ function hasValues(info: Record<string, unknown> | null | undefined): boolean {
 export const RECORDS_KEY = 'sclab.datasetRecords';
 
 /** History entries that changed the data. */
+/** Info written into the open dataset: the number of values written (0: it held them), false when not written. */
+type Restore = (info: Record<string, unknown>) => Promise<number | false>;
+
 const INFO_STEP = 'dataset_info';
 const INFO_LABEL = 'Edit Dataset Info';
 const done = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success');
@@ -202,11 +205,11 @@ class Records {
    *  signature find its entry: the same file (exact hash), or a re-saved one (signature of a raw entry): "Recognized
    *  pbmc_10k_v3.h5ad · opened Dec 20 as pbmc_raw.h5ad · info restored"; else a new entry. `rename`: give the session
    *  dataset the entry's name. Returns once known (work tracked for tests). */
-  opened(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<boolean> }): Promise<void> {
+  opened(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: Restore }): Promise<void> {
     return this.track(this.identify(r, hooks));
   }
 
-  private async identify(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<boolean> }) {
+  private async identify(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: Restore }) {
     const src = r.source;
     const file = src?.kind === 'file' ? src.file : null;
     const summary = dataset.summary;
@@ -251,12 +254,15 @@ class Records {
       this.adoptCopy(r, e);
       if (recognized) {
         const info = { ...writableInfo(e.info ?? {}), ...(e.infoEdits ?? {}) };
+        let restored = 0;
         if (Object.keys(info).length) {
           // not written: kept as edits, on top of what the next Unload reads, written at the next load
-          const ok = await hooks.restoreInfo(info).catch(() => false);
-          this.update(e.id, { infoEdits: ok ? undefined : info });
+          const n = await hooks.restoreInfo(info).catch(() => false as const);
+          this.update(e.id, { infoEdits: n === false ? info : undefined });
+          restored = n || 0;
         }
-        toasts.push('success', T.recognized(fileName, dayText(was), prevName));
+        // "· info restored" only when a value was written
+        toasts.push('success', restored ? T.recognized(fileName, dayText(was), prevName) : T.recognizedPlain(fileName, dayText(was), prevName));
       } else if (linked || expected === e) {
         await this.applyEdits(e.id, hooks.restoreInfo);
         toasts.push('success', file ? T.loadedLinked(prevName, fileName) : T.loaded(prevName));
@@ -435,11 +441,11 @@ class Records {
 
   /** The info edited while not open, written into the dataset now open (`restore`: the dataset_info step); kept until
    *  that worked. */
-  async applyEdits(id: string, restore: (info: Record<string, unknown>) => Promise<boolean>): Promise<void> {
+  async applyEdits(id: string, restore: Restore): Promise<void> {
     const edits = this.get(id)?.infoEdits;
     if (!edits || !Object.keys(edits).length) return;
-    const ok = await restore($state.snapshot(edits) as Record<string, unknown>).catch(() => false);
-    if (ok) this.update(id, (x) => void (x.infoEdits = undefined));
+    const n = await restore($state.snapshot(edits) as Record<string, unknown>).catch(() => false as const);
+    if (n !== false) this.update(id, (x) => void (x.infoEdits = undefined));
   }
 
   /** Copy this entry's info to its raw source (Update source) / remember that it differs on purpose (Keep). */

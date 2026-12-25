@@ -18,17 +18,21 @@
   const chipOf = (x: { species: string; strain?: string }) => (x.strain ? `${dp.speciesName(x.species)} · ${x.strain}` : dp.speciesName(x.species));
   const tipOf = (l: { species: string; strain?: string }[]) => l.map((x) => (x.strain ? `${dp.speciesFull(x.species)} · ${x.strain}` : dp.speciesFull(x.species))).join(' + ');
 
-  function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && dp.pop) {
-      e.stopPropagation();
-      dp.pop = null;
-    }
+  // a click outside closes it (its cell, clicked again, too: below); Escape: the page's (state/datasetsPage escape())
+  function winDown(e: PointerEvent) {
+    if (dp.pop && !(e.target as Element | null)?.closest?.('[data-dsv-species-pop], [data-dsv-species], [data-dsv-bulk]')) dp.pop = null;
+  }
+  function toggle(keys: string[], at: string) {
+    if (dp.pop?.id === row.id && dp.pop.at === at) dp.pop = null;
+    else dp.openPop(row, keys, at);
   }
 </script>
 
+<svelte:window onpointerdown={winDown} />
+
 {#snippet popover()}
   {#if pop}
-    <div class="pop" role="dialog" aria-label={T.speciesStrain} tabindex="-1" onkeydown={onKey} data-dsv-species-pop>
+    <div class="pop" role="dialog" aria-label={T.speciesStrain} tabindex="-1" data-dsv-species-pop>
       {#each pop.rows as p, i (p.species)}
         <div class="prow">
           <label class="chk" title={dp.speciesFull(p.species)}>
@@ -51,7 +55,7 @@
   {#if s && s.col && s.rows.length}
     {#if dp.picked.length}
       <div class="bar anchor" data-dsv-samples-bar>
-        <button type="button" class="link" data-sc="link" data-dsv-bulk disabled={!list.length} aria-expanded={pop?.at === ''} onclick={() => dp.openPop(row, dp.picked, '')}>{T.setForN(dp.picked.length)}</button>
+        <button type="button" class="link" data-sc="link" data-dsv-bulk disabled={!list.length} aria-expanded={pop?.at === ''} onclick={() => toggle(dp.picked, '')}>{T.setForN(dp.picked.length)}</button>
         {#if pop?.at === ''}{@render popover()}{/if}
       </div>
     {/if}
@@ -69,7 +73,7 @@
             {#if !list.length}
               <button type="button" class="link muted-link" data-sc="link" data-dsv-no-species onclick={() => (dp.tab = 'info')}>{T.noSpeciesInfo}</button>
             {:else}
-              <button type="button" class="cellbtn" aria-label={`${T.speciesStrain} · ${r.id}`} aria-expanded={pop?.at === r.id} title={tipOf(sp) || undefined} data-dsv-species={r.id} onclick={() => dp.openPop(row, [r.id])}>
+              <button type="button" class="cellbtn" aria-label={`${T.speciesStrain} · ${r.id}`} aria-expanded={pop?.at === r.id} title={tipOf(sp) || undefined} data-dsv-species={r.id} onclick={() => toggle([r.id], r.id)}>
                 {#each sp as x (x.species)}<span class="chip">{chipOf(x)}</span>{:else}<span class="muted">—</span>{/each}
               </button>
               {#if pop?.at === r.id}{@render popover()}{/if}

@@ -142,13 +142,22 @@ class DatasetsPage {
   constructor() {
     // the records' copy of the current dataset's info and samples (the Info editor's last read)
     records.refName = (id) => library.get(id)?.name ?? '';
+    // Info typed on the open dataset: in its record at once (as edits, written into the data at its next load when
+    // the browser copy is older); per-cell maps ({from, map}) stay in the data only
+    dsInfo.onSave = (info) => {
+      const e = records.of(datasets.current ?? undefined);
+      if (!e) return;
+      const plain = Object.fromEntries(Object.entries($state.snapshot(info) as Record<string, unknown>).filter(([, v]) => !(v && typeof v === 'object' && !Array.isArray(v) && ('map' in v || 'from' in v))));
+      if (Object.keys(plain).length) records.setInfo(e.id, plain, true);
+    };
     records.snapshotInfo = () => {
       const d = dsInfo.data;
       if (!d || dsInfo.forCurrent === false) return {};
       return { info: d.info, samples: this.samplesOf(), checklist: dsInfo.items.map((i) => ({ ...i })) };
     };
     // info kept in the records goes into the dataset through sclab's dataset_info step
-    // (only the values: an obs column's summary is not one); true when the dataset holds them after
+    // (only the values: an obs column's summary is not one); the number of values written (0: it held them all
+    // already), false when not written
     datasets.restoreInfo = async (id, info) => {
       await this.until(() => datasets.currentId !== id || (steps.canRunBasic && !dataset.pending), 120000);
       if (id !== datasets.currentId) return false;
@@ -159,7 +168,7 @@ class DatasetsPage {
       dsInfo.error = '';
       if (Object.keys(patch).length) await dsInfo.save(patch);
       // written is enough: an obs field (a value for every cell, a per-sample map) reads back as the column's summary
-      return id === datasets.currentId && !dsInfo.error;
+      return id === datasets.currentId && !dsInfo.error ? Object.keys(patch).length : false;
     };
   }
 
@@ -420,11 +429,13 @@ class DatasetsPage {
   }
 
   /** Esc: a menu, the checklist, a dialog, then the dataset view. */
+  /** Escape: the top one only (a dialog, then a popover or menu); with none open, the dataset view goes back. */
   escape(): boolean {
-    if (this.menu) this.menu = null;
-    else if (this.checkOpen) this.checkOpen = false;
+    if (this.confirm) this.confirm = null;
     else if (this.picker) this.picker = null;
-    else if (this.confirm) this.confirm = null;
+    else if (this.pop) this.pop = null;
+    else if (this.menu) this.menu = null;
+    else if (dsInfo.checkOpen || this.checkOpen) dsInfo.checkOpen = this.checkOpen = false;
     else if (this.view) this.back();
     else return false;
     return true;
@@ -1034,21 +1045,31 @@ class DatasetsPage {
     this.picked = this.picked.length === keys.length ? [] : [...keys];
   }
 
-  /** Info's × on a species: samples set to use it ask first ("2 samples use Toxoplasma gondii · remove it from them
-   *  too?"); then they lose it. Samples left as they were follow Info. `remove`: the Info edit. */
-  removeSpecies(row: DsRow, organism: string, name: string, remove: () => void) {
+  /** Info's × on a species: samples set to use it by hand ask first ("2 samples use Toxoplasma gondii · remove it
+   *  from them too?", Cancel keeps it); samples left at the default follow Info. Then the toast "Removed Toxoplasma
+   *  gondii · Undo": Undo puts back Info and every sample's setting, strains included. `remove`: the Info edit;
+   *  `restore`: Info as it was. */
+  removeSpecies(row: DsRow, organism: string, name: string, remove: () => unknown, restore: () => unknown = () => {}) {
     const set = row.e.sampleSpecies ?? {};
     const keys = Object.keys(set).filter((k) => set[k].some((x) => x.species === organism));
-    if (!keys.length) return remove();
-    this.confirm = {
-      kind: 'species',
-      id: row.id,
-      line: T.speciesUsed(keys.length, name),
-      run: () => {
-        void this.setSamples(row, Object.fromEntries(keys.map((k) => [k, set[k].filter((x) => x.species !== organism)])));
-        remove();
-      },
+    const before = $state.snapshot(set) as Record<string, SampleSpecies[]>;
+    const had = row.e.sampleSpecies != null;
+    const go = async () => {
+      if (keys.length) await this.setSamples(row, Object.fromEntries(keys.map((k) => [k, set[k].filter((x) => x.species !== organism)])));
+      await remove();
+      toasts.push('success', T.removed(name), {
+        label: T.undo,
+        run: () =>
+          void (async () => {
+            await restore();
+            const now = this.rowOf(records.get(row.id) ?? row.e);
+            await this.setSamples(now, before);
+            if (!had) records.update(row.id, (x) => void (x.sampleSpecies = undefined));
+          })(),
+      });
     };
+    if (!keys.length) return void go();
+    this.confirm = { kind: 'species', id: row.id, line: T.speciesUsed(keys.length, name), run: () => void go() };
   }
 
   /** History, newest first: the current dataset's now (with the records' events), another's as last open. */

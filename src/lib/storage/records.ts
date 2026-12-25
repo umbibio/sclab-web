@@ -552,6 +552,7 @@ export const DSP_TEXT = {
   unloaded: (name: string, size: string) => `Unloaded ${name} · ${size} freed`,
   switchedTo: (name: string) => ` · switched to ${name}`,
   removed: (name: string) => `Removed ${name}`,
+  undo: 'Undo',
   deletedCopy: (size: string) => `Deleted browser copy · ${size} freed`,
   exportedList: 'Exported datasets.csv',
   exportedRecords: (n: number) => `Exported ${plural(n, 'record')}`,
@@ -559,6 +560,7 @@ export const DSP_TEXT = {
   nameEmpty: "Name can't be empty",
   notRecords: 'Not a records file · choose a sclab-records.json file',
   recognized: (file: string, date: string, name: string) => `Recognized ${file} · opened ${date} as ${name} · info restored`,
+  recognizedPlain: (file: string, date: string, name: string) => `Recognized ${file} · opened ${date} as ${name}`,
   recognizedHist: (file: string, cells: number, name: string) => `${file} · ${plural(cells, 'cell')} · recognized as ${name}`,
   // dataset view
   banner: 'No data stored · info and history are kept',

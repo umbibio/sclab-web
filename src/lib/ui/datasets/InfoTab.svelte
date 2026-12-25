@@ -165,7 +165,7 @@
             </select>
             <input class="field" data-sc="field" type="text" name="strain-{i}" list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={s.strain} onchange={(e) => editSp(i, 'strain', e.currentTarget.value.trim())} />
             <datalist id="dsi-strains-{i}">{#each strainsOf(s.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
-            <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => dp.removeSpecies(row, s.organism, orgName(s.organism), () => void setSpecies(species.filter((_, j) => j !== i)))}><Icon name="x" size={14} /></button>
+            <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => { const was = species.map((x) => ({ ...x })); dp.removeSpecies(row, s.organism, orgName(s.organism), () => setSpecies(species.filter((_, j) => j !== i)), () => setSpecies(was)); }}><Icon name="x" size={14} /></button>
           </div>
         {/each}
         {#if adding}

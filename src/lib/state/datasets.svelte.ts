@@ -1172,7 +1172,7 @@ class Datasets {
 
   /** Info kept in the records (a recognized raw file; edits made on the Info tab while it was not open) written into
    *  the current dataset (state/datasetInfo.svelte.ts saves through sclab's dataset_info step). */
-  restoreInfo: (id: string, info: Record<string, unknown>) => Promise<boolean> = async () => false;
+  restoreInfo: (id: string, info: Record<string, unknown>) => Promise<number | false> = async () => false;
 
   private uniqueName(base: string): string {
     const used = (n: string) => this.list.some((d) => d.name.toLowerCase() === n.toLowerCase());
@@ -2008,7 +2008,8 @@ class Datasets {
     const r = this.rec(id);
     if (!r || this.dupBlock(r)) return null;
     this.closeMenu();
-    const name = copyName(r.name, this.list.map((d) => d.name));
+    // against the records too: an earlier copy not in this session (after a reload) keeps its name
+    const name = copyName(r.name, [...this.list.map((d) => d.name), ...records.list.map((e) => e.name)]);
     const cur = r.id === this.currentId;
     if (cur) await this.measure(r);
     const t = steps.beginDatasetJob({ kind: 'switch', title: 'Duplicating dataset', cancel: false, name }, DS_TEXT.duplicating(r.name));
