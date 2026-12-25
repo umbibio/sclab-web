@@ -261,7 +261,7 @@ gene table), `src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the
 `ExtraSequencesDialog.svelte`, `GafDialog.svelte`; the mock backend's mirrors of sclab: `src/lib/backend/mockGeneSets.ts`.
 Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/test_references.py`.
 
-### Shapes and checks (sclab 0.5.0.dev96)
+### Shapes and checks (sclab 0.5.0.dev97)
 
 - Reference: the registry's `references` section (`sclab.genomes`), so it is stored with the registry (this browser's
   `sclab.genomes.v2`, and `<root>/.sclab/genomes.json` with a kernel), merged per entry (`modified`, tombstones in
@@ -281,6 +281,15 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   `ambiguous`. That gives the line under Components: "<dataset> · 98% of genes
   found in this reference" (muted; whole percents, rounded down, the name without its extension), or "<dataset> · 312
   genes not in this reference" (amber) under 90% found (`FOUND_NOTABLE`; the spec has no threshold).
+- Gene Set Scores (dev97) records each gene table sent by reference, `{source, n, sha}` (sclab's `gene_table_sha`),
+  not its rows. `source` is the file a replay reads it from again with `gtf_genes` (GTF / GFF3 only): the app sends
+  `gene_table_sources`, per component the GFF / GTF the table was made from (Make gene table: the table file's
+  `meta.source.sha256`, in Files) or else the release's annotation URL; the rpc keeps a source only when `gtf_genes`
+  of it gives the table sent (same sha), else null. So an uploaded or hosted TSV table, or one made from a GFF3 whose
+  IDs keep the `gene:` prefix, is recorded without a source, and a replay of that entry is refused before anything
+  is applied with sclab's reason ("The gene table of '…' (n rows, sha256:…) was recorded without its source: …"), shown
+  as "Replay stopped at Gene sets · <reason>". The registry is sent without the annotations' `table` (a TSV, not a
+  `gtf_genes` source). The mock records the source sent (else the annotation's table) without checking it.
 - An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's
   sequence names (app-side; sclab has no FASTA reader).
 - Gene set (`sclab.gene_sets`): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,

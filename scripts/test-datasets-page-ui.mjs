@@ -13,7 +13,9 @@
 //  10. the visual review's fixes: Info edits made while Stored written on Load (values only, not an obs summary);
 //      Unload of a dataset with no browser copy writes one (Stored); Open… applies Add on open and the open
 //      dataset's picker starts with nothing ticked; Source file not found kept; S3 sources ("Source in S3", Open
-//      source again: the S3 dialog on the bucket); Samples species and strain; Duplicate of stored data asks nothing.
+//      source again: the S3 dialog on the bucket); Samples species and strain; Duplicate of stored data asks nothing;
+//  11. sclab dev97: a large store opened in view only is not signed (no hash, no signature); loaded, it is signed
+//      (lineage.read refresh) and then matched by its content to its raw entry.
 //
 //   node scripts/test-datasets-page-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -45,7 +47,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => true, persist: async () => true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, openView, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -224,6 +226,10 @@ records.load();
   eq([made.lineage.activity.type, made.lineage.derived_from[0].cells], ['save_as', null], 'activity save_as');
   eq(records.get(raw.id).name, 'pbmc_raw', 'the raw record stays');
   eq(dp.rowOf(made).line, 'from pbmc_raw · 1 step', 'the line under the name (the info restored: one Edit Dataset Info step)');
+  // sclab dev97's save_as fills its steps (the app adds none): the History entries run under the old id, both ends in
+  const st = made.lineage.derived_from[0].steps;
+  const hist = dataset.summary.history;
+  eq([st?.from, st?.to, st?.history_hash], [0, hist.length - 1, made.lineage.content_history.at(-1).history_hash], "save as: sclab's steps, from the load to the last entry");
   section('6. save as new vs ordinary save');
 }
 
@@ -586,6 +592,29 @@ records.load();
   records.captured(d2, { info: { title: '' } });
   eq(records.get(de.id).info?.title, 'Delta run', 'an empty capture keeps the info');
   section('10. the visual review fixes');
+}
+
+// ================================================================ 11. a large store: signed once loaded, then matched
+{
+  const raw = byName('pbmc_raw');
+  ok(raw?.raw && !datasets.list.some((d) => d.entry === raw.id), 'pbmc_raw: a raw entry, not open');
+  const count = records.list.length;
+  const f = file('pbmc_store.zarr', 'pbmc raw');
+  await dataset.prepare({ kind: 'file', file: f });
+  await openView();
+  await until(() => idle() && datasets.current?.source?.file === f, 'view pbmc_store.zarr');
+  await settle();
+  const r = datasets.current;
+  const made = records.get(r.entry);
+  eq([made.lineage.content_signature, made.lineage.sources[0]?.file_sha256, made.lineage.content_history[0]?.content_signature], [null, null, null], 'view only, a large store: not signed on open, no file hash');
+  eq([records.list.length, r.entry !== raw.id], [count + 1, true], 'an entry of its own until loaded (nothing to match it by)');
+  await steps.loadDataset();
+  await settle();
+  eq(r.entry, raw.id, 'loaded: signed, then matched by its content to the raw entry');
+  eq([records.list.length, records.get(made.id)], [count, undefined], 'the entry made on open is dropped');
+  ok(toasts.msgs.some((t) => /^Recognized pbmc_store\.zarr · opened .+ as pbmc_raw/.test(t.text.replace(/\u00a0/g, ' '))), 'the Recognized toast');
+  ok(/^cs1:/.test(records.get(raw.id).lineage.content_signature), "the data carries the raw entry's signed record");
+  section('11. a large store: signed once loaded, then matched');
 }
 
 console.log(`test-datasets-page-ui: ${n} checks passed`);

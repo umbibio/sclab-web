@@ -11,6 +11,8 @@ its ``references`` section, sclab 0.5.0.dev92+) and ``sclab.gene_sets``.
 - :func:`guess`: ``guess_genomes`` with the user's registry, of the open dataset or of a file's gene ids and header.
 - :func:`summary`: ``assign_summary`` of the open dataset's genes for one of the user's references.
 - :func:`gene_ids`: ``gtf_gene_ids`` of a construct's GTF / GFF3 (an extra's genes).
+- :func:`table_sources`: Gene Set Scores' ``gene_table_sources`` that read back to the tables sent (sclab dev97 records
+  each gene table by reference, ``{source, n, sha}``).
 - Gene sets (``sclab.gene_sets``; the app stores them, in sclab's JSON): :func:`set_errors` (``validate``),
   :func:`parse_list` (``parse_gene_list``), :func:`match_list` (``match``), :func:`go_sets` (``read_obo`` +
   ``read_gaf`` + ``go_collections``: a GAF's GO collections BP, MF, CC).
@@ -30,6 +32,7 @@ its ``references`` section, sclab 0.5.0.dev92+) and ``sclab.gene_sets``.
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
@@ -285,6 +288,49 @@ def summary(doc: Any, reference: str, adata, gene_tables: dict | None = None) ->
         for r in rows
     ]
     return {"available": True, "rows": out, "total": int(adata.n_vars)}
+
+
+def _source_table(source: str):
+    """``gtf_genes`` of a gene table's source (a path, a library path localized, or an http(s) URL), read once per
+    file version (a URL: once)."""
+    from . import files
+
+    path = files.localize(source)
+    if isinstance(path, str) and not path.startswith(("http://", "https://")):
+        st = os.stat(path)
+        return path, _read_source(os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    return path, _read_source(path, 0, 0)
+
+
+@functools.lru_cache(maxsize=8)
+def _read_source(path: str, mtime_ns: int, size: int):
+    g = _g()
+    table = g.gtf_genes(path)
+    return g.gene_table_sha(table), len(table)
+
+
+def table_sources(sources: Any, tables: Any) -> dict:
+    """Gene Set Scores' ``gene_table_sources`` (``{component genome id: path or URL}``, sclab dev97) as the run records
+    them: only those a replay can read back. sclab re-reads a recorded source with ``gtf_genes`` and refuses the replay
+    when its ``gene_table_sha`` differs from the table the run used; so a source is kept (localized: this backend's
+    copy of a library file) when it reads to the same sha as ``tables[component]`` (the table sent), else dropped and
+    sclab records no source for that table (the app sends the registry without annotation tables: its gene tables are
+    TSV files ``gtf_genes`` doesn't read). A GFF3 whose gene IDs carry a ``gene:`` prefix in the table, for example."""
+    if not isinstance(sources, dict) or not isinstance(tables, dict):
+        return {}
+    g = _g()
+    out = {}
+    for comp, src in sources.items():
+        table = tables.get(comp)
+        if not isinstance(src, str) or not src or table is None or isinstance(table, (str, bytes)):
+            continue
+        try:
+            path, (sha, _n) = _source_table(src)
+            if sha == g.gene_table_sha(table):
+                out[comp] = path
+        except Exception as e:  # noqa: BLE001 - unreadable: recorded without a source
+            print(f"gene table source of {comp}: {type(e).__name__}: {e}")
+    return out
 
 
 def gene_ids(src: str | bytes) -> list[str]:

@@ -99,3 +99,78 @@ def test_table_columns(tmp_path):
     assert cols["score"]["type"] == "number"
     # donor: in the dataset, other values for cells 20..29
     assert cols["donor"]["in_dataset"] and cols["donor"]["differs"]
+
+
+# ---------------------------------------------------------------- sclab dev97
+
+
+def test_save_as_steps_from_sclab(tmp_path):
+    """save_as fills its "processed" entry's steps (sclab dev97): the History entries run under the previous id, from
+    the one after its first content_history entry to the last, with the whole History's hash; the app adds nothing."""
+    a = _adata()
+    p = tmp_path / "a.h5ad"
+    a.write_h5ad(p)
+    call("dataset.open", path=str(p), name="a.h5ad")
+    first = call("lineage.read")["record"]
+    assert first["content_history"][0]["step"] is None, "read from a raw file: made before any step"
+    assert call("lineage.save_as", name="a")["record"]["derived_from"][0]["steps"] is None, "no step since: none"
+    call("step.run", step="qc", params={"min_genes": 0, "min_cells": 0, "min_counts": 0, "max_rank": 0})
+    call("step.run", step="subsample_cells", params={"n": 30})
+    n = len(call("dataset.summary")["history"])
+    s = call("lineage.save_as", name="a (QC)")["record"]
+    steps = s["derived_from"][0]["steps"]
+    assert (steps["from"], steps["to"]) == (n - 2, n - 1) and steps["history_hash"] == s["content_history"][-1]["history_hash"]
+
+
+def test_unsigned_lazy_open_then_refresh(tmp_path, monkeypatch):
+    """A lazy open of a large store is not signed (read_adata(sign=False), threshold lineage.SIGN_MAX_BYTES): no
+    content signature and no file hash; loaded, lineage.read(refresh=True) signs it in place with the signature a
+    signed read of the same data has (a raw entry is matched by it)."""
+    from sclab_web import lineage
+
+    a = _adata()
+    z = tmp_path / "big.zarr"
+    a.write_zarr(z)
+    h = tmp_path / "small.h5ad"
+    a.write_h5ad(h)
+    call("dataset.open", path=str(h), name="small.h5ad")
+    signed = call("lineage.read")["record"]
+    assert signed["content_signature"] and signed["sources"][0]["file_sha256"]
+    assert lineage.sign_lazy(str(z)) and lineage.sign_lazy("https://example.org/x.zarr")
+    monkeypatch.setattr(lineage, "SIGN_MAX_BYTES", 1)
+    assert not lineage.sign_lazy(str(z))
+    call("dataset.view", path=str(z), name="big.zarr")
+    rec = call("lineage.read")["record"]
+    assert rec["id"] and rec["content_signature"] is None and rec["sources"][0]["file_sha256"] is None
+    assert call("lineage.read", refresh=True)["record"]["content_signature"] is None, "view only: not signed here"
+    call("dataset.load")
+    assert call("lineage.read")["record"]["content_signature"] is None, "load_x leaves it unsigned"
+    got = call("lineage.read", refresh=True)["record"]
+    assert got["id"] == rec["id"] and got["content_signature"] == signed["content_signature"]
+    assert got["sources"][0]["content_signature"] == signed["content_signature"] and len(got["content_history"]) == 1
+
+
+def test_merge_lineage_ids(tmp_path):
+    """merge.create's lineage_ids (sclab dev97 merge_datasets): each input's merge_input entry names the input's entry
+    (id, display name) instead of the fresh id it got when read from its file; a malformed id is refused."""
+    a, b = _adata(seed=0), _adata(seed=1)
+    pa, pb = tmp_path / "a.h5ad", tmp_path / "b.h5ad"
+    a.write_h5ad(pa)
+    b.write_h5ad(pb)
+    ids = {"A": {"id": "urn:uuid:00000000-0000-4000-8000-0000000000a1", "name": "a (QC)"},
+           "B": {"id": "urn:uuid:00000000-0000-4000-8000-0000000000b1"}}
+    inputs = [{"key": "current", "value": "A", "name": "a"}, {"key": "b", "value": "B", "name": "b"}]
+
+    def merge(lineage_ids):
+        call("dataset.open", path=str(pa), name="a.h5ad")
+        call("merge.add_input", key="b", path=str(pb))
+        return call("merge.create", inputs=inputs, name="merged", label="sample", lineage_ids=lineage_ids)
+
+    merge(ids)
+    rec = call("lineage.read")["record"]
+    assert rec["activity"]["type"] == "merge"
+    got = [(d["id"], d["name"], d["relation"], d["cells"]["value"]) for d in rec["derived_from"]]
+    assert got == [(ids["A"]["id"], "a (QC)", "merge_input", "A"), (ids["B"]["id"], "B", "merge_input", "B")]
+    assert all(d["content_signature"].startswith("cs1:") for d in rec["derived_from"])
+    with pytest.raises(ValueError, match="urn:uuid"):
+        merge({"A": {"id": "session:d1"}})

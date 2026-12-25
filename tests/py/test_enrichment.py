@@ -171,12 +171,65 @@ def test_scores_per_genome(opened, prepared):
     r = call("step.run", step="gene_set_scores", params={"sets": [gene_set("gene_set:S", [1], kind="qc")],
                                                          "reference": None, "registry": None})
     assert r["done"] == "Gene sets · 1 column added"
-    # sclab dev96: the app's gene table for a component (gene_tables) instead of its ID patterns
+    # sclab dev96: the app's gene table for a component (gene_tables) instead of its ID patterns; dev97 records it by
+    # reference (no source here: none given, no annotation table)
     tables = {"genome:LAB": {"gene_id": ["X1", "X2"], "gene_name": ["gene3", "gene4"]}}
     r = call("step.run", step="gene_set_scores", params={**params, "gene_tables": tables})
     obs = rpc.S.adata.obs
     assert np.allclose(obs["pct_counts_genome_LAB"], counts[:, [3, 4]].sum(1) / counts.sum(1) * 100)
-    assert r["entry"]["params"]["gene_tables"] == tables
+    from sclab.genomes import gene_table_sha
+
+    assert r["entry"]["params"]["gene_tables"] == {"genome:LAB": {"source": None, "n": 2, "sha": gene_table_sha(tables["genome:LAB"])}}
+
+
+GTF = """##gtf
+1\tlab\tgene\t1\t100\t.\t+\t.\tgene_id "X1"; gene_name "gene3";
+1\tlab\tgene\t200\t300\t.\t+\t.\tgene_id "X2"; gene_name "gene4";
+"""
+GFF3 = """##gff-version 3
+1\tlab\tgene\t1\t100\t.\t+\t.\tID=gene:X1;Name=gene3
+1\tlab\tgene\t200\t300\t.\t+\t.\tID=gene:X2;Name=gene4
+"""
+
+
+def test_gene_table_sources(opened, prepared, tmp_path):
+    """sclab dev97: gene tables recorded as {source, n, sha}; the app's gene_table_sources kept where the file reads back
+    (gtf_genes) to the table sent, else dropped (source null). A replay re-reads the source; one without a source, or
+    whose file changed, is refused before anything is applied, with sclab's reason."""
+    from sclab.genomes import gene_table_sha
+
+    lab = {"id": "genome:LAB", "name": "LAB1", "organism": "organism:Tg", "id_patterns": [{"prefix": "gene1"}]}
+    ref = {"id": "reference:lab", "name": "Lab", "components": [{"genome": "genome:LAB", "annotation": None}], "extras": []}
+    doc = {"version": 2, "organisms": [{"id": "organism:Tg", "name": "Toxoplasma lab", "taxon_id": "5811"}], "strains": [],
+           "genomes": [lab], "annotations": [], "references": [ref], "deleted": {}}
+    gtf, gff = tmp_path / "lab.gtf", tmp_path / "lab.gff3"
+    gtf.write_text(GTF)
+    gff.write_text(GFF3)
+    table = {"gene_id": ["X1", "X2"], "gene_name": ["gene3", "gene4"]}  # as the app read it from its gene table
+    sha = gene_table_sha(table)
+    params = {"sets": [], "reference": "reference:lab", "registry": doc, "gene_tables": {"genome:LAB": table}}
+    r = call("step.run", step="gene_set_scores", params={**params, "gene_table_sources": {"genome:LAB": str(gtf)}})
+    entry = r["entry"]
+    assert entry["params"]["gene_tables"] == {"genome:LAB": {"source": str(gtf), "n": 2, "sha": sha}}
+    assert "gene_table_sources" not in entry["params"]
+    # a GFF3 whose IDs carry "gene:" in the table: it reads back to other IDs, so no source is recorded
+    r = call("step.run", step="gene_set_scores", params={**params, "gene_tables": {"genome:LAB": {
+        "gene_id": ["gene:X1", "gene:X2"], "gene_name": ["gene3", "gene4"]}}, "gene_table_sources": {"genome:LAB": str(gff)}})
+    unsourced = r["entry"]
+    assert unsourced["params"]["gene_tables"]["genome:LAB"]["source"] is None
+    # replay: the GTF read again and checked
+    call("dataset.open", path=prepared, name="syn.h5ad")
+    assert "pct_counts_genome_LAB" in call("session.replay", entries=[entry])["gene_set_columns"]
+    # recorded without a source: refused, nothing applied, sclab's reason
+    call("dataset.open", path=prepared, name="syn.h5ad")
+    err = error("session.replay", entries=[unsourced])
+    assert err["message"].startswith("Cannot replay the loaded history here, nothing was applied:")
+    assert "recorded without its source" in err["message"]
+    assert "pct_counts_genome_LAB" not in rpc.S.adata.obs
+    # the file changed since: refused
+    gtf.write_text(GTF.replace("gene4", "gene9"))
+    err = error("session.replay", entries=[entry])
+    assert "changed" in err["message"] and "nothing was applied" in err["message"]
 
 
 def test_staged_in_panel_state_and_back_as_sent(opened):

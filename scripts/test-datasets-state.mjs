@@ -33,7 +33,7 @@ globalThis.document = {
   createElement: () => ({ click() {}, remove() {}, set download(v) { saved.push(v); } }),
   body: { appendChild() {} },
 };
-const { datasets, dataset, runtime, steps, toasts, openPending } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { datasets, dataset, runtime, steps, toasts, openPending, records } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -53,7 +53,8 @@ const until = async (cond, what, ms = 30000) => {
 const lastToast = () => toasts.msgs[toasts.msgs.length - 1]?.text;
 const calls = [];
 const realCall = runtime.backend.call.bind(runtime.backend);
-runtime.backend.call = (method, params, opts) => (calls.push(method), realCall(method, params, opts));
+const mergeCalls = [];
+runtime.backend.call = (method, params, opts) => (calls.push(method), method === 'merge.create' && mergeCalls.push(JSON.parse(JSON.stringify(params))), realCall(method, params, opts));
 let storage = true;
 const statusCall = runtime.backend.call;
 runtime.backend.call = (method, params, opts) =>
@@ -84,6 +85,12 @@ const m = datasets.current;
 eq(m.name, 'merged', 'merged is current');
 eq(m.parents, [{ id: a.id, name: 'pbmc' }, { id: b.id, name: 'bladder' }], 'parents: dataset ids and names, not label values');
 eq(dataset.summary.history[0].params.parents.map((p) => p.name), ['A', 'B'], "sclab's entry keeps the label values");
+// sclab dev97 merge_datasets(lineage_ids=): each merge_input names its input's entry (pbmc was read again from its file
+// for the merge: a fresh id of its own there), by its value in the label column
+await records.idle();
+const mergeIds = mergeCalls.at(-1)?.lineage_ids;
+eq(mergeIds, { A: { id: records.of(a).id, name: 'pbmc' }, B: { id: records.of(b).id, name: 'bladder' } }, 'merge.create sends lineage_ids: the inputs\' entries');
+eq(records.of(m).lineage.derived_from.map((p) => [p.id, p.name, p.relation, p.cells.value]), [[records.of(a).id, 'pbmc', 'merge_input', 'A'], [records.of(b).id, 'bladder', 'merge_input', 'B']], "the merge's record names the inputs' entries");
 eq(datasets.kids(a.id).map((d) => d.name), ['merged'], 'remove check finds the merge');
 datasets.startRename(a.id);
 datasets.rename.text = 'pbmc-12k';

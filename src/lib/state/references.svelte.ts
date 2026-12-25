@@ -239,6 +239,28 @@ class LibraryStore {
     return Object.keys(out).length ? out : null;
   }
 
+  /** Where a replay reads each read gene table again (gene_set_scores' `gene_table_sources`, sclab dev97: it records a
+   *  table by reference, {source, n, sha}, and re-reads `source` with gtf_genes). The app's gene tables are TSV files
+   *  gtf_genes doesn't read, so a table's source is the GFF / GTF it was made from (Make gene table, kept in Files: its
+   *  path here), else its release's URL (an annotation read from a URL); none for a table that came from neither (an
+   *  upload, a hosted table): recorded without a source. The backend keeps only those that read back to the same table
+   *  (genomes.table_sources). null: none. */
+  tableSources(r: Reference): Record<string, string> | null {
+    const reg = genomeStore.reg;
+    const bySha = files.bySha;
+    const out: Record<string, string> = {};
+    for (const c of r.components) {
+      const t = componentView(reg, c).table;
+      if (!t || !this.indexes[t]) continue;
+      const made = bySha.get(libRef(t)?.sha256 ?? '')?.meta?.source?.sha256;
+      const gff = made ? bySha.get(made) : undefined;
+      const url = c.annotation ? reg.annotations.find((a) => a.id === c.annotation)?.url : null;
+      if (gff) out[c.genome] = gff.path;
+      else if (typeof url === 'string' && /^https?:\/\//.test(url)) out[c.genome] = url;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   /** A gene table's rows and an example ID (a component's genes without an open dataset). */
   setTable(path: string, info: TableInfo) {
     this.write({ ...this.doc, tables: { ...this.doc.tables, [path]: info } });

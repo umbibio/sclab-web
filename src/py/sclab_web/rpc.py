@@ -1176,7 +1176,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
     with _reading(replace, activate):
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
         S.source, S.max_barcodes = S.name, None
-        adata = read_adata(path, lazy=True)
+        adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path))  # a large store: signed once loaded
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
         local = not str(path).startswith(("http://", "https://"))  # a URL: a request per sampled block
         plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze,
@@ -2209,6 +2209,14 @@ def _as_sclab(step: str, params: dict | None) -> tuple[dict | None, dict]:
     return params, sent
 
 
+def _gene_table_sources(step: str, params: dict | None) -> dict | None:
+    """Gene Set Scores' run: its ``gene_table_sources`` only where the file reads back to the table sent
+    (genomes.table_sources; sclab records the others without a source, and a replay of them refuses)."""
+    if step != "gene_set_scores" or not params or "gene_table_sources" not in params:
+        return params
+    return {**params, "gene_table_sources": genomes.table_sources(params["gene_table_sources"], params.get("gene_tables"))}
+
+
 # ---- the step queue's promises: what a queued or running step will write (``outputs``) and read (``inputs``), so that a
 # later step can choose what an earlier one will write (Neighbors on the X_pca PCA will write) and the queue knows which
 # steps need which. Both from sclab's Session.panel_state (dev79: Step.outputs and Step.inputs on the params the run would
@@ -2655,6 +2663,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)
     params, _ = _as_sclab(step, params)
+    params = _gene_table_sources(step, params)
     if expression.pending(S.adata) and step != expression.ROLES_STEP:
         raise ValueError(expression.SET_ROLES_FIRST)
     if S.adata is not None and _lazy_store() is None and expression.may_need_counts(session, step):
@@ -6393,11 +6402,14 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
 
 @method("merge.create")
 def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sample", equalize_depth: bool = False,
-                 workflow: str | None = None, random_state: int = 0):
+                 workflow: str | None = None, random_state: int = 0, lineage_ids: dict | None = None):
     """Merge ``inputs`` (as merge.preview) with sclab's merge_datasets into a new dataset ``name``, which becomes the
     open one: X and its "counts" layer are the inputs' counts, the label column is its batch key, and its history
     holds one "merge" entry (parents, join, label, equalize_depth, ...). The inputs are freed. ValueError with
-    sclab's reasons if the preview has errors; a Cancel (KeyboardInterrupt) leaves everything as it was."""
+    sclab's reasons if the preview has errors; a Cancel (KeyboardInterrupt) leaves everything as it was.
+    ``lineage_ids``: ``{value: {"id", "content_signature"?, "name"?}}``, each input's entry in the app's records (by its
+    value in the label column), recorded in its ``merge_input`` entry of the lineage record (sclab dev97; an input read
+    again from its file has a fresh id of its own)."""
     from sclab.preprocess import merge_datasets
 
     label = str(label or "").strip()
@@ -6410,7 +6422,9 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     parts = _merge_inputs(inputs, label)
     adatas = {v: p for v, (_, p, _) in zip(values, parts)}
     t0 = time.perf_counter()
-    merged = merge_datasets(adatas, join=join, label=label, counts_layer=_MERGE_COUNTS, equalize_depth=bool(equalize_depth), random_state=int(random_state))
+    ids = {str(k): v for k, v in (lineage_ids or {}).items() if str(k) in adatas}
+    merged = merge_datasets(adatas, join=join, label=label, counts_layer=_MERGE_COUNTS, equalize_depth=bool(equalize_depth), random_state=int(random_state),
+                            lineage_ids=ids or None)
     # the label column is the batch key (Session reads it from the stored settings, as the dashboard writes them)
     merged.uns.setdefault("sclab", {})["settings"] = {"batch_key": label, "counts_layer": _MERGE_COUNTS}
     citations.set_parents(merged, [citations.parent_record(v, orig) for v, (_, _, orig) in zip(values, parts)])

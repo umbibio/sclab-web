@@ -5,3 +5,4 @@ export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { openPending } from '../src/lib/state/session';
+export { records } from '../src/lib/state/records.svelte';

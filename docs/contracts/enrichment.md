@@ -46,7 +46,7 @@ Then sclab's own.
   - "Gene sets · 5 columns added · 2 replaced"
   - "Gene sets · 3 columns added"
   - "Gene sets · 7 columns replaced"
-- With Score each genome, the run also sends `gene_tables` (sclab dev96's hidden param): the gene tables the app has read of the reference's components, as the Genomes page sends them; a component without one is scored by its ID patterns. History shows them as "Human (62,700 genes)".
+- With Score each genome, the run also sends `gene_tables` (sclab dev96's hidden param): the gene tables the app has read of the reference's components, as the Genomes page sends them; a component without one is scored by its ID patterns. With them `gene_table_sources` (dev97): the GFF / GTF each table was made from, for a replay to read it again (docs/contracts/genomes.md, Shapes and checks). sclab records each table as `{source, n, sha}`; History shows them as "Human (62,700 genes)". A replay of an entry whose table has no source stops with sclab's reason.
 - The summary's `gene_set_columns` maps column → id. It comes from `uns["sclab"]["gene_set_scores"]` and covers only the columns still in obs.
 - Labels: "% <set name>", "% Human", "% <extra name>". Elsewhere they show:
   - Color picker: a "Gene sets" optgroup with entries like "% Mitochondrial · pct_counts_gene_set_Mitochondrial"

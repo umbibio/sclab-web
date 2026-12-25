@@ -966,10 +966,13 @@ def read_lazy(path: str, file_name: str | None = None):
     """``path`` read with X and the layers left in it (sclab's ``read_adata(lazy=True)``: a .zarr, or a local .h5ad,
     whose file stays open until load_x closes it), and the open group (for the summary and gene values): a .zarr's
     root group (sclab.io.open_zarr), an .h5ad's h5py File (the one sclab reads from: close it to free a dataset never
-    loaded). ``file_name``: the file's name for its lineage record (sclab's read_adata)."""
+    loaded). ``file_name``: the file's name for its lineage record (sclab's read_adata); a large file is not signed on
+    open (lineage.sign_lazy)."""
     from sclab.io import open_zarr, read_adata
 
-    adata = read_adata(path, lazy=True, file_name=file_name)
+    from .lineage import sign_lazy
+
+    adata = read_adata(path, lazy=True, file_name=file_name, sign=sign_lazy(path))
     if str(path).rstrip("/").lower().endswith(".zarr"):
         return adata, open_zarr(path)
     return adata, _lazy_group(adata)

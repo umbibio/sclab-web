@@ -297,6 +297,16 @@ function geneCount(g: unknown): number | null {
   if (g && typeof g === 'object' && typeof (g as { len?: unknown }).len === 'number') return (g as { len: number }).len;
   return null;
 }
+/** A recorded gene table's genes, as geneCount takes them: sclab dev97's reference {source, n, sha} as its row count;
+ *  an inlined one (dev96) its ids (a list, or a {column: values} table's first column). */
+function tableGenes(t: unknown): unknown {
+  if (Array.isArray(t)) return t;
+  if (!t || typeof t !== 'object') return null;
+  const o = t as Record<string, unknown>;
+  if (typeof o.sha === 'string' && typeof o.n === 'number') return { len: o.n };
+  if ('len' in o) return o;
+  return Object.values(o)[0];
+}
 const nameOf = (x: Record<string, unknown>) => String(x.name ?? x.id ?? '?');
 const setText = (s: unknown) => {
   if (!s || typeof s !== 'object') return String(s);
@@ -328,8 +338,9 @@ export function geneSetHistoryParams(step: string, p: Record<string, unknown> | 
     else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);
     else if (key === 'gene_lists' && v && typeof v === 'object') out[key] = Object.entries(v).map(([n, g]) => setText({ name: n, genes: g }));
     else if (key === 'columns' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.keys(v);
-    // the components' gene tables (sclab dev96): each genome's name and its table's genes, not the lists
-    else if (key === 'gene_tables' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.entries(v).map(([g, t]) => setText({ name: genome(g), genes: Array.isArray(t) || (t && typeof t === 'object' && 'len' in t) ? t : Object.values((t ?? {}) as object)[0] }));
+    // the components' gene tables: each genome's name and its table's genes ("Human (62,700 genes)"), not the lists;
+    // sclab dev97 records a table by reference ({source, n, sha}), an older one inlined it
+    else if (key === 'gene_tables' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.entries(v).map(([g, t]) => setText({ name: genome(g), genes: tableGenes(t) }));
     else out[key] = v;
   }
   return out;

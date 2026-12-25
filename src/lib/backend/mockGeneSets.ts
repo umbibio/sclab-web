@@ -1,10 +1,12 @@
-// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev96; the real ones run in
+// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev97; the real ones run in
 // Python: sclab_web/genomes.py): `sclab.gene_sets` validate, parse_gene_list, match, read_obo + read_gaf +
 // go_collections (the lab's defaults: column 2 ids, NOT and ND rows dropped, alt_id to primary, obsolete to its single
-// replaced_by, is_a + part_of propagation, at least 3 genes, roots removed), and `sclab.genomes` gtf_gene_ids and
-// assign_summary. Pure: the mock passes texts, its registry and its genes (scripts/test-references.mjs).
+// replaced_by, is_a + part_of propagation, at least 3 genes, roots removed), `sclab.genomes` gtf_gene_ids,
+// assign_summary and gene_table_sha, and Gene Set Scores' gene tables recorded by reference ({source, n, sha}) and the
+// replay's refusal of one without a source. Pure: the mock passes texts, its registry and its genes (scripts/test-references.mjs).
 import { compilePattern, type IdPattern, type Registry } from '../genomes.ts';
 import type { GeneSet, GeneSetCollection, GeneSetItem, SummaryRow } from '../references.ts';
+import { Sha256 } from '../storage/sha256.ts';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -141,6 +143,75 @@ function tableKeys(t: GeneTableWire): { keys: Set<string>; size: number } {
   const keys = new Set<string>();
   for (const c of pick) for (const x of rec[c]) if (x != null) keys.add(unversioned(String(x)));
   return { keys, size: rec[pick[0]].length };
+}
+
+/** sclab's gene_table_sha: "sha256:<hex>" of a table's id and name columns (the first found of each; a list: its ids),
+ *  each row its values tab-joined (null as ""), the rows sorted (by code point, as Python sorts str) and newline-joined. */
+export function geneTableSha(t: GeneTableWire): string {
+  let cols: (readonly (string | null)[])[];
+  if (Array.isArray(t)) cols = [t as readonly string[]];
+  else {
+    const rec = t as Record<string, readonly (string | null)[]>;
+    const names = Object.keys(rec);
+    cols = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((ns) => ns.find((n) => names.includes(n))).filter((c): c is string => !!c).map((c) => rec[c]);
+    if (!cols.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(names)}`);
+  }
+  const rows = cols[0].map((_, i) => cols.map((c) => (c[i] == null ? '' : String(c[i]))).join('\t'));
+  const cp = (x: string) => Array.from(x, (ch) => ch.codePointAt(0)!);
+  rows.sort((a, b) => {
+    const x = cp(a);
+    const y = cp(b);
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return x.length - y.length;
+  });
+  return `sha256:${new Sha256().update(new TextEncoder().encode(rows.join('\n'))).hex()}`;
+}
+
+/** A gene table as Gene Set Scores records it (sclab dev97): {source, n, sha}. */
+export interface GeneTableRef {
+  source: string | null;
+  n: number;
+  sha: string;
+}
+const isRef = (t: unknown): t is GeneTableRef => isObj(t) && Object.keys(t).sort().join(',') === 'n,sha,source';
+
+/** Gene Set Scores' recorded `gene_tables` (sclab dev97): each table by reference, its source `sources[component]`
+ *  (gene_table_sources), else the table of the component's annotation in `registry`, else null; a reference as it is.
+ *  `gene_table_sources` itself is not recorded. */
+export function recordTables(params: Record<string, unknown>): Record<string, unknown> {
+  const { gene_table_sources: given, ...out } = params;
+  const tables = params.gene_tables;
+  if (!isObj(tables)) return out;
+  const sources = isObj(given) ? (given as Record<string, unknown>) : {};
+  const reg = isObj(params.registry) ? (params.registry as { annotations?: Record<string, unknown>[]; references?: Record<string, unknown>[] }) : null;
+  const ref = reg?.references?.find((r) => r.id === params.reference) as { components?: { genome: string; annotation: string | null }[] } | undefined;
+  const known = (g: string) => {
+    const ann = ref?.components?.find((c) => c.genome === g)?.annotation;
+    const t = ann ? reg?.annotations?.find((a) => a.id === ann)?.table : null;
+    return typeof t === 'string' && t ? t : null;
+  };
+  out.gene_tables = Object.fromEntries(
+    Object.entries(tables).map(([g, t]) => {
+      if (t == null || typeof t === 'string' || isRef(t)) return [g, t];
+      const w = t as GeneTableWire;
+      const n = Array.isArray(w) ? w.length : (Object.values(w)[0]?.length ?? 0);
+      const src = typeof sources[g] === 'string' && sources[g] ? (sources[g] as string) : known(g);
+      return [g, { source: src, n, sha: geneTableSha(w) } satisfies GeneTableRef];
+    }),
+  );
+  return out;
+}
+
+/** A replay's check of a Gene Set Scores entry (sclab dev97 file_problem): a table recorded without its source can't be
+ *  read again (sclab's reason); '' fine. The mock reads no file: a source is taken as readable. */
+export function tableProblem(params: Record<string, unknown> | null | undefined): string {
+  const tables = params?.gene_tables;
+  if (!isObj(tables)) return '';
+  for (const [g, t] of Object.entries(tables)) {
+    if (isRef(t) && !t.source)
+      return `The gene table of '${g}' (${t.n} rows, ${t.sha}) was recorded without its source: run the step again with the table in 'gene_tables' (and its file in 'gene_table_sources' to record it)`;
+  }
+  return '';
 }
 
 /** sclab's assign_summary (dev96): an extra's genes exactly; else the first component (reference order) that has the

@@ -1,16 +1,41 @@
 """Dataset lineage for the Datasets page (docs/contracts/datasets-page.md) over sclab's ``sclab.lineage`` (sclab
-0.5.0.dev95+), and the column picker's view of a cell table.
+0.5.0.dev97+), and the column picker's view of a cell table.
 
 sclab keeps the record (schema ``sclab.lineage/1``) in ``uns["sclab"]["lineage"]``: ``read_adata`` makes it when it reads
-a raw file (the file's sha256 and name), steps append content changes, ``merge_datasets`` records the inputs. The app
-reads it (:func:`read`), writes its records' entry into the data when the data is linked to another entry
-(:func:`write`: a raw file recognized, a duplicate, a browser copy of an older app) and makes a new entry on Save under a
-new name (``sclab.lineage.save_as``). A dataset open in view only (X not read) is not signed again here.
+a raw file (the file's sha256 and name), steps append content changes, ``merge_datasets`` records the inputs (the ids
+the app gives, ``lineage_ids``). The app reads it (:func:`read`), writes its records' entry into the data when the data
+is linked to another entry (:func:`write`: a raw file recognized, a duplicate, a browser copy of an older app) and makes
+a new entry on Save under a new name (``sclab.lineage.save_as``: its ``steps`` filled by sclab). A dataset open in view
+only (X not read) is not signed again here; one read lazily from a file of :data:`SIGN_MAX_BYTES` or more is not signed
+on open either (:func:`sign_lazy`): the app signs it (``read(refresh=True)``) once it is loaded.
 """
 
 from __future__ import annotations
 
 import json
+import os
+
+# a lazy read of a local file (or folder) this large is not signed on open: signing reads every count of it
+SIGN_MAX_BYTES = 1 << 30
+
+
+def _disk_bytes(path: str) -> int:
+    if os.path.isdir(path):
+        return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs)
+    return os.path.getsize(path)
+
+
+def sign_lazy(path) -> bool:
+    """Whether a lazy ``read_adata`` of ``path`` signs the data on open (``sign=``, sclab dev97): a local file or
+    folder under :data:`SIGN_MAX_BYTES` yes; a larger one no (no content signature, no file sha256 until
+    ``refresh``); a URL yes (sclab signs lazy data over HTTP on ``load_x`` anyway)."""
+    p = str(path)
+    if p.startswith(("http://", "https://")):
+        return True
+    try:
+        return _disk_bytes(p) < SIGN_MAX_BYTES
+    except OSError:
+        return True
 
 
 def _lineage():
@@ -40,8 +65,8 @@ def write(adata, record: dict, refresh: bool = True) -> dict:
 
 
 def save_as(adata, name: str | None = None) -> dict:
-    """Save under a new name: ``sclab.lineage.save_as`` (a new id, ``derived_from`` "processed" the old one, named
-    ``name``)."""
+    """Save under a new name: ``sclab.lineage.save_as`` (refreshed first; a new id, ``derived_from`` "processed" the
+    old one, named ``name``, with the History entries run under it in ``steps``)."""
     return _lineage().save_as(adata, name or None)
 
 
