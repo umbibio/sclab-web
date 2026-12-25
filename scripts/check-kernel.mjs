@@ -722,8 +722,16 @@ try {
     const inputs =[{ key: idA, value: 'A', name: 'A' }, { key: idB, value: 'B', name: 'B' }];
     const pv = await timed('merge.preview of two live datasets', () => b.call('merge.preview', { inputs, join: 'inner', label: 'batch', equalize_depth: false }));
     assert(pv.datasets.length === 2 && pv.errors.length === 0 && pv.datasets.every((r) => r.n_obs === N), `9. merge.preview: two inputs of ${N} cells`);
-    const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false }));
+    // sclab dev97 lineage_ids: the app's records' entries (an id A's data doesn't carry), by value
+    const entryA = 'urn:uuid:00000000-0000-4000-8000-0000000000a9';
+    const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false, lineage_ids: { A: { id: entryA, name: 'first (QC)' } } }));
     assert(m.n_obs === 2 * N && m.history.length === 1 && m.history[0].step === 'merge' && m.live_id && m.live_id !== idA && m.live_id !== idB, `9. merge.create: ${m.n_obs} cells, one merge entry, its own id`);
+    const linM = (await b.call('lineage.read', {})).record;
+    // B not in lineage_ids: its own record's id (each part carries its parent's record, rpc._merge_part)
+    same(linM.derived_from.map((p) => [p.id, p.name, p.relation, p.cells?.value]), [[entryA, 'first (QC)', 'merge_input', 'A'], [linB.id, 'B', 'merge_input', 'B']], "9. the merge's record: A as lineage_ids names it, B by its own id");
+    // (A and B are the same file: one source)
+    const shaD = createHash('sha256').update(readFileSync(dataPath)).digest('hex');
+    assert(linM.sources.length >= 1 && linM.sources.every((s) => s.file_sha256 === shaD), `9. the merge's sources: its inputs' file (${linM.sources.length})`);
     lv = await b.call('dataset.live', {});
     same([lv.active, lv.datasets.map((d) => d.id)], [m.live_id, [idA, idB, m.live_id]], '9. the inputs stay live, the merge is active');
     const un = await b.call('dataset.unload', { ids: [idA, idB] });

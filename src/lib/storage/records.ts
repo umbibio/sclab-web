@@ -179,6 +179,8 @@ export function statusTags(s: EntryStatus, unsaved: boolean): { label: string; s
 // ------------------------------------------------------------------ lineage views
 
 const byId = (list: DatasetEntry[], id: string) => list.find((e) => e.id === id);
+/** The History entries a "processed" entry names (sclab's save_as steps: from and to both included). */
+const stepCount = (p: DatasetEntry['lineage']['derived_from'][number]) => (p.steps ? Math.max(0, p.steps.to - p.steps.from + 1) : 0);
 
 /** The muted line under a name: "from pbmc_raw.h5ad · 6 steps", "merged · 3 datasets", "split from lab-pool". */
 export function lineageLine(e: DatasetEntry, list: DatasetEntry[]): string {
@@ -188,7 +190,7 @@ export function lineageLine(e: DatasetEntry, list: DatasetEntry[]): string {
   const p = byId(list, d[0].id);
   const name = p?.name ?? d[0].name ?? '';
   if (d[0].relation === 'split_of') return DSP_TEXT.splitFrom(name);
-  const n = d[0].steps ? Math.max(0, d[0].steps.to - d[0].steps.from) : 0;
+  const n = stepCount(d[0]);
   return DSP_TEXT.fromSteps(name, n);
 }
 
@@ -209,7 +211,7 @@ function chainNote(e: DatasetEntry | undefined, list: DatasetEntry[], forKid = f
   if (!d.length) return '';
   if (d[0].relation === 'merge_input') return forKid ? DSP_TEXT.mergedWith(d.length - 1) : DSP_TEXT.mergedN(d.length);
   if (d[0].relation === 'split_of') return 'split';
-  const n = d[0].steps ? Math.max(0, d[0].steps.to - d[0].steps.from) : 0;
+  const n = stepCount(d[0]);
   return n ? `processed · ${n} ${n === 1 ? 'step' : 'steps'}` : 'processed';
 }
 

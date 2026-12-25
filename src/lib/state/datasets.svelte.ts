@@ -318,6 +318,11 @@ class Datasets {
   constructor() {
     steps.exportedHooks.push((file) => this.markSaved(file));
     records.setLinked((id, r) => this.list.some((d) => d !== r && d.entry === id));
+    // loaded from view only: a large file, not signed on open, is matched by its content now
+    dataset.onLoaded(() => {
+      const cur = this.current;
+      if (cur) void records.loaded(cur);
+    });
     records.label = (e) => steps.historyLabel(e.step, e.slot, e.slot_label);
     runtime.keepKernel = () => this.list.some((d) => d.id !== this.currentId && d.live != null);
     runtime.onDataLost = () => this.lostAll();
@@ -2294,7 +2299,10 @@ class Datasets {
       }
       if (!mine()) return;
       steps.job.lastLine = names;
-      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: workflows.ref });
+      // each input's merge_input entry names its entry in the records (its record up to date: captured above)
+      await records.idle();
+      const lineage_ids = records.mergeIds(recs.map((d) => ({ rec: d, value: (m.vals[d.id] ?? d.name).trim() })));
+      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: workflows.ref, lineage_ids });
       this.read.clear();
       if (cur) {
         this.currentId = null;

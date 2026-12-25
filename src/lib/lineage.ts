@@ -1,5 +1,5 @@
 // The dataset lineage record, schema "sclab.lineage/1", as sclab keeps it in uns["sclab"]["lineage"] (sclab.lineage,
-// sclab 0.5.0.dev95+). sclab makes and updates it (read_adata of a raw file, steps, refresh, save_as, merge_datasets);
+// sclab 0.5.0.dev97+). sclab makes and updates it (read_adata of a raw file, steps, refresh, save_as, merge_datasets);
 // the app reads it through the rpc (lineage.read / write / save_as) and keeps a copy in each dataset's entry of the
 // records store (state/records.svelte.ts), for the Datasets page's lists while the data is not open.
 //
@@ -37,7 +37,8 @@ export interface LineageParent {
   content_signature: string | null;
   name: string | null;
   relation: 'processed' | 'merge_input' | 'split_of';
-  /** processed: the History entries of the parent that made this one (indexes) and the History hash at `to` */
+  /** processed: the History entries run under the parent's id (indexes, both included; sclab's save_as) and the History
+   *  hash at `to`; null when none ran */
   steps: { from: number; to: number; history_hash: string | null } | null;
   cells: LineageCells | null;
 }
@@ -52,6 +53,7 @@ export interface ContentChange {
 export interface LineageRecord {
   schema: typeof LINEAGE_SCHEMA;
   id: string;
+  /** null until signed: a large file read in view only (sclab's read_adata(sign=False)), signed by refresh once loaded */
   content_signature: string | null;
   /** "counts" when that layer exists, else "X" (the layer name is not hashed) */
   signature_layer: string | null;
@@ -61,6 +63,9 @@ export interface LineageRecord {
   content_history: ContentChange[];
   activity: { type: 'load' | 'save_as' | 'merge' | 'split'; sclab_version: string | null };
 }
+
+/** An id sclab takes for a dataset (merge_datasets' lineage_ids, validate): urn:uuid:<uuid>. */
+export const isUuid = (id: string | null | undefined) => !!id && /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 /** A new entry id: urn:uuid:<uuid4>. */
 export function mintId(): string {
@@ -94,9 +99,10 @@ export function placeholder(fileName: string | null = null): LineageRecord {
 /** A placeholder: nothing known of the data yet (no signature, no parent). */
 export const isPlaceholder = (rec: LineageRecord) => !rec.content_signature && !rec.derived_from.length && !rec.content_history.some((c) => c.content_signature);
 
-/** Duplicate of `rec` (named `name`): a new id, "processed" from it with no steps, its content and sources, as sclab's
- *  save_as makes it (the copy is not the open dataset; written into its data on its next load). */
-export function duplicateOf(rec: LineageRecord, name: string, steps: number): LineageRecord {
+/** Duplicate of `rec` (named `name`): a new id, "processed" from it with no steps (null: none ran under its id since),
+ *  its content and sources, as sclab's save_as makes it (the copy is not the open dataset; written into its data on its
+ *  next load). */
+export function duplicateOf(rec: LineageRecord, name: string): LineageRecord {
   const last = rec.content_history.at(-1);
   return {
     schema: LINEAGE_SCHEMA,
@@ -105,7 +111,7 @@ export function duplicateOf(rec: LineageRecord, name: string, steps: number): Li
     signature_layer: rec.signature_layer,
     created: now(),
     sources: rec.sources.map((s) => ({ ...s })),
-    derived_from: [{ id: rec.id, content_signature: rec.content_signature, name, relation: 'processed', steps: last?.history_hash ? { from: steps, to: steps, history_hash: last.history_hash } : null, cells: null }],
+    derived_from: [{ id: rec.id, content_signature: rec.content_signature, name, relation: 'processed', steps: null, cells: null }],
     content_history: last ? [{ ...last }] : [],
     activity: { type: 'save_as', sclab_version: rec.activity.sclab_version },
   };

@@ -408,3 +408,18 @@ export function fileRefusal(message: string | null | undefined): string | null {
   const m = /(?:^|: )([^'\n:]+?) '([^\n]+)' is missing or changed \(sha256 differs\)/m.exec(message ?? '');
   return m ? FILES_TEXT.fileRefused(m[1], m[2]) : null;
 }
+
+const REPLAY_REFUSED = 'Cannot replay the loaded history here, nothing was applied:';
+
+/** sclab's refusal to replay an entry, before anything was applied ("Cannot replay the loaded history here, nothing was
+ *  applied:\nstep 1 (Gene set scores): The gene table of 'builtin:GRCh38' (62700 rows, sha256:…) was recorded without
+ *  its source: …"): the reason as sclab gives it (a file's: fileRefusal's words); null for any other error. */
+export function replayRefusal(message: string | null | undefined): string | null {
+  const file = fileRefusal(message);
+  if (file) return file;
+  const text = message ?? '';
+  const at = text.indexOf(REPLAY_REFUSED);
+  if (at < 0) return null;
+  const line = text.slice(at + REPLAY_REFUSED.length).split('\n').find((l) => l.trim()) ?? '';
+  return line.replace(/^step \d+ \([^)]*\): /, '').trim() || null;
+}

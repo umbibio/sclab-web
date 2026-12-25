@@ -246,4 +246,21 @@ eq(cols.map((c) => [c.id, c.component, c.sets.length, c.source.namespace]), [['g
 eq([cols[0].sets[0].id, cols[0].sets[0].genes, cols[0].sets[0].source.term, M.validateGeneSet(cols[0])], ['GO:0000001', ['SYN_0001', 'SYN_0002', 'SYN_0004'], 'GO:0000001', ''], "a term's set; the collection in sclab's shape");
 eq([T.goNames.BP, T.addedGo(2), T.readingPct('Reading go.obo', 44.6)], ['GO · biological process', 'Added GO · 2 terms', 'Reading go.obo · 45%'], "the board's names, the toast, the progress line");
 
+// ---------------------------------------------------------------- sclab dev97: gene tables recorded by reference
+// gene_table_sha as sclab computes it (these shas from sclab.genomes.gene_table_sha in Python)
+eq(M.geneTableSha({ gene_id: ['X2', 'X1', 'é'], gene_name: ['b', null, 'ä'] }), 'sha256:240f1dd2bad9adeffd8fa7038c46597d5efe5153c91f78ceb4cd79c1da75048b', 'gene_table_sha: id and name columns, rows sorted by code point');
+eq(M.geneTableSha(['b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78', 'gene_table_sha: a list of ids');
+{
+  const t = { gene_id: ['X1', 'X2', 'X3'], gene_name: ['A', null, 'C'] };
+  const reg = { annotations: [{ id: 'ann:1', genome: 'g:1', release: 'r1', table: '/files/aa/t.tsv' }], references: [{ id: 'ref:1', components: [{ genome: 'g:1', annotation: 'ann:1' }, { genome: 'g:2', annotation: null }] }] };
+  const rec = M.recordTables({ reference: 'ref:1', registry: reg, gene_tables: { 'g:1': t, 'g:2': ['Y1'] }, gene_table_sources: { 'g:2': '/files/bb/y.gtf' } });
+  eq(rec.gene_tables, { 'g:1': { source: '/files/aa/t.tsv', n: 3, sha: M.geneTableSha(t) }, 'g:2': { source: '/files/bb/y.gtf', n: 1, sha: M.geneTableSha(['Y1']) } }, "recorded {source, n, sha}: the source given, else the annotation's table");
+  eq('gene_table_sources' in rec, false, 'gene_table_sources not recorded');
+  const bare = M.recordTables({ reference: 'ref:1', registry: R.withoutTables(reg), gene_tables: { 'g:1': t } });
+  eq(bare.gene_tables['g:1'].source, null, 'the registry without its tables (as the app sends it) and no source: null');
+  eq(R.withoutTables(reg).annotations, [{ id: 'ann:1', genome: 'g:1', release: 'r1' }], 'withoutTables: the annotations without their table');
+  eq(M.tableProblem(bare).startsWith("The gene table of 'g:1' (3 rows, sha256:") && M.tableProblem(bare).includes('recorded without its source'), true, "a replay's reason: no source");
+  eq([M.tableProblem(rec), M.tableProblem({ gene_tables: { 'g:1': t } })], ['', ''], 'a source, or a table inlined (dev96): no problem');
+}
+
 console.log(`test-references: ${n} checks passed`);

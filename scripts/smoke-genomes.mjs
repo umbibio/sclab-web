@@ -3,7 +3,8 @@
 // load (a refused entry left out with sclab's message; the JS merge agrees on the rest) / check / count (sclab's count on
 // the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids),
 // dataset_info.get with the user's registry; the reference library: references in load / check (and the JS mirror's
-// refusal agreeing), summary (assign_summary on the open dataset, by ID patterns and by gene table), gene_ids (gtf_gene_ids of a text), gene_sets.validate
+// refusal agreeing), summary (assign_summary on the open dataset, by ID patterns and by gene table), Gene Set Scores'
+// gene tables by reference (sclab dev97: gene_table_sources, a replay reading them again or refusing), gene_ids (gtf_gene_ids of a text), gene_sets.validate
 // / parse / match, gene_sets.go (read_obo + read_gaf + go_collections on files in the FS).
 //
 //   node scripts/smoke-genomes.mjs path/to/data.h5ad
@@ -116,6 +117,21 @@ const tableNames = names.slice(1, 4);
 const byTable = await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy', gene_tables: { 'genome:SY1': { gene_id: tableNames.map((x, i) => `ID${i}.1`), gene_name: tableNames } } });
 eq(byTable.rows.map((r) => [r.component, r.n_genes, r.method, r.n_table]), [['genome:SY1', 3, 'table', 3], ['extra:x', 1, 'list', null], [null, names.length - 4, null, null]], 'summary: by gene table (gene_tables), the extra by its list');
 eq(!!(await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy', gene_tables: { 'genome:none': ['x'] } })).error, true, 'summary: gene_tables for no component refused');
+// sclab dev97: Gene Set Scores records each gene table by reference ({source, n, sha}); the app's gene_table_sources
+// kept where the file reads back (gtf_genes) to the table sent; a replay reads the source again, or refuses
+py.FS.writeFile('/data/sy.gtf', tableNames.map((x, i) => `c\tx\tgene\t${i * 10 + 1}\t${i * 10 + 9}\t.\t+\t.\tgene_id "ID${i}.1"; gene_name "${x}";`).join('\n') + '\n');
+const gsParams = { sets: [], reference: 'reference:sy', registry: G.forSclab(withRefs), gene_tables: { 'genome:SY1': { gene_id: tableNames.map((x, i) => `ID${i}.1`), gene_name: tableNames } } };
+const gs1 = (await call('step.run', { step: 'gene_set_scores', params: { ...gsParams, gene_table_sources: { 'genome:SY1': '/data/sy.gtf' } } })).entry;
+const ref1 = gs1.params.gene_tables['genome:SY1'];
+eq([ref1.source, ref1.n, /^sha256:[0-9a-f]{64}$/.test(ref1.sha), 'gene_table_sources' in gs1.params], ['/data/sy.gtf', 3, true, false], 'gene_set_scores: the table by reference, the GTF as its source');
+const gs2 = (await call('step.run', { step: 'gene_set_scores', params: { ...gsParams, gene_table_sources: { 'genome:SY1': '/data/syn.gaf.missing' } } })).entry;
+eq(gs2.params.gene_tables['genome:SY1'].source, null, 'a source that does not read back: none recorded');
+const reopen = () => call('dataset.open', { path: '/data/src.h5ad', name: basename(data), max_barcodes: ins.can_cap_barcodes ? 50_000 : null });
+await reopen();
+eq('pct_counts_genome_SY1' in Object.fromEntries((await call('session.replay', { entries: [gs1] })).obs.map((o) => [o.name, 1])), true, 'replay: the GTF read again, the column written');
+await reopen();
+const refused = JSON.parse(await rpcReply(py, 'session.replay', { entries: [gs2] }));
+eq([refused.ok, refused.error?.message.startsWith('Cannot replay the loaded history here, nothing was applied:'), refused.error?.message.includes('recorded without its source')], [false, true, true], "replay: no source, refused with sclab's reason");
 const gtf = ['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "NeoR";'].join('\n');
 eq((await call('genomes.gene_ids', { text: gtf })).ids, ['tdTomato', 'NeoR'], 'gene_ids: gtf_gene_ids of the text');
 const set = { id: 'gene_set:x', name: 'X', kind: 'qc', component: 'genome:SY1', genes: names.slice(0, 2), source: { kind: 'custom' } };

@@ -12,7 +12,7 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { s3connect } from '../src/lib/state/s3connect.svelte';
 export { dsInfo } from '../src/lib/state/datasetInfo.svelte';
-export { openPending } from '../src/lib/state/session';
+export { openPending, openView } from '../src/lib/state/session';
 export { exportRecords, parseRecords, migrateCopies, sectionOf, entrySource, differsFromRaw, RECORDS_FILE } from '../src/lib/storage/records';
 export { placeholder, duplicateOf, LINEAGE_SCHEMA } from '../src/lib/lineage';
 export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';

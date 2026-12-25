@@ -1,16 +1,41 @@
 """Dataset lineage for the Datasets page (docs/contracts/datasets-page.md) over sclab's ``sclab.lineage`` (sclab
-0.5.0.dev95+), and the column picker's view of a cell table.
+0.5.0.dev97+), and the column picker's view of a cell table.
 
 sclab keeps the record (schema ``sclab.lineage/1``) in ``uns["sclab"]["lineage"]``: ``read_adata`` makes it when it reads
-a raw file (the file's sha256 and name), steps append content changes, ``merge_datasets`` records the inputs. The app
-reads it (:func:`read`), writes its records' entry into the data when the data is linked to another entry
-(:func:`write`: a raw file recognized, a duplicate, a browser copy of an older app) and makes a new entry on Save under a
-new name (``sclab.lineage.save_as``). A dataset open in view only (X not read) is not signed again here.
+a raw file (the file's sha256 and name), steps append content changes, ``merge_datasets`` records the inputs (the ids
+the app gives, ``lineage_ids``). The app reads it (:func:`read`), writes its records' entry into the data when the data
+is linked to another entry (:func:`write`: a raw file recognized, a duplicate, a browser copy of an older app) and makes
+a new entry on Save under a new name (``sclab.lineage.save_as``: its ``steps`` filled by sclab). A dataset open in view
+only (X not read) is not signed again here; one read lazily from a file of :data:`SIGN_MAX_BYTES` or more is not signed
+on open either (:func:`sign_lazy`): the app signs it (``read(refresh=True)``) once it is loaded.
 """
 
 from __future__ import annotations
 
 import json
+import os
+
+# a lazy read of a local file (or folder) this large is not signed on open: signing reads every count of it
+SIGN_MAX_BYTES = 1 << 30
+
+
+def _disk_bytes(path: str) -> int:
+    if os.path.isdir(path):
+        return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs)
+    return os.path.getsize(path)
+
+
+def sign_lazy(path) -> bool:
+    """Whether a lazy ``read_adata`` of ``path`` signs the data on open (``sign=``, sclab dev97): a local file or
+    folder under :data:`SIGN_MAX_BYTES` yes; a larger one no (no content signature, no file sha256 until
+    ``refresh``); a URL yes (sclab signs lazy data over HTTP on ``load_x`` anyway)."""
+    p = str(path)
+    if p.startswith(("http://", "https://")):
+        return True
+    try:
+        return _disk_bytes(p) < SIGN_MAX_BYTES
+    except OSError:
+        return True
 
 
 def _lineage():
@@ -26,6 +51,26 @@ def read(adata, refresh: bool = False) -> dict | None:
     return L.refresh(adata) if refresh else L.read(adata)
 
 
+KEY = "lineage"  # uns["sclab"]["lineage"]
+
+
+def merge_parent(part, adata) -> None:
+    """A merge's ``part`` (rpc._merge_part) of ``adata`` carries its parent's record signed now: ``adata``'s record
+    refreshed (a lazy open's unsigned record signed; a change outside the steps appended), then copied into the part,
+    which sclab's merge_datasets reads (merge_input id and signature, the sources). Unsigned when it can't be refreshed
+    (sclab then signs the part's counts). Nothing to do without a record."""
+    L = _lineage()
+    if L.read(adata) is None:
+        return
+    try:
+        L.refresh(adata)
+    except Exception as e:  # noqa: BLE001 - the record as it is
+        print(f"lineage refresh before merge: {type(e).__name__}: {e}")
+    raw = adata.uns.get("sclab", {}).get(KEY)
+    if raw:
+        part.uns["sclab"] = {**dict(part.uns.get("sclab", {})), KEY: raw}
+
+
 def write(adata, record: dict, refresh: bool = True) -> dict:
     """``record`` (an entry's, as the app keeps it) made the dataset's: checked by ``sclab.lineage.validate``
     (ValueError with the first problem), stored as sclab stores it, then signed again (``refresh``)."""
@@ -34,14 +79,14 @@ def write(adata, record: dict, refresh: bool = True) -> dict:
     if problems:
         raise ValueError(f"Not a lineage record · {problems[0]}")
     sclab = dict(adata.uns.get("sclab", {}))
-    sclab["lineage"] = json.dumps(record)
+    sclab[KEY] = json.dumps(record)
     adata.uns["sclab"] = sclab
     return (L.refresh(adata) if refresh else L.read(adata)) or record
 
 
 def save_as(adata, name: str | None = None) -> dict:
-    """Save under a new name: ``sclab.lineage.save_as`` (a new id, ``derived_from`` "processed" the old one, named
-    ``name``)."""
+    """Save under a new name: ``sclab.lineage.save_as`` (refreshed first; a new id, ``derived_from`` "processed" the
+    old one, named ``name``, with the History entries run under it in ``steps``)."""
     return _lineage().save_as(adata, name or None)
 
 

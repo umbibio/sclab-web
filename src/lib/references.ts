@@ -314,6 +314,13 @@ export interface SummaryRow {
   ambiguous?: number;
 }
 
+/** The registry document Gene Set Scores sends (`registry`): its annotations without their gene table (`table`: a TSV in
+ *  Files, which sclab never reads but would record as the table's source, one a replay can't read: sclab dev97 reads a
+ *  source with gtf_genes). The tables go as `gene_tables`, their GFF / GTF as `gene_table_sources`. */
+export function withoutTables<D extends { annotations: Record<string, unknown>[] }>(doc: D): D {
+  return { ...doc, annotations: doc.annotations.map(({ table: _t, ...a }) => (void _t, a)) };
+}
+
 /** A component's gene table as sclab's assign_summary / gene_set_scores take it (`gene_tables`): `{gene_id, gene_name}`
  *  columns (gene_name left out when the table has no names; '' names sent as null). */
 export function geneTableWire(ix: GeneIndex): Record<string, (string | null)[]> {

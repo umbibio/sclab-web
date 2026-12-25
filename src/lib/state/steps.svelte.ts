@@ -38,7 +38,7 @@ import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { exprMarks, ranMarks, runKey } from './ranmarks';
 import { checkEntryFiles, files } from './files.svelte';
 import { isUsesR, replayRest, rMethods } from './rMethods.svelte';
-import { FILES_TEXT, fileRefusal } from '../files';
+import { FILES_TEXT, replayRefusal } from '../files';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { hostLock } from './kernelLock.svelte';
@@ -2252,8 +2252,9 @@ class Steps {
               lostFrom = i;
               break;
             }
-            // sclab refused a file it read that is missing or changed (a File param's record): say which
-            const why = fileRefusal(toErrorInfo(e).message);
+            // sclab refused the entry before applying it: a file it read that is missing or changed (a File param's
+            // record), a gene table whose source can't be read again: its reason
+            const why = replayRefusal(toErrorInfo(e).message);
             if (why) toasts.push('warning', FILES_TEXT.replayRefused(label, why));
             // a start over whose kept columns are stored nowhere any more (docs/contracts/start-over.md): say so
             else if (toErrorInfo(e).type === 'KeptGone') toasts.push('warning', firstLine(toErrorInfo(e).message));

@@ -15,3 +15,7 @@ export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { plots } from '../src/lib/state/plots.svelte';
 export { rowParams } from '../src/lib/ui/history/historyRows';
+export { files } from '../src/lib/state/files.svelte';
+export { genomeStore } from '../src/lib/state/genomes.svelte';
+export { geneTableSha } from '../src/lib/backend/mockGeneSets';
+export { replayRefusal, FILES_TEXT } from '../src/lib/files';

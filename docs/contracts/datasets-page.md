@@ -31,12 +31,19 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
 - **Ordinary save** (Save…, Export…, under the entry's name) and a step: the same entry; when the content changed,
   `{content_signature, history_hash, step}` is appended to `lineage.content_history`, the id stays (sclab after a step
   that changes cells, genes or counts; `lineage.read` with `refresh` when the dataset leaves or is saved).
-- **Save under a new name**: a new entry (sclab's `save_as`: new id, `derived_from` "processed"; the app adds the
-  History range, `steps`, which sclab leaves null, and writes it back), the session dataset moves to it; the old entry
-  keeps its record without the data. The file written has the old id (the save comes first). Merge: a new entry
-  (sclab's `merge_datasets` record: `merge_input` per input, by the label column's value; an input read again from its
-  file got a new id there, so the app sets each to its input's entry and writes it back). Duplicate: a new "processed"
-  entry, its record made app-side (the copy is not the open dataset), written into its data on its next load.
+- **Save under a new name**: a new entry (sclab's `save_as`: new id, `derived_from` "processed" with the History
+  range `steps` `{from, to, history_hash}` sclab fills, both ends included: from the entry after the one the record was
+  made or last saved at), the session dataset moves to it; the old entry keeps its record without the data. The file
+  written has the old id (the save comes first). Merge: a new entry (sclab's `merge_datasets` record: `merge_input` per
+  input, by the label column's value; the app passes `lineage_ids` {value: {id, name}}, its inputs' entries and names,
+  so an input read again from its file is still named by its entry; an input not in it by its own record, signed
+  first, each part carrying its parent's record, the merge's sources the inputs'). Duplicate: a new "processed" entry, its record
+  made app-side (the copy is not the open dataset, `steps` null), written into its data on its next load.
+- **Large lazy opens** (a local file or folder of 1 GiB or more, `SIGN_MAX_BYTES`; URLs stay signed): opened with
+  `read_adata(..., sign=False)`, so the record has no signature or file hash yet and the open is not matched. On Load
+  the app reads the record with `refresh` (sclab signs it) and matches it to an entry by content signature (a raw
+  entry's), the provisional entry dropped when nothing was kept on it; "Recognized …" as on open. Small files and
+  in-memory reads are signed on open.
 - **The data carries its entry's record**: on open, on a load (browser copy, source, a kernel's dataset made current)
   and when it leaves, the app reads the data's record; another id (a duplicate, a source read again, Start over, a copy
   of an older app) gets the entry's written in (`lineage.write`: sclab's validate, then signed again); an entry with a
@@ -109,13 +116,15 @@ On the page's storage read (`browserCopies.refresh`), every browser copy with no
 shape, source label, saved time from its `.json` record). The dataset info inside the copies is unchanged; the entry
 reads it on its next load. An entry whose copy is gone is marked "Browser copy lost".
 
-## Lineage (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`, sclab 0.5.0.dev96)
+## Lineage (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`, sclab 0.5.0.dev97)
 
 sclab makes and keeps the record; the stand-ins are gone (`lineage.signature`, `file.sha256`, the record builders of
 `src/lib/lineage.ts`). `read_adata(path, file_name=<the name shown>)` makes it for a raw file (sha256 of the file, or of
 a folder's manifest; sclab hashes it, also in the browser), the steps append content changes, `lineage.refresh` /
 `save_as` / `merge_datasets` as above. rpc: `lineage.read {refresh}` → `{record}` (null: none; not signed again in
-view only), `lineage.write {record}` (ValueError when sclab's `validate` refuses), `lineage.save_as {name}`. Each
+view only; an unsigned lazy open is signed by `refresh`), `lineage.write {record}` (ValueError when sclab's `validate`
+refuses), `lineage.save_as {name}` (steps filled by sclab, after a refresh), `merge.create {…, lineage_ids}`
+(`{value: {id, content_signature?, name?}}`, by the inputs' values; values not among the inputs dropped). Each
 entry keeps a copy of its data's record for the list while the data is not open.
 
 Kept app-side (`src/lib/lineage.ts`, no Python): `placeholder` (an entry whose data has not been read: replaced by the

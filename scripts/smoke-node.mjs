@@ -59,7 +59,13 @@ if (data) {
   const w = (await call('lineage.write', { record: { ...lin, id: entryId } })).record;
   if (w.id !== entryId || w.content_signature !== lin.content_signature) throw new Error(`lineage.write: ${JSON.stringify(w)}`);
   const sa = (await call('lineage.save_as', { name: 'smoke' })).record;
-  if (sa.id === entryId || sa.derived_from[0]?.id !== entryId || sa.activity.type !== 'save_as') throw new Error(`lineage.save_as: ${JSON.stringify(sa)}`);
+  // sclab dev97: save_as fills steps, the History entries since the record was made (null: none)
+  const hist = (await call('dataset.summary')).history;
+  const saSteps = sa.derived_from[0]?.steps;
+  const madeAt = lin.content_history[0]?.step;
+  const from = madeAt == null ? 0 : madeAt + 1;
+  const wantSteps = from <= hist.length - 1 ? JSON.stringify([from, hist.length - 1]) : 'null';
+  if (sa.id === entryId || sa.derived_from[0]?.id !== entryId || sa.activity.type !== 'save_as' || JSON.stringify(saSteps && [saSteps.from, saSteps.to]) !== wantSteps) throw new Error(`lineage.save_as: ${JSON.stringify(sa)}`);
   const sig = lin;
   py.FS.mkdirTree('/tables');
   await py.runPythonAsync("from sclab_web import rpc as _r\nimport pandas as _pd\n_a = _r._adata()\n_n = min(50, _a.n_obs)\n_pd.DataFrame({'barcode': list(_a.obs_names[:_n]), 'smoke_label': ['T'] * _n}).to_csv('/tables/t.csv', index=False)");

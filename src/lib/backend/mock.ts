@@ -53,7 +53,7 @@ import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
 import * as ML from './mockLineage';
 import { parseLineage, type LineageRecord } from '../lineage';
-import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
+import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, recordTables, tableProblem, validateGeneSet } from './mockGeneSets';
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
@@ -594,13 +594,16 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'method', label: 'Method', default: 'wilcoxon', options: ['wilcoxon', 't-test', 'pseudobulk_deseq2'] }),
       P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } }),
     ] }),
-  // sclab 0.5.0.dev94's Gene Set Scores and Enrichment (rpc steps.list: labels "Gene sets", "Enrichment"; mockGeneSetSteps.ts)
+  // sclab 0.5.0.dev94's Gene Set Scores (dev97's params) and Enrichment (rpc steps.list: labels "Gene sets", "Enrichment"; mockGeneSetSteps.ts)
   STEP({ name: 'gene_set_scores', description: 'Gene set scores', label: 'Gene sets', short_label: 'Gene sets', category: 'processing', order: 15, pipeline: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Data', name: 'sets', label: 'Gene sets' }),
       P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'Layers' }, default: { source: 'CountsLayer' } }),
       P({ type: 'Data', name: 'reference', label: 'Reference' }),
       P({ type: 'Data', name: 'registry', label: 'Genome registry' }),
+      // dev96 / dev97: the components' gene tables and the files a replay reads them from (hidden: set by the app)
+      P({ type: 'Data', name: 'gene_tables', label: 'Gene tables' }),
+      P({ type: 'Data', name: 'gene_table_sources', label: 'Gene table sources' }),
     ] }),
   STEP({ name: 'enrichment', description: 'Gene-set enrichment', label: 'Enrichment', short_label: 'Enrichment', order: 1000, pipeline: false, run_label: 'Run', actions: [],
     params: [
@@ -1296,10 +1299,11 @@ export class MockBackend implements Backend {
   private dsLin = new Map<string, LineageRecord | null>();
   private content = (): ML.MockContent => ({ key: this.contentKey, n_obs: MOCK_SUMMARY.n_obs, n_vars: MOCK_SUMMARY.n_vars, history: MOCK_SUMMARY.history });
 
-  /** read_adata's record of a raw file: its sha256 (a picked file's bytes; else the source's name), its name. */
-  private async mintLoad(file: Blob | undefined, name: string) {
+  /** read_adata's record of a raw file: its sha256 (a picked file's bytes; else the source's name), its name. `sign`
+   *  false: a lazy open of a large file (sclab_web.lineage.sign_lazy), not signed until loaded and refreshed. */
+  private async mintLoad(file: Blob | undefined, name: string, sign = true) {
     const sha = file ? await sha256File(file) : new Sha256().update(new TextEncoder().encode(name)).hex();
-    this.lin = ML.onLoad(this.content(), { sha, name, size: file?.size ?? null });
+    this.lin = ML.onLoad(this.content(), { sha, name, size: file?.size ?? null }, sign);
   }
 
   private async readContentKey(file: Blob | undefined) {
@@ -1613,7 +1617,8 @@ export class MockBackend implements Backend {
     }
     MOCK_SUMMARY.gene_set_columns = { ...(MOCK_SUMMARY.gene_set_columns ?? {}), ...r.columns };
     this.framesDirty = true;
-    entry.params = { ...Object.fromEntries(Object.entries(entry.params ?? {}).filter(([k]) => k !== 'registry')), columns: r.columns };
+    // sclab dev97: the gene tables by reference ({source, n, sha}), gene_table_sources not recorded
+    entry.params = { ...Object.fromEntries(Object.entries(recordTables(entry.params ?? {})).filter(([k]) => k !== 'registry')), columns: r.columns };
     return r.done;
   }
 
@@ -3014,8 +3019,12 @@ export class MockBackend implements Backend {
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS;
         this.expr = null;
-        this.contentKey = '';
-        await this.mintLoad(undefined, name);
+        // the store's content key: the staged file's (as dataset.open), else none
+        const viewed = p.staged ? this.stagedFiles.get(p.staged.path) : p.source?.kind === 'file' ? p.source.file : undefined;
+        if (viewed) await this.readContentKey(viewed);
+        else this.contentKey = '';
+        // a large store is not signed on open (lineage.sign_lazy: the load size stands for the store's)
+        await this.mintLoad(undefined, name, this.lazyBytes < ML.SIGN_MAX_BYTES);
         result = this.summary();
         break;
       }
@@ -3874,7 +3883,11 @@ export class MockBackend implements Backend {
           const entry = { step: 'merge', status: 'success', error: null, time: new Date().toISOString(), shape_before: null, shape_after: [n_obs, n_vars],
             params: { parents: ins.map((i, k) => ({ name: vals[k], history_hash: '0', source: null })), join: p.join, label: p.label, keys: vals, index_unique: '-', counts_layer: 'counts', equalize_depth: !!p.equalize_depth, random_state: 0 } };
           this.contentKey = `merge:${vals.join(',')}`;
-          this.lin = ML.merged(inLin, p.label, { key: this.contentKey, n_obs, n_vars, history: [entry as unknown as HistoryEntry] });
+          try {
+            this.lin = ML.merged(inLin, p.label, { key: this.contentKey, n_obs, n_vars, history: [entry as unknown as HistoryEntry] }, p.lineage_ids ?? null);
+          } catch (e) {
+            throw valueError((e as Error).message);
+          }
           result = { ...MOCK_SUMMARY, name: p.name, n_obs, n_vars, history: [entry], obsm: [], layers: ['counts'],
             obs: [{ name: p.label, kind: 'categorical', dtype: 'category', n_categories: ins.length }] };
           break;
@@ -3917,7 +3930,11 @@ export class MockBackend implements Backend {
       case 'session.replay': {
         // sclab refuses, before applying anything, an entry whose lists a saved h5ad summarized (more than 50 items:
         // {"__summary__": "list", "len", "sha256"}): displayed and compared, not replayed
-        const sum = (p.entries as { step: string; params?: unknown }[]).flatMap((e, i) => (hasSummary(e.params) ? [`step ${i + 1} (${e.step}): summarized params (from adata.uns) cannot be replayed`] : []));
+        // and (dev97) a gene table recorded without its source
+        const sum = (p.entries as { step: string; params?: Record<string, unknown> }[]).flatMap((e, i) => {
+          const why = hasSummary(e.params) ? 'summarized params (from adata.uns) cannot be replayed' : tableProblem(e.params);
+          return why ? [`step ${i + 1} (${e.step}): ${why}`] : [];
+        });
         if (sum.length) throw valueError(`Cannot replay the loaded history here, nothing was applied:\n${sum.join('\n')}`);
         this.dev76.replayCheck(p.entries);
         for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {

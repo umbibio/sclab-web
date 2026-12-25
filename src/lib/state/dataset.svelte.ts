@@ -361,6 +361,13 @@ class Dataset {
     this.summary = summary;
     this.lazy = null;
     this.noteOpened(summary);
+    for (const fn of this.loadedHooks) fn();
+  }
+
+  private loadedHooks: (() => void)[] = [];
+  /** Called after each load of a dataset opened in view only (the records: a large file is signed now). */
+  onLoaded(fn: () => void) {
+    this.loadedHooks.push(fn);
   }
 
   failPending(e: unknown) {

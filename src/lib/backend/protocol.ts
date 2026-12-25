@@ -2331,9 +2331,19 @@ export interface Methods {
    *  ValueError "Values must differ", "Values required", "Label column required"; LookupError "<name> not read". */
   'merge.preview': { params: { inputs: MergeInput[]; join: 'inner' | 'outer'; label: string; equalize_depth: boolean }; result: MergePreview };
   /** Merge the inputs into dataset `name` (sclab merge_datasets), the open one from now on: one "merge" History entry,
-   *  the label column as its batch key; the inputs are freed (a kernel: the live inputs stay, the merge is added). Cancel leaves everything as it was. */
+   *  the label column as its batch key; the inputs are freed (a kernel: the live inputs stay, the merge is added). Cancel leaves everything as it was.
+   *  `lineage_ids`: each input's entry in the records, by its value (sclab dev97 merge_datasets' lineage_ids), recorded
+   *  in its merge_input entry of the lineage record; ValueError for a malformed id. */
   'merge.create': {
-    params: { inputs: MergeInput[]; name: string; join: 'inner' | 'outer'; label: string; equalize_depth: boolean; workflow?: string | null };
+    params: {
+      inputs: MergeInput[];
+      name: string;
+      join: 'inner' | 'outer';
+      label: string;
+      equalize_depth: boolean;
+      workflow?: string | null;
+      lineage_ids?: Record<string, { id: string; content_signature?: string | null; name?: string | null }> | null;
+    };
     result: DatasetSummary;
   };
   /** Free the table the Attach Metadata step parsed for its panel and run (sclab's AttachMetadata.clear_cache; the run does

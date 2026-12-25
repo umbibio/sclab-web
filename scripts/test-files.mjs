@@ -474,6 +474,11 @@ const refusal = "Cannot replay the loaded history here, nothing was applied:\nst
 eq(F.fileRefusal(refusal), "Markers file x.csv is missing or changed · choose it again", 'replay refusal: scType');
 eq(F.fileRefusal("step 2 (Attach Metadata): File 'meta (2).csv' is missing or changed (sha256 differs)"), "File meta (2).csv is missing or changed · choose it again", 'replay refusal: Attach Metadata');
 eq([F.fileRefusal('ValueError: something else'), F.fileRefusal(undefined)], [null, null], 'replay refusal: other errors');
+// sclab dev97: any refusal before anything was applied gives its reason as sclab words it (a file's in the app's words)
+const noSource = "Cannot replay the loaded history here, nothing was applied:\nstep 3 (Gene set scores): The gene table of 'builtin:GRCh38' (3 rows, sha256:ab) was recorded without its source: run the step again with the table in 'gene_tables' (and its file in 'gene_table_sources' to record it)";
+eq(F.replayRefusal(noSource), "The gene table of 'builtin:GRCh38' (3 rows, sha256:ab) was recorded without its source: run the step again with the table in 'gene_tables' (and its file in 'gene_table_sources' to record it)", "replay refusal: sclab's reason as is");
+eq(F.replayRefusal(refusal), 'Markers file x.csv is missing or changed · choose it again', "replay refusal: a file's, in the app's words");
+eq([F.replayRefusal('ValueError: something else'), F.replayRefusal(undefined)], [null, null], 'replay refusal: not a refusal');
 eq(F.FILES_TEXT.replayRefused('scType', F.fileRefusal(refusal)), "Replay stopped at scType · Markers file x.csv is missing or changed · choose it again", 'replay refusal: the toast');
 
 console.log(`test-files: ${n} checks passed`);

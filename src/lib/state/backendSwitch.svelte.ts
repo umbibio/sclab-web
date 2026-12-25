@@ -29,7 +29,7 @@ import { fmtSize } from './clock.svelte';
 import { dataset, plainSource } from './dataset.svelte';
 import { carryFiles, checkEntryFiles, usedFiles } from './files.svelte';
 import { isUsesR, replayRest, rMethods } from './rMethods.svelte';
-import { FILES_TEXT, fileRefusal } from '../files';
+import { FILES_TEXT, replayRefusal } from '../files';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
 import { s3conn } from './s3conn.svelte';
@@ -696,8 +696,9 @@ class BackendSwitch {
           summary = (await to.call('dataset.summary', {}).catch(() => null)) ?? summary;
           const last = summary.history.at(-1);
           const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
-          // sclab refused a file it read that is missing or changed (a File param's record): that is the reason
-          const why = fileRefusal(info.message);
+          // sclab refused the entry before applying it (a file it read missing or changed, a gene table's source): that
+          // is the reason
+          const why = replayRefusal(info.message);
           // R off (sclab dev76): "Turn on R methods" goes on with the rest, on the backend switched to
           const rest = entries.slice(i);
           const resumeR = isUsesR(err)
