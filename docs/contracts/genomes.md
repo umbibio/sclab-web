@@ -261,7 +261,7 @@ gene table), `src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the
 `ExtraSequencesDialog.svelte`, `GafDialog.svelte`; the mock backend's mirrors of sclab: `src/lib/backend/mockGeneSets.ts`.
 Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/test_references.py`.
 
-### Shapes and checks (sclab 0.5.0.dev92)
+### Shapes and checks (sclab 0.5.0.dev96)
 
 - Reference: the registry's `references` section (`sclab.genomes`), so it is stored with the registry (this browser's
   `sclab.genomes.v2`, and `<root>/.sclab/genomes.json` with a kernel), merged per entry (`modified`, tombstones in
@@ -273,10 +273,12 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   listed as the other sections' are.
 - A component's Genes: its gene table's row count (cached in `tables`), a reference's Genes adds the extras' genes;
   each extra sequence (gene) is a row of its own, with its marker tag. With a dataset open, the dataset's genes are
-  split over the reference by gene table membership when every component's table is read (`assignByTable`: an extra's
-  genes exactly, else a component whose table has the gene as an ID or a name, versions stripped, as the gene set
-  match); else by `assign_summary(var_names, reference, registry)` (`genomes.summary`), which matches ID patterns only
-  (STAND-IN until sclab assigns by table; rows carry `method: "table" | "pattern"`). That gives the line under Components: "<dataset> · 98% of genes
+  split over the reference by sclab's `assign_summary(var_names, reference, registry, gene_tables=)`
+  (`genomes.summary`): the app reads the components' gene tables (Files) and sends each as `{gene_id, gene_name}`
+  (`geneTableWire`); a component with a table has the genes whose name is one of its IDs or names (versions stripped
+  on both sides), one without (or whose table can't be read) the genes its ID patterns match, an extra its genes
+  exactly. Rows carry sclab's `method` (`"table"` · `"pattern"` · `"list"`; null for the genes of none), `n_table` and
+  `ambiguous`. That gives the line under Components: "<dataset> · 98% of genes
   found in this reference" (muted; whole percents, rounded down, the name without its extension), or "<dataset> · 312
   genes not in this reference" (amber) under 90% found (`FOUND_NOTABLE`; the spec has no threshold).
 - An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's

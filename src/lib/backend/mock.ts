@@ -3393,7 +3393,7 @@ export class MockBackend implements Backend {
         await sleep(20);
         try {
           const reg = mergeGenomes(readGenomesDoc(p.doc));
-          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index), total: this.vf().index.length };
+          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index, p.gene_tables ?? null), total: this.vf().index.length };
         } catch (e) {
           result = { available: true, error: e instanceof Error ? e.message : String(e) };
         }

@@ -171,6 +171,12 @@ def test_scores_per_genome(opened, prepared):
     r = call("step.run", step="gene_set_scores", params={"sets": [gene_set("gene_set:S", [1], kind="qc")],
                                                          "reference": None, "registry": None})
     assert r["done"] == "Gene sets · 1 column added"
+    # sclab dev96: the app's gene table for a component (gene_tables) instead of its ID patterns
+    tables = {"genome:LAB": {"gene_id": ["X1", "X2"], "gene_name": ["gene3", "gene4"]}}
+    r = call("step.run", step="gene_set_scores", params={**params, "gene_tables": tables})
+    obs = rpc.S.adata.obs
+    assert np.allclose(obs["pct_counts_genome_LAB"], counts[:, [3, 4]].sum(1) / counts.sum(1) * 100)
+    assert r["entry"]["params"]["gene_tables"] == tables
 
 
 def test_staged_in_panel_state_and_back_as_sent(opened):

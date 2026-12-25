@@ -1,4 +1,4 @@
-// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev92; the real ones run in
+// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev96; the real ones run in
 // Python: sclab_web/genomes.py): `sclab.gene_sets` validate, parse_gene_list, match, read_obo + read_gaf +
 // go_collections (the lab's defaults: column 2 ids, NOT and ND rows dropped, alt_id to primary, obsolete to its single
 // replaced_by, is_a + part_of propagation, at least 3 genes, roots removed), and `sclab.genomes` gtf_gene_ids and
@@ -120,9 +120,41 @@ export function gtfGeneIds(t: string): string[] {
 /** `assign_summary`: a reference's components' genes among `names` (an extra's genes exactly; any other the first
  *  component whose ID patterns match; a genome without patterns uses its organism's organism-level ones), then the
  *  genes of none. Throws for an unknown reference. */
-export function assignSummary(reg: Registry, reference: string, names: readonly string[]): SummaryRow[] {
+/** A component's gene table as assign_components takes it: gene ids (or names), or `{column: values}` with an id column
+ *  (gene_id, id, ID: the first found) and / or a name column (gene_name, name, symbol, Name). */
+export type GeneTableWire = readonly string[] | Record<string, readonly (string | null)[]>;
+
+const TABLE_ID_COLUMNS = ['gene_id', 'id', 'ID'];
+const TABLE_NAME_COLUMNS = ['gene_name', 'name', 'symbol', 'Name'];
+const unversioned = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
+
+/** A gene table's keys (ids and names, versions stripped) and its size (rows, or entries). */
+function tableKeys(t: GeneTableWire): { keys: Set<string>; size: number } {
+  if (Array.isArray(t)) {
+    const v = (t as readonly string[]).filter((x) => x != null).map(String);
+    return { keys: new Set(v.map(unversioned)), size: v.length };
+  }
+  const cols = Object.keys(t);
+  const pick = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((names) => names.find((n) => cols.includes(n))).filter((c): c is string => !!c);
+  if (!pick.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(cols)}`);
+  const rec = t as Record<string, readonly (string | null)[]>;
+  const keys = new Set<string>();
+  for (const c of pick) for (const x of rec[c]) if (x != null) keys.add(unversioned(String(x)));
+  return { keys, size: rec[pick[0]].length };
+}
+
+/** sclab's assign_summary (dev96): an extra's genes exactly; else the first component (reference order) that has the
+ *  gene: by its gene table (`gene_tables`: ids or names, versions stripped on both sides) when given, else by its ID
+ *  patterns (searched, no stripping; a named assembly uses its organism-level genomes' patterns). Rows carry `method`
+ *  ("table" | "pattern" | "list"; null for the genes of none), `n_table` and `ambiguous` (a component's genes another
+ *  component's table also has). */
+export function assignSummary(reg: Registry, reference: string, names: readonly string[], geneTables: Record<string, GeneTableWire | null> | null = null): SummaryRow[] {
   const ref = reg.references.find((r) => r.id === reference);
   if (!ref) throw new Error(`Unknown reference id '${reference}'`);
+  const genomeIds = ref.components.map((c) => c.genome);
+  const tables = Object.fromEntries(Object.entries(geneTables ?? {}).filter(([, v]) => v != null)) as Record<string, GeneTableWire>;
+  const unknown = Object.keys(tables).filter((g) => !genomeIds.includes(g)).sort();
+  if (unknown.length) throw new Error(`gene_tables: ${JSON.stringify(unknown)} are not component genomes of reference '${reference}'`);
   const extraOf = new Map<string, string>();
   for (const x of ref.extras) for (const g of x.genes) extraOf.set(g, x.id);
   const patterns = (id: string): IdPattern[] => {
@@ -131,14 +163,27 @@ export function assignSummary(reg: Registry, reference: string, names: readonly 
     if (g.id_patterns.length) return g.id_patterns;
     return reg.genomes.filter((x) => x.organism_level && x.organism === g.organism).flatMap((x) => x.id_patterns);
   };
-  const comps = ref.components.map((c) => ({ id: c.genome, res: patterns(c.genome).map(compilePattern).filter((r): r is RegExp => !!r) }));
-  const counts = new Map<string | null, number>([...comps.map((c) => [c.id, 0] as [string, number]), ...ref.extras.map((x) => [x.id, 0] as [string, number]), [null, 0]]);
+  const res = genomeIds.filter((g) => !(g in tables)).flatMap((g) => patterns(g).map((p) => ({ g, re: compilePattern(p) })).filter((x): x is { g: string; re: RegExp } => !!x.re));
+  const keys = Object.fromEntries(Object.entries(tables).map(([g, t]) => [g, tableKeys(t)]));
+  const counts = new Map<string | null, number>([...genomeIds.map((g) => [g, 0] as [string, number]), ...ref.extras.map((x) => [x.id, 0] as [string, number]), [null, 0]]);
+  const ambiguous = new Map<string, number>();
   for (const n of names) {
-    const k = extraOf.get(n) ?? comps.find((c) => c.res.some((re) => re.test(n)))?.id ?? null;
+    let k: string | null = extraOf.get(n) ?? null;
+    if (k == null) {
+      const winner = res.find((x) => x.re.test(n))?.g ?? null;
+      const g = unversioned(n);
+      const hits = genomeIds.filter((id) => (id in tables ? keys[id].keys.has(g) : id === winner));
+      k = hits[0] ?? null;
+      if (k != null && hits.filter((id) => id in tables).length > 1) ambiguous.set(k, (ambiguous.get(k) ?? 0) + 1);
+    }
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
-  const genomes = new Set(comps.map((c) => c.id));
-  return [...counts].map(([component, n]) => ({ component, kind: component == null ? null : genomes.has(component) ? 'genome' : 'extra', n_genes: n, fraction: names.length ? n / names.length : 0 }));
+  const genomes = new Set(genomeIds);
+  return [...counts].map(([component, n]) => {
+    const kind = component == null ? null : genomes.has(component) ? ('genome' as const) : ('extra' as const);
+    const method = component == null ? null : kind === 'extra' ? ('list' as const) : component in tables ? ('table' as const) : ('pattern' as const);
+    return { component, kind, n_genes: n, fraction: names.length ? n / names.length : 0, method, n_table: component != null && component in tables ? keys[component].size : null, ambiguous: component == null ? 0 : (ambiguous.get(component) ?? 0) };
+  });
 }
 
 // ---------------------------------------------------------------- GO

@@ -46,6 +46,7 @@ Then sclab's own.
   - "Gene sets · 5 columns added · 2 replaced"
   - "Gene sets · 3 columns added"
   - "Gene sets · 7 columns replaced"
+- With Score each genome, the run also sends `gene_tables` (sclab dev96's hidden param): the gene tables the app has read of the reference's components, as the Genomes page sends them; a component without one is scored by its ID patterns. History shows them as "Human (62,700 genes)".
 - The summary's `gene_set_columns` maps column → id. It comes from `uns["sclab"]["gene_set_scores"]` and covers only the columns still in obs.
 - Labels: "% <set name>", "% Human", "% <extra name>". Elsewhere they show:
   - Color picker: a "Gene sets" optgroup with entries like "% Mitochondrial · pct_counts_gene_set_Mitochondrial"

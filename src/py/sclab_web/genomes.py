@@ -264,20 +264,24 @@ def guess(doc: Any, adata=None, ids: list | None = None, header: dict | None = N
 
 
 # ---------------------------------------------------------------- references (sclab's registry ``references``)
-def summary(doc: Any, reference: str, adata) -> dict:
+def summary(doc: Any, reference: str, adata, gene_tables: dict | None = None) -> dict:
     """``assign_summary`` of the open dataset's genes for the user's reference ``reference`` (an id of ``doc``'s
-    ``references``): ``{"available": True, "rows": [{"component", "kind", "n_genes", "fraction"}], "total"}``;
-    ``{"available": False}`` without a dataset; ``{"available": True, "error"}`` when sclab refuses (a reference it
-    left out of the registry: a component it doesn't know)."""
+    ``references``), its components' gene tables (``gene_tables``: ``{genome id: ids, or {column: values}}``, the
+    tables the app read; a component without one goes by its ID patterns): ``{"available": True, "rows": [{"component",
+    "kind", "n_genes", "fraction", "method", "n_table", "ambiguous"}], "total"}``; ``{"available": False}`` without a
+    dataset; ``{"available": True, "error"}`` when sclab refuses (a reference it left out of the registry: a component
+    it doesn't know; a table it can't use)."""
     if adata is None:
         return {"available": False}
     reg = registry(doc if isinstance(doc, dict) else {})
     try:
-        rows = _g().assign_summary(adata.var_names, reference, reg)
+        rows = _g().assign_summary(adata.var_names, reference, reg, gene_tables=gene_tables or None)
     except ValueError as e:
         return {"available": True, "error": _detail(e)}
     out = [
-        {"component": r["component"], "kind": r["kind"], "n_genes": int(r["n_genes"]), "fraction": float(r["fraction"])}
+        {"component": r["component"], "kind": r["kind"], "n_genes": int(r["n_genes"]), "fraction": float(r["fraction"]),
+         "method": r.get("method"), "n_table": None if r.get("n_table") is None else int(r["n_table"]),
+         "ambiguous": int(r.get("ambiguous") or 0)}
         for r in rows
     ]
     return {"available": True, "rows": out, "total": int(adata.n_vars)}

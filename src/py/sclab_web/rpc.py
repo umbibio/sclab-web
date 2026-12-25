@@ -2849,10 +2849,11 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
 
 
 @method("genomes.summary")
-def genomes_summary(doc: dict, reference: str):
+def genomes_summary(doc: dict, reference: str, gene_tables: dict | None = None):
     """How the open dataset's genes split over a reference's components (sclab_web.genomes.summary:
-    ``assign_summary``): ``{"available", "rows", "total"}`` or ``{"available", "error"}``."""
-    return genomes.summary(doc, reference, S.adata)
+    ``assign_summary``, by the components' ``gene_tables`` where given, else their ID patterns): ``{"available",
+    "rows", "total"}`` or ``{"available", "error"}``."""
+    return genomes.summary(doc, reference, S.adata, gene_tables)
 
 
 @method("genomes.gene_ids")

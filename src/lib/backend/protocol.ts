@@ -927,6 +927,12 @@ export interface AssignSummaryRow {
   kind: 'genome' | 'extra' | null;
   n_genes: number;
   fraction: number;
+  /** by the component's gene table, its ID patterns, an extra's list; null for the genes of none (sclab dev96) */
+  method: 'table' | 'pattern' | 'list' | null;
+  /** the gene table's size, else null */
+  n_table: number | null;
+  /** of its genes, those another component's table also has */
+  ambiguous: number;
 }
 
 /** sclab.gene_sets' JSON (a set or a collection): see src/lib/references.ts. */
@@ -2454,7 +2460,7 @@ export interface Methods {
   /** assign_summary of the open dataset's genes for the user's reference `reference` (an id of `doc`'s references):
    *  one row per component (genomes, then extras), then the genes of none; `total` the dataset's genes. Without a
    *  dataset `available` false; `error` sclab's refusal. */
-  'genomes.summary': { params: { doc: GenomesFileWire; reference: string }; result: { available: boolean; rows?: AssignSummaryRow[]; total?: number; error?: string } };
+  'genomes.summary': { params: { doc: GenomesFileWire; reference: string; gene_tables?: Record<string, string[] | Record<string, (string | null)[]>> | null }; result: { available: boolean; rows?: AssignSummaryRow[]; total?: number; error?: string } };
   /** A construct's GTF / GFF3 gene ids (gtf_gene_ids of a Files `path` or of the file's `text`), in file order, once each. */
   'genomes.gene_ids': { params: { path?: string; text?: string }; result: { ids: string[] } };
   // ---- gene sets (sclab.gene_sets; the app stores them, in sclab's JSON)
