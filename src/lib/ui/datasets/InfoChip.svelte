@@ -110,6 +110,7 @@
     background: var(--sc-surface);
     box-shadow: var(--sc-shadow-2);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .pop.up {
     top: auto;
