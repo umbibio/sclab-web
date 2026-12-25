@@ -166,7 +166,6 @@
     font-size: var(--sc-fs-sm);
     line-height: var(--sc-lh-body);
     color: var(--sc-muted);
-    font-variant-numeric: tabular-nums;
   }
   .rset {
     display: flex;

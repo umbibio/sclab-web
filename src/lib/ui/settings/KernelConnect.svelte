@@ -371,7 +371,6 @@
     line-height: var(--sc-lh-body);
     color: inherit;
     opacity: 0.88;
-    font-variant-numeric: tabular-nums;
   }
   .fields {
     display: flex;

@@ -190,7 +190,7 @@
           {#each facts as f (f.label)}
             <div class="fact">
               <span class="cap">{f.label}</span>
-              <strong class:unknown={!f.known}>{f.value}</strong>
+              <strong class="sc-num" class:unknown={!f.known}>{f.value}</strong>
               <span class="cap">{f.note}</span>
             </div>
           {/each}
@@ -321,7 +321,7 @@
           <div class="job-head">
             <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
             <strong>{current}</strong>
-            <span class="job-el">{elapsed}&nbsp;s</span>
+            <span class="job-el sc-num">{elapsed}&nbsp;s</span>
           </div>
           <div class="job-body">
             <div class="track" aria-hidden="true">

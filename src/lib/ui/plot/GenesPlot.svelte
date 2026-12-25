@@ -558,6 +558,7 @@
           data-sc="seg"
           aria-checked={onSel}
           aria-disabled={!selN}
+          class="sc-num"
           class:on={onSel}
           class:off={!selN}
           title={selN ? undefined : 'No selection'}
@@ -573,7 +574,7 @@
       <span>{kind === 'num' ? 'along' : 'by'}</span>
       <strong class="capx mono">{tab.x}</strong>
       {#if okCat?.split_by}<span>×</span><strong class="capx mono">{okCat.split_by}</strong>{/if}
-      <span><span class="num">{nCells.toLocaleString('en-US')}</span>&nbsp;{onSel ? 'cells · selection' : 'cells'}</span>
+      <span><span class="num sc-num">{nCells.toLocaleString('en-US')}</span>&nbsp;{onSel ? 'cells · selection' : 'cells'}</span>
       {#each notes as n (n)}<span class="note"><Icon name="info" size={14} />{n}</span>{/each}
       <button type="button" data-sc="link" class="emb" title="Color the cell plot by {geneLabels.short(tab.gene)}" onclick={() => plots.genesShowEmb(tab.gene, tab.layer)}>
         <Icon name="chart-scatter" size={14} />Show on embedding
@@ -720,7 +721,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    font-variant-numeric: tabular-nums;
   }
   .ctl {
     flex: 0 0 auto;

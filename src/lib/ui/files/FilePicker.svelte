@@ -142,7 +142,7 @@
               <button type="button" class="opt res" title={r.citation ?? undefined} onclick={() => void st.useResource(r.name)}>
                 <span class="rtop">
                   <span class="rnm">{r.name}</span>
-                  {#if r.size != null}<span class="meta">{resourceSize(r.size)}</span>{/if}
+                  {#if r.size != null}<span class="meta sc-num">{resourceSize(r.size)}</span>{/if}
                 </span>
                 {#if r.description}<span class="rdesc">{r.description}</span>{/if}
                 {#if small}<span class="rsmall">{small}</span>{/if}
@@ -162,7 +162,7 @@
                 <button type="button" class="opt" class:dim={st.isHidden(f)} onclick={() => st.choose(f)}>
                   <span class="nm">{f.name}</span>
                   {#if tags.length}<span class="tag">{tagText(tagNames(tags))}</span>{/if}
-                  <span class="meta">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
+                  <span class="meta sc-num">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
                 </button>
               </li>
             {/each}

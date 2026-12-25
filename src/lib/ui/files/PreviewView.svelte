@@ -16,7 +16,7 @@
       </tbody>
     </table>
   </div>
-  {#if pv.n_rows !== null}<span class="cap">{T.tableSize(pv.n_rows, pv.n_cols)}</span>{/if}
+  {#if pv.n_rows !== null}<span class="cap sc-num">{T.tableSize(pv.n_rows, pv.n_cols)}</span>{/if}
 {:else if pv.kind === 'gene_sets'}
   <span class="cap">{T.geneSets(pv.n_sets, pv.median_genes)}</span>
   <ul>{#each pv.names as n, i (i)}<li>{n}</li>{/each}</ul>

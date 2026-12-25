@@ -57,7 +57,7 @@
               <span class="name">{r.name}</span>
               <span class="meta">{kindOf(r).label} · {r.key}{ranOn(r)}</span>
             </span>
-            <span class="time">{results.created(r)}</span>
+            <span class="time sc-num">{results.created(r)}</span>
           </button>
         {:else}
           {@const v = it.v}
@@ -68,7 +68,7 @@
               <span class="name">{viewsName(v)}</span>
               {#if viewsMeta(v)}<span class="meta">{viewsMeta(v)}</span>{/if}
             </span>
-            <span class="time">{results.entryTime(v.entry)}</span>
+            <span class="time sc-num">{results.entryTime(v.entry)}</span>
           </button>
         {/if}
       {/each}

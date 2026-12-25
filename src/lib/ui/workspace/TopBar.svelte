@@ -192,7 +192,7 @@
         onclick={() => datasets.toggleMenu()}
       >
         <span class="ds-name">{dsName}</span>
-        <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
+        <span class="ds-shape sc-num">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
         {#if !ui.narrow}<span class="ds-tag mono" title="Dataset location">{kernel ? 'Kernel' : label}</span>{/if}
         <Icon name="chevron-down" size={16} />
       </button>
@@ -312,7 +312,7 @@
         {:else}
           <Icon name="minus" size={14} />
         {/if}
-        <span class="job-text" role="status">{chipText}</span>
+        <span class="job-text" class:sc-num={chipBusy} role="status">{chipText}</span>
         {#if chipBusy && jobText}
           <span class="chipbar" aria-hidden="true">
             {#if chipPct != null}<span class="chipfill" style="width:{chipPct}%"></span>{:else}<span class="chipslide"></span>{/if}

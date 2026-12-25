@@ -96,7 +96,7 @@
         {#if row.status !== 'open'}<p class="foot-note">{T.replayNote}</p>{/if}
         <ul class="hist" role="list" aria-label={T.tabHistory}>
           {#each h as e, i (i)}
-            <li class="hrow"><span class="htime">{whenText(e.time)}</span><span class="hstep">{e.label}</span><span class="hdet" title={e.details}>{e.details}</span></li>
+            <li class="hrow"><span class="htime sc-num">{whenText(e.time)}</span><span class="hstep">{e.label}</span><span class="hdet" title={e.details}>{e.details}</span></li>
           {/each}
         </ul>
       </div>
@@ -132,7 +132,7 @@
           <div class="irow">
             <span class="lab">{T.allDatasets}</span>
             <span class="val">
-              <span>{store.text}</span>
+              <span class="sc-num">{store.text}</span>
               {#if browserCopies.data?.persisted === false}
                 <span class="note amber">{T.mayClear}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>
               {:else}<span class="note">{T.keptBy}</span>{/if}
@@ -154,7 +154,6 @@
     background: var(--sc-surface);
     color: var(--sc-ink);
     font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
   }
   .banner {
     flex: 0 0 auto;

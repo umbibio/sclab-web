@@ -61,7 +61,7 @@
 
 <div class="vt" class:fill>
   <div class="head">
-    <span class="count">{VIEWS_TEXT.rows(view)}</span>
+    <span class="count sc-num">{VIEWS_TEXT.rows(view)}</span>
     <button type="button" data-sc="btn-ghost" class="link" disabled={busy} onclick={() => resultViews.download(entry, path)}>
       {cut ? VIEWS_TEXT.downloadAll : VIEWS_TEXT.downloadCsv}
     </button>

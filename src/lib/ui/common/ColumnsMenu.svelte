@@ -98,7 +98,7 @@
   {#if open}
     <div class="menu" role="group" aria-label="Columns shown" style={place} use:portal data-colmenu data-popover>
       <div class="menuhead">
-        <span>{columns.length - nHidden} of {columns.length}</span>
+        <span class="sc-num">{columns.length - nHidden} of {columns.length}</span>
         <button type="button" data-sc="btn-ghost" class="link" disabled={!nHidden} onclick={onshowall}>Show all</button>
       </div>
       <div class="list" bind:this={list}>

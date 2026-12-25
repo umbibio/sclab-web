@@ -93,8 +93,8 @@
               {/if}
             </span>
             <span role="cell">{#if r.badge}<span class="badge" class:zarr={r.zarr}>{r.badge}</span>{/if}</span>
-            <span role="cell" class="r" class:faint={!live}>{r.size != null ? fmtSize(r.size) : ''}</span>
-            <span role="cell" class="cap">{r.modified}</span>
+            <span role="cell" class="r sc-num" class:faint={!live}>{r.size != null ? fmtSize(r.size) : ''}</span>
+            <span role="cell" class="cap sc-num">{r.modified}</span>
             <span role="cell" class="acts">
               {#if r.openable}
                 <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Open {r.name}" onclick={(e) => enter(e, r)}>Open</button>
@@ -119,7 +119,7 @@
     {#if rows.length === 0}
       <p class="none">No matches on this page</p>
     {/if}
-    <div class="foot"><span role="status">{count}</span></div>
+    <div class="foot"><span role="status" class="sc-num">{count}</span></div>
   </div>
 {/if}
 

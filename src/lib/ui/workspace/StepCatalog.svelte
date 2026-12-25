@@ -152,7 +152,7 @@
             onclick={() => pick(key)}
           >
             <StatusIcon st={qmark ?? st} />
-            {#if r.num}<span class="num">{r.num}</span>{/if}
+            {#if r.num}<span class="num sc-num">{r.num}</span>{/if}
             <span class="lbl">{r.item.label}</span>
             <PluginMark name={r.item.step.name} />
             {#if why}<span class="why">{why}</span>{/if}

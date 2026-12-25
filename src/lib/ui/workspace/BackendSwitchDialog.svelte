@@ -128,7 +128,6 @@
     margin: 0;
     padding: var(--sc-s-4) var(--sc-s-4) 0;
     color: var(--sc-ink);
-    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
   .note {
@@ -166,7 +165,6 @@
   }
   .items dd {
     margin: 0;
-    font-variant-numeric: tabular-nums;
   }
   .foot {
     display: flex;

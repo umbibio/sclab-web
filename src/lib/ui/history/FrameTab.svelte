@@ -148,7 +148,7 @@
     danger={!!error}
   />
   <div class="foot">
-    <span class="count">{count}</span>
+    <span class="count sc-num">{count}</span>
     {#if shown && total > PAGE}
       <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Previous rows" title="Previous rows" disabled={!canPrev} onclick={() => tables.setOffset(frame, shown.offset - PAGE)}>
         <Icon name="chevron-left" size={16} />

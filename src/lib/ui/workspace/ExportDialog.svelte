@@ -217,7 +217,7 @@
           {#if sv ? sv.preview : f.preview}
             <div class="preview">
               <span>{sv ? sv.preview : f.preview}</span>
-              {#if sv?.sizeText}<span class="size">{sv.sizeText}</span>{/if}
+              {#if sv?.sizeText}<span class="size sc-num">{sv.sizeText}</span>{/if}
             </div>
           {/if}
           {#if hit}

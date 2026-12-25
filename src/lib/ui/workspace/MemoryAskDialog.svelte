@@ -112,7 +112,6 @@
   .body {
     margin: 0;
     padding: var(--sc-s-4) var(--sc-s-4) var(--sc-s-2);
-    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
   .rows {

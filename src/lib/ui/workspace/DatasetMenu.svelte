@@ -66,7 +66,7 @@
       <span class="check" aria-hidden="true">{#if cur}<Icon name="check" size={16} />{/if}</span>
       <span class="text">
         <span class="name" class:cur>{d.name}</span>
-        <span class="sub" data-ds-line>{line.shape ? `${line.shape} · ` : ''}<span class:amber={line.amber}>{line.status}</span></span>
+        <span class="sub" data-ds-line>{#if line.shape}<span class="sc-num">{line.shape}</span>{' · '}{/if}<span class:amber={line.amber}>{line.status}</span></span>
       </span>
       <span class="loc" title={loc === 'server' ? DS_TEXT.inKernel : DS_TEXT.inBrowser} data-loc={loc}>
         <Icon name={loc === 'server' ? 'server' : 'laptop'} size={14} />
@@ -186,7 +186,6 @@
     font-size: var(--sc-fs-sm);
     line-height: 16px;
     color: var(--sc-muted);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

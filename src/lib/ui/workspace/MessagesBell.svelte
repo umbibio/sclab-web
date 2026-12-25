@@ -113,7 +113,7 @@
               <span class="body">
                 <span class="text">{nb(m.text)}</span>
                 <span class="meta">
-                  <span>{fmtAgo(now - m.at)}</span>
+                  <span class="sc-num">{fmtAgo(now - m.at)}</span>
                   {#if m.act}
                     <button type="button" data-sc="link" class="act" onclick={() => toasts.act(m.id)}>{m.act.label}</button>
                   {/if}

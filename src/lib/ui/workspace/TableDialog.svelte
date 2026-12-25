@@ -245,12 +245,12 @@
                   {/if}
                 </span>
                 <span role="cell" class="r" class:faint={!r.live || zarr}>{r.size != null ? fmtSize(r.size) : ''}</span>
-                <span role="cell" class="cap">{r.modified}</span>
+                <span role="cell" class="cap sc-num">{r.modified}</span>
               </div>
             {/each}
           </div>
           <div class="foot">
-            <span role="status">{b.count}</span>
+            <span role="status" class="sc-num">{b.count}</span>
             {#if b.next}
               <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={b.loadingMore} onclick={() => b.loadMore()}>Load more</button>
             {/if}

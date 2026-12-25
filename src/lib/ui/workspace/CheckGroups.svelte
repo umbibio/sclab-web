@@ -36,7 +36,7 @@
 </script>
 
 <div class="fld" role="group" aria-labelledby="{id}-lbl">
-  <div class="lrow"><span class="lbl" id="{id}-lbl">{label}</span>{#if count && any}<span class="lmeta">{count}</span>{/if}</div>
+  <div class="lrow"><span class="lbl" id="{id}-lbl">{label}</span>{#if count && any}<span class="lmeta sc-num">{count}</span>{/if}</div>
   {#if any}
     <div class="list">
       {#each groups as g, gi (gi)}

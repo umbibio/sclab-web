@@ -109,7 +109,7 @@
   <h4 id="set-rt">Python runtime</h4>
   <div class="rt" aria-labelledby="set-rt" role="group">
     <div class="rt-text">
-      <span class="rt-line">{runtimeStore.line}</span>
+      <span class="rt-line sc-num">{runtimeStore.line}</span>
       {#if rtStatus}
         <span class="rt-status">
           {#if rtStatus.kept}<Icon name="shield-check" size={14} style="flex:0 0 auto" />{/if}
@@ -135,7 +135,7 @@
   <h4 id="set-libfiles">{P.storageHead}</h4>
   <div class="rt" aria-labelledby="set-libfiles" role="group" data-browser-files>
     <div class="rt-text">
-      <span class="rt-line">{lib.list.length ? lib.usage : P.noFiles}</span>
+      <span class="rt-line sc-num">{lib.list.length ? lib.usage : P.noFiles}</span>
     </div>
     <button type="button" class="btn btn-sm" data-sc={lib.list.length ? 'btn-secondary' : undefined} disabled={!lib.list.length} onclick={() => (clearAsk = true)}>{P.clear}</button>
   </div>
@@ -156,7 +156,7 @@
           </span>
           <span class="ep">{endpointHost(c.endpoint, c.bucket)}</span>
           {#if !c.auth}
-            <span class="last">{last(c.at)}</span>
+            <span class="last sc-num">{last(c.at)}</span>
           {:else if lost}
             <span class="parts"><span class="mut">Credentials not kept</span></span>
           {:else}

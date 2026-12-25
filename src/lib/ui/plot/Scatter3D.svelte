@@ -295,7 +295,6 @@
     line-height: 16px;
     color: var(--sc-ink);
     white-space: nowrap;
-    font-variant-numeric: tabular-nums;
   }
   .name {
     font-family: var(--sc-font-mono);

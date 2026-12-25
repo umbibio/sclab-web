@@ -105,7 +105,7 @@
                 <span class="num">{p.num}</span>
                 <strong>{p.title}</strong>
                 <span class="state" style="color:{stateColor[p.status] ?? 'var(--sc-muted)'}">{p.stateText}</span>
-                <span class="measure">{p.measure}</span>
+                <span class="measure sc-num">{p.measure}</span>
               </div>
               {#if p.detail}<span class="detail">{p.detail}</span>{/if}
               {#if p.bar === 'det'}

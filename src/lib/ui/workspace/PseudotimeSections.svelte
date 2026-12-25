@@ -284,7 +284,7 @@
                   >
                 {/each}
               </div>
-              <span class="muted">{dims.length}&nbsp;selected</span>
+              <span class="muted sc-num">{dims.length}&nbsp;selected</span>
               <span class="muted">{openShape ? 'Used to fit the path' : 'Searched for the pair with a loop · then refined'}</span>
               {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
             </div>
@@ -342,7 +342,7 @@
                     {guide ? 'Redraw' : 'Draw path'}
                   </button>
                 {/if}
-                <span class="muted">{pseudotime.pathText(key)}</span>
+                <span class="muted sc-num">{pseudotime.pathText(key)}</span>
               </div>
               {#if stale}{@render warnLine(why.order)}{/if}
             </div>
@@ -420,7 +420,7 @@
               </button>
             </div>
             {#if fitPrev}
-              <span class="muted sumrow">{fitPrev.summary}{#if fitPrev.stale}<span class="stale">Out of date</span>{/if}</span>
+              <span class="muted sumrow sc-num">{fitPrev.summary}{#if fitPrev.stale}<span class="stale">Out of date</span>{/if}</span>
             {/if}
           </div>
           <StartControls {key} />
@@ -666,7 +666,6 @@
     color: var(--sc-ink);
     font-weight: var(--sc-fw-medium);
     line-height: var(--sc-lh-tight);
-    font-variant-numeric: tabular-nums;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -833,7 +832,6 @@
     font-size: var(--sc-fs-sm);
     line-height: var(--sc-lh-snug);
     color: var(--sc-muted);
-    font-variant-numeric: tabular-nums;
   }
   /* the selection snapshot card (StepPanel.dc.html snapCardStyle; the tag as the selection chip's) */
   .snapcard {

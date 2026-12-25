@@ -240,10 +240,10 @@
     <span class="td" role="gridcell">
       {#if p.it.tags.length}<span class="tag" class:guess={!!p.it.guess} title={tagTip(tagNames(p.it.tags), p.it.guess) || undefined}>{tagText(tagNames(p.it.tags))}</span>{/if}
     </span>
-    <span class="td num" role="gridcell">{p.it.size != null ? fmtSize(p.it.size) : ''}</span>
+    <span class="td num sc-num" role="gridcell">{p.it.size != null ? fmtSize(p.it.size) : ''}</span>
     <span class="td" role="gridcell">{@render locIcons(p)}</span>
     <span class="td mut" role="gridcell">{usedBySummary(p.it.used)}</span>
-    <span class="td mut" role="gridcell">{fmtModified(p.modified)}</span>
+    <span class="td mut sc-num" role="gridcell">{fmtModified(p.modified)}</span>
     {#each cols as c (c)}<span class="td mut" role="gridcell" title={extraText(p, c) || undefined}>{extraText(p, c)}</span>{/each}
   </div>
 {/snippet}
@@ -254,7 +254,7 @@
     <h1>{T.title}</h1>
     {#if bulk}
       <div class="bar bulk" role="toolbar" aria-label={T.selected(pg.checked.length)} data-fp-bulk>
-        <span class="count">{T.selected(pg.checked.length)}</span>
+        <span class="count sc-num">{T.selected(pg.checked.length)}</span>
         <button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => pg.setGenomeAll()}>{T.setGenome}</button>
         {#if server}<button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={!pg.canCopyToServer} onclick={() => pg.copyToServer()}>{T.copyToServer}</button>{/if}
         <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={!pg.canCopyToBrowser} onclick={() => pg.copyToBrowser()}>{T.copyToBrowser}</button>
@@ -349,7 +349,7 @@
                 <button type="button" class="gbtn" aria-expanded={!r.collapsed} aria-label={r.collapsed ? T.expand(r.label) : T.collapse(r.label)} onclick={() => pg.toggleGroup(r.group)}>
                   <Icon name={r.collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
                   <span class="glabel">{r.label}</span>
-                  <span class="gcount">{r.count}</span>
+                  <span class="gcount sc-num">{r.count}</span>
                 </button>
               </div>
             {:else}
@@ -406,7 +406,7 @@
             {#each p.it.locations as l (l)}
               {@const n = locSize(p, l)}
               <span class="locrow" data-fp-loc={l}>
-                <Icon name={l === 'server' ? 'server' : 'laptop'} size={13} />{l === 'server' ? T.server : T.browser}{#if n != null}<span class="mut"> · {fmtSize(n)}</span>{/if}
+                <Icon name={l === 'server' ? 'server' : 'laptop'} size={13} />{l === 'server' ? T.server : T.browser}{#if n != null}<span class="mut sc-num"> · {fmtSize(n)}</span>{/if}
               </span>
             {/each}
           </div>
@@ -451,7 +451,7 @@
               <button type="button" class="link" data-sc="link" data-fp-genomes-all onclick={() => pg.setGenomeAll(panel.many)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
-          <div class="pfield"><span class="lbl">{T.colSize}</span><span data-fp-total>{T.totalSize(total)}</span></div>
+          <div class="pfield"><span class="lbl">{T.colSize}</span><span class="sc-num" data-fp-total>{T.totalSize(total)}</span></div>
         </aside>
       {/if}
     </div>
@@ -547,7 +547,6 @@
     display: flex;
     flex-direction: column;
     background: var(--sc-surface);
-    font-variant-numeric: tabular-nums;
   }
   .root.over {
     outline: 2px dashed var(--sc-accent);

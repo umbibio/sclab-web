@@ -200,7 +200,7 @@
           {/each}
         </div>
         {#if list}
-          <span class="muted">{fmtCount(rows.length, 'column')}{nSel ? ` · ${nSel}\u00a0selected` : ''}{nHidden ? ` · ${nHidden}\u00a0hidden` : ''}</span>
+          <span class="muted sc-num">{fmtCount(rows.length, 'column')}{nSel ? ` · ${nSel}\u00a0selected` : ''}{nHidden ? ` · ${nHidden}\u00a0hidden` : ''}</span>
         {/if}
       {/if}
 
@@ -261,7 +261,7 @@
 
       {#if isCat && (p.mode === 'add' || (edit && edit.prev))}
         <div class="cats">
-          <div class="catshead"><span class="label">Categories</span><span class="muted">{shownRows.length}</span></div>
+          <div class="catshead"><span class="label">Categories</span><span class="muted sc-num">{shownRows.length}</span></div>
           <div
             role="list"
             aria-label="Categories"

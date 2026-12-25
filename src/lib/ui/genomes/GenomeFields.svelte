@@ -146,7 +146,7 @@
                   />
                 </td>
                 <td><input class="field" data-sc="field" name="genome-pattern-label-{i}" aria-label={T.colLabel} placeholder="ME49 genes" spellcheck="false" autocomplete="off" {readonly} value={r.label} oninput={(e) => d.setRow(i, { label: e.currentTarget.value })} onblur={blur} /></td>
-                <td class="num mut" data-gf-count={i}>{c ? T.genes(c.matched) : ''}</td>
+                <td class="num mut sc-num" data-gf-count={i}>{c ? T.genes(c.matched) : ''}</td>
                 <td class="rel">
                   {#if !readonly}
                     <button type="button" class="icon" data-sc="btn-icon" aria-label={T.rowMenu} title={T.rowMenu} aria-haspopup="menu" aria-expanded={d.rowMenu === i} onclick={() => (d.rowMenu = d.rowMenu === i ? -1 : i)}><Icon name="ellipsis" size={14} /></button>
