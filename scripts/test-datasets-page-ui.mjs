@@ -45,7 +45,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => true, persist: async () => true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, DatasetsPage, ColumnPicker, s3connect, dsInfo } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -476,10 +476,39 @@ records.load();
   dp.back();
 
   // Duplicate of stored data: no ask
+  await dp.refresh(); // copies whose entries went with the import above become entries first
   const n0 = records.list.length;
   await dp.duplicate(dp.rowOf(records.get(g.entry)));
   await settle();
-  eq([dp.confirm, records.list.length], [null, n0 + 1], 'Duplicate: no ask, a new entry');
+  await dp.refresh(); // the storage read after it: the new copy already has its entry
+  const dup = records.list.at(-1);
+  eq([dp.confirm, records.list.length, dup.copy?.id === copyId(datasets.list.find((d) => d.entry === dup.id)), dp.statusOf(dup, undefined)], [null, n0 + 1, true, 'stored'], 'Duplicate: no ask, exactly one new entry, Stored (its browser copy)');
+  await dp.duplicate(dp.rowOf(records.get(g.entry)));
+  await settle();
+  await dp.refresh();
+  eq(records.list.length, n0 + 2, 'a second Duplicate: one more entry');
+  // the same file opened again after a reload: its entry (info restored), its browser copy kept, one row
+  const d1 = await openFile(file('delta.h5ad', 'delta'));
+  const de = records.get(d1.entry);
+  await dsInfo.ensure();
+  await dsInfo.save({ title: 'Delta run' }); // an Edit Dataset Info step: the copy is the file + its info
+  await settle();
+  await datasets.unload(d1.id);
+  await until(() => !datasets.isOpen(d1) && idle(), 'delta unloaded');
+  eq([records.get(de.id).info?.title, records.get(de.id).history.at(-1)?.label, dp.statusOf(records.get(de.id), undefined)], ['Delta run', 'Edit Dataset Info', 'stored'], 'delta Stored with its info (an Edit Dataset Info step)');
+  datasets.list = datasets.list.filter((d) => d.id !== d1.id); // a reload: the session is gone, the records stay
+  await dp.refresh();
+  const n1 = records.list.length;
+  const d2 = await openFile(file('delta.h5ad', 'delta'));
+  await until(() => records.get(de.id).infoEdits === undefined && idle(), 'info written');
+  eq([d2.entry, d2.copyKey, /^Recognized delta\.h5ad · opened .+ as delta · info restored$/.test(toasts.msgs.map((t) => t.text).find((t) => t.startsWith('Recognized delta')) ?? '')], [de.id, records.get(de.id).copy.id, true], 'reopened by its hash: the same entry, info restored, its browser copy');
+  await datasets.unload(d2.id);
+  await until(() => !datasets.isOpen(d2) && idle(), 'delta unloaded again');
+  await dp.refresh();
+  eq([records.list.length, records.list.filter((e) => e.name === 'delta').length, records.get(de.id).info?.title, dp.statusOf(records.get(de.id), undefined)], [n1, 1, 'Delta run', 'stored'], 'Unload: one Stored row, its info kept');
+  // an empty read never replaces the info
+  records.captured(d2, { info: { title: '' } });
+  eq(records.get(de.id).info?.title, 'Delta run', 'an empty capture keeps the info');
   section('10. the visual review fixes');
 }
 

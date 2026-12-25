@@ -27,9 +27,16 @@ import { runtime } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 
+/** Info with any value set (an obs column's summary doesn't count). */
+function hasValues(info: Record<string, unknown> | null | undefined): boolean {
+  return Object.values(writableInfo(info ?? {})).some((v) => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length));
+}
+
 export const RECORDS_KEY = 'sclab.datasetRecords';
 
 /** History entries that changed the data. */
+const INFO_STEP = 'dataset_info';
+const INFO_LABEL = 'Edit Dataset Info';
 const done = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success');
 
 /** A History entry's details: a few of its params ("resolution 1.0 · n_neighbors 15"). */
@@ -211,7 +218,8 @@ class Records {
     const free = (e: DatasetEntry) => !this.linkedElsewhere(e.id, r);
     let e = r.entry ? this.get(r.entry) : undefined;
     let recognized: DatasetEntry | undefined;
-    if (!e && sha) e = this.list.find((x) => free(x) && fileHashes(x.lineage).includes(sha));
+    // the same file (exact hash) after a reload: its entry, as a re-saved one
+    if (!e && sha) recognized = e = this.list.find((x) => free(x) && fileHashes(x.lineage).includes(sha));
     if (!e && sig) {
       recognized = this.list.find((x) => free(x) && x.raw && rawSignatures(x.lineage).includes(sig.content_signature));
       e = recognized;
@@ -236,13 +244,18 @@ class Records {
         x.shape = summary ? [summary.n_obs, summary.n_vars] : x.shape;
         x.copyLost = undefined;
         x.sourceMissing = undefined;
-        if (recognized && sha && x.lineage.sources[0]) x.lineage = { ...x.lineage, sources: [{ ...x.lineage.sources[0] }, { ...x.lineage.sources[0], id: `urn:sha256:${sha}`, file_sha256: sha, file_name: fileName, size: file?.size ?? null }] };
+        if (recognized && sha && !fileHashes(x.lineage).includes(sha) && x.lineage.sources[0]) x.lineage = { ...x.lineage, sources: [{ ...x.lineage.sources[0] }, { ...x.lineage.sources[0], id: `urn:sha256:${sha}`, file_sha256: sha, file_name: fileName, size: file?.size ?? null }] };
         x.events = [...x.events, recognized ? { ...event, details: T.recognizedHist(fileName, n, prevName) } : event];
       });
       if (r.name !== prevName) hooks.rename(prevName);
+      this.adoptCopy(r, e);
       if (recognized) {
         const info = { ...writableInfo(e.info ?? {}), ...(e.infoEdits ?? {}) };
-        if (Object.keys(info).length && (await hooks.restoreInfo(info).catch(() => false))) this.update(e.id, { infoEdits: undefined });
+        if (Object.keys(info).length) {
+          // not written: kept as edits, on top of what the next Unload reads, written at the next load
+          const ok = await hooks.restoreInfo(info).catch(() => false);
+          this.update(e.id, { infoEdits: ok ? undefined : info });
+        }
         toasts.push('success', T.recognized(fileName, dayText(was), prevName));
       } else if (linked || expected === e) {
         await this.applyEdits(e.id, hooks.restoreInfo);
@@ -254,6 +267,18 @@ class Records {
     const lineage = onLoad(src ? { file_sha256: sha, file_name: fileName, size: file?.size ?? (src.kind === 'server' ? src.bytes : null) } : null, sig);
     const made = this.add({ ...this.blank(r, lineage, raw), events: [event], loadSteps: done(summary?.history).length });
     r.entry = made.id;
+  }
+
+  /** `r` (opened now, no browser copy of its own) linked to `e`: when `e`'s browser copy holds the same data, give or
+   *  take Edit Dataset Info steps (its info is restored from the entry), `r` writes to that copy, so Unload replaces it
+   *  (one Stored row) instead of writing a second one beside it. A copy with other steps is left alone (the next
+   *  Unload's copy is a new one; the old one stays, as its own row). */
+  private adoptCopy(r: DsRecord, e: DatasetEntry) {
+    if (!e.copy || e.copyLost || r.copy != null || r.copyKey) return;
+    const n = done(dataset.summary?.history).length;
+    const info = [INFO_STEP, INFO_LABEL, this.label({ step: INFO_STEP } as HistoryEntry)];
+    if (e.history.length < n || !e.history.slice(n).every((h) => info.includes(h.label))) return;
+    r.copyKey = e.copy.id;
   }
 
   /** The current dataset is about to leave memory, or was saved: what the page shows of it while not open. */
@@ -278,7 +303,8 @@ class Records {
           if (v == null) delete info[k];
           else info[k] = v;
         }
-        x.info = info;
+        // an empty read never replaces the record's info
+        if (hasValues(info) || !hasValues(x.info)) x.info = info;
       }
       if (extra.samples !== undefined) x.samples = extra.samples;
       if (extra.checklist?.length) x.checklist = extra.checklist;
@@ -345,11 +371,13 @@ class Records {
     );
   }
 
-  /** A duplicate of `src`: a new entry derived from it ("processed", no steps). */
-  duplicated(src: DsRecord, made: DsRecord) {
+  /** A duplicate of `src`: one new entry derived from it ("processed", no steps), with its browser copy (`copy`: the
+   *  copy's storage id; set at once, so a storage read under way doesn't take the copy for one with no entry). */
+  duplicated(src: DsRecord, made: DsRecord, copy: string | null = null) {
     const e = this.ensure(src);
     const lin = saveAsLineage(e.lineage, e.name, null, { from: e.history.length, to: e.history.length });
-    const x = this.add({ ...this.blank(made, lin), loadSteps: e.history.length, info: e.info, history: e.history.map((h) => ({ ...h })), samples: e.samples, tables: e.tables.map((t) => ({ ...t })) });
+    const stored = copy && made.copy != null ? { id: copy, bytes: made.copy, saved_at: new Date().toISOString() } : null;
+    const x = this.add({ ...this.blank(made, lin), copy: stored, loadSteps: e.history.length, info: e.info, history: e.history.map((h) => ({ ...h })), samples: e.samples, tables: e.tables.map((t) => ({ ...t })) });
     made.entry = x.id;
   }
 

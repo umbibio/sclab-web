@@ -2062,14 +2062,15 @@ class Datasets {
     steps.copyBefore(r.id, nid);
     const at = this.list.findIndex((d) => d.id === r.id);
     this.writes++; // the list gets the new copy now: a check under way doesn't know it
-    this.stored++;
     const l = [...this.list];
     l.splice(at < 0 ? l.length : at + 1, 0, copy);
     this.list = l;
+    // its entry (with the browser copy) before the storage read that `stored` starts
+    const made = this.rec(nid);
+    if (made) records.duplicated(r, made, made.copy != null ? copyId(made) : null);
+    this.stored++;
     if (steps.datasetJobIs(t)) steps.endDatasetJob();
     log.event(`Duplicated ${r.name} as ${name}`);
-    const made = this.rec(nid);
-    if (made) records.duplicated(r, made);
     toasts.push('success', DS_TEXT.duplicated(name));
     return made ?? null;
   }
