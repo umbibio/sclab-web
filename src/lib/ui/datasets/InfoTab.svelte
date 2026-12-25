@@ -9,6 +9,7 @@
   import { datasetsPage as dp, type DsRow } from '../../state/datasetsPage.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import { genomeStore } from '../../state/genomes.svelte';
+  import { genomesPage } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
   import { records } from '../../state/records.svelte';
   import { componentView, datasetLine, refSummary } from '../../references';
@@ -66,6 +67,14 @@
   const orgName = (id: string) => reg.organisms.find((o) => o.id === id)?.name ?? id;
   const refId = $derived(typeof info.reference === 'string' ? info.reference : '');
   const ref = $derived(refId ? library.get(refId) : null);
+  /** a reference not in the library: its name as last seen */
+  const refName = $derived(refId ? dp.refNameOf(refId, row.e) : '');
+  /** Add genome…: the Genomes page's assistant (a reference not in the library: its name filled in) */
+  function addGenome(name: string) {
+    ui.goto('genomes');
+    genomesPage.openWizard('lib');
+    if (name) genomesPage.wiz?.setName(name);
+  }
   const comps = $derived(ref ? ref.components.map((c) => componentView(reg, c)) : []);
   /** the open dataset's genes against the reference (the Genomes page's line) */
   const geneLine = $derived.by(() => {
@@ -183,15 +192,17 @@
           <select class="field wide" data-sc="field" name="reference" aria-label={S.reference} value={refId} onchange={(e) => void save({ reference: e.currentTarget.value || null })}>
             <option value="">{S.notSet}</option>
             {#each library.refs as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
-            {#if refId && !ref}<option value={refId}>{refId}</option>{/if}
+            {#if refId && !ref}<option value={refId}>{refName}</option>{/if}
           </select>
-          <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{S.addGenome}</button>
+          <button type="button" class="link" data-sc="link" data-dsi-add-genome onclick={() => addGenome(refId && !ref ? refName : '')}>{S.addGenome}</button>
         </div>
         {#if ref}
           <span class="muted small ell" title={refSummary(reg, ref)}>{comps.map((c) => [c.species, c.tag, c.release].filter(Boolean).join(' · ')).join(' + ')}</span>
           {#if geneLine}
             <span class="small gline" class:amber={geneLine.warn} data-dsi-genes><Icon name={geneLine.warn ? 'triangle-alert' : 'check'} size={14} />{geneLine.text}</span>
           {/if}
+        {:else if refId}
+          <span class="small ell" title={`${refName} ${T.notInLibrary}`} data-dsi-ref-missing>{refName} <span class="muted">{T.notInLibrary}</span></span>
         {:else}
           <span class="muted small">{S.notChecked}{#if fit}&nbsp;<button type="button" class="link" data-sc="link" onclick={() => void save({ reference: fit.id })}>{S.use(fit.name)}</button>{/if}</span>
         {/if}

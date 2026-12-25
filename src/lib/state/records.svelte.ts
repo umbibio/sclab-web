@@ -305,6 +305,7 @@ class Records {
         }
         // an empty read never replaces the record's info
         if (hasValues(info) || !hasValues(x.info)) x.info = info;
+        this.noteRef(x);
       }
       if (extra.samples !== undefined) x.samples = extra.samples;
       if (extra.checklist?.length) x.checklist = extra.checklist;
@@ -381,6 +382,16 @@ class Records {
     made.entry = x.id;
   }
 
+  /** A library reference's name ('' none; set by the Datasets page's state). */
+  refName: (id: string) => string = () => '';
+
+  /** Info's reference by name, while the library has it. */
+  private noteRef(x: DatasetEntry) {
+    const id = typeof x.info?.reference === 'string' ? x.info.reference : '';
+    const name = id ? this.refName(id) : '';
+    if (name) x.refName = name;
+  }
+
   /** The current dataset's info and samples as the Info editor last read them (set by the Datasets page's state). */
   snapshotInfo: () => { info?: Record<string, unknown> | null; samples?: DatasetEntry['samples']; checklist?: DatasetEntry['checklist'] } = () => ({});
 
@@ -417,6 +428,7 @@ class Records {
         else info[k] = v;
       }
       x.info = info;
+      this.noteRef(x);
       if (edited) x.infoEdits = { ...(x.infoEdits ?? {}), ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === '' ? null : v])) };
     });
   }

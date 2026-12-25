@@ -448,31 +448,72 @@ records.load();
   ok(!JSON.stringify(records.get(lost.id)).match(/secret|token/i), 'no secret kept');
   s3connect.close();
 
-  // Samples: species per sample (Info lists several), strain kept for the next load, removing a used species asks
+  // Samples: species and strain per sample (a sample can hold several species, a strain belongs to a species)
   records.update(lost.id, (x) => {
     x.info = { organisms: [{ organism: 'Homo sapiens' }, { organism: 'Toxoplasma gondii' }] };
     x.samples = { col: 'sample_id', rows: [{ id: 's1', strain: '', cells: 10 }, { id: 's2', strain: '', cells: 12 }] };
+    x.sampleSpecies = undefined;
+    x.infoEdits = undefined;
   });
   let row = dp.rowOf(records.get(lost.id));
-  dp.setSampleSpecies(row, ['s1'], 'Toxoplasma gondii');
-  row = dp.rowOf(records.get(lost.id));
-  eq([dp.sampleSpecies(row, 's1'), dp.sampleSpecies(row, 's2')], ['Toxoplasma gondii', ''], 'species per sample');
-  await dp.setSampleStrain(row, ['s1'], 'RH');
-  eq(records.get(lost.id).samples.rows[0].strain, 'RH', 'strain kept');
-  eq(records.get(lost.id).infoEdits?.strain, { from: 'sample_id', map: { s1: 'RH', s2: null } }, 'written on the next load (one map)');
+  eq(dp.sampleSpecies(row, 's2'), [{ species: 'Homo sapiens' }, { species: 'Toxoplasma gondii' }], 'default: every species in Info, no strain');
   dp.show(lost.id, 'samples');
+  let sh = html(DatasetsPage);
+  has(text(sh), 'Species and strain', 'the column');
+  has(sh, 'aria-label="Select s1"', 'a row checkbox');
+  has(sh, 'aria-label="Select all samples"', 'the header checkbox');
+  ok(!/<select[^>]*species|name="strain-/.test(sh), 'no select or input in the rows');
+  has(text(sh), 'T. gondii', 'chips');
+  dp.openPop(row, ['s1']);
+  eq(dp.pop.rows.map((r) => [r.species, r.on, r.strain]), [['Homo sapiens', true, ''], ['Toxoplasma gondii', true, '']], 'the popover: one row per species in Info');
+  has(text(html(DatasetsPage)), 'Apply', 'its Apply');
+  dp.pop.rows[1].strain = 'RH';
+  await dp.applyPop(row);
+  row = dp.rowOf(records.get(lost.id));
+  eq(records.get(lost.id).sampleSpecies.s1, [{ species: 'Homo sapiens' }, { species: 'Toxoplasma gondii', strain: 'RH' }], 'kept per sample');
+  eq(records.get(lost.id).infoEdits?.strain, { from: 'sample_id', map: { s1: 'RH', s2: null } }, 'one strain per sample: obs strain, written on the next load');
+  has(text(html(DatasetsPage)), 'T. gondii · RH', 'the chip with its strain');
+  // the bar on the samples ticked
   dp.togglePick('s1');
-  has(text(html(DatasetsPage)), 'Set species and strain for 1 sample…', 'the bar');
-  dp.bulk = { species: 'Homo sapiens', strain: '' };
-  await dp.applyBulk(dp.rowOf(records.get(lost.id)));
-  eq(dp.sampleSpecies(dp.rowOf(records.get(lost.id)), 's1'), 'Homo sapiens', 'the bar sets it');
+  dp.togglePick('s2');
+  has(text(html(DatasetsPage)), 'Set species and strain for 2 samples…', 'the bar');
+  dp.openPop(row, dp.picked, '');
+  eq(dp.pop.rows.map((r) => [r.on, r.strain]), [[true, ''], [true, '']], 'both: every species, strains differ (blank)');
+  dp.pop.rows[0].on = false;
+  await dp.applyPop(row);
+  row = dp.rowOf(records.get(lost.id));
+  eq([dp.sampleSpecies(row, 's1'), dp.sampleSpecies(row, 's2'), dp.picked], [[{ species: 'Toxoplasma gondii' }], [{ species: 'Toxoplasma gondii' }], []], 'the bar sets them all');
+  // two strains on one sample: kept here only, obs strain untouched
+  const before = records.get(lost.id).infoEdits?.strain;
+  dp.openPop(row, ['s1']);
+  Object.assign(dp.pop.rows[0], { on: true, strain: 'HFF' });
+  dp.pop.rows[1].strain = 'RH';
+  await dp.applyPop(row);
+  row = dp.rowOf(records.get(lost.id));
+  eq([dp.sampleSpecies(row, 's1').length, records.get(lost.id).infoEdits?.strain], [2, before], 'two strains on a sample: in the record only');
+  // removing a species in Info that samples use asks
   let removed = false;
-  dp.removeSpecies(dp.rowOf(records.get(lost.id)), 'Homo sapiens', 'Homo sapiens', () => (removed = true));
-  eq([dp.confirm?.kind, dp.confirmView?.title, removed], ['species', '1 sample uses Homo sapiens · remove it from them too?', false], 'removing a used species asks');
+  dp.removeSpecies(row, 'Toxoplasma gondii', 'Toxoplasma gondii', () => (removed = true));
+  eq([dp.confirm?.kind, dp.confirmView?.title, removed], ['species', '2 samples use Toxoplasma gondii · remove it from them too?', false], 'removing a used species asks');
   dp.confirmView.buttons.at(-1).run();
-  ok(removed && !records.get(lost.id).sampleSpecies?.s1, 'removed, and from the sample');
-  records.update(lost.id, (x) => void (x.info = { organisms: [{ organism: 'Homo sapiens' }] }));
-  eq(dp.sampleSpecies(dp.rowOf(records.get(lost.id)), 's2'), 'Homo sapiens', 'one species: every sample has it');
+  await settle();
+  row = dp.rowOf(records.get(lost.id));
+  ok(removed && !dp.sampleSpecies(row, 's1').some((x) => x.species === 'Toxoplasma gondii') && dp.sampleSpecies(row, 's2').length === 0, 'removed, and from the samples');
+  dp.removeSpecies(row, 'Homo sapiens', 'Homo sapiens', () => {});
+  eq(dp.confirmView?.title, '1 sample uses Homo sapiens · remove it from that sample too?', 'singular');
+  dp.confirm = null;
+  records.update(lost.id, (x) => void (x.info = { organisms: [] }));
+  has(text(html(DatasetsPage)), 'No species · add them in Info', 'no species in Info');
+  hasnt(text(html(DatasetsPage)), 'Not set', 'never Not set');
+  // a reference not in the library: its name as last seen
+  records.update(lost.id, (x) => void Object.assign(x, { info: { reference: 'grch38-ens110-gone' }, refName: 'GRCh38 · Ensembl 110' }));
+  row = dp.rowOf(records.get(lost.id));
+  eq([row.reference.text, row.reference.tip], ['GRCh38 · Ensembl 110', 'GRCh38 · Ensembl 110 · not in your library'], 'the list: its name');
+  dp.show(lost.id, 'info');
+  sh = html(DatasetsPage);
+  has(text(sh), 'GRCh38 · Ensembl 110 · not in your library', 'Info: its name, not in the library');
+  hasnt(text(sh), "gene IDs aren't checked", 'not "Not set"');
+  has(sh, 'data-dsi-add-genome', 'Add genome…');
   dp.back();
 
   // Duplicate of stored data: no ask

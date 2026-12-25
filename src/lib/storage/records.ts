@@ -56,6 +56,22 @@ export interface PendingColumns {
   replace: string[];
 }
 
+/** One species of a sample, with its strain (Samples tab). */
+export interface SampleSpecies {
+  species: string;
+  strain?: string;
+}
+
+/** sampleSpecies as stored (an older record: sample → one organism id). */
+function readSampleSpecies(m: Record<string, unknown>): Record<string, SampleSpecies[]> {
+  const out: Record<string, SampleSpecies[]> = {};
+  for (const [k, v] of Object.entries(m)) {
+    if (typeof v === 'string') out[k] = v ? [{ species: v }] : [];
+    else if (Array.isArray(v)) out[k] = v.filter((x) => x && typeof x.species === 'string').map((x) => ({ species: String(x.species), ...(x.strain ? { strain: String(x.strain) } : {}) }));
+  }
+  return out;
+}
+
 export interface DatasetEntry {
   v: 1;
   /** the lineage record's id */
@@ -90,11 +106,15 @@ export interface DatasetEntry {
   samples: { col: string | null; rows: SampleBrief[] } | null;
   tables: EntryTable[];
   pending: PendingColumns[];
-  /** each sample's species when Info lists several (sample key → organism id; kept here: sclab has no per-sample
-   *  species field) */
-  sampleSpecies?: Record<string, string>;
+  /** each sample's species and strains, set in the Samples tab (sample key → its species, each with an optional strain;
+   *  a sample not here has every species in Info, no strain). Kept here: sclab has no per-sample species field; the
+   *  strains also go into obs `strain` when every sample has at most one. */
+  sampleSpecies?: Record<string, SampleSpecies[]>;
   /** a merge: the cells each input gave (by the input's entry id) */
   inputCells?: Record<string, number>;
+  /** Info's reference by name, as the library named it when last seen ("GRCh38 · Ensembl 110"): shown when the
+   *  library no longer has it */
+  refName?: string;
   /** the publish checklist as last read (Info shows it while not open) */
   checklist?: import('../datasetInfo').CheckItem[];
 }
@@ -354,7 +374,8 @@ export function readEntry(x: unknown): DatasetEntry | null {
     tables: Array.isArray(e.tables) ? e.tables : [],
     pending: Array.isArray(e.pending) ? e.pending : [],
     ...(e.inputCells && typeof e.inputCells === 'object' ? { inputCells: e.inputCells } : {}),
-    ...(e.sampleSpecies && typeof e.sampleSpecies === 'object' ? { sampleSpecies: e.sampleSpecies } : {}),
+    ...(typeof e.refName === 'string' && e.refName ? { refName: e.refName } : {}),
+    ...(e.sampleSpecies && typeof e.sampleSpecies === 'object' ? { sampleSpecies: readSampleSpecies(e.sampleSpecies as Record<string, unknown>) } : {}),
     ...(Array.isArray(e.checklist) ? { checklist: e.checklist } : {}),
   };
 }
@@ -625,9 +646,11 @@ export const DSP_TEXT = {
   cellsCol: 'Cells',
   samplesFoot: (n: number, cells: number, col: string) => `${plural(n, 'sample')} · ${plural(cells, 'cell')} · from obs column ${col}`,
   noSampleCol: 'No sample_id column',
-  species: 'Species',
+  speciesStrain: 'Species and strain',
+  noSpeciesInfo: 'No species · add them in Info',
+  notInLibrary: '· not in your library',
   setForN: (n: number) => `Set species and strain for ${plural(n, 'sample')}…`,
-  speciesUsed: (n: number, species: string) => `${plural(n, 'sample')} ${n === 1 ? 'uses' : 'use'} ${species} · remove it from them too?`,
+  speciesUsed: (n: number, species: string) => (n === 1 ? `1 sample uses ${species} · remove it from that sample too?` : `${plural(n, 'sample')} use ${species} · remove it from them too?`),
   apply: 'Apply',
   selectSample: (id: string) => `Select ${id}`,
   selectAll: 'Select all samples',

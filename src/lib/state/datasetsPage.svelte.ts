@@ -32,6 +32,7 @@ import {
   whenText,
   writableInfo,
   type DatasetEntry,
+  type SampleSpecies,
   type EntryStatus,
   type EntryTable,
   type Section,
@@ -135,12 +136,12 @@ class DatasetsPage {
   treeOpen = $state(false);
   /** Info's checklist popover */
   checkOpen = $state(false);
-  /** Samples tab: the samples ticked (their keys), and the bar's form open */
+  /** Samples tab: the samples ticked (their keys) */
   picked = $state<string[]>([]);
-  bulk = $state<{ species: string; strain: string } | null>(null);
 
   constructor() {
     // the records' copy of the current dataset's info and samples (the Info editor's last read)
+    records.refName = (id) => library.get(id)?.name ?? '';
     records.snapshotInfo = () => {
       const d = dsInfo.data;
       if (!d || dsInfo.forCurrent === false) return {};
@@ -203,11 +204,18 @@ class DatasetsPage {
     return { text: names.map((n) => n.text).join(' + '), tip: names.map((n) => n.tip).join(' + '), muted: false };
   }
 
-  referenceOf(info: Record<string, unknown> | null): DsRow['reference'] {
+  referenceOf(info: Record<string, unknown> | null, e?: DatasetEntry): DsRow['reference'] {
     const id = typeof info?.reference === 'string' ? info.reference : '';
     if (!id) return { text: T.notSet, tip: T.noReference, muted: true };
     const ref = library.get(id);
-    return { text: ref?.name ?? id, tip: ref?.name ?? id, muted: false };
+    if (ref) return { text: ref.name, tip: ref.name, muted: false };
+    const name = this.refNameOf(id, e);
+    return { text: name, tip: `${name} ${T.notInLibrary}`, muted: false };
+  }
+
+  /** A reference not in the library: its name as last seen ("GRCh38 · Ensembl 110"), else its id. */
+  refNameOf(id: string, e?: DatasetEntry): string {
+    return library.get(id)?.name ?? (e?.refName || id);
   }
 
   /** The info a row shows: the current dataset's as the editor read it, else the entry's copy. */
@@ -234,7 +242,7 @@ class DatasetsPage {
       src: sourceLine(e.source),
       shape: r ? datasets.shapeOf(r) : e.shape,
       species: this.speciesOf(info),
-      reference: this.referenceOf(info),
+      reference: this.referenceOf(info, e),
       opened: Math.max(e.openedAt, r?.openedAt ?? 0),
     };
   }
@@ -401,7 +409,7 @@ class DatasetsPage {
     this.treeOpen = false;
     this.checkOpen = false;
     this.picked = [];
-    this.bulk = null;
+    this.pop = null;
     if (tab !== 'summary' || this.sessionOf(id)?.id === datasets.currentId) void dsInfo.ensure();
   }
 
@@ -928,77 +936,116 @@ class DatasetsPage {
     return Array.isArray(info?.organisms) ? (info!.organisms as { organism?: unknown; strain?: unknown }[]).map((o) => ({ organism: String(o.organism ?? ''), strain: String(o.strain ?? '') })).filter((o) => o.organism) : [];
   }
 
-  /** A sample's species: Info's one species, else the one set for it ('' none). */
-  sampleSpecies(row: DsRow, key: string): string {
-    const list = this.speciesIn(row);
-    if (list.length === 1) return list[0].organism;
-    const v = row.e.sampleSpecies?.[key] ?? '';
-    return list.some((o) => o.organism === v) ? v : '';
+  /** A species' short name ("Human", "T. gondii"). */
+  speciesName(organism: string): string {
+    const reg = genomeStore.reg;
+    const org = reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism));
+    const common = org ? COMMON_NAMES[org.id] : undefined;
+    return common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(org?.name ?? organism);
   }
 
-  setSampleSpecies(row: DsRow, keys: string[], organism: string) {
-    records.update(row.id, (x) => {
-      const m = { ...(x.sampleSpecies ?? {}) };
-      for (const k of keys) {
-        if (organism) m[k] = organism;
-        else delete m[k];
-      }
-      x.sampleSpecies = m;
-    });
+  /** A species' full name ("Toxoplasma gondii"). */
+  speciesFull(organism: string): string {
+    const reg = genomeStore.reg;
+    return reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism))?.name ?? organism;
   }
 
-  /** Samples' strain: the open dataset's obs strain (sclab's Edit Dataset Info, one map from the sample column);
-   *  another's in its record, written into the data on its next load. */
-  async setSampleStrain(row: DsRow, keys: string[], strain: string) {
-    const v = strain.trim() || null;
+  /** The strains known for a species (the strain list), by name. */
+  strainsOf(organism: string): string[] {
+    const reg = genomeStore.reg;
+    const org = reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism));
+    return reg.strains.filter((x) => x.organism === organism || (org && x.organism === org.id)).map((x) => x.name);
+  }
+
+  /** A sample's species and strains: the ones set for it (those still in Info), else every species in Info, the obs
+   *  strain on the species it belongs to (the strain list's, else the last one). */
+  sampleSpecies(row: DsRow, key: string): SampleSpecies[] {
+    const list = this.speciesIn(row).map((o) => o.organism);
+    const set = row.e.sampleSpecies?.[key];
+    if (set) return set.filter((x) => list.includes(x.species));
+    const strain = this.samples(row)?.rows.find((r) => r.id === key)?.strain ?? '';
+    const home = strain ? (list.find((o) => this.strainsOf(o).includes(strain)) ?? list.at(-1)) : undefined;
+    return list.map((o) => (o === home ? { species: o, strain } : { species: o }));
+  }
+
+  /** The species and strain popover (a cell, or the bar for the samples ticked): one row per species in Info. */
+  pop = $state<{ id: string; at: string; keys: string[]; rows: { species: string; on: boolean; strain: string }[] } | null>(null);
+
+  /** `at`: where it opens (a sample's key; '' the bar) */
+  openPop(row: DsRow, keys: string[], at = keys[0]) {
+    if (!keys.length) return;
+    const lists = keys.map((k) => this.sampleSpecies(row, k));
+    this.pop = {
+      id: row.id,
+      at,
+      keys: [...keys],
+      rows: this.speciesIn(row).map((o) => {
+        const got = lists.map((l) => l.find((x) => x.species === o.organism));
+        const strains = new Set(got.map((g) => g?.strain ?? ''));
+        return { species: o.organism, on: got.every(Boolean), strain: strains.size === 1 ? [...strains][0] : '' };
+      }),
+    };
+  }
+
+  /** Apply: the samples get the species ticked, each with its strain. */
+  async applyPop(row: DsRow) {
+    const p = this.pop;
+    if (!p) return;
+    this.pop = null;
+    if (!p.at) this.picked = [];
+    const val: SampleSpecies[] = p.rows.filter((r) => r.on).map((r) => (r.strain.trim() ? { species: r.species, strain: r.strain.trim() } : { species: r.species }));
+    await this.setSamples(row, Object.fromEntries(p.keys.map((k) => [k, val])));
+  }
+
+  /** Set samples' species and strains (in the record); the strains also go into obs `strain` when every sample has at
+   *  most one (the open dataset's through Edit Dataset Info, another's on its next load); else only here. */
+  async setSamples(row: DsRow, set: Record<string, SampleSpecies[]>) {
+    const keys = this.samples(row)?.rows.map((r) => r.id) ?? [];
+    const all = Object.fromEntries(keys.map((k) => [k, set[k] ?? this.sampleSpecies(row, k)]));
+    records.update(row.id, (x) => void (x.sampleSpecies = { ...(x.sampleSpecies ?? {}), ...($state.snapshot(set) as Record<string, SampleSpecies[]>) }));
+    const strains = Object.fromEntries(keys.map((k) => [k, [...new Set(all[k].map((x) => x.strain).filter(Boolean))] as string[]]));
+    if (!keys.length || Object.values(strains).some((v) => v.length > 1)) return;
+    const map = Object.fromEntries(keys.map((k) => [k, strains[k][0] ?? null]));
+    const now = this.samples(row)?.rows ?? [];
+    if (now.every((r) => (r.strain || null) === map[r.id])) return;
+    await this.writeStrain(row, map);
+  }
+
+  /** The obs strain of each sample: the open dataset's now, another's on its next load. */
+  private async writeStrain(row: DsRow, map: Record<string, string | null>) {
     if (row.current && dsInfo.data && dsInfo.forCurrent) {
-      await dsInfo.writeRows({ strain: Object.fromEntries(keys.map((k) => [k, v])) }, true);
+      await dsInfo.writeRows({ strain: map }, true);
       return;
     }
     const s = row.e.samples;
     if (!s?.col) return;
     const col = s.col;
     records.update(row.id, (x) => {
-      const rows = s.rows.map((r) => (keys.includes(r.id) ? { ...r, strain: v ?? '' } : r));
-      x.samples = { col, rows };
-      x.infoEdits = { ...(x.infoEdits ?? {}), strain: { from: col, map: Object.fromEntries(rows.map((r) => [r.id, r.strain || null])) } };
+      x.samples = { col, rows: s.rows.map((r) => ({ ...r, strain: map[r.id] ?? '' })) };
+      x.infoEdits = { ...(x.infoEdits ?? {}), strain: { from: col, map } };
     });
   }
 
   togglePick(key: string) {
     this.picked = this.picked.includes(key) ? this.picked.filter((k) => k !== key) : [...this.picked, key];
-    if (!this.picked.length) this.bulk = null;
   }
 
   pickAll(keys: string[]) {
     this.picked = this.picked.length === keys.length ? [] : [...keys];
-    if (!this.picked.length) this.bulk = null;
   }
 
-  /** The bar's Apply: species (when Info lists several) and strain for the samples ticked. */
-  async applyBulk(row: DsRow) {
-    const b = this.bulk;
-    const keys = [...this.picked];
-    if (!b || !keys.length) return;
-    this.bulk = null;
-    this.picked = [];
-    if (this.speciesIn(row).length > 1 && b.species) this.setSampleSpecies(row, keys, b.species);
-    if (b.strain.trim()) await this.setSampleStrain(row, keys, b.strain);
-  }
-
-  /** Info's × on a species: samples that use it ask first ("2 samples use Toxoplasma gondii · remove it from them
-   *  too?"); then they lose it. `remove`: the Info edit. */
+  /** Info's × on a species: samples set to use it ask first ("2 samples use Toxoplasma gondii · remove it from them
+   *  too?"); then they lose it. Samples left as they were follow Info. `remove`: the Info edit. */
   removeSpecies(row: DsRow, organism: string, name: string, remove: () => void) {
-    const keys = Object.entries(row.e.sampleSpecies ?? {})
-      .filter(([, v]) => v === organism)
-      .map(([k]) => k);
+    const set = row.e.sampleSpecies ?? {};
+    const keys = Object.keys(set).filter((k) => set[k].some((x) => x.species === organism));
     if (!keys.length) return remove();
     this.confirm = {
       kind: 'species',
       id: row.id,
       line: T.speciesUsed(keys.length, name),
       run: () => {
-        this.setSampleSpecies(row, keys, '');
+        void this.setSamples(row, Object.fromEntries(keys.map((k) => [k, set[k].filter((x) => x.species !== organism)])));
         remove();
       },
     };

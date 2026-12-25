@@ -20,8 +20,10 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
 
 - **Raw source**: opened from a source with no successful History step. Identified by content: the file's SHA-256
   (streamed in the worker, `file.sha256`) and the content signature (`lineage.signature`). Opening the same file
-  (hash) or a re-saved one (the signature of a raw entry) finds its entry: "Recognized … · info restored", the
-  entry keeps its name, the new file joins its sources.
+  (hash, e.g. after a reload) or a re-saved one (the signature of a raw entry) finds its entry: "Recognized … · info
+  restored" (not written: kept as edits for the next load), the entry keeps its name, a new file joins its sources.
+  When the entry's browser copy is that file plus only Edit Dataset Info steps, the reopened dataset writes to it on
+  Unload (one Stored row); a copy with other steps is left alone. An empty info read never replaces an entry's info.
 - **Ordinary save** (Save…, Export…, under the entry's name) and a step: the same entry; when the content changed,
   `{content_signature, history_hash, step}` is appended to `lineage.content_history`, the id stays.
 - **Save under a new name**: a new entry (new id, `derived_from` "processed" with the History range), the session
@@ -40,13 +42,21 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   kept in the entry (`sourceMissing`) past the session.
 - **S3 sources**: "Not stored · source in S3" (cell: "Source in S3"); Open source again opens the S3 access dialog
   on the bucket and folder (the key ID of a known connection); the picker then lists that folder. No secret is kept.
-- **Samples tab**: sample_id · Species · Strain · Cells. Species: a select from Info › Species in sample (one species:
-  every sample has it, plain text), kept in the entry (`sampleSpecies`; sclab has no per-sample species field).
-  Strain: a combobox (the species' strains, or typed); the open dataset's goes into obs `strain` (Edit Dataset Info,
-  one map from the sample column), another's into `infoEdits`. Ticked rows: "Set species and strain for N
-  samples…". Removing a species in Info that samples use asks "2 samples use Toxoplasma gondii · remove it from them
-  too?".
-- **Duplicate**: copying stored data (a browser copy, or the current dataset written there) asks nothing; a second
+- **Samples tab**: sample_id · Species and strain · Cells. A sample holds one or more species (infection data: host +
+  parasite), each with an optional strain; by default every species in Info › Species in sample, no strain (never "Not
+  set" while Info lists species; none there: "No species · add them in Info", a link to Info). The cell shows muted
+  chips ("Human", "T. gondii · RH") and looks like text; a click, or the bar "Set species and strain for 3 samples…" on
+  the ticked rows, opens a popover: one row per species in Info (checkbox, Strain combobox from the strain list or
+  typed), Cancel / Apply. Kept in the entry (`sampleSpecies`: sample → `[{species, strain?}]`; sclab has no per-sample
+  species field). The strains also go into obs `strain` when every sample has at most one (the open dataset's through
+  Edit Dataset Info, one map from the sample column; another's on its next load); a sample with two strains keeps
+  them in the record only. Removing a species in Info that samples were set to use asks "2 samples use Toxoplasma
+  gondii · remove it from them too?" ("1 sample uses … · remove it from that sample too?"); samples left at the
+  default follow Info.
+- **Reference not in the library**: Info and the list show its name as last seen (`refName`, "GRCh38 · Ensembl 110")
+  with muted "· not in your library"; Add genome… opens the assistant with that name filled in.
+- **Duplicate**: one new entry, with its browser copy (linked before the storage read, so the copy never migrates as
+  an entry of its own); copying stored data (a browser copy, or the current dataset written there) asks nothing; a second
   copy in a kernel's memory asks only when it would go over the memory limit.
 
 ## List

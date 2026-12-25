@@ -1,68 +1,79 @@
 <!-- The dataset view's Samples tab (docs/contracts/datasets-page.md; Mockups 2026-12-24): one row per sample (sample_id,
-     Species, Strain, Cells). Species is a select from Info › Species in sample (one species: every sample has it, plain
-     text); Strain a combobox from that species' strains, or typed new; both save on blur. Ticked rows show the bar "Set
-     species and strain for 3 samples…". The open dataset's strain goes through sclab's Edit Dataset Info (obs strain);
-     another one's is kept in its record and written on its next load; the species of each sample is kept in the record.
-     State: state/datasetsPage.svelte.ts. -->
+     Species and strain, Cells). A sample holds one or more species (infection data: host + parasite), each with an
+     optional strain; by default every species in Info › Species in sample, no strain. The cell shows muted chips
+     ("Human", "T. gondii · RH"); a click (or the bar "Set species and strain for 3 samples…" on the samples ticked)
+     opens a popover: one row per species in Info, a checkbox and a Strain combobox (the strain list, or typed), Cancel
+     / Apply. No species in Info: "No species · add them in Info". Kept in the record; the strains also go into obs
+     `strain` when every sample has at most one. State: state/datasetsPage.svelte.ts. -->
 <script lang="ts">
   import { DSP_TEXT as T } from '../../storage/records';
   import { datasetsPage as dp, type DsRow } from '../../state/datasetsPage.svelte';
-  import { genomeStore } from '../../state/genomes.svelte';
   import { fmtInt } from '../../state/clock.svelte';
 
   let { row }: { row: DsRow } = $props();
   const s = $derived(dp.samples(row));
-  const reg = $derived(genomeStore.reg);
   const list = $derived(dp.speciesIn(row));
-  const many = $derived(list.length > 1);
   const keys = $derived(s?.rows.map((r) => r.id) ?? []);
-  const orgName = (id: string) => reg.organisms.find((o) => o.id === id)?.name ?? id;
-  const strainsOf = (org: string) => (org ? reg.strains.filter((x) => x.organism === org) : reg.strains.filter((x) => list.some((o) => o.organism === x.organism)));
+  const pop = $derived(dp.pop?.id === row.id ? dp.pop : null);
+  const chipOf = (x: { species: string; strain?: string }) => (x.strain ? `${dp.speciesName(x.species)} · ${x.strain}` : dp.speciesName(x.species));
+  const tipOf = (l: { species: string; strain?: string }[]) => l.map((x) => (x.strain ? `${dp.speciesFull(x.species)} · ${x.strain}` : dp.speciesFull(x.species))).join(' + ');
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && dp.pop) {
+      e.stopPropagation();
+      dp.pop = null;
+    }
+  }
 </script>
+
+{#snippet popover()}
+  {#if pop}
+    <div class="pop" role="dialog" aria-label={T.speciesStrain} tabindex="-1" onkeydown={onKey} data-dsv-species-pop>
+      {#each pop.rows as p, i (p.species)}
+        <div class="prow">
+          <label class="chk" title={dp.speciesFull(p.species)}>
+            <input type="checkbox" name="pop-species-{i}" checked={p.on} onchange={(e) => (p.on = e.currentTarget.checked)} />
+            <span class="ell">{dp.speciesFull(p.species)}</span>
+          </label>
+          <input class="field" data-sc="field" type="text" name="pop-strain-{i}" list="dsv-pop-strains-{i}" aria-label={`${T.strain} · ${dp.speciesFull(p.species)}`} placeholder={T.strain} value={p.strain} oninput={(e) => ((p.strain = e.currentTarget.value), e.currentTarget.value.trim() && (p.on = true))} />
+          <datalist id="dsv-pop-strains-{i}">{#each dp.strainsOf(p.species) as st (st)}<option value={st}></option>{/each}</datalist>
+        </div>
+      {/each}
+      <div class="pfoot">
+        <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => (dp.pop = null)}>{T.cancel}</button>
+        <button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-pop-apply onclick={() => void dp.applyPop(row)}>{T.apply}</button>
+      </div>
+    </div>
+  {/if}
+{/snippet}
 
 <div class="form" data-dsv-samples>
   {#if s && s.col && s.rows.length}
     {#if dp.picked.length}
-      <div class="bar" role="group" aria-label={T.setForN(dp.picked.length)} data-dsv-samples-bar>
-        {#if dp.bulk}
-          {@const b = dp.bulk}
-          {#if many}
-            <select class="field" data-sc="field" name="bulk-species" aria-label={T.species} value={b.species} onchange={(e) => (b.species = e.currentTarget.value)}>
-              <option value="">{T.notSet}</option>
-              {#each list as o (o.organism)}<option value={o.organism}>{orgName(o.organism)}</option>{/each}
-            </select>
-          {/if}
-          <input class="field" data-sc="field" type="text" name="bulk-strain" list="dsv-strains-bulk" aria-label={T.strain} placeholder={T.strain} value={b.strain} oninput={(e) => (b.strain = e.currentTarget.value)} />
-          <datalist id="dsv-strains-bulk">{#each strainsOf(b.species || (list.length === 1 ? list[0].organism : '')) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
-          <button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-bulk-apply onclick={() => void dp.applyBulk(row)}>{T.apply}</button>
-          <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => (dp.bulk = null)}>{T.cancel}</button>
-        {:else}
-          <button type="button" class="link" data-sc="link" data-dsv-bulk onclick={() => (dp.bulk = { species: '', strain: '' })}>{T.setForN(dp.picked.length)}</button>
-        {/if}
+      <div class="bar anchor" data-dsv-samples-bar>
+        <button type="button" class="link" data-sc="link" data-dsv-bulk disabled={!list.length} aria-expanded={pop?.at === ''} onclick={() => dp.openPop(row, dp.picked, '')}>{T.setForN(dp.picked.length)}</button>
+        {#if pop?.at === ''}{@render popover()}{/if}
       </div>
     {/if}
     <div class="grid" role="table" aria-label={T.tabSamples}>
       <div class="gr ghead" role="row">
         <span role="columnheader"><input type="checkbox" name="samples-all" aria-label={T.selectAll} checked={dp.picked.length === keys.length} onchange={() => dp.pickAll(keys)} /></span>
-        <span role="columnheader" class="mono">{T.sampleId}</span><span role="columnheader">{T.species}</span><span role="columnheader">{T.strain}</span><span role="columnheader" class="num">{T.cellsCol}</span>
+        <span role="columnheader" class="mono">{T.sampleId}</span><span role="columnheader">{T.speciesStrain}</span><span role="columnheader" class="num">{T.cellsCol}</span>
       </div>
       {#each s.rows as r (r.id)}
         {@const sp = dp.sampleSpecies(row, r.id)}
         <div class="gr" role="row" data-dsv-sample={r.id}>
           <span role="cell"><input type="checkbox" name="sample-{r.id}" aria-label={T.selectSample(r.id)} checked={dp.picked.includes(r.id)} onchange={() => dp.togglePick(r.id)} /></span>
           <span role="cell" class="mono ell" title={r.id}>{r.id}</span>
-          <span role="cell" class="ell">
-            {#if many}
-              <select class="field cellf" data-sc="field" name="species-{r.id}" aria-label={T.species} value={sp} onchange={(e) => dp.setSampleSpecies(row, [r.id], e.currentTarget.value)}>
-                <option value="">{T.notSet}</option>
-                {#each list as o (o.organism)}<option value={o.organism}>{orgName(o.organism)}</option>{/each}
-              </select>
-            {:else if sp}<span title={orgName(sp)}>{orgName(sp)}</span>
-            {:else}<span class="muted">—</span>{/if}
-          </span>
-          <span role="cell">
-            <input class="field cellf" data-sc="field" type="text" name="strain-{r.id}" list="dsv-strains-{r.id}" aria-label={`${T.strain} · ${r.id}`} value={r.strain} title={r.strain || undefined} onchange={(e) => void dp.setSampleStrain(row, [r.id], e.currentTarget.value)} />
-            <datalist id="dsv-strains-{r.id}">{#each strainsOf(sp) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
+          <span role="cell" class="anchor">
+            {#if !list.length}
+              <button type="button" class="link muted-link" data-sc="link" data-dsv-no-species onclick={() => (dp.tab = 'info')}>{T.noSpeciesInfo}</button>
+            {:else}
+              <button type="button" class="cellbtn" aria-label={`${T.speciesStrain} · ${r.id}`} aria-expanded={pop?.at === r.id} title={tipOf(sp) || undefined} data-dsv-species={r.id} onclick={() => dp.openPop(row, [r.id])}>
+                {#each sp as x (x.species)}<span class="chip">{chipOf(x)}</span>{:else}<span class="muted">—</span>{/each}
+              </button>
+              {#if pop?.at === r.id}{@render popover()}{/if}
+            {/if}
           </span>
           <span role="cell" class="num">{fmtInt(r.cells)}</span>
         </div>
@@ -87,13 +98,17 @@
     gap: var(--sc-s-2);
     min-height: var(--sc-h-md);
   }
+  .anchor {
+    position: relative;
+    min-width: 0;
+  }
   .grid {
     display: flex;
     flex-direction: column;
   }
   .gr {
     display: grid;
-    grid-template-columns: var(--sc-h-sm) minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) var(--sc-w-col-md);
+    grid-template-columns: var(--sc-h-sm) minmax(0, 2fr) minmax(0, 3fr) var(--sc-w-col-md);
     column-gap: var(--sc-s-3);
     align-items: center;
     min-height: 36px;
@@ -105,15 +120,75 @@
     font-weight: var(--sc-fw-medium);
     border-bottom-color: var(--sc-line);
   }
+  .cellbtn {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    max-width: 100%;
+    min-height: var(--sc-h-sm);
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .cellbtn:hover {
+    background: var(--sc-surface-2);
+  }
+  .chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0 var(--sc-s-1-5);
+    border-radius: var(--sc-r-full);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pop {
+    position: absolute;
+    top: calc(100% + var(--sc-s-1));
+    left: 0;
+    z-index: 40;
+    min-width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .prow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--sc-s-2);
+    align-items: center;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-width: 0;
+    font-size: var(--sc-fs-sm);
+  }
   .field {
     height: var(--sc-h-sm);
     min-width: 0;
     font-size: var(--sc-fs-sm);
     text-overflow: ellipsis;
   }
-  .cellf {
-    width: 100%;
-    box-sizing: border-box;
+  .pfoot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sc-s-2);
   }
   .btn-sm {
     font-size: var(--sc-fs-sm);
@@ -126,6 +201,13 @@
     font: inherit;
     font-size: var(--sc-fs-sm);
     cursor: pointer;
+  }
+  .link:disabled {
+    color: var(--sc-muted);
+    cursor: default;
+  }
+  .muted-link {
+    color: var(--sc-muted);
   }
   .mono {
     font-family: var(--sc-font-mono);
