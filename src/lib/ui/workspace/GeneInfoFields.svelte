@@ -9,6 +9,7 @@
 <script lang="ts">
   import type { PanelState, ParamSchema } from '../../backend';
   import { fileParamField } from '../../files';
+  import { isNumberText } from '../../nb';
   import { geneInfoUi } from '../../state/geneInfo.svelte';
   import { GI_TEXT as T, matchLine } from '../../state/geneInfoStep';
   import { steps } from '../../state/steps.svelte';
@@ -111,7 +112,7 @@
               <thead><tr>{#each pv.columns as c, i (i)}<th scope="col">{c}</th>{/each}</tr></thead>
               <tbody>
                 {#each pv.rows as r, i (i)}
-                  <tr>{#each r as x, j (j)}<td class:mono={j === 0}>{x ?? ''}</td>{/each}</tr>
+                  <tr>{#each r as x, j (j)}<td class:mono={j === 0} class:sc-num={j > 0 && isNumberText(x)}>{x ?? ''}</td>{/each}</tr>
                 {/each}
               </tbody>
             </table>

@@ -25,6 +25,10 @@ export const KB = 1e3;
 export const MB = 1e6;
 export const GB = 1e9;
 
+/** A raw preview cell that holds a number ("12", "-1.5e-3", "1,204", "40%"): it takes .sc-num, a text cell ("HLA-A")
+ *  stays proportional. */
+export const isNumberText = (v: unknown): boolean => /^\s*[-+\u2212]?(\d[\d,]*(\.\d*)?|\.\d+)([eE][-+\u2212]?\d+)?\s*%?\s*$/.test(String(v ?? ''));
+
 /** "24 KB", "1.2 GB": decimal units, a no-break space before the unit. */
 export function fmtSize(bytes: number): string {
   if (bytes >= GB) return `${(bytes / GB).toFixed(1)}\u00a0GB`;
