@@ -239,5 +239,27 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     if (after !== 0) throw new Error(`replay of a changed table applied ${after} steps`);
     console.log(`replay with the table changed: refused · ${refused.error.message.split('\n').at(-1)}`);
   }
+  // Gene Set Scores, then Enrichment (ORA of a gene list) with its collection staged once (gene_sets.stage); the
+  // synthetic data's genes are gene0, gene1, ...
+  {
+    const set = (name, kind, genes) => ({ id: `gene_set:${name}`, name, kind, component: null, genes: genes.map((i) => `gene${i}`), source: { kind: 'custom' } });
+    await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
+    const sc = await call('step.run', { step: 'gene_set_scores', params: { sets: [set('Smoke', 'qc', [1, 2, 3])] } });
+    if (sc.done !== 'Gene sets · 1 column added' || sc.summary.gene_set_columns?.pct_counts_gene_set_Smoke !== 'gene_set:Smoke' || !sc.summary.obs.some((o) => o.name === 'pct_counts_gene_set_Smoke'))
+      throw new Error(`gene_set_scores: ${JSON.stringify([sc.done, sc.summary.gene_set_columns])}`);
+    const stat = (await call('qc.filter_stats', { columns: ['pct_counts_gene_set_Smoke'], max: { pct_counts_gene_set_Smoke: 1 } })).columns[0];
+    console.log(`gene_set_scores: ${sc.done} · axis 0–${stat.top}, ${stat.over} cells over 1 %`);
+    const collection = { id: 'collection:smoke', name: 'Smoke sets', component: null, source: { kind: 'custom' }, sets: [set('A', 'enrichment', [1, 2, 3, 4, 5]), set('B', 'enrichment', [10, 11, 12, 13, 14]), set('C', 'enrichment', [20, 21, 22, 23, 24])] };
+    await call('gene_sets.stage', { key: 'smoke@1', item: collection });
+    const params = { collections: [{ $staged: 'smoke@1' }], gene_lists: { smoke: ['gene1', 'gene2', 'gene3', 'gene4', 'gene10'] } };
+    const panel = await call('step.panel_state', { step: 'enrichment', params });
+    if (JSON.stringify(panel.params.collections.value) !== JSON.stringify(params.collections)) throw new Error('enrichment panel: stubs not answered as sent');
+    const en = await call('step.run', { step: 'enrichment', params });
+    const res = (await call('results.list')).find((r) => r.kind === 'enrichment');
+    if (res?.name !== 'Enrichment · ORA · Smoke sets') throw new Error(`results.list: ${JSON.stringify(res)}`);
+    const view = await call('enrichment.view', { key: res.key });
+    if (view.total !== 3 || view.rows[0].set_id !== 'gene_set:A' || view.rows[0].k !== 4) throw new Error(`enrichment.view: ${JSON.stringify(view.rows)}`);
+    lap(`${en.done} · ${view.total} rows, best ${view.rows[0].set_name} (${view.rows[0].k} of ${view.rows[0].K} genes) (${mb()})`);
+  }
 }
 console.log('SMOKE OK');

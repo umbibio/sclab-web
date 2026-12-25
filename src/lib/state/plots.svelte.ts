@@ -218,7 +218,18 @@ export interface GenesTab extends GenesSpec {
   view?: ViewLink;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab;
+/** An Enrichment result's view (layouts/enrichment-mock.md "Results view"): one tab per result, named after it. Its
+ *  filters, sort and expanded row live in enrichmentView.svelte.ts (shared with History & tables). */
+export interface EnrichmentTab {
+  id: string;
+  kind: 'enrichment';
+  /** the result's uns key */
+  key: string;
+  /** the result's name ("Enrichment · ORA · GO BP"), kept in step with results.list */
+  name: string;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab | EnrichmentTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -549,7 +560,7 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'>;
 
 /** A patch of a Genes tab's settings (display options merged). */
 export type GenesPatch = Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> };
@@ -573,6 +584,8 @@ const tabKey = (t: NewTab) =>
     ? 'variance'
     : t.kind === 'genes'
     ? genesKey(t)
+    : t.kind === 'enrichment'
+    ? `enrichment|${t.key}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 /** A cell plot's controls and how they followed the dataset, to put it back (plotPresets' Undo). */
@@ -674,6 +687,7 @@ class Plots {
     if (t.kind === 'start') return 'Pseudotime · start';
     if (t.kind === 'variance') return 'PCA · variance ratio';
     if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
+    if (t.kind === 'enrichment') return t.name;
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -908,6 +922,15 @@ class Plots {
   /** Expand a result's dot plot into its own tab (grouped by `groupby`, the top 3 genes per contrast) and show it. */
   openDot(key: string, identity: string | null, groupby: string) {
     this.open({ kind: 'dot', key, identity, groupby, genes: 'top3', custom: [], swap: false, scale: false, gene: null }, false);
+  }
+
+  /** An Enrichment result's view in its own tab, shown (the open one focused). Use enrichmentView's openEnrichment,
+   *  which also sets the view's filters. */
+  openEnrichment(key: string, name: string): string {
+    const id = this.open({ kind: 'enrichment', key, name }, false);
+    const t = this.tabs.find((x) => x.id === id);
+    if (t?.kind === 'enrichment') t.name = name;
+    return id;
   }
 
   /** Guided Pseudotime's fit preview of a step item in its own tab, shown. */

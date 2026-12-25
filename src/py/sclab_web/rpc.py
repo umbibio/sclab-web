@@ -559,6 +559,8 @@ def summary(adata=None, name=None) -> dict:
         out["expression"] = expr
     if ex := citations.example(adata):
         out["example"] = ex  # an example dataset of the deploy (citations.EXAMPLE_KEY): the Example tag, its credit
+    if scores := _gene_set_columns(adata):
+        out["gene_set_columns"] = scores
     if S.multi and adata is S.adata:
         out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
@@ -573,6 +575,17 @@ def summary(adata=None, name=None) -> dict:
         x_dtype, x_sparse = _store_x(store, _view_name("X"))
         out.update(x_dtype=x_dtype, x_sparse=x_sparse, lazy=True, load_bytes=_load_bytes())
     return out
+
+
+def _gene_set_columns(adata) -> dict:
+    """Gene Set Scores' columns still in obs, ``{column: set, genome or extra id}``: sclab's map (JSON text) in
+    ``uns["sclab"]["gene_set_scores"]``."""
+    store = adata.uns.get("sclab")
+    try:
+        got = json.loads(store.get("gene_set_scores") or "{}") if hasattr(store, "get") else {}
+        return {str(c): str(i) for c, i in got.items() if c in adata.obs.columns}
+    except (AttributeError, TypeError, ValueError):
+        return {}
 
 
 def _cap_supported() -> bool:
@@ -1476,10 +1489,10 @@ def steps_list():
     session = _session()
     out = []
     for st in session.steps():
-        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel;
-        # steps without an app panel yet (_UNRELEASED)
-        if st.get("hidden") or st.get("name") == dataset_info.STEP or st.get("name") in _UNRELEASED:
+        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel
+        if st.get("hidden") or st.get("name") == dataset_info.STEP:
             continue
+        st["label"] = _STEP_LABELS.get(st.get("name"), st.get("label"))
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
         st["unavailable"] = _r_text(st.get("unavailable"))
         for p in st.get("params") or []:
@@ -1493,15 +1506,14 @@ def steps_list():
         return out
     _slot_plots(session, out)
     # hidden steps shown inside another step's panel (combine_doublets) are installed, not missing
-    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs} | _UNRELEASED
+    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs}
     out += _missing_steps(session, listed)
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
 
 
-# sclab steps the app has no panel for yet (waiting for mocks): left out of the step list, as the Info editor's step.
-# Gene Set Scores (sclab 0.5.0.dev92) and Enrichment (0.5.0.dev93): their panels wait for the mocks' review.
-_UNRELEASED = frozenset({"gene_set_scores", "enrichment", "gene_set_enrichment"})
+# the app's names for sclab's steps (docs/contracts/enrichment.md), over sclab's labels
+_STEP_LABELS = {"gene_set_scores": "Gene sets", "enrichment": "Enrichment"}
 
 
 # Hidden steps (sclab: shown inside another step's panel; Session.steps() leaves them out), by the step whose
@@ -2111,6 +2123,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         _unset(step, slot, unset)
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)  # Replace by default, the ID column explicit
+    params, sent_values = _as_sclab(step, params)
     if slot is None:
         state = _session().panel_state(step, params)
     else:
@@ -2140,7 +2153,58 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
+    for name, sent in sent_values.items():  # the app keeps its stubs: the staged items can be tens of MB
+        if isinstance(shown := (state.get("params") or {}).get(name), dict):
+            shown["value"] = sent
     return _adapt_panel(step, state)
+
+
+# ---- staged gene sets (``gene_sets.stage``): collections can be tens of MB, so the app sends each once and names it in
+# step.panel_state and step.run as {"$staged": key} inside a list param. Kept for this Python process only.
+
+_STAGED: dict = {}  # key -> gene set or collection, oldest first
+_STAGED_MAX = 64
+
+
+@method("gene_sets.stage")
+def gene_sets_stage(key: str, item: dict):
+    """Keep a gene set or collection under ``key`` (the app's: id and a hash of the content)."""
+    _STAGED.pop(key, None)
+    _STAGED[key] = item
+    while len(_STAGED) > _STAGED_MAX:
+        del _STAGED[next(iter(_STAGED))]
+    return {"key": key}
+
+
+def _is_stub(x) -> bool:
+    return isinstance(x, dict) and "$staged" in x
+
+
+def _staged_item(key):
+    if key not in _STAGED:
+        raise KeyError(f"Gene sets not staged · {key}")
+    return _STAGED[key]
+
+
+def _unstage(params: dict | None) -> tuple[dict | None, dict]:
+    """``params`` with the stubs of its list values replaced by the staged items (KeyError for an unknown key), and
+    ``{name: the list as sent}`` of the params that had stubs."""
+    sent = {k: v for k, v in (params or {}).items() if isinstance(v, list) and any(map(_is_stub, v))}
+    if not sent:
+        return params, sent
+    items = {k: [_staged_item(x["$staged"]) if _is_stub(x) else x for x in v] for k, v in sent.items()}
+    return {**params, **items}, sent
+
+
+def _as_sclab(step: str, params: dict | None) -> tuple[dict | None, dict]:
+    """A step's params as sclab gets them, and ``{name: value as sent}`` of those replaced: staged gene sets for their
+    stubs (_unstage), and Gene Set Scores' ``registry``, the Genomes page's document, without the entries sclab refuses
+    (still a document: History records it and a replay or the generated code loads it over the built-ins)."""
+    params, sent = _unstage(params)
+    if step == "gene_set_scores" and isinstance(doc := (params or {}).get("registry"), dict):
+        sent = {**sent, "registry": doc}
+        params = {**params, "registry": genomes._accepted(doc)[0]}
+    return params, sent
 
 
 # ---- the step queue's promises: what a queued or running step will write (``outputs``) and read (``inputs``), so that a
@@ -2563,7 +2627,7 @@ def _plugin_format_label(reader: dict, suffix: str) -> str:
 
 
 @method("step.run")
-def step_run(step: str, params: dict | None = None, slot: str | None = None):
+def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_filters: dict | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary, the
     history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always; None if the
     step recorded none), ``plot``, the plot controls the run asked for (sclab dev75: the step's requests, then its
@@ -2575,7 +2639,11 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     refuses the steps that need X loaded (ValueError "Load the data into memory first"). Session.run raises ValueError
     before changing or recording anything for a refused filter_rows and for the column edits (drop_columns, add_column,
     set_categories, to_categorical: "'batch' is the batch key: ...", "unknown columns: [...]", ...): it propagates as it is (dispatch
-    answers type "ValueError" with sclab's message) and there is no failed History entry for _raise_if_failed to see."""
+    answers type "ValueError" with sclab's message) and there is no failed History entry for _raise_if_failed to see.
+
+    Params may hold staged gene sets (_unstage). ``qc_filters`` (QC only): obs column -> the largest value kept, applied
+    after QC by _qc_filter. ``done``: the toast of QC with ``qc_filters``, Gene Set Scores, Enrichment, scType and
+    Attach gene info."""
     t0 = time.perf_counter()
     kw = {} if slot is None else {"slot": slot}
     label = _STEP_PROGRESS.get(step)
@@ -2584,6 +2652,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     session = _session()
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)
+    params, _ = _as_sclab(step, params)
     if expression.pending(S.adata) and step != expression.ROLES_STEP:
         raise ValueError(expression.SET_ROLES_FIRST)
     if S.adata is not None and _lazy_store() is None and expression.may_need_counts(session, step):
@@ -2597,6 +2666,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
             raise ValueError(QC_NO_CELLS)
     n = len(session.processor.step_history)
     attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
+    scores_before = set(S.adata.obs.columns) if step == "gene_set_scores" and S.adata is not None else set()
+    n_obs_before = None if S.adata is None else S.adata.n_obs
     with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
         entry, plot = _ran(session.run(step, params, **kw))
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
@@ -2608,6 +2679,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     _raise_if_failed(entry)
     if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
         raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
+    if step == "qc" and qc_filters:
+        _qc_filter(session, qc_filters)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     out = {"summary": summary(), "entry": entry, "plot": plot}
     if attach_before is not None and (looks := looks_categorical_columns(S.adata.obs, _attached(attach_before, entry))):
@@ -2616,7 +2689,36 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         out["done"] = done
     elif step == gene_info.STEP and (done := gene_info.done(entry)):
         out["done"] = done
+    elif step == "qc" and qc_filters:
+        out["done"] = f"QC · {_n(n_obs_before - S.adata.n_obs, 'cell')} removed"
+    elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry)):
+        out["done"] = done
+    elif step == "enrichment" and (done := _enrichment_done(entry)):
+        out["done"] = done
     return out
+
+
+def _qc_filter(session, qc_filters: dict) -> None:
+    """QC's gene set filters: keep the cells at or below each column's value (sclab's filter_rows, its own History
+    entry). ValueError QC_NO_CELLS when none would be left (QC already ran: the app restores)."""
+    filters = {column: {"le": value} for column, value in qc_filters.items()}
+    if session.selection_count(filters=filters)["reason"] == "No cells left":
+        raise ValueError(QC_NO_CELLS)
+    with citations.tracking(session):
+        entry, _ = _ran(session.run("filter_rows", {"filters": filters}))
+    _raise_if_failed(entry)
+
+
+def _scores_done(before: set, entry: dict | None) -> str | None:
+    """Gene Set Scores' toast: "Gene sets · 5 columns added · 2 replaced" (``before``: the obs columns before it)."""
+    columns = ((entry or {}).get("params") or {}).get("columns")
+    if not columns:
+        return None
+    replaced = sum(c in before for c in columns)
+    added = len(columns) - replaced
+    if not added:
+        return f"Gene sets · {_n(replaced, 'column')} replaced"
+    return f"Gene sets · {_n(added, 'column')} added" + (f" · {replaced:,} replaced" if replaced else "")
 
 
 def _attached(before: set, entry: dict | None) -> set:
@@ -2778,8 +2880,11 @@ def gene_sets_parse(text: str):
 
 
 @method("gene_sets.match")
-def gene_sets_match(genes: list, var_names: list):
-    """Which ``var_names`` a gene list names (``sclab.gene_sets.match``): ``{"matched", "unmatched"}``."""
+def gene_sets_match(genes: list, var_names: list | None = None):
+    """Which ``var_names`` (None: the open dataset's) a gene list names (``sclab.gene_sets.match``):
+    ``{"matched", "unmatched"}``."""
+    if var_names is None:
+        var_names = [str(v) for v in _adata().var_names]
     return genomes.match_list(genes, var_names)
 
 
@@ -3303,15 +3408,20 @@ def _find_results() -> list[dict]:
             "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
                         for c in t.columns if c not in ("contrast", "cell_identity")],
         })
+    out.extend(_enrichment_results(hist, keys))
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
     return out
 
 
 def _de_label(key: str, params: dict, step_params: dict) -> str:
-    """A DE result's label. sclab stores a run under differential_expression[_<name>], numbered _<n> when taken:
-    the user's name (the step's "name" param, else read from the key), else "DE · <group> · <method>"; " · <n>"
-    tells repeated runs apart."""
-    base = "differential_expression"
+    """A DE result's label: the user's name, else "DE · <group> · <method>" (_run_label)."""
+    default = " · ".join(str(x) for x in ("DE", params.get("group_key"), params.get("method")) if x)
+    return _run_label("differential_expression", key, params, step_params, default)
+
+
+def _run_label(base: str, key: str, params: dict, step_params: dict, default: str) -> str:
+    """A result's label. sclab stores a run under <base>[_<name>], numbered _<n> when taken: the user's name (the
+    step's "name" param, else read from the key), else ``default``; " · <n>" tells repeated runs apart."""
     name = str(step_params.get("name") or params.get("name") or "").strip()
     rest = key[len(base) + 1:] if key.startswith(base + "_") else ""
     if name and rest.startswith(name):
@@ -3319,7 +3429,7 @@ def _de_label(key: str, params: dict, step_params: dict) -> str:
     elif not name and rest and not rest.isdigit():
         name, _, n = rest.rpartition("_")
         name, rest = (name, n) if name and n.isdigit() else (rest, "")
-    label = name or " · ".join(str(x) for x in ("DE", params.get("group_key"), params.get("method")) if x)
+    label = name or default
     return f"{label} · {rest}" if rest.isdigit() else label
 
 
@@ -3426,9 +3536,9 @@ def _sctype_page(col: str, offset: int, limit: int, sort: str | None, desc: bool
 
 @method("results.list")
 def results_list():
-    """Results in the open dataset (kinds: "de", "sctype"): DE tables from sclab's results registry (dev26+;
-    older sclab: a scan of uns), with the web's own fields (contrasts, columns, skipped); scType's label columns
-    (_sctype_results)."""
+    """Results in the open dataset (kinds: "de", "enrichment", "sctype"): DE tables from sclab's results registry
+    (dev26+; older sclab: a scan of uns), with the web's own fields (contrasts, columns, skipped); Enrichment tables
+    (_enrichment_results); scType's label columns (_sctype_results)."""
     return _find_results()
 
 
@@ -3750,6 +3860,338 @@ def result_delete(key: str):
     del S.adata.uns[key]
     _keep_dot_rows(key, {})
     return {"deleted": key}
+
+
+# ---------------------------------------------------------------- Enrichment results (docs/contracts/enrichment.md)
+# sclab's Enrichment step: uns["enrichment[_<name>]"] = {"params", "table"}, the table sclab.tools.enrichment's COLUMNS
+# (genes and leading_edge ";"-joined). A list is shown by its id: the list, or "list|direction" (a DE list of ORA).
+
+_ENRICHMENT_STEP = "Enrichment"  # the step's History description
+_DOT_TERMS = 20
+_BAR_TERMS = 8
+# the fields enrichment.view sorts by; "genes" and "effect" depend on the method
+_ENRICHMENT_SORTS = {"term": "set_name", "list": "list", "genes": "genes_n", "effect": "effect", "q": "q",
+                     "q_global": "q_global"}
+
+
+def _enrichment_entry(key: str) -> tuple[dict, Any] | None:
+    """``(uns entry, table)`` of Enrichment result ``key``, else None."""
+    import pandas as pd
+
+    entry = S.adata.uns.get(key) if S.adata is not None else None
+    if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
+        return None
+    t = entry["table"]
+    if not isinstance(t, pd.DataFrame):
+        t = pd.DataFrame(t)
+    if "set_id" not in t.columns:  # a DE table: sclab.tools is not imported
+        return None
+    from sclab.tools.enrichment import COLUMNS
+
+    return (entry, t) if set(COLUMNS) <= set(t.columns) else None
+
+
+def _enrichment_table(key: str) -> tuple[dict, Any]:
+    if (found := _enrichment_entry(key)) is None:
+        raise KeyError(f"No result {key!r}")
+    return found
+
+
+def _enrichment_frame(t):
+    """The table as the views read it: ``list`` the list's id, numbers as floats (NaN: NA), ``leaf`` True / False /
+    None, ``genes`` and ``leading_edge`` as lists, ``genes_n`` and ``effect`` by method (ORA k and odds_ratio, GSEA the
+    leading edge's length and NES)."""
+    import numpy as np
+    import pandas as pd
+
+    def numbers(c):
+        return t[c].astype("Float64").to_numpy(dtype=float, na_value=np.nan)
+
+    def lists(c):
+        return pd.Series([v.split(";") if isinstance(v, str) and v else [] for v in t[c]], dtype=object).to_numpy()
+
+    names = t["list"].astype(str).to_numpy()
+    directions = [d if d in ("up", "down") else None for d in t["direction"].astype(object)]
+    gsea = t["method"].astype(str).to_numpy() == "gsea"
+    df = pd.DataFrame({
+        "list": [n if d is None else f"{n}|{d}" for n, d in zip(names, directions)],
+        "name": names,
+        "direction": pd.Series(directions, dtype=object),
+        "collection": t["collection"].astype(str).to_numpy(),
+        "set_id": t["set_id"].astype(str).to_numpy(),
+        "set_name": t["set_name"].astype(str).to_numpy(),
+        "k": numbers("k"),
+        "K": numbers("K"),
+        "size": numbers("size"),
+        "odds_ratio": numbers("odds_ratio"),
+        "NES": numbers("NES"),
+        "q": numbers("q"),
+        "q_global": numbers("q_global"),
+        "significant": t["significant"].to_numpy(dtype=bool),
+        "leaf": pd.Series([None if pd.isna(v) else bool(v) for v in t["leaf"].astype(object)], dtype=object),
+        "genes": lists("genes"),
+        "leading_edge": lists("leading_edge"),
+    })
+    df["n_le"] = np.where(gsea, [len(g) for g in df["leading_edge"]], np.nan)
+    df["genes_n"] = np.where(gsea, df["n_le"], df["k"])
+    df["effect"] = np.where(gsea, df["NES"], df["odds_ratio"])
+    return df
+
+
+def _count(v) -> int | None:
+    return None if v != v else int(v)
+
+
+def _list_order(df) -> list[tuple[str, str, str | None]]:
+    """``(id, list, direction)`` of the lists, in table order."""
+    return list(dict.fromkeys(zip(df["list"], df["name"], df["direction"])))
+
+
+def _term_of(r) -> dict:
+    return {"collection": r.collection, "set_id": r.set_id, "set_name": r.set_name}
+
+
+def _collection_infos(step_params: dict, table_params: dict, table) -> list[dict]:
+    """The collections tested, in the run's order: from the History entry's params; without one (a run outside the app's
+    steps; History summarizes more than 50) from the table's params, which know neither component nor namespace."""
+    cols = step_params.get("collections")
+    if not (isinstance(cols, list) and cols and all(isinstance(c, dict) and "id" in c for c in cols)):
+        records = table_params.get("collections") or {}
+        ids = dict.fromkeys([*table["collection"].astype(str), *map(str, records)])
+        cols = [{"id": i, "name": (records.get(i) or {}).get("name")} for i in ids]
+    out = []
+    for c in cols:
+        cid = str(c["id"])
+        name = str(c.get("name") or cid)
+        source = c.get("source") or {}
+        ns = source.get("namespace") if source.get("kind") == "gaf" else None
+        component = c.get("component")
+        out.append({"id": cid, "name": name, "short": f"GO {ns}" if ns else name,
+                    "component": None if component is None else str(component)})
+    return out
+
+
+def _enrichment_history(key: str, hist: list) -> tuple[int | None, dict]:
+    """The last successful Enrichment entry that wrote ``key``: ``(index, entry)``, else ``(None, {})``."""
+    for i in range(len(hist) - 1, -1, -1):
+        h = hist[i]
+        if (h.get("step") == _ENRICHMENT_STEP and h.get("status", "success") == "success"
+                and (h.get("params") or {}).get("key_added") == key):
+            return i, h
+    return None, {}
+
+
+def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
+    def py(v):  # read back from a file, lists are arrays
+        return v.tolist() if hasattr(v, "tolist") else _plain(v)
+
+    hid, h = _enrichment_history(key, hist)
+    step_params = h.get("params") or {}
+    table_params = {k: py(v) for k, v in entry["params"].items()}
+    method_ = "gsea" if table_params.get("method") == "gsea" else "ora"
+    df = _enrichment_frame(table)
+    collections = _collection_infos(step_params, table_params, table)
+    shorts = " + ".join(dict.fromkeys(c["short"] for c in collections))
+    default = " · ".join(x for x in ("Enrichment", method_.upper(), shorts) if x)
+    params = {k: v for k, v in (step_params or table_params).items()
+              if k not in ("collections", "gene_lists", "registry", "versions")}
+    if not isinstance(params.get("background"), (str, type(None))):  # a list of genes
+        del params["background"]
+    gene_lists = table_params.get("gene_lists")
+    if gene_lists is not None:
+        params["gene_lists"] = [str(g) for g in gene_lists]
+    de = None
+    if (de_key := table_params.get("de_key")) is not None and gene_lists is None:
+        source = S.adata.uns.get(de_key)
+        group_key = (source.get("params") or {}).get("group_key") if isinstance(source, dict) else None
+        de = {"key": str(de_key), "group_key": None if group_key is None else str(group_key)}
+    alpha = table_params.get("alpha")
+    return {
+        "key": key,
+        "kind": "enrichment",
+        # without the key's number: _enrichment_results numbers repeated names "(2)", "(3)"
+        "name": re.sub(r" · \d+$", "", _run_label("enrichment", key, table_params, step_params, default)),
+        "params": params,
+        "history_id": hid,
+        "time": h.get("time"),
+        "groups": [],
+        "skipped": [],
+        "identities": [],
+        "n_rows": int(len(table)),
+        "columns": [],
+        "enrichment": {
+            "method": method_,
+            "alpha": 0.05 if alpha is None else float(alpha),
+            "n_tests": int(len(table)),
+            "n_sig": int(df["significant"].sum()),
+            "lists": [{"id": i, "list": n, "direction": d} for i, n, d in _list_order(df)],
+            "collections": collections,
+            "has_go": bool(df["set_id"].str.startswith("GO:").any()),
+            "de": de,
+        },
+    }
+
+
+def _enrichment_results(hist: list, registry_keys: list) -> list[dict]:
+    """The Enrichment results: those in sclab's results registry (``registry_keys``) in its order, then other tables of
+    uns shaped like them (computed in a notebook, not by the step)."""
+    out = []
+    for key in dict.fromkeys([*map(str, registry_keys), *map(str, S.adata.uns.keys())]):
+        try:
+            if (found := _enrichment_entry(key)) is not None:
+                out.append(_enrichment_result(key, *found, hist))
+        except Exception as e:  # noqa: BLE001 - a malformed table must not hide the other results
+            print(f"Could not read the result {key!r}: {type(e).__name__}: {e}", file=sys.stderr)
+    # a name that repeats (a rerun): "Enrichment · ORA · GO BP (2)", in run order
+    seen: dict[str, int] = {}
+    for r in out:
+        seen[r["name"]] = n = seen.get(r["name"], 0) + 1
+        if n > 1:
+            r["name"] = f"{r['name']} ({n})"
+    return out
+
+
+def _enrichment_done(entry: dict | None) -> str | None:
+    """Enrichment's toast: "Enrichment · 42 significant terms"."""
+    key = ((entry or {}).get("params") or {}).get("key_added")
+    if not key or (found := _enrichment_entry(key)) is None:
+        return None
+    n = int(found[1]["significant"].sum())
+    return f"Enrichment · {_n(n, 'significant term') if n else 'no significant terms'}"
+
+
+@method("enrichment.view")
+def enrichment_view(key: str, significant_only: bool = False, leaf_only: bool = False, list: str | None = None,
+                    collection: str | None = None, query: str = "", sort: str = "q", desc: bool = False,
+                    offset: int = 0, limit: int = 250):
+    """A page of an Enrichment result's rows, filtered and sorted (ties by q, NA last), and the plots' numbers, which
+    follow every filter but ``significant_only`` (protocol.ts EnrichmentView)."""
+    return _enrichment_view(key, significant_only, leaf_only, list, collection, query, sort, desc, offset, limit)
+
+
+def _enrichment_view(key, significant_only, leaf_only, list_id, collection, query, sort, desc, offset, limit) -> dict:
+    import math
+
+    import numpy as np
+
+    if sort not in _ENRICHMENT_SORTS:
+        raise ValueError(f"Cannot sort by {sort!r}")
+    df = _enrichment_frame(_enrichment_table(key)[1])
+    shown = [i for i, _, _ in _list_order(df) if list_id is None or i == list_id]
+    keep = np.ones(len(df), dtype=bool)
+    if list_id is not None:
+        keep &= (df["list"] == list_id).to_numpy()
+    if collection is not None:
+        keep &= (df["collection"] == collection).to_numpy()
+    if leaf_only:
+        keep &= np.array([v is True for v in df["leaf"]], dtype=bool)
+    if query:
+        keep &= np.logical_or(*(df[c].str.contains(str(query), case=False, regex=False).to_numpy(dtype=bool)
+                                for c in ("set_name", "set_id")))
+    base = df[keep].sort_values("q", kind="stable", na_position="last")  # by q: the order of ties everywhere below
+
+    rows = base[base["significant"]] if significant_only else base
+    rows = rows.sort_values(_ENRICHMENT_SORTS[sort], ascending=not desc, kind="stable", na_position="last")
+    page = rows.iloc[int(offset): int(offset) + int(limit)]
+
+    # dots: the top terms by their best q, x the lists shown
+    top = base.drop_duplicates(["collection", "set_id"]).head(_DOT_TERMS)
+    cells = {}
+    for r in base.itertuples(index=False):
+        if r.genes_n == r.genes_n:
+            cells[(r.list, r.collection, r.set_id)] = {"k": int(r.genes_n), "q": _plain(r.q),
+                                                       "significant": bool(r.significant)}
+    dots = [[cells.get((i, r.collection, r.set_id)) for i in shown] for r in top.itertuples(index=False)]
+    bars = [{"list": i, "rows": [{**_term_of(r), "q": _plain(r.q), "significant": bool(r.significant)}
+                                 for r in base[(base["list"] == i) & base["q"].notna()].head(_BAR_TERMS)
+                                 .itertuples(index=False)]}
+            for i in shown]
+    q = base["q"].dropna()
+    q_max = max(1, math.ceil(-math.log10(max(float(q.min()), 1e-300)))) if len(q) else 1
+    k_max = max([1, *(c["k"] for row in dots for c in row if c is not None)])
+    return {
+        "total": int(len(rows)),
+        "base": int(len(base)),
+        "rows": [{
+            "list": r.list, "collection": r.collection, "set_id": r.set_id, "set_name": r.set_name,
+            "k": _count(r.k), "K": _count(r.K), "size": _count(r.size), "n_le": _count(r.n_le),
+            "odds_ratio": _plain(r.odds_ratio), "NES": _plain(r.NES), "q": _plain(r.q),
+            "q_global": _plain(r.q_global), "significant": bool(r.significant), "leaf": r.leaf,
+            "genes": r.genes, "leading_edge": r.leading_edge,
+        } for r in page.itertuples(index=False)],
+        "dots": {"lists": shown, "terms": [_term_of(r) for r in top.itertuples(index=False)], "cells": dots},
+        "bars": bars,
+        "q_max": q_max,
+        "k_max": k_max,
+    }
+
+
+@method("enrichment.top")
+def enrichment_top(key: str, n: int = 5):
+    """Per list (in table order), its ``n`` significant rows with the lowest q."""
+    df = _enrichment_frame(_enrichment_table(key)[1])
+    best = df[df["significant"]].sort_values("q", kind="stable", na_position="last")
+    return {"lists": [{"id": i, "rows": [{**_term_of(r), "q": _plain(r.q)}
+                                         for r in best[best["list"] == i].head(int(n)).itertuples(index=False)]}
+                      for i, _, _ in _list_order(df)]}
+
+
+@method("enrichment.table")
+def enrichment_table(key: str, offset: int = 0, limit: int | None = None):
+    """The table as stored (sclab's columns in order; NA None; an infinite odds ratio as "inf", which JSON has no number
+    for), from ``offset``, ``limit`` rows (None: all)."""
+    import math
+
+    import pandas as pd
+    from sclab.tools.enrichment import COLUMNS
+
+    t = _enrichment_table(key)[1]
+    columns = [c for c in COLUMNS if c in t.columns]
+    page = t[columns].iloc[int(offset): None if limit is None else int(offset) + int(limit)].astype(object)
+
+    def cell(v):
+        if pd.isna(v):
+            return None
+        v = v.item() if hasattr(v, "item") else v
+        return str(v) if isinstance(v, float) and math.isinf(v) else v
+
+    return {"columns": columns, "rows": [[cell(v) for v in r] for r in page.itertuples(index=False, name=None)],
+            "total": int(len(t))}
+
+
+# ---------------------------------------------------------------- QC's gene set filters
+
+_AXIS_TOPS = (1, 2, 5, 10, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100)
+_STAT_BINS = 40
+
+
+def _filter_stat(obs, column: str, limit) -> dict:
+    """One QC filter card's numbers (protocol.ts QcFilterStat)."""
+    import math
+
+    import numpy as np
+
+    if column not in obs or _obs_kind(obs[column])[0] != "numeric":
+        return {"column": column, "present": False, "top": 1, "bins": [0] * _STAT_BINS, "over": None}
+    v = obs[column].astype("float64").to_numpy()
+    finite = v[np.isfinite(v)]
+    largest = float(finite.max()) if finite.size else 0.0
+    if largest > _AXIS_TOPS[-1]:
+        top = math.ceil(largest / 10) * 10
+    else:
+        top = next(t for t in _AXIS_TOPS if t >= largest)
+    bins = np.histogram(np.clip(v[~np.isnan(v)], 0, top), bins=_STAT_BINS, range=(0, top))[0]
+    number = isinstance(limit, (int, float)) and not isinstance(limit, bool)
+    return {"column": column, "present": True, "top": top, "bins": [int(n) for n in bins],
+            "over": int((~(v <= limit)).sum()) if number else None}
+
+
+@method("qc.filter_stats")
+def qc_filter_stats(columns: list, max: dict | None = None):
+    """Per column: its histogram up to a round axis end, and the cells the value in ``max`` removes."""
+    obs = _adata().obs
+    limits = max or {}
+    return {"columns": [_filter_stat(obs, str(c), limits.get(c)) for c in columns]}
 
 
 # ---------------------------------------------------------------- obs / var tables

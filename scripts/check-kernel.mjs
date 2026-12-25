@@ -582,6 +582,25 @@ try {
     assert(xe.type === 'KeyError' && !tempLeft(), `2c. result.xlsx of a missing result: ${xe.type}, no temp left`);
   }
 
+  // ---- 2d. Gene Set Scores, then Enrichment (ORA of a gene list) with its collection staged once (gene_sets.stage)
+  {
+    const set = (name, kind, genes) => ({ id: `gene_set:${name}`, name, kind, component: null, genes: genes.map((i) => `gene${i}`), source: { kind: 'custom' } });
+    const sc = await b.call('step.run', { step: 'gene_set_scores', params: { sets: [set('Smoke', 'qc', [1, 2, 3])] } });
+    assert(sc.entry.status === 'success' && sc.done === 'Gene sets · 1 column added', `2d. gene_set_scores: ${sc.done}`);
+    assert(sc.summary.obs.some((o) => o.name === 'pct_counts_gene_set_Smoke') && sc.summary.gene_set_columns?.pct_counts_gene_set_Smoke === 'gene_set:Smoke', '2d. the score column is in obs and in gene_set_columns');
+    const collection = { id: 'collection:smoke', name: 'Smoke sets', component: null, source: { kind: 'custom' }, sets: [set('A', 'enrichment', [1, 2, 3, 4, 5]), set('B', 'enrichment', [10, 11, 12, 13, 14]), set('C', 'enrichment', [20, 21, 22, 23, 24])] };
+    await b.call('gene_sets.stage', { key: 'smoke@1', item: collection });
+    const params = { collections: [{ $staged: 'smoke@1' }], gene_lists: { smoke: ['gene1', 'gene2', 'gene3', 'gene4', 'gene10'] } };
+    const panel = await b.call('step.panel_state', { step: 'enrichment', params });
+    same(panel.params.collections.value, params.collections, '2d. panel_state answers the stubs as sent');
+    const en = await b.call('step.run', { step: 'enrichment', params });
+    assert(en.entry.status === 'success' && /^Enrichment · .*significant term/.test(en.done), `2d. enrichment: ${en.done}`);
+    const res = (await b.call('results.list', {})).find((r) => r.kind === 'enrichment');
+    assert(res?.name === 'Enrichment · ORA · Smoke sets' && res.enrichment.n_tests === 3, `2d. results.list: ${res?.name}, ${res?.enrichment.n_tests} tests`);
+    const view = await b.call('enrichment.view', { key: res.key });
+    assert(view.total === 3 && view.rows[0].set_id === 'gene_set:A' && view.rows[0].k === 4 && view.dots.cells.length === 3, `2d. enrichment.view: ${view.total} rows, best ${view.rows[0].set_name} (${view.rows[0].k} of ${view.rows[0].K} genes)`);
+  }
+
   // ================================================================ 4. Cancel
   {
     const t = performance.now();

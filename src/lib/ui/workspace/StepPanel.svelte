@@ -53,6 +53,11 @@
   import PseudotimeActions from './PseudotimeActions.svelte';
   import PseudotimeSections from './PseudotimeSections.svelte';
   import GeneInfoFields from './GeneInfoFields.svelte';
+  import GeneSetsFields from './GeneSetsFields.svelte';
+  import EnrichmentFields from './EnrichmentFields.svelte';
+  import QcFilters from './QcFilters.svelte';
+  import { EN_STEP, GS_STEP, enrichUi } from '../../state/geneSetSteps.svelte';
+  import { estimateLine } from '../../geneSetSteps';
   import { GENE_INFO_STEP } from '../../state/geneInfoStep';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
@@ -271,7 +276,20 @@
   const dims = $derived(steps.dims(name));
   const dimsParam = { type: 'Choice', name: 'dims', label: 'Dimensions', help: '', multiple: true, visible: true, enabled: true, omit_hidden: false, default: ['2D'] } as unknown as ParamSchema;
   const dimsState = { value: null, visible: true, enabled: true, options: UMAP_DIMS.map((d): [string, unknown] => [d, d]) } satisfies ParamState;
-  const slow = $derived(est?.seconds != null && flavorSlow == null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
+  /** Enrichment: its own line above Run (ORA "Under 5 s"; GSEA's contrasts × permutations, amber over 2 min) */
+  const enStep = $derived(schema?.name === EN_STEP);
+  const enEst = $derived(
+    enStep && panel
+      ? estimateLine({
+          method: enrichUi.method(name),
+          contrasts: enrichUi.nLists(name),
+          perms: Number(String(enrichUi.of(name).raw.nperm).replace(/,/g, '')),
+          seconds: panel.estimate?.seconds_hint ?? null,
+          browser: runtime.backend.kind !== 'kernel',
+        })
+      : null,
+  );
+  const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
   /** "Use harmony": switches the flavor, other values stay. */
   const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
   /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
@@ -516,6 +534,10 @@
           <PseudotimeSections key={name} />
         {:else if schema?.name === GENE_INFO_STEP}
           <GeneInfoFields key={name} {panel} values={vals} locked={ctlOff} />
+        {:else if schema?.name === GS_STEP}
+          <GeneSetsFields key={name} {panel} values={vals} locked={ctlOff} />
+        {:else if enStep}
+          <EnrichmentFields key={name} {panel} values={vals} locked={ctlOff} />
         {:else if kdView}
           <div class="kd" role="group" aria-label="Filters">
             {#if kdCols}
@@ -562,6 +584,7 @@
           {#if !anyVisible}
             <p class="muted">No parameters</p>
           {/if}
+          {#if schema?.name === 'qc'}<QcFilters key={name} locked={ctlOff} />{/if}
         </div>
         {/if}
 
@@ -582,6 +605,12 @@
                 {/if}
               </span>
             </div>
+          {/if}
+          {#if enEst && !mine}
+            <p class="size enest" class:warn={enEst.warn} role="status">
+              {#if enEst.warn}<Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:1px" />{/if}
+              <span>{enEst.text}</span>
+            </p>
           {/if}
           <div class="runrow">
             {#if mine && !(job.action in PREVIEWS)}
@@ -758,6 +787,10 @@
   }
   .size.over {
     color: var(--sc-danger-ink);
+  }
+  .size.enest {
+    margin: 0;
+    gap: var(--sc-s-1-5);
   }
   .banner {
     display: flex;

@@ -72,6 +72,22 @@ export function stops(scale: Colorscale): [number, string][] {
   return s.map((c, i) => [i / (s.length - 1), `rgb(${c.join(',')})`]);
 }
 
+/** Enrichment's −log10 q ramp (Enrichment.dc.html Q_RAMP), light to dark: the Dots plot's color and legend. */
+const Q_RAMP: RGB[] = ['#D6E0F0', '#9DB4DA', '#6488C0', '#3A5F9F', '#1F3A6E'].map((h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+
+/** The q ramp's color at `t` (0–1, clipped; not finite: 0), as rgb(). */
+export function qRampColor(t: number): string {
+  const x = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+  const n = Q_RAMP.length - 1;
+  const i = Math.min(n - 1, Math.floor(x * n));
+  const f = x * n - i;
+  const [a, b] = [Q_RAMP[i], Q_RAMP[i + 1]];
+  return `rgb(${[0, 1, 2].map((j) => Math.round(a[j] + (b[j] - a[j]) * f)).join(',')})`;
+}
+
+/** The q ramp as a CSS gradient, low on the left. */
+export const qRampGradient = () => `linear-gradient(to right,${Q_RAMP.map((c) => `rgb(${c.join(',')})`).join(',')})`;
+
 export const PALETTE_SIZE = 20;
 
 /** Fallbacks when a token can't be read (tokens.css values). */
