@@ -244,7 +244,7 @@
         oninput={(ev) => filter({ q: ev.currentTarget.value })}
       />
       <span class="grow" aria-hidden="true"></span>
-      <span class="count" role="status">{v ? countText(v.total, e.n_tests) : ''}</span>
+      <span class="count sc-num" role="status">{v ? countText(v.total, e.n_tests) : ''}</span>
     </div>
 
     <div class="body">
@@ -341,7 +341,7 @@
           <p class="empty" role="status">{empty.text} · <button type="button" class="link" data-sc="link" onclick={() => emptyAct(empty.act)}>{empty.label}</button></p>
         {/if}
         {#if v && v.total > v.rows.length && v.rows.length > 0}
-          <p class="more">{moreText(v.rows.length, v.total)} · <button type="button" class="link" data-sc="link" onclick={() => set({ limit: s.limit + ROWS_STEP })}>Show more</button></p>
+          <p class="more sc-num">{moreText(v.rows.length, v.total)} · <button type="button" class="link" data-sc="link" onclick={() => set({ limit: s.limit + ROWS_STEP })}>Show more</button></p>
         {/if}
         {#if err}<p class="more">{err}</p>{/if}
       </div>

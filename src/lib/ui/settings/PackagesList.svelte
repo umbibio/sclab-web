@@ -121,7 +121,7 @@
                     {:else if f.status === 'restart'}
                       <span class="st restart">Installed · restart the kernel to use it</span>
                     {:else if f.status === 'installing'}
-                      <span class="st installing">{kernel ? `Installing · ${elapsed(f)}` : `Installing · ${pct(f)}%`}</span>
+                      <span class="st installing sc-num">{kernel ? `Installing · ${elapsed(f)}` : `Installing · ${pct(f)}%`}</span>
                       {#if !kernel}
                         <span class="track" role="progressbar" aria-label="Installing {f.feature}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct(f)}
                           ><span class="fill" style="width:{pct(f)}%"></span></span
@@ -285,7 +285,6 @@
   }
   .st {
     overflow-wrap: anywhere;
-    font-variant-numeric: tabular-nums;
   }
   .st.failed {
     color: var(--sc-danger-ink);

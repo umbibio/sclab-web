@@ -121,7 +121,7 @@
   <div class="line">
     <Icon name={kind.icon} size={16} style="color:var(--sc-ink-2)" />
     <h3 title={info.name}><GlossaryText text={info.name} /></h3>
-    {#if created}<span class="time">{created}</span>{/if}
+    {#if created}<span class="time sc-num">{created}</span>{/if}
     <span class="grow" aria-hidden="true"></span>
     {#if !full && !viewer}
       <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Open in History & tables" title="Open in History & tables" onclick={openFull}>

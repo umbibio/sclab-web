@@ -230,7 +230,7 @@
                 <option value="" selected={!m.value}>Choose a file</option>
                 {#each mtx.options as o (o)}<option value={o} selected={o === m.value}>{o}</option>{/each}
               </select>
-              <span class="rsize">{m.size ? fmtSize(m.size) : ''}</span>
+              <span class="rsize sc-num">{m.size ? fmtSize(m.size) : ''}</span>
             </label>
           {/each}
         </div>

@@ -617,7 +617,7 @@
               <button type="button" class="btn running" disabled>
                 <Icon name="loader-circle" size={16} spin />
                 {job.phase === 'cancelling' ? 'Canceling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
-                {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
+                {#if job.phase !== 'cancelling'}<span class="time sc-num">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
               </button>
             {:else if mode === 'queued'}
               <button type="button" class="btn" data-sc="btn-primary" data-run-btn disabled>{QUEUE_TEXT.queued}</button>

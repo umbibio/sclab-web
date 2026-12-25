@@ -85,7 +85,7 @@
           {#if x.listed}<button type="button" class="link name" data-sc="link" onclick={() => dp.show(x.id)}>{x.name}</button>{:else}<span>{x.name}</span>{/if}
           <span class="muted">{x.note}</span>
           <span class="grow"></span>
-          {#if x.cells != null}<span class="muted">{T.cells(x.cells)}</span>{/if}
+          {#if x.cells != null}<span class="muted sc-num">{T.cells(x.cells)}</span>{/if}
         </div>
       {/each}
     </section>

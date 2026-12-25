@@ -22,6 +22,15 @@ No unscoped styles:
 - In a component, `:global(.x)` or `:global(svg)` needs a local part: `.wrap :global(svg)`.
 - In a global CSS file, a class selector can't start with a one-word class (`.field`, `.bar`, `.row`); give it a prefix (`.sc-row`) or a hyphenated name.
 
+## Tabular figures
+
+Inter's tabular figures also widen the hyphen and some punctuation ("per - cell"), so they go only on what holds numbers that must line up or keep their width while changing: number cells of tables, counts, sizes, times, the memory meter, progress and percent readouts, slider values, HTML axis labels.
+
+- Add the class `sc-num` (src/styles/base.css). Number inputs (`type="number"`, `inputmode="numeric"` or `"decimal"`) get it without the class.
+- Not on a container that also holds names or prose (a page, a dialog, a table, a row, a tooltip). Put it on the number's own element; wrap the number in a `span` when it shares one with text.
+
+The lint fails on `tabular-nums` (or the `tnum` feature) on `body`, `html`, `:root`, `*`, `#app` or the generic `.field` rule, in any file, `tokens.css` included. The allowlist does not apply to it.
+
 ## Allowlist
 
 `scripts/css-style-allow.json` holds the exceptions. An entry matches by file, selector, property and value, never by line number:

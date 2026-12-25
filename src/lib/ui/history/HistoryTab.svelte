@@ -102,7 +102,7 @@
     {#each rows as r (r.id)}
       {@const refs = r.index !== null ? (citations.byRow.get(r.index) ?? []) : []}
       <tr id="hist-{r.id}" data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair} class:hl={r.index !== null && citations.focusRow === r.index}>
-        <td class="r n">{r.n}</td>
+        <td class="r n sc-num">{r.n}</td>
         <td class="step" title={r.group || undefined}>
           {#if r.pair}<span class="corner" role="img" aria-label={r.group || 'Same job as the row above'} title={r.group || 'Same job as the row above'}><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
           {#if r.rp}
@@ -125,8 +125,8 @@
             <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status === 'cancelled' ? 'canceled' : r.status}
           </span>
         </td>
-        <td class="r" title={r.at || undefined}>{r.time}</td>
-        <td class="r">{r.shape}</td>
+        <td class="r sc-num" title={r.at || undefined}>{r.time}</td>
+        <td class="r sc-num">{r.shape}</td>
       </tr>
     {/each}
   </tbody>
@@ -142,7 +142,7 @@
       {#if startOver.beforeOpen}
         {#each beforeRows as r (r.id)}
           <tr data-sc="row" class="old" class:muted={r.status !== 'success'} class:pair={r.pair}>
-            <td class="r n">{r.n}</td>
+            <td class="r n sc-num">{r.n}</td>
             <td class="step" title={r.group || undefined}>
               {#if r.pair}<span class="corner" role="img" aria-label={r.group || 'Same job as the row above'} title={r.group || 'Same job as the row above'}><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
               {#if r.rp}
@@ -160,8 +160,8 @@
                 <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status === 'cancelled' ? 'canceled' : r.status}
               </span>
             </td>
-            <td class="r" title={r.at || undefined}>{r.time}</td>
-            <td class="r">{r.shape}</td>
+            <td class="r sc-num" title={r.at || undefined}>{r.time}</td>
+            <td class="r sc-num">{r.shape}</td>
           </tr>
         {/each}
       {/if}
@@ -175,7 +175,6 @@
     table-layout: fixed;
     border-collapse: collapse;
     font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
   }
   th {
     position: sticky;

@@ -36,7 +36,7 @@
 </script>
 
 <div class="fld" role="group" aria-labelledby="{id}-lbl">
-  <div class="lrow"><span class="lbl" id="{id}-lbl">{label}</span>{#if count && any}<span class="lmeta">{count}</span>{/if}</div>
+  <div class="lrow"><span class="lbl" id="{id}-lbl">{label}</span>{#if count && any}<span class="lmeta sc-num">{count}</span>{/if}</div>
   {#if any}
     <div class="list">
       {#each groups as g, gi (gi)}
@@ -45,7 +45,7 @@
           <label class="row" title={[r.name, r.meta].filter(Boolean).join(' · ')}>
             <input type="checkbox" name="{id}-{r.id}" data-sc="check" checked={r.on} disabled={locked} onchange={() => ontoggle(r.id)} />
             <span class="name">{r.name}</span>
-            {#if r.meta}<span class="meta">{r.meta}</span>{/if}
+            {#if r.meta}<span class="meta sc-num">{r.meta}</span>{/if}
           </label>
         {/each}
       {/each}

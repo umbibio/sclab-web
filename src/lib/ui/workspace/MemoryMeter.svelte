@@ -35,7 +35,7 @@
   <span class="track" role="meter" aria-label={kernel ? 'Kernel memory' : 'Memory'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
     <span class="bar" style="width:{pct}%"></span>
   </span>
-  <span class="text">{text}</span>
+  <span class="text sc-num">{text}</span>
   {#if host}<span class="host">shared machine</span>{/if}
 </span>
 

@@ -137,7 +137,6 @@ ul {
   font-family: inherit;
   font-size: var(--sc-fs-md);
   font-weight: var(--sc-fw-regular);
-  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 .field.mono {
@@ -148,6 +147,16 @@ select.field {
 }
 .field::placeholder {
   color: var(--sc-faint);
+}
+
+/* ---- Numbers that line up (docs/contracts/css-style.md): number cells, counts, sizes, times, percents, numeric
+   fields. Inter's tabular figures also widen the hyphen and some punctuation ("per - cell"), so only what holds
+   numbers gets them, never a container of text. !important: a component's `font:` shorthand must not reset it. ---- */
+.sc-num,
+input[type='number'],
+input[inputmode='numeric'],
+input[inputmode='decimal'] {
+  font-variant-numeric: tabular-nums !important;
 }
 
 /* ---- Text helpers ---- */

@@ -36,7 +36,7 @@
 <svelte:window onkeydown={onWinKey} onclick={onWinClick} />
 
 <div class="fld" role="group" aria-labelledby="p-{key}-filters">
-  <div class="lrow"><span class="lbl" id="p-{key}-filters">{T.filters}</span>{#if cards.length}<span class="lmeta">{T.count(cards.length)}</span>{/if}</div>
+  <div class="lrow"><span class="lbl" id="p-{key}-filters">{T.filters}</span>{#if cards.length}<span class="lmeta sc-num">{T.count(cards.length)}</span>{/if}</div>
   <div class="col">
     {#each cards as c (c.col)}
       {@const st = qcFilters.stats[c.col]}
@@ -59,7 +59,7 @@
             <path d="M{x} 0 V36" class="cutline" />
           {/if}
         </svg>
-        <span class="axis"><span>0</span><span>{axisEnd(top)}</span></span>
+        <span class="axis sc-num"><span>0</span><span>{axisEnd(top)}</span></span>
         <div class="frow">
           <span aria-hidden="true">≤</span>
           <input
@@ -77,7 +77,7 @@
             oninput={(e) => qcFilters.set(key, c.col, e.currentTarget.value)}
           />
           <span aria-hidden="true">%</span>
-          <span class="count" class:warn={!v.ok}>{!v.has ? '' : v.ok ? (st?.over != null ? T.over(st.over) : '') : T.bad}</span>
+          <span class="count sc-num" class:warn={!v.ok}>{!v.has ? '' : v.ok ? (st?.over != null ? T.over(st.over) : '') : T.bad}</span>
         </div>
       </div>
     {/each}

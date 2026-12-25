@@ -5,6 +5,7 @@
      release that has a table: the replace question in the footer). Large
      files: "Reading 120 of 340 MB" with a bar. State: state/geneTable.svelte.ts (one MakeGeneTable per opening). -->
 <script lang="ts">
+  import { isNumberText } from '../../nb';
   import { GENE_TABLE_TEXT as G, geneTable } from '../../state/geneTable.svelte';
   import { geneInfoUi, type MakeSource } from '../../state/geneInfo.svelte';
   import { genomeForm } from '../../state/genomes.svelte';
@@ -131,7 +132,7 @@
                 <table>
                   <thead><tr>{#each d.preview.header as h, i (i)}<th>{h}</th>{/each}</tr></thead>
                   <tbody>
-                    {#each d.preview.rows as r, i (i)}<tr>{#each r as c, j (j)}<td>{c}</td>{/each}</tr>{/each}
+                    {#each d.preview.rows as r, i (i)}<tr>{#each r as c, j (j)}<td class:sc-num={j > 0 && isNumberText(c)}>{c}</td>{/each}</tr>{/each}
                   </tbody>
                 </table>
               </div>

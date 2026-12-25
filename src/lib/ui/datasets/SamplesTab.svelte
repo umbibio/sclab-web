@@ -79,7 +79,7 @@
               {#if pop?.at === r.id}{@render popover()}{/if}
             {/if}
           </span>
-          <span role="cell" class="num">{fmtInt(r.cells)}</span>
+          <span role="cell" class="num sc-num">{fmtInt(r.cells)}</span>
         </div>
       {/each}
     </div>

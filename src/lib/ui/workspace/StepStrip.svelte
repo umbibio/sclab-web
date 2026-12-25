@@ -90,7 +90,7 @@
     {:else if v.icon === 'clock'}
       <Icon name="clock" size={14} />
     {/if}
-    <span class="txt">{nb(v.text)}</span>
+    <span class="txt" class:sc-num={v.state === 'running' || v.state === 'stopping'}>{nb(v.text)}</span>
     {#if v.seeJobs}
       <span class="sep" aria-hidden="true">·</span>
       <button type="button" class="quiet see" data-see-jobs onclick={() => progress.openTray()}>{STRIP_TEXT.seeJobs}</button>

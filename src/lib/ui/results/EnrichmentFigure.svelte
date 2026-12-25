@@ -82,11 +82,11 @@
     <div class="legend" aria-label="Legend">
       <span class="ltitle">Genes found</span>
       {#each sizeKeys(kMax) as k (k)}
-        <span class="litem"><span class="lcell"><span class="kdot" aria-hidden="true" style={keyStyle(k)}></span></span>{k.toLocaleString('en-US')}</span>
+        <span class="litem sc-num"><span class="lcell"><span class="kdot" aria-hidden="true" style={keyStyle(k)}></span></span>{k.toLocaleString('en-US')}</span>
       {/each}
       <span class="ltitle gap">−log10 q</span>
       <span class="ramp" aria-hidden="true" style="background:{qRampGradient()}"></span>
-      <span class="ends"><span>0</span><span>{qMax.toLocaleString('en-US')}</span></span>
+      <span class="ends sc-num"><span>0</span><span>{qMax.toLocaleString('en-US')}</span></span>
       <span class="litem"><span class="lcell"><span class="faint" aria-hidden="true" style="background:{qRampColor(0.5)}"></span></span>Not significant</span>
     </div>
   </div>
@@ -99,7 +99,7 @@
           <div class="barrow">
             <span class="blabel" title="{b.set_name} · q {fmtQ(b.q)}">{b.set_name}</span>
             <span class="track"><span class="bar" class:sig={b.significant} style="width:{Math.max(2, Math.round((lq(b.q) / qMax) * 100))}%"></span></span>
-            <span class="bval">{lq(b.q).toFixed(1)}</span>
+            <span class="bval sc-num">{lq(b.q).toFixed(1)}</span>
           </div>
         {/each}
         {#if !p.rows.length}<span class="muted">No terms</span>{/if}

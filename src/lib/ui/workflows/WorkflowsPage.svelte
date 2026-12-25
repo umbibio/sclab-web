@@ -144,7 +144,7 @@
                 {#if w.isDefault}<span class="tag">Default</span>{/if}
                 {#if w.info.plugin}<span class="wplug">{w.info.plugin}</span>{/if}
               </span>
-              <span class="wmeta">{plural(w.nSteps, 'step')}{w.inUse ? ' · in use' : ''}</span>
+              <span class="wmeta sc-num">{plural(w.nSteps, 'step')}{w.inUse ? ' · in use' : ''}</span>
             </button>
           {/each}
         </div>
@@ -286,7 +286,6 @@
     min-height: 0;
     display: flex;
     background: var(--sc-surface);
-    font-variant-numeric: tabular-nums;
   }
   /* ---- list ---- */
   .list {

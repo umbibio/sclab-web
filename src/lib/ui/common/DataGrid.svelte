@@ -137,7 +137,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
             {/each}
           </button>
         {:else}
@@ -145,11 +145,11 @@
             {#each columns as c (c.name)}
               {#if c.act && oncell}
                 <!-- mouse shortcut; the plot's own controls are the keyboard path -->
-                <button type="button" role="cell" tabindex="-1" class="cell act" class:r={c.right} class:mono={c.mono} title={c.act} onclick={(e) => oncell(c, e)}
+                <button type="button" role="cell" tabindex="-1" class="cell act" class:r={c.right} class:sc-num={c.right} class:mono={c.mono} title={c.act} onclick={(e) => oncell(c, e)}
                   >{cellText(c, r)}</button
                 >
               {:else}
-                <span role="cell" class="cell" class:r={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
+                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
               {/if}
             {/each}
           </div>
@@ -217,7 +217,6 @@
     background: var(--grid-bg, var(--sc-surface));
     font-family: inherit;
     font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
     color: var(--sc-ink);
   }
   .row.click {

@@ -51,7 +51,6 @@
     flex-direction: column;
     padding-bottom: var(--sc-s-4);
     background: var(--sc-surface);
-    font-variant-numeric: tabular-nums;
   }
   .pane.fill {
     overflow: hidden;

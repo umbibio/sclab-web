@@ -50,7 +50,7 @@
 [data-density="compact"],.sc-compact{--sc-h-md:28px;--sc-h-sm:24px;--sc-h-pipe:40px;--sc-h-row:28px;--sc-pad-x:8px;--sc-pad-panel:12px;--sc-field-gap:12px;--sc-icon:14px;--sc-fs-md:13px;--sc-fs-lg:15px;--sc-fs-xl:18px;--sc-fs-2xl:22px;--sc-lh-body:1.38;}
 
 /* base */
-body{margin:0;background:var(--sc-canvas,#F7F8FA);color:var(--sc-ink,#1B1E23);font-family:var(--sc-font-ui,Inter,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:var(--sc-fs-md,14px);line-height:var(--sc-lh-body,1.43);font-weight:var(--sc-fw-regular,400);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--sc-canvas,#F7F8FA);color:var(--sc-ink,#1B1E23);font-family:var(--sc-font-ui,Inter,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:var(--sc-fs-md,14px);line-height:var(--sc-lh-body,1.43);font-weight:var(--sc-fw-regular,400);-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font-family:inherit}
 a{color:var(--sc-link,#474F67);text-decoration:underline;text-underline-offset:2px}
 a:hover{color:var(--sc-link-hover,#272B36)}

@@ -138,7 +138,7 @@
       <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
     {/if}
     <span class="title">{nb(title)}</span>
-    {#if !fail && !kernelFeature && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
+    {#if !fail && !kernelFeature && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed sc-num">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
   </div>
 
   {#if fail}
@@ -157,7 +157,7 @@
   {:else if job.phase === 'installing'}
     <div class="body">
       {@render bar()}
-      <span class="line">{pct != null ? `${job.lastLine} · ${pct}%` : job.lastLine}</span>
+      <span class="line" class:sc-num={pct != null}>{pct != null ? `${job.lastLine} · ${pct}%` : job.lastLine}</span>
     </div>
   {:else if job.phase === 'running' || job.phase === 'saving'}
     <div class="body">

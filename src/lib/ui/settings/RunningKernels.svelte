@@ -47,7 +47,7 @@
             </div>
             <div class="l2" class:amber={r.amber}>
               {#if r.busy}<Icon name="loader-circle" size={12} spin style="color:var(--sc-run)" />{/if}
-              <span data-rk-line>{r.line}</span>
+              <span class="sc-num" data-rk-line>{r.line}</span>
             </div>
           </div>
           {#if r.act === 'attach'}

@@ -958,7 +958,7 @@
       <span>{capMid}</span>
       <strong class="mono color">{colorLabel}</strong>
     {/if}
-    {#if nCells}<span><span class="ink">{nCells}</span>&nbsp;cells</span>{/if}
+    {#if nCells}<span><span class="ink sc-num">{nCells}</span>&nbsp;cells</span>{/if}
     {#if subError}<span class="warn"><NeedsLoad message={subError} /></span>{/if}
   </figcaption>
 
@@ -1251,9 +1251,9 @@
           {:else}
             {#if is1}
               {#if range}
-                <span class="phead">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%) · {range.text}</span>
+                <span class="phead"><span class="sc-num">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%)</span> · {range.text}</span>
               {:else if selCur}
-                <span class="phead">{fmtCount(selCur.count, 'cell')} ({pct(selCur.count, selCur.total)}%) · {summaryOf(selCur)}</span>
+                <span class="phead"><span class="sc-num">{fmtCount(selCur.count, 'cell')} ({pct(selCur.count, selCur.total)}%)</span> · {summaryOf(selCur)}</span>
               {:else}
                 <span class="phead">No selection</span>
               {/if}
@@ -1299,7 +1299,7 @@
           <span class="lcount">{fmtInt(it.count)}</span>
         </button>
       {/each}
-      {#if catItems.length > LEGEND_MAX}<span class="lmore">{fmtInt(catItems.length - LEGEND_MAX)} more</span>{/if}
+      {#if catItems.length > LEGEND_MAX}<span class="lmore sc-num">{fmtInt(catItems.length - LEGEND_MAX)} more</span>{/if}
       {#if legend.na}
         <span class="lrow static">
           <span class="sw" aria-hidden="true" style="background:var(--sc-plot-na)"></span>
@@ -1343,7 +1343,6 @@
     box-sizing: border-box;
     background: var(--sc-plot-bg);
     font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
     color: var(--sc-ink);
     overflow: hidden;
   }

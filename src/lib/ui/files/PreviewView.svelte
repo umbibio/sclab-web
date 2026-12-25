@@ -3,6 +3,7 @@
      (where a cut text has no row count). -->
 <script lang="ts">
   import { FILES_TEXT as T, type FilePreview } from '../../files';
+  import { isNumberText } from '../../nb';
 
   let { pv }: { pv: FilePreview } = $props();
 </script>
@@ -12,11 +13,11 @@
     <table>
       <thead><tr>{#each pv.columns as c, i (i)}<th>{c}</th>{/each}</tr></thead>
       <tbody>
-        {#each pv.rows as r, i (i)}<tr>{#each r as v, j (j)}<td>{v}</td>{/each}</tr>{/each}
+        {#each pv.rows as r, i (i)}<tr>{#each r as v, j (j)}<td class:sc-num={j > 0 && isNumberText(v)}>{v}</td>{/each}</tr>{/each}
       </tbody>
     </table>
   </div>
-  {#if pv.n_rows !== null}<span class="cap">{T.tableSize(pv.n_rows, pv.n_cols)}</span>{/if}
+  {#if pv.n_rows !== null}<span class="cap sc-num">{T.tableSize(pv.n_rows, pv.n_cols)}</span>{/if}
 {:else if pv.kind === 'gene_sets'}
   <span class="cap">{T.geneSets(pv.n_sets, pv.median_genes)}</span>
   <ul>{#each pv.names as n, i (i)}<li>{n}</li>{/each}</ul>

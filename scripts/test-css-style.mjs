@@ -3,6 +3,8 @@
 // (:global(.x) with nothing local before it; a one-word class like .field in a global CSS file). Exceptions are listed
 // in css-style-allow.json, matched by file + selector + property + value (no line numbers). Entries that no longer
 // match anything are reported, not failed. Docs: docs/contracts/css-style.md.
+// Also, in every file (tokens.css included) and with no allowlist: no tabular figures on body, html, :root, * or the
+// generic .field rule.
 //
 //   node scripts/test-css-style.mjs [--write-baseline]
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -238,6 +240,36 @@ function lint(path) {
 const files = walk(join(root, 'src')).filter((f) => /\.(svelte|css)$/.test(f)).sort();
 files.forEach(lint);
 
+// ---- tabular figures: never app-wide (Inter's also widen the hyphen: "per - cell") ----
+
+const setsTabular = (d) =>
+  (/^font-variant(-numeric)?$/i.test(d.property) && /\btabular-nums\b/i.test(d.value)) || (/^font-feature-settings$/i.test(d.property) && /["']tnum["'](?!\s*(0|off)\b)/i.test(d.value));
+/** the element a selector styles is all of the app, or every form field */
+function isWide(complex) {
+  let compound = complex.children.at(-1).selectors;
+  const g = compound.find(isGlobal);
+  if (g?.args) compound = g.args.children[0].children.at(-1).selectors;
+  if (compound.some((s) => (s.type === 'TypeSelector' && /^(html|body|\*)$/.test(s.name)) || (s.type === 'PseudoClassSelector' && s.name === 'root') || (s.type === 'IdSelector' && s.name === 'app'))) return true;
+  const names = compound.filter((s) => s.type === 'ClassSelector' || s.type === 'IdSelector').map((s) => s.name);
+  return names.includes('field') && names.every((n) => n === 'field' || n === 'mono');
+}
+const wide = [];
+for (const path of files) {
+  const file = path.slice(root.length + 1);
+  const src = readFileSync(path, 'utf8');
+  const sheet = file.endsWith('.svelte') ? parse(src, { modern: true, filename: file }).css : parseCss(src);
+  const visit = (node, selectors) => {
+    if (node.type === 'Declaration') {
+      if (selectors && setsTabular(node)) for (const c of selectors.filter(isWide)) wide.push(`${file}:${src.slice(0, node.start).split('\n').length} ${clean(src.slice(c.start, c.end))} { ${node.property}: ${clean(node.value)} }`);
+    } else {
+      const own = node.type === 'Rule' ? node.prelude.children : selectors;
+      for (const c of node.block?.children ?? []) visit(c, own);
+    }
+  };
+  for (const n of sheet?.children ?? []) visit(n, null);
+}
+for (const w of wide) console.error(`${w} · tabular figures only on what holds numbers: use the .sc-num class`);
+
 // ---- allowlist ----
 
 const keyOf = (e) => JSON.stringify([e.file, e.selector, e.property, e.value]);
@@ -274,8 +306,8 @@ writeFileSync(summaryFile, `${summary}\n`);
 for (const v of fresh) console.error(`${v.file}:${v.line} ${v.selector} { ${v.property}: ${v.value} } · ${v.hint}`);
 const stale = allow.filter((e) => !used.has(e) && !badEntries.includes(e));
 if (stale.length) console.log(`${stale.length} allowlist entries match nothing now (fixed): node scripts/test-css-style.mjs --write-baseline drops them`);
-if (fresh.length || badEntries.length) {
-  console.error(`\n${summary}\n\n${fresh.length} new style violations (docs/contracts/css-style.md)`);
+if (fresh.length || badEntries.length || wide.length) {
+  console.error(`\n${summary}\n\n${fresh.length} new style violations, ${wide.length} app-wide tabular figures (docs/contracts/css-style.md)`);
   process.exit(1);
 }
 console.log(`ok ${files.length - TOKEN_FILES.size} files · ${violations.length} known violations in ${ALLOW}, none new · ${summaryFile}`);

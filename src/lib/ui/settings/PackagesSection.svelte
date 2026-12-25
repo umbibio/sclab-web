@@ -153,7 +153,6 @@
     font-family: var(--sc-font-mono);
     font-size: var(--sc-fs-sm);
     color: var(--sc-ink-2);
-    font-variant-numeric: tabular-nums;
   }
   .table {
     display: flex;
@@ -206,7 +205,6 @@
     gap: var(--sc-s-1);
     min-width: 0;
     overflow-wrap: anywhere;
-    font-variant-numeric: tabular-nums;
     color: var(--sc-muted);
   }
   .st.installed {

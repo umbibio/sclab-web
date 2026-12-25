@@ -105,7 +105,7 @@
               <span>{groupLabel(view.group)}{view.identity !== null ? ` · ${view.identity}` : ''}</span>
               {#if brush}
                 <span class="chip">
-                  <span class="chiplabel">{fmtInt(brushCount)} {brushCount === 1 ? 'gene' : 'genes'}</span>
+                  <span class="chiplabel sc-num">{fmtInt(brushCount)} {brushCount === 1 ? 'gene' : 'genes'}</span>
                   <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene filter" title="Clear" onclick={() => results.setBrush(info.key, view.group, view.identity, null)}>
                     <Icon name="x" size={14} />
                   </button>
@@ -164,7 +164,6 @@
     overflow: auto;
     scrollbar-gutter: stable;
     background: var(--sc-surface);
-    font-variant-numeric: tabular-nums;
   }
   /* in the inspector: the inspector's own surface, with the figure and the table on the theme's data surface (insp-data-bg) */
   .rv:not(.full) {

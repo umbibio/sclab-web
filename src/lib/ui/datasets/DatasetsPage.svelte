@@ -141,13 +141,13 @@
         <div class="segs" role="radiogroup" aria-label={T.show}>
           {#each segs as g (g.id)}
             <button type="button" role="radio" class="seg" class:on={dp.seg === g.id} aria-checked={dp.seg === g.id} data-dsp-seg={g.id} onclick={() => (dp.seg = g.id)}>
-              {g.label}<span class="num">{counts[g.id]}</span>
+              {g.label}<span class="num sc-num">{counts[g.id]}</span>
             </button>
           {/each}
         </div>
         <span class="grow"></span>
         <span class="store" title={store.atRisk ? T.atRiskTip : T.keptTip} data-dsp-store>
-          <span>{store.text}</span>
+          <span class="sc-num">{store.text}</span>
           {#if store.atRisk}<span>· {T.atRisk}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>{/if}
         </span>
       </div>
@@ -180,7 +180,7 @@
                   <span class="sec-cell" role="cell">
                     <button type="button" class="sec-btn" aria-expanded={g.expanded} onclick={() => dp.toggleSection(g.id)}>
                       <span class="chev" class:shut={!g.expanded}><Icon name="chevron-down" size={14} /></span>
-                      <span>{g.label}</span><span class="sec-num">{g.n}</span>
+                      <span>{g.label}</span><span class="sec-num sc-num">{g.n}</span>
                     </button>
                     {#if !g.n}<span class="sec-empty">{g.empty}</span>{/if}
                   </span>
@@ -198,11 +198,11 @@
                           <span class="sub" class:ref-only={!row.src} title={sub}>{row.src}{#if !row.reference.muted}<span class="subref">{row.src ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
                         {/if}
                       </span>
-                      <span class="td num" role="cell">{row.shape ? `${fmtInt(row.shape[0])} × ${fmtInt(row.shape[1])}` : '—'}</span>
+                      <span class="td num sc-num" role="cell">{row.shape ? `${fmtInt(row.shape[0])} × ${fmtInt(row.shape[1])}` : '—'}</span>
                       <span class="td" class:muted={row.species.muted} role="cell" title={row.species.tip}><span class="ell">{row.species.text}</span></span>
                       <span class="td ref" class:muted={row.reference.muted} role="cell" title={row.reference.tip}><span class="ell">{row.reference.text}</span></span>
                       <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsaved).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
-                      <span class="td when" role="cell">{whenText(row.opened)}</span>
+                      <span class="td when sc-num" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>
                         <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{act.short}</button>
                         <span class="rel">
@@ -249,7 +249,6 @@
     background: var(--sc-surface);
     color: var(--sc-ink);
     font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
   }
   .head {
     flex: 0 0 auto;

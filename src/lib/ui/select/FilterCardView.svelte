@@ -72,7 +72,7 @@
       <span class="chev" class:open={card.open} class:hide={gone}><Icon name="chevron-right" size={14} /></span>
       <Icon name={icon} size={14} style="color:var(--sc-muted)" />
       <span class="name">{label}</span>
-      <span class="sum">{summary}</span>
+      <span class="sum" class:sc-num={card.t === 'num'}>{summary}</span>
     </button>
     <button type="button" data-sc="btn-icon" class="x" aria-label="Remove filter {label}" title="Remove filter" onclick={() => selection.removeFilter(name)} {disabled}>
       <Icon name="x" size={14} />
@@ -189,7 +189,6 @@
     text-overflow: ellipsis;
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .x {

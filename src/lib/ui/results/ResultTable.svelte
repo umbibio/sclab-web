@@ -288,7 +288,7 @@
     {/snippet}
   </DataGrid>
   <div class="foot" class:full>
-    <span class="count">{count}</span>
+    <span class="count sc-num">{count}</span>
     {#if shown && total > PAGE}
       <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Previous rows" title="Previous rows" disabled={!canPrev} onclick={() => results.setOffset(info.key, view.offset - PAGE)}>
         <Icon name="chevron-left" size={16} />

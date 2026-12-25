@@ -316,11 +316,11 @@
       <span class="head">% expressing</span>
       {#each SIZE_STEPS as f (f)}
         {@const dd = Math.max(2, 2 * 0.45 * DOT_PITCH * Math.sqrt(f))}
-        <span class="lrow"><span class="box" aria-hidden="true"><span class="ldot" style="width:{dd.toFixed(1)}px;height:{dd.toFixed(1)}px"></span></span><span>{Math.round(f * 100)}%</span></span>
+        <span class="lrow"><span class="box" aria-hidden="true"><span class="ldot" style="width:{dd.toFixed(1)}px;height:{dd.toFixed(1)}px"></span></span><span class="sc-num">{Math.round(f * 100)}%</span></span>
       {/each}
       <span class="head">{legendLabel(M, scale)}</span>
       <span class="grad" aria-hidden="true" style="background:{gradient('Oryel', 'to right')}"></span>
-      <span class="ticks"><span>{legendTicks(M, scale)[0]}</span><span>{legendTicks(M, scale)[1]}</span></span>
+      <span class="ticks sc-num"><span>{legendTicks(M, scale)[0]}</span><span>{legendTicks(M, scale)[1]}</span></span>
     </div>
   {/if}
 </div>
@@ -395,7 +395,6 @@
     line-height: 16px;
     color: var(--sc-ink);
     white-space: nowrap;
-    font-variant-numeric: tabular-nums;
   }
   .tip strong {
     font-family: var(--sc-font-mono);
@@ -463,7 +462,6 @@
     font-size: var(--sc-fs-sm);
     line-height: 16px;
     color: var(--sc-ink-2);
-    font-variant-numeric: tabular-nums;
   }
   .head {
     display: block;

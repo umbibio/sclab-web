@@ -167,7 +167,6 @@
     font-size: 12px;
     line-height: 16px;
     color: var(--sc-ink);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .head {
