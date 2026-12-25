@@ -2,9 +2,9 @@
 // pinned commit, and this repo's pyproject.toml. Don't edit: `npm run server:pins` (`-- --constraints` re-resolves).
 
 /** the sclab commit the app is built and tested with (scripts/pins.mjs) */
-export const SCLAB_SHA = "ab1224d6792dd3d75efb0e162493c82c5b85df9f";
+export const SCLAB_SHA = "f17671f1dbf324cfdc37c51c5f08473979d292aa";
 /** sclab's version at that commit */
-export const SCLAB_VERSION = "0.5.0.dev96";
+export const SCLAB_VERSION = "0.5.0.dev97";
 /** where installs fetch sclab from */
 export const SCLAB_GIT = "https://github.com/umbibio/sclab";
 /** the kernel env's Python */
@@ -79,4 +79,4 @@ export const HELPER_DEPS: string[] = ["jupyter_server>=2.14","ipykernel>=6.29","
 export const LAB_DEPS: string[] = ["jupyterlab>=4"];
 
 /** the tested versions, served with the app: resolved against the page's base URL */
-export const CONSTRAINTS_FILE = "server/constraints-4debc40c5fe0.txt";
+export const CONSTRAINTS_FILE = "server/constraints-7ce0895ecf61.txt";
