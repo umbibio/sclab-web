@@ -72,6 +72,24 @@ def test_summary_of_the_open_dataset(monkeypatch):
     assert "reference:none" in genomes.summary(d, "reference:none", a)["error"]
     monkeypatch.setattr(rpc.S.live, "session", types.SimpleNamespace(adata=a))
     assert rpc.HANDLERS["genomes.summary"](doc=d, reference=REF["id"])["rows"][1]["n_genes"] == 1
+    assert [x["method"] for x in s["rows"]] == ["pattern", "pattern", "list", None]
+
+
+def test_summary_by_gene_table(monkeypatch):
+    """sclab dev96: a component with a gene table (as the app sends it, {gene_id, gene_name}) matches by its ids and
+    names, versions stripped; one without goes by its ID patterns; a table for no component of the reference: error."""
+    d = doc(organisms=[TG], genomes=[LAB], references=[REF])
+    a = adata(["TP53", "CD3E", "ENSG00000000003.2", "LAB1_001", "GFP", "other"])
+    table = {"gene_id": ["ENSG00000141510", "ENSG00000000003", "ENSG00000198851"], "gene_name": ["TP53", None, "CD3E"]}
+    s = genomes.summary(d, REF["id"], a, {"builtin:GRCh38": table})
+    assert [(x["component"], x["n_genes"], x["method"], x["n_table"], x["ambiguous"]) for x in s["rows"]] == [
+        ("builtin:GRCh38", 3, "table", 3, 0), ("genome:LAB", 1, "pattern", None, 0), ("extra:GFP", 1, "list", None, 0),
+        (None, 1, None, None, 0)]
+    assert "not component genomes" in genomes.summary(d, REF["id"], a, {"genome:none": ["x"]})["error"]
+    assert "gene id column" in genomes.summary(d, REF["id"], a, {"builtin:GRCh38": {"x": ["TP53"]}})["error"]
+    monkeypatch.setattr(rpc.S.live, "session", types.SimpleNamespace(adata=a))
+    got = rpc.HANDLERS["genomes.summary"](doc=d, reference=REF["id"], gene_tables={"builtin:GRCh38": ["TP53"]})
+    assert got["rows"][0]["n_genes"] == 1 and got["rows"][0]["n_table"] == 1
 
 
 def test_gene_ids_of_a_construct(tmp_path):

@@ -69,6 +69,8 @@ eq(G.writesOf([{ id: 'gene_set:Mito', label: '% Mito' }], [{ id: 'builtin:ME49',
 ], 'Writes: sets then genomes, existing ones replaced');
 eq(G.geneSetHistoryParams('gene_set_scores', { sets: [{ id: 'gene_set:Mito', name: 'Mitochondrial', genes: ['a', 'b'] }], layer: 'counts', registry: { version: 2 }, columns: { pct_counts_gene_set_Mito: 'gene_set:Mito' } }),
   { sets: ['Mitochondrial (2 genes)'], layer: 'counts', columns: ['pct_counts_gene_set_Mito'] }, 'History: Gene sets by name and count, no library');
+eq(G.geneSetHistoryParams('gene_set_scores', { reference: 'r', gene_tables: { 'builtin:GRCh38': { gene_id: ['a', 'b', 'c'], gene_name: ['A', null, 'C'] }, 'builtin:ME49': ['x'] } }, (id) => (id === 'builtin:GRCh38' ? 'Human' : 'T. gondii')),
+  { reference: 'r', gene_tables: ['Human (3 genes)', 'T. gondii (1 gene)'] }, 'History: gene tables by genome and size, not the lists');
 eq(G.geneSetHistoryParams('enrichment', { method: 'ora', collections: [{ id: 'c', name: 'Markers A', sets: [{ id: 's', genes: { __summary__: 'list', len: 60 } }] }], gene_lists: { Mine: ['x'] } }),
   { method: 'ora', collections: ['Markers A (1 set)'], gene_lists: ['Mine (1 gene)'] }, 'History: Enrichment collections and gene lists by name and count');
 eq(G.geneSetHistoryParams('pca', { n: 1 }), null, 'History: other steps untouched');

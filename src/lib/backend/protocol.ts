@@ -927,6 +927,12 @@ export interface AssignSummaryRow {
   kind: 'genome' | 'extra' | null;
   n_genes: number;
   fraction: number;
+  /** by the component's gene table, its ID patterns, an extra's list; null for the genes of none (sclab dev96) */
+  method: 'table' | 'pattern' | 'list' | null;
+  /** the gene table's size, else null */
+  n_table: number | null;
+  /** of its genes, those another component's table also has */
+  ambiguous: number;
 }
 
 /** sclab.gene_sets' JSON (a set or a collection): see src/lib/references.ts. */
@@ -1778,16 +1784,8 @@ export interface StagedTable extends StagedFile {
   rel: string;
 }
 
-/** lineage.signature (STAND-IN for sclab.lineage). */
-export interface LineageSignature {
-  content_signature: string;
-  signature_layer: 'counts' | 'X';
-  history_hash: string;
-  /** the index of the last History entry (null: none) */
-  step: number | null;
-  n_obs: number;
-  n_vars: number;
-}
+/** A lineage record as sclab keeps it (`uns["sclab"]["lineage"]`, schema "sclab.lineage/1"): src/lib/lineage.ts reads it. */
+export type LineageWire = Record<string, unknown>;
 
 /** table.columns: the column picker's view of a cell table. */
 export interface TableColumns {
@@ -2008,14 +2006,15 @@ export interface Methods {
   /** The Samples tab's rows of row column `by`, `columns`' value per row ("mixed": not one value). ValueError: no such
    *  row column. */
   'dataset_info.samples': { params: { by: string; columns?: string[] }; result: InfoSamples };
-  /** STAND-IN (sclab lineage; docs/contracts/datasets-page.md): the open dataset's content signature `cs1:<sha256 hex>`
-   *  (n_obs, n_vars, the sorted obs and var names, the count total of layer "counts", else X), `signature_layer`, the
-   *  History hash and the shape (src/py/sclab_web/lineage.py). Nothing is written into the dataset. ValueError for a
-   *  dataset open in view only. */
-  'lineage.signature': { params: Record<string, never>; result: LineageSignature };
-  /** A raw file's exact SHA-256 (the lineage record's `file_sha256`): JS only, streamed in slices (the Pyodide worker;
-   *  the kernel client and the mock in the page), never the whole file in memory. Progress "Reading" in bytes. */
-  'file.sha256': { params: { file: Blob }; result: { sha256: string; bytes: number } };
+  /** The open dataset's lineage record (sclab.lineage, docs/contracts/datasets-page.md; read_adata made it for a raw
+   *  file: its sha256 and name): null when it has none. `refresh`: signed again first (sclab's refresh: a change of
+   *  content appends to content_history; not in view only). */
+  'lineage.read': { params: { refresh?: boolean }; result: { record: LineageWire | null } };
+  /** An entry's record made the open dataset's (the data linked to another entry: a recognized file, a duplicate, a
+   *  copy of an older app): validated by sclab (ValueError), stored, signed again unless view only. */
+  'lineage.write': { params: { record: LineageWire }; result: { record: LineageWire } };
+  /** Save under a new name: sclab's save_as (a new id, derived "processed" from the old one, `name` recorded). */
+  'lineage.save_as': { params: { name?: string | null }; result: { record: LineageWire } };
   /** The Datasets page's column picker: library table `path` matched to the open dataset's cells on `on` (null: the
    *  column holding the most cell names); its other columns with a type tag, 2-3 sample values, `in_dataset` and
    *  `differs` (a cell column of that name with other values). ValueError with the reason when unreadable. */
@@ -2454,7 +2453,7 @@ export interface Methods {
   /** assign_summary of the open dataset's genes for the user's reference `reference` (an id of `doc`'s references):
    *  one row per component (genomes, then extras), then the genes of none; `total` the dataset's genes. Without a
    *  dataset `available` false; `error` sclab's refusal. */
-  'genomes.summary': { params: { doc: GenomesFileWire; reference: string }; result: { available: boolean; rows?: AssignSummaryRow[]; total?: number; error?: string } };
+  'genomes.summary': { params: { doc: GenomesFileWire; reference: string; gene_tables?: Record<string, string[] | Record<string, (string | null)[]>> | null }; result: { available: boolean; rows?: AssignSummaryRow[]; total?: number; error?: string } };
   /** A construct's GTF / GFF3 gene ids (gtf_gene_ids of a Files `path` or of the file's `text`), in file order, once each. */
   'genomes.gene_ids': { params: { path?: string; text?: string }; result: { ids: string[] } };
   // ---- gene sets (sclab.gene_sets; the app stores them, in sclab's JSON)

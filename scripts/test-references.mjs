@@ -109,20 +109,38 @@ eq(
   ],
   'the dataset line',
 );
-// the dataset line by gene table membership (the review's 08s / 08t: assign_summary matches ID patterns only):
+// the dataset line by gene table membership (the review's 08s / 08t): sclab's assign_summary with the components' gene
+// tables (gene_tables, as the app sends them: geneTableWire; the mock's mirror here, sclab's in tests/py/test_references.py):
 // a symbol-indexed dataset whose names are all in the table; ENSG ids against a 47-gene table
+const treg = G.merge({ ...user, genomes: [{ ...user.genomes[0], id_patterns: [{ prefix: 'SYN_' }] }], references: [
+  { id: 'reference:hs', name: 'Hs', components: [{ genome: 'builtin:GRCh38', annotation: null }], extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP'] }] },
+  { id: 'reference:hs-syn', name: 'Hs + Syn', components: [{ genome: 'builtin:GRCh38', annotation: null }, { genome: 'genome:SYN1', annotation: null }], extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP'] }] },
+] });
 const symbols = Array.from({ length: 2000 }, (_, i) => `G${i + 1}`);
 const fullTable = { ids: symbols.map((_, i) => `ENSG${String(i + 1).padStart(11, '0')}.3`), names: symbols };
-const byTable = R.assignByTable(symbols, [{ id: 'builtin:GRCh38', index: fullTable }], []);
-eq(byTable.map((r) => [r.component, r.kind, r.n_genes, r.method]), [['builtin:GRCh38', 'genome', 2000, 'table'], [null, null, 0, 'table']], 'symbols: every name in the table (by name)');
+eq(R.geneTableWire({ ids: ['a', 'b'], names: ['A', ''] }), { gene_id: ['a', 'b'], gene_name: ['A', null] }, "gene_tables' wire: gene_id and gene_name, '' names as null");
+eq(R.geneTableWire({ ids: ['a'], names: [''] }), { gene_id: ['a'] }, '…no names: gene_id only');
+const byTable = M.assignSummary(treg, 'reference:hs', symbols, { 'builtin:GRCh38': R.geneTableWire(fullTable) });
+eq(byTable.map((r) => [r.component, r.kind, r.n_genes, r.method, r.n_table]), [['builtin:GRCh38', 'genome', 2000, 'table', 2000], ['extra:GFP', 'extra', 0, 'list', null], [null, null, 0, null, null]], 'symbols: every name in the table (by name)');
+eq(M.assignSummary(treg, 'reference:hs', symbols).map((r) => [r.component, r.n_genes, r.method]), [['builtin:GRCh38', 0, 'pattern'], ['extra:GFP', 0, 'list'], [null, 2000, null]], 'no table: ID patterns, none of the symbols');
 eq(R.datasetLine('synthetic_3k_mt.h5ad', byTable), { text: 'synthetic_3k_mt · 100% of genes found in this reference', warn: false }, '…100% found, not amber');
 const ensg = Array.from({ length: 2000 }, (_, i) => `ENSG${String(i + 1).padStart(11, '0')}`);
 const small = { ids: ensg.slice(0, 47).map((x) => `${x}.7`), names: ensg.slice(0, 47).map((_, i) => `S${i}`) };
-const byIds = R.assignByTable(ensg, [{ id: 'builtin:GRCh38', index: small }], [{ id: 'extra:GFP', genes: ['GFP'] }]);
+const byIds = M.assignSummary(treg, 'reference:hs', ensg, { 'builtin:GRCh38': R.geneTableWire(small) });
 eq(byIds.map((r) => [r.component, r.n_genes]), [['builtin:GRCh38', 47], ['extra:GFP', 0], [null, 1953]], 'ENSG ids against 47 genes: 47 found (versions stripped), the rest not');
 eq(R.datasetLine('synthetic_3k_ensg.h5ad', byIds), { text: 'synthetic_3k_ensg · 1,953 of 2,000 genes not in this reference', warn: true }, '…amber, not "97% found"');
 eq(R.datasetLine('x.h5ad', un(8799, 8799)), { text: 'x · none of 8,799 genes found in this reference · check the gene IDs or the reference', warn: true }, 'none found: the hint');
-eq(R.assignByTable(['GFP', 'S1', 'x.2'], [{ id: 'g1', index: small }, { id: 'g2', index: { ids: ['x'], names: [''] } }], [{ id: 'extra:GFP', genes: ['GFP'] }]).map((r) => [r.component, r.n_genes]), [['g1', 1], ['g2', 1], ['extra:GFP', 1], [null, 0]], 'extras exactly, components in order, versions stripped on both sides');
+const mixed = M.assignSummary(treg, 'reference:hs-syn', ['GFP', 'S1', 'SYN_0001', 'ENSG00000000048.2', 'x.2'], { 'builtin:GRCh38': R.geneTableWire(small) });
+eq(mixed.map((r) => [r.component, r.n_genes, r.method]), [['builtin:GRCh38', 1, 'table'], ['genome:SYN1', 1, 'pattern'], ['extra:GFP', 1, 'list'], [null, 2, null]], 'per component: a table where given, ID patterns for the other; extras exactly');
+const twice = M.assignSummary(treg, 'reference:hs-syn', ['S1', 'Q'], { 'builtin:GRCh38': R.geneTableWire(small), 'genome:SYN1': ['S1', 'Q'] });
+eq(twice.map((r) => [r.component, r.n_genes, r.ambiguous]), [['builtin:GRCh38', 1, 1], ['genome:SYN1', 1, 0], ['extra:GFP', 0, 0], [null, 0, 0]], 'a gene in two tables: the first component, counted ambiguous');
+let refused = '';
+try {
+  M.assignSummary(treg, 'reference:hs', ['x'], { 'genome:none': ['x'] });
+} catch (e) {
+  refused = e.message;
+}
+eq(refused.includes("not component genomes"), true, `gene_tables for no component: refused (${refused})`);
 
 // ---------------------------------------------------------------- load()'s reference checks (the JS fallback; sclab's with Python)
 const gmap = new Map(reg.genomes.map((g) => [g.id, g]));

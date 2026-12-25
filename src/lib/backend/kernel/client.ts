@@ -29,7 +29,6 @@
 // (sclab_web.live: a notebook changed a dataset) go to the subscribers.
 import type { Backend, CallOptions } from '../backend';
 import { objectUrl } from '../../storage/s3';
-import { sha256File } from '../../storage/sha256';
 import { authFor, redact, signingFetch, type S3Auth } from '../../storage/s3auth';
 import { discard, UploadError, type MultipartState } from '../../storage/s3upload';
 import {
@@ -623,11 +622,6 @@ export class KernelBackend implements Backend {
     }
     // Attach Metadata's table: from this browser (uploaded) or a URL (downloaded by the kernel), kept under the root
     if (method === 'table.upload') return this.uploadTable(p as ParamsOf<'table.upload'>, opts) as Promise<ResultOf<M>>;
-    // a raw file's exact hash (lineage): a file of this computer, streamed in slices here (the kernel never sees it)
-    if (method === 'file.sha256') {
-      const file = (p as ParamsOf<'file.sha256'>).file;
-      return sha256File(file, (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Reading', done, total })).then((sha256) => ({ sha256, bytes: file.size })) as Promise<ResultOf<M>>;
-    }
     // the Files library (sclab_web/files.py, under <root>/.sclab/files): a file from this browser or a URL arrives as a
     // temp file the kernel moves in; a server file is copied in by the kernel; bytes come back through dataset.read_file
     if (method === 'files.add') return this.addFile(p as ParamsOf<'files.add'>, opts) as Promise<ResultOf<M>>;

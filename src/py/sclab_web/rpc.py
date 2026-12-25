@@ -162,8 +162,10 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
     has_x, recorded = expression.peek(path)
     # no dialog (nothing sent, nothing recorded): the confident roles
     plan = expression.plan(has_x, recorded, roles, analyze, facts=lambda: expression.file_roles(path))
+    # the lineage record sclab makes for a raw file names it as the app shows it (a staged path's name may differ)
+    file_name = S.name or None
     if plan["analyze"] is None:
-        adata, store = expression.read_lazy(path)
+        adata, store = expression.read_lazy(path, file_name)
         if not _x_and_layers(store):
             if hasattr(store, "close"):
                 store.close()
@@ -173,7 +175,7 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
         expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
         _new_session(adata, workflow, lazy=True)
         return adata
-    adata = read(path) if read is not None else read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    adata = read(path) if read is not None else read_adata(path, file_name=file_name, **({"max_barcodes": cap} if cap else {}))
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
@@ -2849,10 +2851,11 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
 
 
 @method("genomes.summary")
-def genomes_summary(doc: dict, reference: str):
+def genomes_summary(doc: dict, reference: str, gene_tables: dict | None = None):
     """How the open dataset's genes split over a reference's components (sclab_web.genomes.summary:
-    ``assign_summary``): ``{"available", "rows", "total"}`` or ``{"available", "error"}``."""
-    return genomes.summary(doc, reference, S.adata)
+    ``assign_summary``, by the components' ``gene_tables`` where given, else their ID patterns): ``{"available",
+    "rows", "total"}`` or ``{"available", "error"}``."""
+    return genomes.summary(doc, reference, S.adata, gene_tables)
 
 
 @method("genomes.gene_ids")
@@ -2917,21 +2920,31 @@ def dataset_info_samples(by: str, columns: list | None = None):
     return dataset_info.samples(_session().adata, by, columns)
 
 
-@method("lineage.signature")
-def lineage_signature():
-    """STAND-IN (sclab lineage): the open dataset's content signature (``cs1:<hex>``), ``signature_layer``, the
-    History hash and its shape (sclab_web.lineage.signature). The app keeps the lineage record (src/lib/lineage.ts);
-    nothing is written into the dataset. A dataset open in view only (X not read): ValueError."""
-    from sclab import read_step_history
-
+def _view_only() -> bool:
+    """The open dataset is in view only (X not read): not signed again (that reads every value from its file)."""
     adata = _adata()
-    if getattr(adata, "isbacked", False) or (S.live is not None and S.live.store is not None):
-        raise ValueError("Open in view only · no content signature")
-    try:
-        hist = list(read_step_history(adata))
-    except Exception:
-        hist = []
-    return lineage.signature(adata, hist)
+    return bool(getattr(adata, "isbacked", False) or (S.live is not None and S.live.store is not None))
+
+
+@method("lineage.read")
+def lineage_read(refresh: bool = False):
+    """The open dataset's lineage record (sclab's ``uns["sclab"]["lineage"]``; docs/contracts/datasets-page.md):
+    ``{"record"}``, None without one. ``refresh``: signed again first (sclab.lineage.refresh; not in view only)."""
+    return {"record": lineage.read(_adata(), bool(refresh) and not _view_only())}
+
+
+@method("lineage.write")
+def lineage_write(record: dict):
+    """An entry's lineage ``record`` made the open dataset's (sclab_web.lineage.write: validated, stored, signed again
+    unless view only): ``{"record"}`` as stored. ValueError for a record sclab's validate refuses."""
+    return {"record": lineage.write(_adata(), record, refresh=not _view_only())}
+
+
+@method("lineage.save_as")
+def lineage_save_as(name: str | None = None):
+    """Save under a new name (sclab.lineage.save_as): the open dataset gets a new lineage id derived ("processed")
+    from its previous one, named ``name``. ``{"record"}``."""
+    return {"record": lineage.save_as(_adata(), name)}
 
 
 @method("table.columns")

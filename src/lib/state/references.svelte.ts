@@ -1,8 +1,8 @@
 // The reference library and gene sets in the app (rules: src/lib/references.ts; docs/contracts/genomes.md, "Reference
-// library"), over sclab 0.5.0.dev92 through the backend:
+// library"), over sclab 0.5.0.dev96 through the backend:
 // - references are the genome registry's `references` section (genomeStore: this browser, and the server with a
 //   kernel); sclab's load() checks them (genomes.check / genomes.load); assign_summary splits the open dataset's genes
-//   over a reference's components (genomes.summary); gtf_gene_ids reads an extra's GTF (genomes.gene_ids). The app-side
+//   over a reference's components (genomes.summary; by the components' gene tables read here, else their ID patterns); gtf_gene_ids reads an extra's GTF (genomes.gene_ids). The app-side
 //   references of earlier versions (localStorage `sclab.references.v1`) move into the registry once.
 // - gene sets are sclab.gene_sets' JSON, kept by the app: custom sets in localStorage `sclab.references.v1`, GO
 //   collections (MBs) in IndexedDB `sclab-gene-sets`; validate checks each before it is stored, parse_gene_list and
@@ -17,11 +17,11 @@ import type { GenomesFileWire } from '../backend/protocol';
 import { forSclab, genomeById, merge, referenceErrors, referenceForSclab, type GenomesDoc, type Registry } from '../genomes';
 import {
   applyLibraryImport,
-  assignByTable,
   checkGenes,
   componentView,
   emptyLibrary,
   geneIndexOf,
+  geneTableWire,
   isCollection,
   isRule,
   migrateRegistry,
@@ -136,8 +136,6 @@ class LibraryStore {
   private loading = new Map<string, Promise<GeneIndex | null>>();
   private summaries = $state.raw<Record<string, RefSummary>>({});
   private asked = new Set<string>();
-  /** the open dataset's var_names (by dataset key), for the summary by gene table */
-  private names: { key: string; p: Promise<string[]> } | null = null;
 
   constructor() {
     this.reload();
@@ -191,9 +189,9 @@ class LibraryStore {
     return p;
   }
 
-  /** The open dataset's genes over the reference's components, asked once per dataset, reference and registry; null:
-   *  no dataset open. With every component's gene table read: by table membership (IDs and names, assignByTable);
-   *  else sclab's assign_summary (ID patterns only). */
+  /** The open dataset's genes over the reference's components (sclab's assign_summary), asked once per dataset,
+   *  reference and registry; null: no dataset open. The components' gene tables are read first and passed on
+   *  (`gene_tables`): a component with one is matched by it (IDs and names), one without by its ID patterns. */
   summary(r: Reference): RefSummary | null {
     const s = dataset.summary;
     if (!s) return null;
@@ -206,15 +204,10 @@ class LibraryStore {
       void (async () => {
         let out: RefSummary = { dataset: s.name, rows: null, error: '' };
         try {
-          const byTable = await this.summaryByTable(r, `${s.name}|${s.n_vars}|${s.live_id ?? ''}`, s.n_vars);
-          if (byTable) out = { dataset: s.name, rows: byTable, error: '' };
-          else {
-            // STAND-IN until sclab assign by table: assign_summary matches the components' ID patterns only (a
-            // symbol-indexed dataset reads as all missing); used while a component has no gene table read
-            const res = await runtime.backend.call('genomes.summary', { doc, reference: r.id });
-            if (!res.available) return;
-            out = { dataset: s.name, rows: res.rows?.map((x) => ({ ...x, method: 'pattern' as const })) ?? null, error: res.error ?? '' };
-          }
+          const gene_tables = await this.geneTables(r);
+          const res = await runtime.backend.call('genomes.summary', { doc, reference: r.id, ...(gene_tables ? { gene_tables } : {}) });
+          if (!res.available) return;
+          out = { dataset: s.name, rows: res.rows ?? null, error: res.error ?? '' };
         } catch (e) {
           out = { dataset: s.name, rows: null, error: firstLine(e) };
         }
@@ -224,22 +217,26 @@ class LibraryStore {
     return { dataset: s.name, rows: null, error: '' };
   }
 
-  /** The summary by gene table membership: null when a component has no gene table, or one can't be read. */
-  private async summaryByTable(r: Reference, key: string, nVars: number): Promise<SummaryRow[] | null> {
+  /** The gene tables of a reference's components that have one, read (a table that can't be read is left out: that
+   *  component goes by its ID patterns), as assign_summary's `gene_tables`; null: none. */
+  private async geneTables(r: Reference): Promise<Record<string, Record<string, (string | null)[]>> | null> {
     const reg = genomeStore.reg;
-    const tables = r.components.map((c) => componentView(reg, c).table);
-    if (!tables.length || !tables.every(Boolean)) return null;
-    const ix = await Promise.all(tables.map((t) => this.loadIndex(t)));
-    if (!ix.every(Boolean)) return null;
-    if (this.names?.key !== key) {
-      const p = nVars ? runtime.backend.call('var.table', { offset: 0, limit: nVars, columns: [] }).then((pg) => pg.rows.map((x) => String(x[0] ?? ''))) : Promise.resolve([]);
-      this.names = { key, p };
-      p.catch(() => {
-        if (this.names?.p === p) this.names = null;
-      });
+    const got = await Promise.all(r.components.map(async (c) => [c.genome, await this.loadIndex(componentView(reg, c).table ?? '')] as const));
+    const out = Object.fromEntries(got.filter(([, ix]) => !!ix).map(([g, ix]) => [g, geneTableWire(ix!)]));
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** The gene tables already read of a reference's components (no read started), as gene_set_scores' `gene_tables`;
+   *  null: none read. */
+  loadedTables(r: Reference): Record<string, Record<string, (string | null)[]>> | null {
+    const reg = genomeStore.reg;
+    const out: Record<string, Record<string, (string | null)[]>> = {};
+    for (const c of r.components) {
+      const t = componentView(reg, c).table;
+      const ix = t ? this.indexes[t] : null;
+      if (ix) out[c.genome] = geneTableWire(ix);
     }
-    const names = await this.names.p;
-    return assignByTable(names, r.components.map((c, i) => ({ id: c.genome, index: ix[i]! })), r.extras.map((x) => ({ id: x.id, genes: x.genes })));
+    return Object.keys(out).length ? out : null;
   }
 
   /** A gene table's rows and an example ID (a component's genes without an open dataset). */
@@ -441,7 +438,6 @@ class LibraryStore {
     this.loading.clear();
     this.summaries = {};
     this.asked.clear();
-    this.names = null;
     const stored = readStored();
     const doc = stored ?? emptyLibrary();
     if (!stored?.migrated || !stored.moved) {

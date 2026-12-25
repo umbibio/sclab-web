@@ -3,7 +3,7 @@
 // load (a refused entry left out with sclab's message; the JS merge agrees on the rest) / check / count (sclab's count on
 // the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids),
 // dataset_info.get with the user's registry; the reference library: references in load / check (and the JS mirror's
-// refusal agreeing), summary (assign_summary on the open dataset), gene_ids (gtf_gene_ids of a text), gene_sets.validate
+// refusal agreeing), summary (assign_summary on the open dataset, by ID patterns and by gene table), gene_ids (gtf_gene_ids of a text), gene_sets.validate
 // / parse / match, gene_sets.go (read_obo + read_gaf + go_collections on files in the FS).
 //
 //   node scripts/smoke-genomes.mjs path/to/data.h5ad
@@ -111,6 +111,11 @@ const jsErr = G.referenceErrors(twice, new Map(jsReg.genomes.map((g) => [g.id, g
 eq([!!ck2.error, jsErr.length > 0], [true, true], `check: a genome twice refused by sclab (${ck2.error}) and the JS mirror`);
 const sum = await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy' });
 eq(sum.rows.map((r) => [r.component, r.kind, r.n_genes]), [['genome:SY1', 'genome', matched - 1], ['extra:x', 'extra', 1], [null, null, names.length - matched]], 'summary: assign_summary on the open dataset');
+// sclab dev96: a gene table (as the app sends it: {gene_id, gene_name}) instead of the ID patterns; versions stripped
+const tableNames = names.slice(1, 4);
+const byTable = await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy', gene_tables: { 'genome:SY1': { gene_id: tableNames.map((x, i) => `ID${i}.1`), gene_name: tableNames } } });
+eq(byTable.rows.map((r) => [r.component, r.n_genes, r.method, r.n_table]), [['genome:SY1', 3, 'table', 3], ['extra:x', 1, 'list', null], [null, names.length - 4, null, null]], 'summary: by gene table (gene_tables), the extra by its list');
+eq(!!(await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy', gene_tables: { 'genome:none': ['x'] } })).error, true, 'summary: gene_tables for no component refused');
 const gtf = ['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "NeoR";'].join('\n');
 eq((await call('genomes.gene_ids', { text: gtf })).ids, ['tdTomato', 'NeoR'], 'gene_ids: gtf_gene_ids of the text');
 const set = { id: 'gene_set:x', name: 'X', kind: 'qc', component: 'genome:SY1', genes: names.slice(0, 2), source: { kind: 'custom' } };

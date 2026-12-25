@@ -51,6 +51,8 @@ import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } fr
 import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
+import * as ML from './mockLineage';
+import { parseLineage, type LineageRecord } from '../lineage';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
@@ -1056,7 +1058,7 @@ export class MockBackend implements Backend {
     return { copies, persisted, usage_bytes: copies.length * 0.4 * GB, quota_bytes: 8 * GB };
   }
   /** merge inputs read so far (merge.stage), by key */
-  private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string }>();
+  private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string; lin?: LineageRecord | null }>();
   /** a merged dataset's parents' runs that recorded references (citations.list), empty for a dataset opened */
   private citeParents: MockCiteParent[] = [];
   /** after a merge: the mock's History entries from before it (the parent's) are not the merged dataset's */
@@ -1286,9 +1288,19 @@ export class MockBackend implements Backend {
 
   /** Attach Metadata's tables (table.upload), by path: their text */
   private tables = new Map<string, string>();
-  /** local files staged (dataset.stage), by path; the content key read from the open file (lineage.signature) */
+  /** local files staged (dataset.stage), by path; the content key read from the open file (its signature, mockLineage) */
   private stagedFiles = new Map<string, Blob>();
   private contentKey = '';
+  /** the open dataset's lineage record (sclab's uns["sclab"]["lineage"]; mockLineage), and the browser copies' */
+  private lin: LineageRecord | null = null;
+  private dsLin = new Map<string, LineageRecord | null>();
+  private content = (): ML.MockContent => ({ key: this.contentKey, n_obs: MOCK_SUMMARY.n_obs, n_vars: MOCK_SUMMARY.n_vars, history: MOCK_SUMMARY.history });
+
+  /** read_adata's record of a raw file: its sha256 (a picked file's bytes; else the source's name), its name. */
+  private async mintLoad(file: Blob | undefined, name: string) {
+    const sha = file ? await sha256File(file) : new Sha256().update(new TextEncoder().encode(name)).hex();
+    this.lin = ML.onLoad(this.content(), { sha, name, size: file?.size ?? null });
+  }
 
   private async readContentKey(file: Blob | undefined) {
     let head = '';
@@ -2600,7 +2612,7 @@ export class MockBackend implements Backend {
   liveBytes = new Map<string, number>();
   private liveSeq = 0;
   private liveActive: string | null = null;
-  private liveKept = new Map<string, { name: string; lazy: boolean; n_obs: number; n_vars: number; history: HistoryEntry[]; example?: ExampleMark | null }>();
+  private liveKept = new Map<string, { name: string; lazy: boolean; n_obs: number; n_vars: number; history: HistoryEntry[]; example?: ExampleMark | null; lin?: LineageRecord | null; key?: string }>();
 
   private liveStash() {
     if (this.liveActive == null) return;
@@ -2611,6 +2623,8 @@ export class MockBackend implements Backend {
       n_vars: MOCK_SUMMARY.n_vars,
       history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)),
       example: this.example,
+      lin: this.lin ? structuredClone(this.lin) : null,
+      key: this.contentKey,
     });
   }
 
@@ -2622,6 +2636,8 @@ export class MockBackend implements Backend {
     MOCK_SUMMARY.n_vars = k.n_vars;
     MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(k.history)));
     this.example = k.example ?? null;
+    this.lin = k.lin ? structuredClone(k.lin) : null;
+    this.contentKey = k.key ?? '';
     this.liveActive = id;
   }
 
@@ -2749,7 +2765,7 @@ export class MockBackend implements Backend {
         this.liveStash();
         for (const i of p.inputs as { key: string; name: string }[]) {
           const k = this.liveKept.get(i.key);
-          if (k && i.key !== this.liveActive) this.mergeIn.set(i.key, { n_obs: k.n_obs, n_vars: k.n_vars, name: k.name });
+          if (k && i.key !== this.liveActive) this.mergeIn.set(i.key, { n_obs: k.n_obs, n_vars: k.n_vars, name: k.name, lin: k.lin ?? null });
         }
         const r = await this.callOne(method, params, opts);
         if (method === 'merge.preview') return r;
@@ -2970,9 +2986,11 @@ export class MockBackend implements Backend {
         // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
-        // the content signature's stand-in key (lineage.signature): a first line "#mock-content:<key>[ raw]" of the
-        // file; " raw": a file with no History
-        await this.readContentKey(p.source?.kind === 'file' ? p.source.file : p.staged ? this.stagedFiles.get(p.staged.path) : undefined);
+        // the mock's content key (its content signature, mockLineage): a first line "#mock-content:<key>[ raw]" of the
+        // file; " raw": a file with no History. read_adata makes the file's lineage record
+        const picked = p.source?.kind === 'file' ? p.source.file : p.staged ? this.stagedFiles.get(p.staged.path) : undefined;
+        await this.readContentKey(picked);
+        await this.mintLoad(picked, name);
         this.views = MOCK_VIEWS; // the file's views
         // a file with no X or no counts layer (mockExpression): the choice sent, else the backend's defaults (then the
         // old warning toast, for "nox")
@@ -2996,6 +3014,8 @@ export class MockBackend implements Backend {
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS;
         this.expr = null;
+        this.contentKey = '';
+        await this.mintLoad(undefined, name);
         result = this.summary();
         break;
       }
@@ -3393,7 +3413,7 @@ export class MockBackend implements Backend {
         await sleep(20);
         try {
           const reg = mergeGenomes(readGenomesDoc(p.doc));
-          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index), total: this.vf().index.length };
+          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index, p.gene_tables ?? null), total: this.vf().index.length };
         } catch (e) {
           result = { available: true, error: e instanceof Error ? e.message : String(e) };
         }
@@ -3445,28 +3465,26 @@ export class MockBackend implements Backend {
         result = { collections, terms: Object.fromEntries(collections.map((c) => [c.source.kind === 'gaf' ? c.source.namespace : '', c.sets.length])), genes: ann.size, go_release: onto.data_version };
         break;
       }
-      case 'lineage.signature': {
-        // STAND-IN (sclab lineage): the content is the mock's file key, its shape and the data steps run since
+      // sclab.lineage (mockLineage): the open dataset's record; refresh signs it again (not in view only)
+      case 'lineage.read':
         await sleep(10);
-        if (this.lazy) throw valueError('Open in view only · no content signature');
-        const done = MOCK_SUMMARY.history.filter((h) => !h.status || h.status === 'success');
-        const enc = new TextEncoder();
-        const hex = (t: string) => new Sha256().update(enc.encode(t)).hex();
-        result = {
-          content_signature: `cs1:${hex(`${this.contentKey}|${MOCK_SUMMARY.n_obs}|${MOCK_SUMMARY.n_vars}|${done.filter((h) => !['dataset_info', 'Edit Dataset Info'].includes(h.step)).map((h) => h.step).join(',')}`)}`,
-          signature_layer: 'counts',
-          history_hash: hex(JSON.stringify(done.map((h) => ({ step: h.step, params: h.params })))),
-          step: MOCK_SUMMARY.history.length ? MOCK_SUMMARY.history.length - 1 : null,
-          n_obs: MOCK_SUMMARY.n_obs,
-          n_vars: MOCK_SUMMARY.n_vars,
-        };
+        if (this.lin && p.refresh && !this.lazy) this.lin = ML.refresh(this.lin, this.content());
+        result = { record: this.lin ? structuredClone(this.lin) : null };
+        break;
+      case 'lineage.write': {
+        await sleep(10);
+        const rec = parseLineage(p.record);
+        const bad = rec ? ML.validate(rec) : 'the record is not a JSON object';
+        if (bad) throw valueError(`Not a lineage record · ${bad}`);
+        this.lin = this.lazy ? structuredClone(rec!) : ML.refresh(structuredClone(rec!), this.content());
+        result = { record: structuredClone(this.lin) };
         break;
       }
-      case 'file.sha256': {
-        const file = p.file as Blob;
-        result = { sha256: await sha256File(file, (d, t) => opts?.onEvent?.({ type: 'progress', label: 'Reading', done: d, total: t })), bytes: file.size };
+      case 'lineage.save_as':
+        await sleep(10);
+        this.lin = ML.saveAs(this.lin, this.content(), p.name ?? null);
+        result = { record: structuredClone(this.lin) };
         break;
-      }
       case 'table.columns': {
         await sleep(20);
         const t = this.readTable(p.path);
@@ -3743,6 +3761,7 @@ export class MockBackend implements Backend {
         if (p.dir === 'datasets') {
           await this.work(1200, 'Saving to browser storage', opts);
           this.dsSnaps.set(p.id, this.summary());
+          this.dsLin.set(p.id, this.lin ? structuredClone(this.lin) : null);
           if (p.meta) this.dsRecords.set(p.id, makeRecord(p.id, p.meta, 0.4 * GB));
           else this.dsRecords.delete(p.id);
           result = { id: p.id, bytes: 0.4 * GB, seconds: 1.2 };
@@ -3764,6 +3783,7 @@ export class MockBackend implements Backend {
         if (!src) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.from}` });
         await this.work(600, 'Copying browser copy', opts);
         this.dsSnaps.set(p.to, JSON.parse(JSON.stringify(src)));
+        this.dsLin.set(p.to, structuredClone(this.dsLin.get(p.from) ?? null));
         if (p.meta) this.dsRecords.set(p.to, makeRecord(p.to, p.meta, 0.4 * GB));
         result = { id: p.to, bytes: 0.4 * GB, seconds: 0.6 };
         break;
@@ -3776,6 +3796,8 @@ export class MockBackend implements Backend {
           this.name = p.name ?? s.name;
           this.lazy = false;
           this.example = s.example ?? null;
+          // the copy carries its lineage record (read with the data)
+          this.lin = structuredClone(this.dsLin.get(p.id) ?? null);
           this.useWorkflow(p.workflow);
           result = { ...s, name: this.name, lazy: false };
           break;
@@ -3840,6 +3862,9 @@ export class MockBackend implements Backend {
         const n_vars = p.join === 'inner' ? shared : union;
         if (method === 'merge.create') {
           await this.work(3000, 'Merging', opts);
+          // each input's record (a live one's; one read from its file: none, sclab signs it), before they are freed
+          const before = this.content();
+          const inLin = ins.map((i, k) => ({ value: vals[k], rec: i.key === 'current' ? this.lin : (this.mergeIn.get(i.key)?.lin ?? null), c: i.key === 'current' ? before : { ...before, key: i.key, history: [], ...shapes[k] } }));
           this.mergeIn.clear();
           this.citeParents = ins.map((i, k) => mockParent(vals[k], i.key === 'current' ? MOCK_SUMMARY.history : []));
           this.citeFrom = MOCK_SUMMARY.history.length;
@@ -3848,6 +3873,8 @@ export class MockBackend implements Backend {
           this.useWorkflow(p.workflow);
           const entry = { step: 'merge', status: 'success', error: null, time: new Date().toISOString(), shape_before: null, shape_after: [n_obs, n_vars],
             params: { parents: ins.map((i, k) => ({ name: vals[k], history_hash: '0', source: null })), join: p.join, label: p.label, keys: vals, index_unique: '-', counts_layer: 'counts', equalize_depth: !!p.equalize_depth, random_state: 0 } };
+          this.contentKey = `merge:${vals.join(',')}`;
+          this.lin = ML.merged(inLin, p.label, { key: this.contentKey, n_obs, n_vars, history: [entry as unknown as HistoryEntry] });
           result = { ...MOCK_SUMMARY, name: p.name, n_obs, n_vars, history: [entry], obsm: [], layers: ['counts'],
             obs: [{ name: p.label, kind: 'categorical', dtype: 'category', n_categories: ins.length }] };
           break;
@@ -3929,6 +3956,8 @@ export class MockBackend implements Backend {
         this.hvgSubset = false;
         this.resetSelectionEdits();
         MOCK_SUMMARY.history = [...JSON.parse(JSON.stringify(BASE_HISTORY)) as HistoryEntry[], { step: 'Started over', params: { kept: [...keep], id: `so${Date.now() % 1e6}` }, status: 'success', time: new Date().toISOString(), shape_before: before, shape_after: [MOCK_N_OBS, MOCK_SUMMARY.n_vars] }];
+        // the source read again: read_adata's new record
+        await this.mintLoad(undefined, this.name);
         result = this.summary();
         break;
       }

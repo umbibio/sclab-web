@@ -1295,6 +1295,8 @@ class Datasets {
     const e = records.of(r);
     if (e) {
       records.entered(e.id);
+      // the data carries its entry's lineage record (a copy of an older app, a duplicate, a source read again)
+      void records.linked(r);
       // once this load's job is over (Edit Dataset Info is a step of its own)
       void records.applyEdits(e.id, (info) => this.restoreInfo(r.id, info));
     }

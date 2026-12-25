@@ -2,6 +2,7 @@
 // boots like the worker does, then calls the RPC methods. Optional: a dataset to open.
 //
 //   node scripts/smoke-node.mjs [path/to/data.h5ad]
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -49,14 +50,22 @@ if (data) {
   console.log(`${s.name}: ${s.n_obs} x ${s.n_vars}, X ${s.x_dtype}${s.x_sparse ? ' sparse' : ''} (${s.x_name ?? 'X'})`);
   console.log(`layers: ${s.layers.join(', ')} | obsm: ${s.obsm.map((o) => `${o.key}(${o.width})`).join(', ')}`);
   console.log(`obs: ${s.obs.length} columns | history: ${s.history.map((h) => h.step).join(' → ') || '(none)'}`);
-  // the lineage stand-in (docs/contracts/datasets-page.md): the content signature; a table's columns (the column picker)
-  const sig = await call('lineage.signature');
-  if (!/^cs1:[0-9a-f]{64}$/.test(sig.content_signature) || sig.n_obs !== s.n_obs || !['counts', 'X'].includes(sig.signature_layer)) throw new Error(`lineage.signature: ${JSON.stringify(sig)}`);
+  // the lineage record (sclab.lineage; docs/contracts/datasets-page.md): read_adata made it with the file's sha256 and the
+  // name sent; an entry's record written back; save as. Then a table's columns (the column picker)
+  const lin = (await call('lineage.read', { refresh: true })).record;
+  const sha = createHash('sha256').update(readFileSync(data)).digest('hex');
+  if (!/^cs1:[0-9a-f]{64}$/.test(lin?.content_signature) || lin.sources[0]?.file_sha256 !== sha || lin.sources[0]?.file_name !== basename(data) || !['counts', 'X'].includes(lin.signature_layer)) throw new Error(`lineage.read: ${JSON.stringify(lin)}`);
+  const entryId = 'urn:uuid:00000000-0000-4000-8000-0000000000aa';
+  const w = (await call('lineage.write', { record: { ...lin, id: entryId } })).record;
+  if (w.id !== entryId || w.content_signature !== lin.content_signature) throw new Error(`lineage.write: ${JSON.stringify(w)}`);
+  const sa = (await call('lineage.save_as', { name: 'smoke' })).record;
+  if (sa.id === entryId || sa.derived_from[0]?.id !== entryId || sa.activity.type !== 'save_as') throw new Error(`lineage.save_as: ${JSON.stringify(sa)}`);
+  const sig = lin;
   py.FS.mkdirTree('/tables');
   await py.runPythonAsync("from sclab_web import rpc as _r\nimport pandas as _pd\n_a = _r._adata()\n_n = min(50, _a.n_obs)\n_pd.DataFrame({'barcode': list(_a.obs_names[:_n]), 'smoke_label': ['T'] * _n}).to_csv('/tables/t.csv', index=False)");
   const tc = await call('table.columns', { path: '/tables/t.csv' });
   if (tc.matched !== Math.min(50, s.n_obs) || tc.columns.map((c) => c.name).join() !== 'smoke_label' || tc.columns[0].in_dataset) throw new Error(`table.columns: ${JSON.stringify(tc)}`);
-  lap(`lineage.signature ${sig.content_signature.slice(0, 16)}… (${sig.signature_layer}), table.columns ${tc.matched}/${tc.total}`);
+  lap(`lineage ${sig.content_signature.slice(0, 16)}… (${sig.signature_layer}), file ${sha.slice(0, 12)}…, written, saved as; table.columns ${tc.matched}/${tc.total}`);
   const steps = await call('steps.list');
   console.log('steps', steps.map((x) => `${x.order}:${x.name}[${x.category}]${x.available ? '' : ' (unavailable)'}`).join(' '));
   const de = await call('step.panel_state', { step: 'differential_expression', params: { method: 'pseudobulk_deseq2' } });

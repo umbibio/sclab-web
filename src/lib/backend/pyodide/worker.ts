@@ -26,7 +26,6 @@ import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManife
 import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
 import { PyQueue, warmUp } from './warmup';
-import { sha256File } from '../../storage/sha256';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -1200,17 +1199,6 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
   if (method === 'table.upload') return ok(await uploadTable(id, params));
-  // a raw file's exact hash (the lineage record's file_sha256), streamed in slices: never the whole file in memory
-  if (method === 'file.sha256') {
-    const file = params.file as Blob;
-    let last = 0;
-    const sha256 = await sha256File(file, (done, total) => {
-      if (done - last < 64 * 2 ** 20 && done < total) return;
-      last = done;
-      emit({ type: 'progress', label: 'Reading', done, total }, id);
-    });
-    return ok({ sha256, bytes: file.size });
-  }
   if (method === 'resources.get') return resourceGet(id, params.name);
   // the size check's heap: what is allocated now, not the wasm size (see liveBytes)
   if (method === 'estimate.pipeline') return call(method, { ...params, heap_bytes: params.heap_bytes ?? liveBytes() ?? py._module.HEAPU8.buffer.byteLength });

@@ -135,20 +135,24 @@ class GeneSetsUi {
     this.apply(key);
   }
 
-  /** The panel's values: the sets ticked (sclab.gene_sets' JSON), and with Score each genome the reference and the
-   *  registry; sent when they differ from the last sent. */
+  /** The panel's values: the sets ticked (sclab.gene_sets' JSON), and with Score each genome the reference, the
+   *  registry and the components' gene tables the app has read (`gene_tables`: a component with one is scored by its
+   *  genes, one without by its ID patterns); sent when they differ from the last sent. */
   apply(key: string) {
     const ctx = refContext();
     const sets = this.qcSets(ctx)
       .flatMap((g) => g.sets)
       .filter((s) => this.ticked(key, s.id));
     const refId = ctx && this.genomeOn(key) ? ctx.ref.id : null;
-    const sig = JSON.stringify([sets.map((s) => s.id), refId, ctx?.ref.modified ?? null]);
+    if (ctx && refId) library.loadRef(genomeStore.reg, ctx.ref);
+    const tables = ctx && refId ? library.loadedTables(ctx.ref) : null;
+    const sig = JSON.stringify([sets.map((s) => s.id), refId, ctx?.ref.modified ?? null, Object.keys(tables ?? {})]);
     if (this.sent[key] === sig && steps.values[key]) return;
     this.sent[key] = sig;
     steps.setValue(key, 'sets', sets.length ? (sets as unknown as GeneSetWire[]) : null);
     steps.setValue(key, 'reference', refId);
     steps.setValue(key, 'registry', refId ? genomeStore.forBackend : null);
+    steps.setValue(key, 'gene_tables', tables);
   }
 
   block(key: string): string | null {

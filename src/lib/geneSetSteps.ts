@@ -328,6 +328,8 @@ export function geneSetHistoryParams(step: string, p: Record<string, unknown> | 
     else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);
     else if (key === 'gene_lists' && v && typeof v === 'object') out[key] = Object.entries(v).map(([n, g]) => setText({ name: n, genes: g }));
     else if (key === 'columns' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.keys(v);
+    // the components' gene tables (sclab dev96): each genome's name and its table's genes, not the lists
+    else if (key === 'gene_tables' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.entries(v).map(([g, t]) => setText({ name: genome(g), genes: Array.isArray(t) || (t && typeof t === 'object' && 'len' in t) ? t : Object.values((t ?? {}) as object)[0] }));
     else out[key] = v;
   }
   return out;

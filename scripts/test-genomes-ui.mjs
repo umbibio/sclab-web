@@ -708,19 +708,21 @@ let hs;
   const line = rp.match(/<p class="([^"]*)" data-ref-dataset="">([^<]+)</);
   ok(line && /^[\w-]+ · ([\d,]+ of [\d,]+ genes? not in this reference|none of [\d,]+ genes? found in this reference · check the gene IDs or the reference|\d+% of genes found in this reference)$/.test(line[2]) && line[2].startsWith(dataset.summary.name.replace(/\.h5ad$/, '') + ' · '), `the dataset line, its name without the extension (${line?.[2]})`);
   eq(line[1].includes('warn'), (line[2].includes('not in') || line[2].includes('none of')), 'amber when notable');
-  // the Genes column: the reference's genes (as the header's count), not the dataset's (0 here: assign_summary's)
-  const sumRows = lib.summary(lib.get(row.id)).rows;
-  eq([sumRows.find((x) => x.component === 'builtin:GRCh38')?.n_genes, sumRows[0].method], [0, 'pattern'], "RHasm has no gene table: assign_summary (ID patterns), none of the mock's genes");
-  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
-  await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
-  // every component's gene table read: by table membership (IDs and names), not ID patterns
-  const dsName = dataset.summary.name.replace(/\.h5ad$/, '');
-  const rhTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/rh_genes.tsv'));
-  await gs.put('annotations', { id: 'annotation:ToxoDB-68', genome: 'genome:RHasm', release: 'ToxoDB 68', table: rhTable });
-  await until(() => lib.summary(lib.get(row.id))?.rows?.[0]?.method === 'table', 'by table');
+  // the Genes column: the reference's genes (as the header's count), not the dataset's. sclab's assign_summary per
+  // component (dev96): GRCh38's gene table read and passed on (gene_tables: by its IDs and names), RHasm without one by
+  // its ID patterns (none of the mock's genes)
   const varNames = (await runtime.backend.call('var.table', { offset: 0, limit: dataset.summary.n_vars, columns: [] })).rows.map((x) => String(x[0]));
   const inHuman = varNames.filter((x) => ['MT-CO1', 'MT-ND1', 'RPS3', 'RPL5', 'CD3E', 'CD8A'].includes(x));
   ok(inHuman.length > 0, `some of the mock's gene names are in the human table (${inHuman})`);
+  const sumRows = lib.summary(lib.get(row.id)).rows;
+  eq(sumRows.map((x) => [x.component, x.n_genes, x.method]), [['builtin:GRCh38', inHuman.length, 'table'], ['genome:RHasm', 0, 'pattern'], ['extra:tdTomato', 0, 'list'], [null, varNames.length - inHuman.length, null]], 'GRCh38 by its gene table (by name), RHasm (no table) by ID patterns');
+  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
+  await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
+  // every component's gene table read: each by table membership (IDs and names)
+  const dsName = dataset.summary.name.replace(/\.h5ad$/, '');
+  const rhTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/rh_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:ToxoDB-68', genome: 'genome:RHasm', release: 'ToxoDB 68', table: rhTable });
+  await until(() => lib.summary(lib.get(row.id))?.rows?.[1]?.method === 'table', 'by table');
   eq(lib.summary(lib.get(row.id)).rows.map((x) => [x.component, x.n_genes]), [['builtin:GRCh38', inHuman.length], ['genome:RHasm', 0], ['extra:tdTomato', 0], [null, varNames.length - inHuman.length]], 'found by name in the human table (ID patterns: none)');
   has(page(), `data-ref-dataset="">${dsName} · ${(varNames.length - inHuman.length).toLocaleString('en-US')} of ${varNames.length.toLocaleString('en-US')} genes not in this reference<`, 'the rest not in it, amber');
   // a reference whose gene table holds the dataset's genes (read from a URL: the mock's own gene names)
