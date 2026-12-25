@@ -37,10 +37,11 @@
   const rotate = $derived(many && headW > COL - 8);
   /** the rotated heads' rise (and overhang past the last column) */
   const rise = $derived(rotate ? Math.ceil(Math.min(ROT_MAX, headW) * Math.SQRT1_2) + 16 : 0);
-  // one template for the head and every row (same width, no sideways overflow of its own): rotated heads overhang into
-  // a trailing track of the rise, rounded once above
+  // one template for the head and every row (same width, no sideways overflow of its own): a rotated head starts at its
+  // column's centre, so it overhangs the last column by the rise less half a column; that overhang is the trailing track
+  const overhang = $derived(rotate ? Math.max(0, rise - Math.floor(COL / 2)) : 0);
   const colTpl = $derived(
-    many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))${rotate ? ` ${rise}px` : ''}` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`,
+    many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))${overhang ? ` ${overhang}px` : ''}` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`,
   );
   const dotStyle = (k: number, q: number, sig: boolean) => {
     const d = dotSize(k, kMax);
