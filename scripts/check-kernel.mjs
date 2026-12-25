@@ -727,8 +727,11 @@ try {
     const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false, lineage_ids: { A: { id: entryA, name: 'first (QC)' } } }));
     assert(m.n_obs === 2 * N && m.history.length === 1 && m.history[0].step === 'merge' && m.live_id && m.live_id !== idA && m.live_id !== idB, `9. merge.create: ${m.n_obs} cells, one merge entry, its own id`);
     const linM = (await b.call('lineage.read', {})).record;
-    // (B not named: the merge's parts carry no record (_merge_part), so sclab gives B an id of its own)
-    same(linM.derived_from.map((p) => [p.id === entryA, p.name, p.relation, p.cells?.value]), [[true, 'first (QC)', 'merge_input', 'A'], [false, 'B', 'merge_input', 'B']], "9. the merge's record: A as lineage_ids names it");
+    // B not in lineage_ids: its own record's id (each part carries its parent's record, rpc._merge_part)
+    same(linM.derived_from.map((p) => [p.id, p.name, p.relation, p.cells?.value]), [[entryA, 'first (QC)', 'merge_input', 'A'], [linB.id, 'B', 'merge_input', 'B']], "9. the merge's record: A as lineage_ids names it, B by its own id");
+    // (A and B are the same file: one source)
+    const shaD = createHash('sha256').update(readFileSync(dataPath)).digest('hex');
+    assert(linM.sources.length >= 1 && linM.sources.every((s) => s.file_sha256 === shaD), `9. the merge's sources: its inputs' file (${linM.sources.length})`);
     lv = await b.call('dataset.live', {});
     same([lv.active, lv.datasets.map((d) => d.id)], [m.live_id, [idA, idB, m.live_id]], '9. the inputs stay live, the merge is active');
     const un = await b.call('dataset.unload', { ids: [idA, idB] });

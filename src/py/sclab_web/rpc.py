@@ -6194,13 +6194,16 @@ def _counts_matrix(adata, layer: str | None = None):
 
 def _merge_part(adata, label: str, layer: str | None = None):
     """What a merge reads of ``adata``, without copying its data: obs (the label column dropped: replaced), var, the
-    counts, and the history (sclab records each parent's history hash and source)."""
+    counts, the history (sclab records each parent's history hash and source) and the lineage record (sclab's
+    merge_input names the parent by its record's id and signature, and the merge's sources are the parents'; without
+    it each parent got a fresh id). Only these two ``uns["sclab"]`` keys: sclab builds its own parts for ``concat``
+    (``uns_merge=None``), so nothing else of a parent's uns is read."""
     from anndata import AnnData
 
     obs = adata.obs.drop(columns=[label]) if label in adata.obs.columns else adata.obs
     uns = adata.uns.get("sclab", {}) if hasattr(adata.uns, "get") else {}
-    hist = uns.get("history") if isinstance(uns, dict) else None
-    return AnnData(obs=obs, var=adata.var, layers={_MERGE_COUNTS: _counts_matrix(adata, layer)}, uns={"sclab": {"history": hist}} if hist else {})
+    kept = {k: uns[k] for k in ("history", lineage.KEY) if isinstance(uns, dict) and uns.get(k)}
+    return AnnData(obs=obs, var=adata.var, layers={_MERGE_COUNTS: _counts_matrix(adata, layer)}, uns={"sclab": kept} if kept else {})
 
 
 def _merge_inputs(inputs: list, label: str) -> list[tuple[dict, Any, Any]]:
@@ -6409,7 +6412,7 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     sclab's reasons if the preview has errors; a Cancel (KeyboardInterrupt) leaves everything as it was.
     ``lineage_ids``: ``{value: {"id", "content_signature"?, "name"?}}``, each input's entry in the app's records (by its
     value in the label column), recorded in its ``merge_input`` entry of the lineage record (sclab dev97; an input read
-    again from its file has a fresh id of its own)."""
+    again from its file has a fresh id of its own). An input not in it is named by its own record (``_merge_part``)."""
     from sclab.preprocess import merge_datasets
 
     label = str(label or "").strip()
@@ -6420,6 +6423,8 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
         raise ValueError("Name required")
     values = _merge_values(inputs)
     parts = _merge_inputs(inputs, label)
+    for _, part, orig in parts:  # each parent's record signed now (unsigned, or changed outside the steps)
+        lineage.merge_parent(part, orig)
     adatas = {v: p for v, (_, p, _) in zip(values, parts)}
     t0 = time.perf_counter()
     ids = {str(k): v for k, v in (lineage_ids or {}).items() if str(k) in adatas}

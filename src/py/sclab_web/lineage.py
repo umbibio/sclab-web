@@ -51,6 +51,26 @@ def read(adata, refresh: bool = False) -> dict | None:
     return L.refresh(adata) if refresh else L.read(adata)
 
 
+KEY = "lineage"  # uns["sclab"]["lineage"]
+
+
+def merge_parent(part, adata) -> None:
+    """A merge's ``part`` (rpc._merge_part) of ``adata`` carries its parent's record signed now: ``adata``'s record
+    refreshed (a lazy open's unsigned record signed; a change outside the steps appended), then copied into the part,
+    which sclab's merge_datasets reads (merge_input id and signature, the sources). Unsigned when it can't be refreshed
+    (sclab then signs the part's counts). Nothing to do without a record."""
+    L = _lineage()
+    if L.read(adata) is None:
+        return
+    try:
+        L.refresh(adata)
+    except Exception as e:  # noqa: BLE001 - the record as it is
+        print(f"lineage refresh before merge: {type(e).__name__}: {e}")
+    raw = adata.uns.get("sclab", {}).get(KEY)
+    if raw:
+        part.uns["sclab"] = {**dict(part.uns.get("sclab", {})), KEY: raw}
+
+
 def write(adata, record: dict, refresh: bool = True) -> dict:
     """``record`` (an entry's, as the app keeps it) made the dataset's: checked by ``sclab.lineage.validate``
     (ValueError with the first problem), stored as sclab stores it, then signed again (``refresh``)."""
@@ -59,7 +79,7 @@ def write(adata, record: dict, refresh: bool = True) -> dict:
     if problems:
         raise ValueError(f"Not a lineage record · {problems[0]}")
     sclab = dict(adata.uns.get("sclab", {}))
-    sclab["lineage"] = json.dumps(record)
+    sclab[KEY] = json.dumps(record)
     adata.uns["sclab"] = sclab
     return (L.refresh(adata) if refresh else L.read(adata)) or record
 

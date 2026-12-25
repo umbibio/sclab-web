@@ -36,7 +36,8 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   made or last saved at), the session dataset moves to it; the old entry keeps its record without the data. The file
   written has the old id (the save comes first). Merge: a new entry (sclab's `merge_datasets` record: `merge_input` per
   input, by the label column's value; the app passes `lineage_ids` {value: {id, name}}, its inputs' entries and names,
-  so an input read again from its file is still named by its entry). Duplicate: a new "processed" entry, its record
+  so an input read again from its file is still named by its entry; an input not in it by its own record, signed
+  first, each part carrying its parent's record, the merge's sources the inputs'). Duplicate: a new "processed" entry, its record
   made app-side (the copy is not the open dataset, `steps` null), written into its data on its next load.
 - **Large lazy opens** (a local file or folder of 1 GiB or more, `SIGN_MAX_BYTES`; URLs stay signed): opened with
   `read_adata(..., sign=False)`, so the record has no signature or file hash yet and the open is not matched. On Load

@@ -174,3 +174,28 @@ def test_merge_lineage_ids(tmp_path):
     assert all(d["content_signature"].startswith("cs1:") for d in rec["derived_from"])
     with pytest.raises(ValueError, match="urn:uuid"):
         merge({"A": {"id": "session:d1"}})
+
+
+def test_merge_keeps_input_records(tmp_path):
+    """merge.create without lineage_ids: each part carries its parent's lineage record (rpc._merge_part), so sclab's
+    merge_input keeps the input's own id and signature and the merge's sources are the inputs' files; an input whose
+    record was changed after it was read is signed again first (its refreshed signature, its id kept)."""
+    a, b = _adata(seed=0), _adata(seed=1)
+    pa, pb = tmp_path / "a.h5ad", tmp_path / "b.h5ad"
+    a.write_h5ad(pa)
+    b.write_h5ad(pb)
+    call("dataset.open", path=str(pa), name="a.h5ad")
+    rec_a = call("lineage.read")["record"]
+    call("merge.add_input", key="b", path=str(pb))
+    part_b = rpc._MERGE["b"]
+    rec_b = rpc.lineage.read(part_b)
+    # B's record left unsigned (as a large lazy open's): signed before the merge, its id kept
+    unsigned = {**rec_b, "content_signature": None}
+    rpc.lineage.write(part_b, unsigned, refresh=False)
+    inputs = [{"key": "current", "value": "A", "name": "a"}, {"key": "b", "value": "B", "name": "b"}]
+    call("merge.create", inputs=inputs, name="merged", label="sample")
+    rec = call("lineage.read")["record"]
+    got = [(d["id"], d["content_signature"], d["relation"], d["cells"]["value"]) for d in rec["derived_from"]]
+    assert got == [(rec_a["id"], rec_a["content_signature"], "merge_input", "A"), (rec_b["id"], rec_b["content_signature"], "merge_input", "B")]
+    assert sorted(s["file_name"] for s in rec["sources"]) == ["a.h5ad", "b.h5ad"]
+    assert {s["file_sha256"] for s in rec["sources"]} == {hashlib.sha256(p.read_bytes()).hexdigest() for p in (pa, pb)}
