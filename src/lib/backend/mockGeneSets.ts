@@ -1,10 +1,12 @@
-// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev97; the real ones run in
+// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev98; the real ones run in
 // Python: sclab_web/genomes.py): `sclab.gene_sets` validate, parse_gene_list, match, read_obo + read_gaf +
 // go_collections (the lab's defaults: column 2 ids, NOT and ND rows dropped, alt_id to primary, obsolete to its single
 // replaced_by, is_a + part_of propagation, at least 3 genes, roots removed), `sclab.genomes` gtf_gene_ids,
 // assign_summary and gene_table_sha, and Gene Set Scores' gene tables recorded by reference ({source, n, sha}) and the
-// replay's refusal of one without a source. Pure: the mock passes texts, its registry and its genes (scripts/test-references.mjs).
+// replay's refusal of one without a source; gene ids compared and hashed without an id prefix (gene:, rna-, …: geneIds.ts),
+// as sclab dev98. Pure: the mock passes texts, its registry and its genes (scripts/test-references.mjs).
 import { compilePattern, type IdPattern, type Registry } from '../genomes.ts';
+import { stripIdPrefix } from '../geneIds.ts';
 import type { GeneSet, GeneSetCollection, GeneSetItem, SummaryRow } from '../references.ts';
 import { Sha256 } from '../storage/sha256.ts';
 
@@ -100,21 +102,37 @@ export function matchGenes(genes: readonly string[], varNames: readonly string[]
 
 // ---------------------------------------------------------------- genomes
 
-/** `gtf_gene_ids`: a GTF's every row's gene_id, a GFF3's gene features' ID= (without gene: / gene-); once each, in order. */
+/** `gtf_gene_ids`: a GTF's every row's gene_id, a GFF3's gene-level features' ID= (gene, pseudogene, *_gene), else any
+ *  feature's gene_id=; once each, in order, without an id prefix (gene:, gene-, transcript:, rna-, …; sclab dev98). */
 export function gtfGeneIds(t: string): string[] {
   const out = new Set<string>();
+  const isGene = (type: string) => type === 'gene' || type === 'pseudogene' || type.endsWith('_gene');
+  const attr = (attrs: string, key: string) => {
+    for (const item of attrs.split(';')) {
+      const at = item.indexOf('=');
+      if (at > 0 && item.slice(0, at).trim() === key) return item.slice(at + 1).trim();
+    }
+    return '';
+  };
+  const decode = (v: string) => {
+    try {
+      return decodeURIComponent(v);
+    } catch {
+      return v;
+    }
+  };
   for (const l of t.split(/\r?\n/)) {
     if (l.startsWith('##FASTA')) break;
     if (!l || l.startsWith('#')) continue;
     const c = l.split('\t');
     if (c.length < 9) continue;
     if (c[8].split(';', 1)[0].includes('=')) {
-      const m = /gene/i.test(c[2]) ? /(?:^|;)\s*ID=([^;]+)/.exec(c[8]) : null;
-      if (m) out.add(decodeURIComponent(m[1].trim()).replace(/^gene[:-]/, ''));
+      const id = (isGene(c[2]) && attr(c[8], 'ID')) || attr(c[8], 'gene_id');
+      if (id) out.add(stripIdPrefix(decode(id)));
       continue;
     }
     const gtf = /gene_id\s+"([^"]+)"/.exec(c[8]);
-    if (gtf) out.add(gtf[1]);
+    if (gtf) out.add(stripIdPrefix(gtf[1]));
   }
   return [...out];
 }
@@ -130,33 +148,39 @@ const TABLE_ID_COLUMNS = ['gene_id', 'id', 'ID'];
 const TABLE_NAME_COLUMNS = ['gene_name', 'name', 'symbol', 'Name'];
 const unversioned = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
 
-/** A gene table's keys (ids and names, versions stripped) and its size (rows, or entries). */
+/** A gene table's keys (ids without an id prefix, and names; versions stripped) and its size (rows, or entries). */
 function tableKeys(t: GeneTableWire): { keys: Set<string>; size: number } {
   if (Array.isArray(t)) {
     const v = (t as readonly string[]).filter((x) => x != null).map(String);
-    return { keys: new Set(v.map(unversioned)), size: v.length };
+    return { keys: new Set(v.map((x) => unversioned(stripIdPrefix(x)))), size: v.length };
   }
   const cols = Object.keys(t);
-  const pick = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((names) => names.find((n) => cols.includes(n))).filter((c): c is string => !!c);
-  if (!pick.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(cols)}`);
+  const [idCol, nameCol] = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((names) => names.find((n) => cols.includes(n)));
+  if (!idCol && !nameCol) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(cols)}`);
   const rec = t as Record<string, readonly (string | null)[]>;
   const keys = new Set<string>();
-  for (const c of pick) for (const x of rec[c]) if (x != null) keys.add(unversioned(String(x)));
-  return { keys, size: rec[pick[0]].length };
+  if (idCol) for (const x of rec[idCol]) if (x != null) keys.add(unversioned(stripIdPrefix(String(x))));
+  if (nameCol) for (const x of rec[nameCol]) if (x != null) keys.add(unversioned(String(x)));
+  return { keys, size: rec[(idCol ?? nameCol)!].length };
 }
 
 /** sclab's gene_table_sha: "sha256:<hex>" of a table's id and name columns (the first found of each; a list: its ids),
- *  each row its values tab-joined (null as ""), the rows sorted (by code point, as Python sorts str) and newline-joined. */
+ *  each row its values tab-joined (null as "", ids without an id prefix: sclab dev98), the rows sorted (by code point,
+ *  as Python sorts str) and newline-joined. */
 export function geneTableSha(t: GeneTableWire): string {
   let cols: (readonly (string | null)[])[];
+  let ids = true;
   if (Array.isArray(t)) cols = [t as readonly string[]];
   else {
     const rec = t as Record<string, readonly (string | null)[]>;
     const names = Object.keys(rec);
-    cols = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((ns) => ns.find((n) => names.includes(n))).filter((c): c is string => !!c).map((c) => rec[c]);
-    if (!cols.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(names)}`);
+    const picked = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((ns) => ns.find((n) => names.includes(n))).filter((c): c is string => !!c);
+    if (!picked.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(names)}`);
+    ids = TABLE_ID_COLUMNS.includes(picked[0]);
+    cols = picked.map((c) => rec[c]);
   }
-  const rows = cols[0].map((_, i) => cols.map((c) => (c[i] == null ? '' : String(c[i]))).join('\t'));
+  const cell = (v: string | null | undefined, j: number) => (v == null ? '' : j === 0 && ids ? stripIdPrefix(String(v)) : String(v));
+  const rows = cols[0].map((_, i) => cols.map((c, j) => cell(c[i], j)).join('\t'));
   const cp = (x: string) => Array.from(x, (ch) => ch.codePointAt(0)!);
   rows.sort((a, b) => {
     const x = cp(a);
@@ -167,7 +191,7 @@ export function geneTableSha(t: GeneTableWire): string {
   return `sha256:${new Sha256().update(new TextEncoder().encode(rows.join('\n'))).hex()}`;
 }
 
-/** A gene table as Gene Set Scores records it (sclab dev97): {source, n, sha}. */
+/** A gene table as Gene Set Scores records it (sclab dev97+): {source, n, sha}. */
 export interface GeneTableRef {
   source: string | null;
   n: number;
@@ -175,9 +199,10 @@ export interface GeneTableRef {
 }
 const isRef = (t: unknown): t is GeneTableRef => isObj(t) && Object.keys(t).sort().join(',') === 'n,sha,source';
 
-/** Gene Set Scores' recorded `gene_tables` (sclab dev97): each table by reference, its source `sources[component]`
+/** Gene Set Scores' recorded `gene_tables` (sclab dev97+): each table by reference, its source `sources[component]`
  *  (gene_table_sources), else the table of the component's annotation in `registry`, else null; a reference as it is.
- *  `gene_table_sources` itself is not recorded. */
+ *  `gene_table_sources` itself is not recorded. The mock reads no file: a source is taken to hold the table (sclab dev98
+ *  reads it first and refuses the run when it doesn't; the app's backend sends only those that do). */
 export function recordTables(params: Record<string, unknown>): Record<string, unknown> {
   const { gene_table_sources: given, ...out } = params;
   const tables = params.gene_tables;
@@ -214,8 +239,9 @@ export function tableProblem(params: Record<string, unknown> | null | undefined)
   return '';
 }
 
-/** sclab's assign_summary (dev96): an extra's genes exactly; else the first component (reference order) that has the
- *  gene: by its gene table (`gene_tables`: ids or names, versions stripped on both sides) when given, else by its ID
+/** sclab's assign_summary (dev96; dev98 ids without an id prefix): an extra's genes exactly; else the first component
+ *  (reference order) that has the gene: by its gene table (`gene_tables`: ids or names, versions stripped on both sides,
+ *  a gene also without its id prefix, the table's ids always) when given, else by its ID
  *  patterns (searched, no stripping; a named assembly uses its organism-level genomes' patterns). Rows carry `method`
  *  ("table" | "pattern" | "list"; null for the genes of none), `n_table` and `ambiguous` (a component's genes another
  *  component's table also has). */
@@ -243,7 +269,8 @@ export function assignSummary(reg: Registry, reference: string, names: readonly 
     if (k == null) {
       const winner = res.find((x) => x.re.test(n))?.g ?? null;
       const g = unversioned(n);
-      const hits = genomeIds.filter((id) => (id in tables ? keys[id].keys.has(g) : id === winner));
+      const bare = stripIdPrefix(g); // gene:ENSG… is in a table of ENSG…
+      const hits = genomeIds.filter((id) => (id in tables ? keys[id].keys.has(g) || keys[id].keys.has(bare) : id === winner));
       k = hits[0] ?? null;
       if (k != null && hits.filter((id) => id in tables).length > 1) ambiguous.set(k, (ambiguous.get(k) ?? 0) + 1);
     }

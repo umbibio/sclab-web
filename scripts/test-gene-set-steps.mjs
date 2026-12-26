@@ -71,7 +71,7 @@ eq(G.geneSetHistoryParams('gene_set_scores', { sets: [{ id: 'gene_set:Mito', nam
   { sets: ['Mitochondrial (2 genes)'], layer: 'counts', columns: ['pct_counts_gene_set_Mito'] }, 'History: Gene sets by name and count, no library');
 eq(G.geneSetHistoryParams('gene_set_scores', { reference: 'r', gene_tables: { 'builtin:GRCh38': { gene_id: ['a', 'b', 'c'], gene_name: ['A', null, 'C'] }, 'builtin:ME49': ['x'] } }, (id) => (id === 'builtin:GRCh38' ? 'Human' : 'T. gondii')),
   { reference: 'r', gene_tables: ['Human (3 genes)', 'T. gondii (1 gene)'] }, 'History: gene tables by genome and size, not the lists');
-// sclab dev97: recorded by reference ({source, n, sha}); a table without a source reads the same
+// sclab dev97+: recorded by reference ({source, n, sha}); a table without a source reads the same
 eq(G.geneSetHistoryParams('gene_set_scores', { gene_tables: { 'builtin:GRCh38': { source: '/files/ab/h.gtf', n: 3, sha: 'sha256:00' }, 'builtin:ME49': { source: null, n: 1, sha: 'sha256:01' } } }, (id) => (id === 'builtin:GRCh38' ? 'Human' : 'T. gondii')),
   { gene_tables: ['Human (3 genes)', 'T. gondii (1 gene)'] }, 'History: gene tables recorded by reference, by genome and size');
 eq(G.geneSetHistoryParams('enrichment', { method: 'ora', collections: [{ id: 'c', name: 'Markers A', sets: [{ id: 's', genes: { __summary__: 'list', len: 60 } }] }], gene_lists: { Mine: ['x'] } }),
@@ -160,13 +160,14 @@ await settle(GS);
 eq(await steps.run(GS), true, 'a second run');
 eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
 
-// ---------------------------------------------------------------- sclab dev97: gene tables by reference, their sources
+// ---------------------------------------------------------------- sclab dev97+: gene tables by reference, their sources
 {
-  // GRCh38's table made from a GTF (Make gene table: the GTF kept in Files, named in the table's meta); ME49's uploaded
+  // GRCh38's table made from a GTF (Make gene table: the GTF kept in Files, named in the table's meta); ME49's uploaded,
+  // its IDs with NCBI's gene- prefix (read without it, as sclab dev98 reads them)
   const gtf = (await files.call('files.add', { file: new File(['##gtf\n1\tx\tgene\t1\t9\t.\t+\t.\tgene_id "G1"; gene_name "MT-CO1";\n'], 'human.gtf'), name: 'human.gtf', kind: 'gene_table' })).file;
   let tab = (await files.call('files.add', { file: new File(['gene_id\tgene_name\nG1\tMT-CO1\n'], 'human_genes.tsv'), name: 'human_genes.tsv', kind: 'gene_table' })).file;
   tab = (await files.call('files.set_meta', { sha256: tab.sha256, meta: { source: { name: 'human.gtf', sha256: gtf.sha256, feature: 'gene', id_from: 'gene_id', columns: ['gene_name'], location: false } } })).file;
-  const up = (await files.call('files.add', { file: new File(['gene_id\nTG1\n'], 'me49.tsv'), name: 'me49.tsv', kind: 'gene_table' })).file;
+  const up = (await files.call('files.add', { file: new File(['gene_id\ngene-TG1\n'], 'me49.tsv'), name: 'me49.tsv', kind: 'gene_table' })).file;
   await files.load();
   await genomeStore.put('annotations', { id: 'annotation:E113', genome: 'builtin:GRCh38', release: 'Ensembl 113', table: tab.path });
   await genomeStore.put('annotations', { id: 'annotation:T68', genome: 'builtin:ME49', release: 'ToxoDB 68', table: up.path });
@@ -174,20 +175,26 @@ eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
   await Promise.all([library.loadIndex(tab.path), library.loadIndex(up.path)]);
   geneSetsUi.setGenome(GS, true);
   await settle(GS);
-  eq(steps.values[GS].gene_table_sources, { 'builtin:GRCh38': gtf.path }, 'gene_table_sources: the GTF a table was made from; none for an upload');
+  eq(steps.values[GS].gene_table_sources, { 'builtin:GRCh38': tab.path, 'builtin:ME49': up.path }, "gene_table_sources: each table's own TSV (made or uploaded)");
+  eq(steps.values[GS].gene_tables['builtin:ME49'], { gene_id: ['TG1'] }, 'the uploaded table sent with its IDs read without gene-');
   eq(Object.keys(steps.values[GS].gene_tables).sort(), ['builtin:GRCh38', 'builtin:ME49'], 'both tables sent');
   eq(steps.values[GS].registry.annotations.filter((a) => 'table' in a), [], 'the registry goes without its gene tables');
   eq(await steps.run(GS), true, 'Gene sets with gene tables');
   const entry = dataset.summary.history.at(-1);
   eq(entry.params.gene_tables, {
-    'builtin:GRCh38': { source: gtf.path, n: 1, sha: geneTableSha({ gene_id: ['G1'], gene_name: ['MT-CO1'] }) },
-    'builtin:ME49': { source: null, n: 1, sha: geneTableSha({ gene_id: ['TG1'] }) },
-  }, 'History: each table by reference, {source, n, sha}');
+    'builtin:GRCh38': { source: tab.path, n: 1, sha: geneTableSha({ gene_id: ['G1'], gene_name: ['MT-CO1'] }) },
+    'builtin:ME49': { source: up.path, n: 1, sha: geneTableSha({ gene_id: ['gene-TG1'] }) },
+  }, 'History: each table by reference, {source, n, sha}, its TSV the source');
   eq('gene_table_sources' in entry.params, false, 'gene_table_sources not recorded');
   const SP = (id) => ({ 'builtin:GRCh38': 'Human', 'builtin:ME49': 'T. gondii' })[id] ?? id;
-  eq(G.geneSetHistoryParams('gene_set_scores', entry.params, SP).gene_tables, ['Human (1 gene)', 'T. gondii (1 gene)'], 'History reads "Human (1 gene)"');
-  // a replay of it: refused before anything applies (ME49's table has no source), sclab's reason shown as is
-  const err = await runtime.backend.call('session.replay', { entries: [entry] }).then(() => null, (e) => e);
+  const shown = G.geneSetHistoryParams('gene_set_scores', entry.params, SP);
+  eq(shown.gene_tables, ['Human (1 gene)', 'T. gondii (1 gene)'], 'History reads "Human (1 gene)"');
+  eq(JSON.stringify(shown).includes('/files/') || JSON.stringify(shown).includes('sha256:'), false, 'History shows no source path or sha');
+  eq(await runtime.backend.call('session.replay', { entries: [entry] }).then(() => '', (e) => e.message), '', 'a replay of it: the sources read again');
+  // an entry whose table was recorded without a source (one the backend dropped): refused before anything applies
+  const unsourced = { ...entry, params: { ...entry.params, gene_tables: { ...entry.params.gene_tables, 'builtin:ME49': { ...entry.params.gene_tables['builtin:ME49'], source: null } } } };
+  eq(G.geneSetHistoryParams('gene_set_scores', unsourced.params, SP).gene_tables, ['Human (1 gene)', 'T. gondii (1 gene)'], 'History reads the same without a source');
+  const err = await runtime.backend.call('session.replay', { entries: [unsourced] }).then(() => null, (e) => e);
   const why = replayRefusal(err?.message);
   eq(!!why?.startsWith("The gene table of 'builtin:ME49' (1 rows, sha256:") && why.includes('was recorded without its source'), true, `the refusal's reason (${why})`);
   eq(FILES_TEXT.replayRefused('Gene sets', why), `Replay stopped at Gene sets · ${why}`, 'the toast: the reason as sclab gives it');

@@ -86,7 +86,8 @@ Designer's spec (2026-12-18), strings verbatim.
 - "gene" is what sclab reads for it: every gene-level type (`gene`, `pseudogene`, `*_gene`). Its count in "Feature type" is their sum.
 - The scan lists the attributes of the default type; another type's come with `gene_table.scan` `feature` (one more pass; the dialog asks on choosing it).
 - sclab has no progress hook: "Reading" shows the start and the end.
-- An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `description`, `seqid`, ...) is read as the ID of a separate pass.
+- An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `seqid`, ...) is read as the ID of a separate pass; `description` is sclab's own `description` column (the attribute, as written).
+- IDs (sclab 0.5.0.dev98): one leading `gene:`, `gene-`, `transcript:`, `transcript-`, `rna-` or `cds-` is stripped whatever "ID from" is (Ensembl GFF3 `ID=gene:ENSG…` gives `ENSG…`), so are the columns read as an ID pass. Attach gene info's retry strips them too, with versions, on both sides. The mock (`mockGeneInfo.ts`) and the app's own readers (`src/lib/geneIds.ts`) use the same list.
 
 ## Make gene table: Genome and Release (designer, 2026-12-21, strings verbatim)
 

@@ -239,24 +239,17 @@ class LibraryStore {
     return Object.keys(out).length ? out : null;
   }
 
-  /** Where a replay reads each read gene table again (gene_set_scores' `gene_table_sources`, sclab dev97: it records a
-   *  table by reference, {source, n, sha}, and re-reads `source` with gtf_genes). The app's gene tables are TSV files
-   *  gtf_genes doesn't read, so a table's source is the GFF / GTF it was made from (Make gene table, kept in Files: its
-   *  path here), else its release's URL (an annotation read from a URL); none for a table that came from neither (an
-   *  upload, a hosted table): recorded without a source. The backend keeps only those that read back to the same table
-   *  (genomes.table_sources). null: none. */
+  /** Where a replay reads each read gene table again (gene_set_scores' `gene_table_sources`; sclab records a table by
+   *  reference, {source, n, sha}, and reads `source` with read_gene_source, GTF / GFF3 or TSV / CSV): the table's own
+   *  file (its TSV in Files: made with Make gene table, uploaded or hosted). The backend sends sclab only those that
+   *  hold the table sent (genomes.table_sources: sclab dev98 refuses a run whose source doesn't); a table whose file
+   *  sclab reads otherwise (no gene_id / id / ID column, another name column) is recorded without a source. null: none. */
   tableSources(r: Reference): Record<string, string> | null {
     const reg = genomeStore.reg;
-    const bySha = files.bySha;
     const out: Record<string, string> = {};
     for (const c of r.components) {
       const t = componentView(reg, c).table;
-      if (!t || !this.indexes[t]) continue;
-      const made = bySha.get(libRef(t)?.sha256 ?? '')?.meta?.source?.sha256;
-      const gff = made ? bySha.get(made) : undefined;
-      const url = c.annotation ? reg.annotations.find((a) => a.id === c.annotation)?.url : null;
-      if (gff) out[c.genome] = gff.path;
-      else if (typeof url === 'string' && /^https?:\/\//.test(url)) out[c.genome] = url;
+      if (t && this.indexes[t] && libRef(t)) out[c.genome] = t;
     }
     return Object.keys(out).length ? out : null;
   }

@@ -10,6 +10,7 @@
 // countMatches mirrors count_matches (JS and Python regexes differ: lookbehind, named groups, inline flags),
 // sniffAnnotation mirrors sniff_annotation (plus the release a VEuPathDB file name gives).
 import { PRESET_DATA } from './genomePresets.ts';
+import { GENE_ID_RE } from './geneIds.ts';
 
 // ---------------------------------------------------------------- the format (v2)
 
@@ -853,7 +854,7 @@ export function sniffAnnotation(name: string, head: string): Sniff {
     const c = l.split('\t');
     if (c.length < 9) continue;
     if (c[1] && c[1] !== '.') sources.push(c[1]);
-    const id = /(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/.exec(c[8])?.[1];
+    const id = GENE_ID_RE.exec(c[8])?.[1];
     if (id) ids.push(id);
     if (ids.length >= 200) break;
   }

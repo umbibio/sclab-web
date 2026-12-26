@@ -2,6 +2,7 @@
 // reading (scan, preview, make; plain text only, no gzip) and the step Attach gene info (its panel extras and its run).
 // Pure: the mock passes the file texts and its var frame.
 import type { GeneInfoPanel, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
+import { stripIdPrefix } from '../geneIds.ts';
 
 // ---------------------------------------------------------------- GFF3 / GTF
 
@@ -91,6 +92,9 @@ export function gffScan(name: string, text: string): GeneTableScan {
 }
 
 const clean = (v: unknown) => (v == null ? '' : String(v).replace(/[\t\r\n]/g, ' '));
+/** Attributes named like read_gene_annotation's own columns: gene_info.py reads them as the id of another pass, so
+ *  sclab dev98 strips an id prefix from them as from the id (description excepted: sclab's own column, as written). */
+const ID_PASS = new Set(['gene_id', 'gene_id_version', 'symbol', 'biotype', ...LOCATION]);
 
 export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { header: string[]; rows: string[][]; repeats: number; no_id: number } {
   if (!o.id_from) throw new Error('Choose an ID column');
@@ -105,7 +109,7 @@ export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { hea
     gff3 ??= isGff3(r.attrs);
     if (r.type !== o.feature) continue;
     const a = parseAttributes(r.attrs, gff3);
-    const id = a[o.id_from];
+    const id = a[o.id_from] ? stripIdPrefix(a[o.id_from]) : ''; // sclab dev98: without an id prefix, any id_attr
     if (!id) {
       noId++;
       continue;
@@ -115,7 +119,7 @@ export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { hea
       continue;
     }
     seen.add(id);
-    rows.push([id, ...cols.map((c) => a[c] ?? ''), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : [])].map(clean));
+    rows.push([id, ...cols.map((c) => (ID_PASS.has(c) && a[c] ? stripIdPrefix(a[c]) : (a[c] ?? ''))), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : [])].map(clean));
   }
   return { header, rows, repeats, no_id: noId };
 }
@@ -155,10 +159,11 @@ export function readGeneTable(path: string, text: string): { columns: string[]; 
 }
 
 const VERSION = /\.\d+(_PAR_Y)?$/;
-const strip = (s: string) => s.replace(VERSION, '$1');
+/** the retry's form: versions and (sclab dev98) an id prefix stripped */
+const strip = (s: string) => stripIdPrefix(s).replace(VERSION, '$1');
 
-/** Positions in `ids` of each key (-1: none): as given, then versions stripped when that matches more; a repeated ID
- *  takes its first row. */
+/** Positions in `ids` of each key (-1: none): as given, then versions and id prefixes (gene:, rna-, …) stripped when that
+ *  matches more; a repeated ID takes its first row. */
 export function matchIds(keys: readonly (string | null)[], ids: readonly (string | null | undefined)[]): { pos: number[]; strip: boolean } {
   let best = { pos: keys.map(() => -1), strip: false, hits: 0 };
   for (const s of [false, true]) {

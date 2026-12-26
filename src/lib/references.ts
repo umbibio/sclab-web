@@ -11,6 +11,7 @@
 // `parse_gene_list` and `match`; GO collections (ids "go:BP:<gaf>", set ids GO ids) come from `read_obo` + `read_gaf` +
 // `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
 import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
+import { stripIdPrefix } from './geneIds.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
@@ -315,8 +316,9 @@ export interface SummaryRow {
 }
 
 /** The registry document Gene Set Scores sends (`registry`): its annotations without their gene table (`table`: a TSV in
- *  Files, which sclab never reads but would record as the table's source, one a replay can't read: sclab dev97 reads a
- *  source with gtf_genes). The tables go as `gene_tables`, their GFF / GTF as `gene_table_sources`. */
+ *  Files, as the browser names it; sclab dev98 would read it as the table's source at every run, unlocalized on a
+ *  kernel, and record it, with a warning, without a source when it doesn't hold the table). The tables go as
+ *  `gene_tables`, their files as `gene_table_sources` (checked by the backend first: genomes.table_sources). */
 export function withoutTables<D extends { annotations: Record<string, unknown>[] }>(doc: D): D {
   return { ...doc, annotations: doc.annotations.map(({ table: _t, ...a }) => (void _t, a)) };
 }
@@ -362,7 +364,8 @@ export interface GeneIndex {
   names: string[];
 }
 
-/** A gene table (TSV with a header; the first column the ID; a Name / gene_name / symbol column the name). */
+/** A gene table (TSV with a header; the first column the ID, without an id prefix such as gene: or rna-, as sclab dev98
+ *  reads ids; a Name / gene_name / symbol column the name). */
 export function geneIndexOf(text: string): GeneIndex {
   const lines = text.split(/\r?\n/).filter(Boolean);
   const head = (lines.shift() ?? '').split('\t');
@@ -371,7 +374,7 @@ export function geneIndexOf(text: string): GeneIndex {
   const names: string[] = [];
   for (const l of lines) {
     const c = l.split('\t');
-    ids.push(c[0] ?? '');
+    ids.push(stripIdPrefix(c[0] ?? ''));
     names.push(ni > 0 ? (c[ni] ?? '') : '');
   }
   return { ids, names };
