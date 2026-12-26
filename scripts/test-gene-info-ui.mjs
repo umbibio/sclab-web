@@ -201,9 +201,13 @@ await pickTable(fBig);
   has(h, 'aria-checked="true" class="on">Replace</button>', 'Replace by default');
   has(h, 'aria-checked="false">Keep both</button>', 'Keep both');
   has(h, 'aria-checked="false">Skip</button>', 'Skip');
-  has(h, '<th scope="col">ID</th><th scope="col">Name</th><th scope="col">product</th><th scope="col">symbol</th>', 'Preview: the ID then the chosen columns');
+  has(h, '<th scope="col">ID</th><th scope="col">Name</th><th scope="col" class="desc">product</th><th scope="col">symbol</th>', 'Preview: the ID then the chosen columns; product a Description column');
   eq((h.match(/<tr><td class="mono">/g) ?? []).length, 5, 'Preview: 5 matched rows');
-  has(h, `<td class="mono">${idOf(0)}</td><td>gn0</td>`, 'Preview: a matched row');
+  has(h, `<td class="mono">${idOf(0)}</td><td>gn0</td>`, 'Preview: a matched row (names sans, IDs mono)');
+  ok(/<table class="pv fit" data-gi="preview">/.test(h), 'Preview: a Description column: the table fills the panel');
+  const d0 = /<td class="desc"( title="([^"]*)")?><span class="clip">([^<]*)<\/span><\/td>/.exec(h);
+  ok(d0, 'Preview: the Description cell, cut in a span');
+  eq(d0 && d0[1] ? d0[2] : d0?.[3], d0?.[3], 'Preview: the full text in its tooltip (none when blank)');
   eq(steps.reasons(key).blocked, null, 'Run enabled');
 
   // unchecking a column: the preview follows

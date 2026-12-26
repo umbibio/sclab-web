@@ -1,8 +1,9 @@
 <!-- Make gene table (docs/contracts/gene-info.md §2): the GFF / GTF at the top (monospace; none given: a list of the ones
      the backend reads), Genome (grouped select, the dashed suggestion) and Release (combo box) for the link to a release,
-     Feature type (with counts), ID from (with a sample; amber repeats line), Columns (fill %, checked
+     Feature type (with counts), ID from (with a sample cut to one short line; not the description attributes; amber
+     repeats line), Columns (fill %, checked
      over 50%; one "Description" row whatever the source, muted "from <source>"; Location off), the first 5 rows (the
-     Description last, max 320 px, its full text in a tooltip), File name, Cancel / Save table / Save and attach (a dataset open; with a
+     Description last, filling the width left, 120-320 px, its full text in a tooltip), File name, Cancel / Save table / Save and attach (a dataset open; with a
      release that has a table: the replace question in the footer). Large
      files: "Reading 120 of 340 MB" with a bar. State: state/geneTable.svelte.ts (one MakeGeneTable per opening). -->
 <script lang="ts">
@@ -109,7 +110,7 @@
           <label class="lbl">
             {G.idFrom}
             <select name="gt-id" class="field" data-sc="field" value={d.idFrom} onchange={(e) => d.setIdFrom(e.currentTarget.value)}>
-              {#each d.attributes as a (a.key)}<option value={a.key}>{G.idOpt(a.key, a.sample)}</option>{/each}
+              {#each d.idChoices as a (a.key)}<option value={a.key}>{G.idOpt(a.key, a.sample)}</option>{/each}
             </select>
           </label>
         </div>
@@ -134,11 +135,11 @@
             {G.preview}
             {#if d.preview.rows.length}
               <div class="pv" data-gt-preview>
-                <table>
+                <table class:fit={d.preview.header.slice(1).includes(DESCRIPTION)}>
                   <thead><tr>{#each d.preview.header as h, i (i)}<th class:desc={i > 0 && h === DESCRIPTION}>{h}</th>{/each}</tr></thead>
                   <tbody>
                     {#each d.preview.rows as r, i (i)}<tr
-                        >{#each r as c, j (j)}{#if j > 0 && d.preview.header[j] === DESCRIPTION}<td class="desc" title={c || undefined}>{c}</td>{:else}<td class:sc-num={j > 0 && isNumberText(c)}>{c}</td>{/if}{/each}</tr
+                        >{#each r as c, j (j)}{#if j > 0 && d.preview.header[j] === DESCRIPTION}<td class="desc" title={c || undefined}><span class="clip">{c}</span></td>{:else}<td class:sc-num={j > 0 && isNumberText(c)}>{c}</td>{/if}{/each}</tr
                       >{/each}
                   </tbody>
                 </table>
@@ -257,6 +258,7 @@
   }
   .field {
     min-width: 0;
+    text-overflow: ellipsis;
   }
   .picks {
     margin: 0;
@@ -319,9 +321,22 @@
     color: var(--sc-muted);
     border-bottom: 1px solid var(--sc-line-soft);
   }
-  /* the Description: last, one line, cut with an ellipsis (the full text in the cell's tooltip) */
+  /* the Description column: the width the other columns leave (the table fills its box; the column's own width
+     120 px, so it never widens the table), its text one line of at most 320 px, cut with an ellipsis */
+  .fit {
+    width: 100%;
+  }
   .desc {
+    width: 100%;
+    min-width: 120px;
+    max-width: 120px;
+  }
+  .clip {
+    display: block;
     max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .src {
     color: var(--sc-muted);

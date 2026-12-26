@@ -19,6 +19,9 @@ import { geneInfoUi, type MakeSource } from './geneInfo.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 
+/** "ID from": the longest sample an option shows (characters, the ellipsis included) */
+export const ID_SAMPLE_MAX = 24;
+
 /** The dialog's strings: the spec's verbatim; "invented" where the spec gave none. */
 export const GENE_TABLE_TEXT = {
   title: 'Make gene table',
@@ -26,8 +29,11 @@ export const GENE_TABLE_TEXT = {
   /** "gene · 8,322" */
   featureOpt: (type: string, count: number) => `${type} · ${fmtInt(count)}`,
   idFrom: 'ID from',
-  /** "ID · TGME49_200010" */
-  idOpt: (key: string, sample: string) => (sample ? `${key} · ${sample}` : key),
+  /** "ID · TGME49_200010": the sample one line, cut with an ellipsis */
+  idOpt: (key: string, sample: string) => {
+    const one = sample.replace(/\s+/g, ' ').trim();
+    return one ? `${key} · ${one.length > ID_SAMPLE_MAX ? `${one.slice(0, ID_SAMPLE_MAX - 1).trimEnd()}…` : one}` : key;
+  },
   /** "1,203 repeats · the first row is kept" */
   repeats: (n: number) => `${fmtInt(n)} ${n === 1 ? 'repeat' : 'repeats'} · the first row is kept`,
   columns: 'Columns',
@@ -247,6 +253,17 @@ export class MakeGeneTable {
     return this.scan?.attributes[this.feature] ?? [];
   }
 
+  /** the attributes that feed the chosen feature type's Description (description, gene_description) */
+  private get fed(): Set<string> {
+    return new Set(this.scan?.description?.[this.feature]?.keys ?? []);
+  }
+
+  /** "ID from": the attributes but the ones the Description is read from */
+  get idChoices(): GeneTableScan['attributes'][string] {
+    const fed = this.fed;
+    return this.attributes.filter((a) => !fed.has(a.key));
+  }
+
   /** the chosen feature type's normalized Description (null: no row has one, or its attribute is the ID) */
   get description(): GeneTableDescription | null {
     const d = this.scan?.description?.[this.feature] ?? null;
@@ -362,7 +379,9 @@ export class MakeGeneTable {
   }
 
   private applyFeature(type: string, refresh: boolean) {
-    this.idFrom = this.scan?.id_default[type] ?? this.scan?.attributes[type]?.[0]?.key ?? '';
+    const ids = this.idChoices;
+    const def = this.scan?.id_default[type];
+    this.idFrom = (def && ids.some((a) => a.key === def) ? def : ids[0]?.key) ?? '';
     this.columns = this.columnChoices.filter((a) => a.filled > 0.5).map((a) => a.key);
     if (refresh) this.schedule();
   }

@@ -4,11 +4,12 @@
      its overlap ("gene_id · 18,204 matched"); "Match on" (Gene IDs, or a names column of the dataset: shown when it has
      one); the match line ("18,204 of 20,113 genes matched", amber below half with "· check the ID column"; none matched:
      Run's reason says so); "Columns", every column but the ID, a column the dataset has already tagged amber "exists";
-     "If a column exists" Replace | Keep both | Skip; "Preview", the first 5 matched rows with the chosen columns. The
+     "If a column exists" Replace | Keep both | Skip; "Preview", the first 5 matched rows with the chosen columns (a Description column fills the width left, 120-320 px,
+     cut, its text in a tooltip). The
      table read and matched by Python (panel_state's `gene_info`, sclab_web.gene_info); strings: state/geneInfoStep.ts. -->
 <script lang="ts">
   import type { PanelState, ParamSchema } from '../../backend';
-  import { fileParamField } from '../../files';
+  import { descColumn, fileParamField } from '../../files';
   import { isNumberText } from '../../nb';
   import { geneInfoUi } from '../../state/geneInfo.svelte';
   import { GI_TEXT as T, matchLine } from '../../state/geneInfoStep';
@@ -33,6 +34,8 @@
   const exists = $derived(new Set(info?.exists ?? []));
   const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
   const pv = $derived(info?.preview ?? null);
+  /** the preview's Description column (not the ID column): fills the width left, cut, its text in a tooltip */
+  const desc = $derived(pv ? ((i) => (i > 0 ? i : -1))(descColumn(pv.columns)) : -1);
 
   /** a table chosen: the ID column and columns back to their defaults (a hosted table's citation is found by its
    *  file's fingerprint, Citations) */
@@ -108,11 +111,13 @@
         <span class="lbl">{T.preview}</span>
         {#if pv.rows.length}
           <div class="pvwrap">
-            <table class="pv" data-gi="preview">
-              <thead><tr>{#each pv.columns as c, i (i)}<th scope="col">{c}</th>{/each}</tr></thead>
+            <table class="pv" class:fit={desc > 0} data-gi="preview">
+              <thead><tr>{#each pv.columns as c, i (i)}<th scope="col" class:desc={i === desc}>{c}</th>{/each}</tr></thead>
               <tbody>
                 {#each pv.rows as r, i (i)}
-                  <tr>{#each r as x, j (j)}<td class:mono={j === 0} class:sc-num={j > 0 && isNumberText(x)}>{x ?? ''}</td>{/each}</tr>
+                  <tr
+                    >{#each r as x, j (j)}{#if j === desc}<td class="desc" title={x || undefined}><span class="clip">{x ?? ''}</span></td>{:else}<td class:mono={j === 0} class:sc-num={j > 0 && isNumberText(x)}>{x ?? ''}</td>{/if}{/each}</tr
+                  >
                 {/each}
               </tbody>
             </table>
@@ -248,6 +253,23 @@
   }
   .pv tr:last-child td {
     border-bottom: 0;
+  }
+  /* the Description column: the width the other columns leave (the table fills its box; the column's own width
+     120 px, so it never widens the table), its text one line of at most 320 px, cut with an ellipsis */
+  .fit {
+    width: 100%;
+  }
+  .pv .desc {
+    width: 100%;
+    min-width: 120px;
+    max-width: 120px;
+  }
+  .clip {
+    display: block;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mono {
     font-family: var(--sc-font-mono);
