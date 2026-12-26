@@ -214,9 +214,9 @@ def scan(path: str, progress=None, feature: str | None = None) -> dict:
     "default_feature" ("gene" when the file has gene-level rows, else the most common type), "attributes": {type:
     [{"key", "filled" (the share of the type's rows with a value), "sample" (the first value)}]} (in the order first
     seen), "id_default": {type: key}, "description": {type: the normalized Description's {filled, sample, source,
-    keys} or None (:func:`_scan_attributes`)}}``. ``attributes`` has the default feature and every ``feature`` asked for so far
-    (each costs a pass over the file; ``feature``: read that type's too). ``"gene"`` is every gene-level type, as
-    sclab reads it. ValueError (NO_FEATURES) without a data line."""
+    keys} or None (:func:`_scan_attributes`)}}``. ``attributes`` has the default feature and every ``feature`` asked
+    for so far (each costs a pass over the file; ``feature``: read that type's too). ``"gene"`` is every gene-level
+    type, as sclab reads it. ValueError (NO_FEATURES) without a data line."""
     key = _version(path)
     if _SCAN.get("key") != key:
         _SCAN.clear()

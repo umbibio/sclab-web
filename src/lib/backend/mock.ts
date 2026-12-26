@@ -230,14 +230,16 @@ function mockObs(): MockFrame {
  *  (IDs without names: the gene info offer). Set before the dataset opens. */
 export const mockGeneLayout = { ids: false, names: true };
 /** A synthetic GFF3 / GTF of the mock's genes (files.add of an annotation URL): one gene per var name, ID SYNG000001…,
- *  Name the var name. */
+ *  Name the var name, and the mock's descriptions where a gene has one (GFF3 description=, GTF gene_description: Make
+ *  gene table's Description row). */
 function mockAnnotation(names: readonly string[], gtf: boolean): string {
   const id = (i: number) => `SYNG${String(i + 1).padStart(6, '0')}`;
-  const rows = names.map((n, i) =>
-    gtf
-      ? `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tgene_id "${id(i)}"; gene_name "${n}";`
-      : `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tID=${id(i)};Name=${n}`,
-  );
+  const rows = names.map((n, i) => {
+    const d = mockDescOf(i);
+    return gtf
+      ? `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tgene_id "${id(i)}"; gene_name "${n}";${d ? ` gene_description "${d}";` : ''}`
+      : `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tID=${id(i)};Name=${n}${d ? `;description=${encodeURIComponent(d)}` : ''}`;
+  });
   return `${gtf ? '#!genome-build mock' : '##gff-version 3'}\n${rows.join('\n')}\n`;
 }
 const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
