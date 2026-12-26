@@ -419,7 +419,20 @@ runtime.backend.gffMs = 5;
     g('chrA', 'gene', 200, 290, '+', 'gene_id "XYZ_500003"; gene_description "kinase B";'),
     g('chrA', 'gene', 300, 390, '+', 'gene_id "XYZ_500004";'),
   ]);
-  const cases = [['ncbi.gff3', NCBI, 'ID', ['Name', 'description']], ['d.gtf', GTF_D, 'gene_id', ['description']], ['toy.gff3', GFF3, 'ID', ['description', 'Name']]];
+  // NCBI's prefixes (sclab dev99): products under gene- ids (the first child with one: an exon without product skipped, a
+  // CDS under the mRNA not the gene's), a gene's own gene_description losing to its child's product, ID from Name not
+  // stripped ("gene-rich" kept), a gene without children (no Description)
+  const NCBI_PREFIXED = '##gff-version 3\n' + tsv([
+    g('chrB', 'gene', 1, 90, '+', 'ID=gene-XYZ_600001;Name=gene-rich1'),
+    g('chrB', 'exon', 1, 90, '+', 'ID=exon-XYZ_600001-1;Parent=gene-XYZ_600001'),
+    g('chrB', 'mRNA', 1, 90, '+', 'ID=rna-XYZ_600001.1;Parent=gene-XYZ_600001;product=kinase%2C%20putative'),
+    g('chrB', 'CDS', 1, 90, '+', 'ID=cds-XYZ_600001.1;Parent=rna-XYZ_600001.1;product=other'),
+    g('chrB', 'gene', 100, 190, '+', 'ID=gene-XYZ_600002;Name=n2;gene_description=its%20own'),
+    g('chrB', 'ncRNA', 100, 190, '+', 'ID=rna-XYZ_600002.1;Parent=gene-XYZ_600002;product=lncRNA%202'),
+    g('chrB', 'gene', 200, 290, '+', 'ID=gene-XYZ_600003;Name=n3'),
+  ]);
+  const cases = [['ncbi.gff3', NCBI, 'ID', ['Name', 'description']], ['ncbi2.gff3', NCBI_PREFIXED, 'Name', ['ID', 'description']],
+    ['ncbi3.gff3', NCBI_PREFIXED, 'ID', ['Name', 'description']], ['d.gtf', GTF_D, 'gene_id', ['description']], ['toy.gff3', GFF3, 'ID', ['description', 'Name']]];
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'gene-desc-'));
   for (const [name, body] of cases) writeFileSync(join(dir, name), body);
   const PY = `
@@ -443,6 +456,11 @@ print(json.dumps(out))
     eq(round(s.description.gene), round(want.description), `${name}: the Description row as Python's`);
     eq([t.header, t.rows], [want.header, want.rows], `${name}: the table as Python's`);
   }
+  eq(py['ncbi.gff3'].description, { filled: 1, sample: 'own text', source: 'description', keys: ['description'] }, "NCBI: every gene a Description (sclab dev99's child product=), the source a tie: the first seen");
+  eq(py['ncbi.gff3'].rows.map((r) => r[2]), ['own text', 'protein 2'], 'NCBI: the gene\'s own description wins, else its mRNA\'s product');
+  eq(py['ncbi2.gff3'].description.source, 'product (mRNA)', 'NCBI: the source "product (mRNA)", most rows');
+  eq(py['ncbi2.gff3'].rows, [['gene-rich1', 'gene-XYZ_600001', 'kinase, putative'], ['n2', 'gene-XYZ_600002', 'lncRNA 2'], ['n3', 'gene-XYZ_600003', '']], 'NCBI: ID from Name kept whole (an ID column as written too), products URL-decoded, before gene_description');
+  eq(py['ncbi3.gff3'].rows.map((r) => r[0]), ['XYZ_600001', 'XYZ_600002', 'XYZ_600003'], 'NCBI: ID from ID without gene-');
   section('Description: mock and Python agree');
 }
 

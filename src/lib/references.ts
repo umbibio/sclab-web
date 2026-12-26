@@ -11,7 +11,7 @@
 // `parse_gene_list` and `match`; GO collections (ids "go:BP:<gaf>", set ids GO ids) come from `read_obo` + `read_gaf` +
 // `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
 import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
-import { stripIdPrefix } from './geneIds.ts';
+import { pickColumn, stripIdPrefix, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from './geneIds.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
@@ -364,18 +364,24 @@ export interface GeneIndex {
   names: string[];
 }
 
-/** A gene table (TSV with a header; the first column the ID, without an id prefix such as gene: or rna-, as sclab dev98
- *  reads ids; a Name / gene_name / symbol column the name). */
+/** A gene table (TSV with a header), its columns picked as sclab dev99's read_gene_table picks them (pickColumn): the ID
+ *  column the first of gene_id, id, ID, Gene stable ID (as written, else ignoring case, spaces and underscores), else
+ *  the first column (Make gene table's "ID from", e.g. locus_tag: sclab doesn't read it as one, so such a table is
+ *  recorded without a source); its ids without an id prefix such as gene: or rna- (sclab dev98). The name column the
+ *  first of gene_name, name, symbol, Name, gene_symbol, Gene name; none when that is the first column taken as the ID. */
 export function geneIndexOf(text: string): GeneIndex {
   const lines = text.split(/\r?\n/).filter(Boolean);
   const head = (lines.shift() ?? '').split('\t');
-  const ni = head.findIndex((h) => /^(name|gene_name|gene_symbol|symbol)$/i.test(h.trim()));
+  const idCol = pickColumn(head, TABLE_ID_COLUMNS);
+  const ii = idCol === null ? 0 : head.indexOf(idCol);
+  const nameCol = pickColumn(head, TABLE_NAME_COLUMNS);
+  const ni = nameCol === null ? -1 : head.indexOf(nameCol);
   const ids: string[] = [];
   const names: string[] = [];
   for (const l of lines) {
     const c = l.split('\t');
-    ids.push(stripIdPrefix(c[0] ?? ''));
-    names.push(ni > 0 ? (c[ni] ?? '') : '');
+    ids.push(stripIdPrefix(c[ii] ?? ''));
+    names.push(ni >= 0 && ni !== ii ? (c[ni] ?? '') : '');
   }
   return { ids, names };
 }

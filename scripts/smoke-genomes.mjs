@@ -146,6 +146,12 @@ eq([gs3.params.gene_tables['genome:SY1'].source, gs3.params.gene_tables['genome:
 py.FS.writeFile('/data/other_genes.tsv', `gene_id\tgene_name\nID0.1\t${tableNames[0]}\n`);
 const gs4 = await call('step.run', { step: 'gene_set_scores', params: { ...tsvParams, gene_table_sources: { 'genome:SY1': '/data/other_genes.tsv' } } });
 eq([gs4.entry.status, gs4.entry.params.gene_tables['genome:SY1'].source, 'pct_counts_genome_SY1' in Object.fromEntries(gs4.summary.obs.map((o) => [o.name, 1]))], ['success', null, true], 'a mismatched source: recorded as null, the run not failed');
+// sclab dev99: BioMart's headers, read alike by the app (geneIndexOf) and sclab (read_gene_table): the source kept
+const biomart = ['Gene stable ID\tGene name\tGene description', ...tableNames.map((x, i) => `ID${i}.1\t${x}\tp ${i}`)].join('\n') + '\n';
+py.FS.writeFile('/data/sy_biomart.tsv', biomart);
+const bmTable = R.geneTableWire(R.geneIndexOf(biomart));
+const gs5 = (await call('step.run', { step: 'gene_set_scores', params: { ...gsParams, gene_tables: { 'genome:SY1': bmTable }, gene_table_sources: { 'genome:SY1': '/data/sy_biomart.tsv' } } })).entry;
+eq([gs5.params.gene_tables['genome:SY1'].source, gs5.params.gene_tables['genome:SY1'].sha, 'gene_table_source_mismatch' in gs5.params], ['/data/sy_biomart.tsv', ref1.sha, false], "a BioMart TSV recorded as its source (the same sha as the GTF)");
 // Make gene table from a GFF3 with "ID from" ID (Ensembl ID=gene:…): its TSV and the GFF3 both hold the table
 py.FS.writeFile('/data/sy.gff3', ['##gff-version 3', ...tableNames.map((x, i) => `c\tx\tgene\t${i * 10 + 1}\t${i * 10 + 9}\t.\t+\t.\tID=gene:ID${i}.1;Name=${x}`)].join('\n') + '\n');
 const made = await call('gene_table.make', { path: '/data/sy.gff3', feature: 'gene', id_from: 'ID', columns: ['Name'] });

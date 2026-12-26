@@ -145,7 +145,7 @@ def _read_attrs(path: str, progress, feature: str, names, id_attr: str | None = 
     (None where missing)}, location (a DataFrame of seqid, start, end, strand, or None), stats, description sources
     (None unless ``description`` is asked))``. ``description`` is the normalized Description (:func:`_descriptions`),
     each row's source beside it. An attribute named like one of sclab's own columns is read as the id of another pass
-    (sclab dev98 strips an id prefix such as ``gene-`` from it)."""
+    (sclab dev99 strips an id prefix such as ``gene-`` only from one that holds ids, ``gene_id``)."""
     import numpy as np
 
     want = "description" in names

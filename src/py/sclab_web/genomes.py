@@ -12,7 +12,8 @@ its ``references`` section, sclab 0.5.0.dev92+) and ``sclab.gene_sets``.
 - :func:`summary`: ``assign_summary`` of the open dataset's genes for one of the user's references.
 - :func:`gene_ids`: ``gtf_gene_ids`` of a construct's GTF / GFF3 (an extra's genes).
 - :func:`table_sources`: Gene Set Scores' ``gene_table_sources`` that read back to the tables sent (sclab dev97+ records
-  each gene table by reference, ``{source, n, sha}``; dev98 checks a source at record time and raises on a mismatch).
+  each gene table by reference, ``{source, n, sha}``; dev98+ checks a source at record time and raises on a mismatch;
+  the app checks first with sclab's own ``source_holds``, dev99).
 - Gene sets (``sclab.gene_sets``; the app stores them, in sclab's JSON): :func:`set_errors` (``validate``),
   :func:`parse_list` (``parse_gene_list``), :func:`match_list` (``match``), :func:`go_sets` (``read_obo`` +
   ``read_gaf`` + ``go_collections``: a GAF's GO collections BP, MF, CC).
@@ -32,7 +33,6 @@ its ``references`` section, sclab 0.5.0.dev92+) and ``sclab.gene_sets``.
 
 from __future__ import annotations
 
-import functools
 import io
 import json
 import os
@@ -290,34 +290,16 @@ def summary(doc: Any, reference: str, adata, gene_tables: dict | None = None) ->
     return {"available": True, "rows": out, "total": int(adata.n_vars)}
 
 
-def _source_table(source: str):
-    """``read_gene_source`` of a gene table's source (a path, a library path localized, or an http(s) URL): its
-    ``gene_table_sha`` and rows, read once per file version (a URL: once)."""
-    from . import files
-
-    path = files.localize(source)
-    if isinstance(path, str) and not path.startswith(("http://", "https://")):
-        st = os.stat(path)
-        return path, _read_source(os.path.abspath(path), st.st_mtime_ns, st.st_size)
-    return path, _read_source(path, 0, 0)
-
-
-@functools.lru_cache(maxsize=8)
-def _read_source(path: str, mtime_ns: int, size: int):
-    g = _g()
-    table = g.read_gene_source(path)
-    return g.gene_table_sha(table), len(table)
-
-
 def table_sources(sources: Any, tables: Any) -> dict:
     """Gene Set Scores' ``gene_table_sources`` (``{component genome id: path or URL}``) as the run sends them to sclab:
-    only those that hold the table sent. sclab (dev98) reads each source given with ``read_gene_source`` before the run
-    and raises ``ValueError`` (nothing runs) when its ``gene_table_sha`` differs from the table's or it can't be read;
-    a replay reads it again and checks the sha. So a source is kept (localized: this backend's copy of a library file)
-    when it reads to the same sha as ``tables[component]`` (the table sent), else dropped: sclab records that table
-    with ``source: null`` and the run goes on (its replay refuses, with sclab's reason). The app sends each table's own
-    file (its TSV in Files); one sclab reads otherwise than the app (no ``gene_id`` / ``id`` / ``ID`` column, another
-    name column picked, not a table at all) is dropped."""
+    only those that hold the table sent. sclab reads each source given before the run and raises ``ValueError``
+    (nothing runs) when it can't be read or its ``gene_table_sha`` differs from the table's; a replay reads it again and
+    checks the sha. So each source is checked first with sclab's own check, ``sclab.genomes.source_holds`` (localized:
+    this backend's copy of a library file; a local file read once per version, which sclab's run then reuses): one that
+    holds ``tables[component]`` (the table sent) is kept, another dropped, with a log line saying why. sclab records a
+    dropped one's table with ``source: null`` and the run goes on (its replay refuses, with sclab's reason)."""
+    from . import files
+
     if not isinstance(sources, dict) or not isinstance(tables, dict):
         return {}
     g = _g()
@@ -327,13 +309,18 @@ def table_sources(sources: Any, tables: Any) -> dict:
         if not isinstance(src, str) or not src or table is None or isinstance(table, (str, bytes)):
             continue
         try:
-            path, (sha, _n) = _source_table(src)
-            if sha == g.gene_table_sha(table):
-                out[comp] = path
-            else:
-                print(f"gene table source of {comp}: another table ({_n} rows, {sha}): recorded without a source")
-        except Exception as e:  # noqa: BLE001 - unreadable: recorded without a source
+            path = files.localize(src)
+            r = g.source_holds(path, table)
+        except Exception as e:  # noqa: BLE001 - not a table, or no such library file: recorded without a source
             print(f"gene table source of {comp}: {type(e).__name__}: {e}")
+            continue
+        if r["ok"]:
+            out[comp] = path
+        elif r["error"]:
+            print(f"gene table source of {comp}: {r['error']}: recorded without a source")
+        else:
+            print(f"gene table source of {comp}: another table ({r['source_n']} rows, {r['source_sha']}; the table sent "
+                  f"{r['table_n']} rows, {r['table_sha']}): recorded without a source")
     return out
 
 

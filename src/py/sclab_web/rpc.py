@@ -2211,8 +2211,8 @@ def _as_sclab(step: str, params: dict | None) -> tuple[dict | None, dict]:
 
 def _gene_table_sources(step: str, params: dict | None) -> dict | None:
     """Gene Set Scores' run: its ``gene_table_sources`` only where the file reads back to the table sent
-    (genomes.table_sources: sclab dev98 would refuse the run for a source that doesn't; it records the others without a
-    source, and a replay of them refuses)."""
+    (genomes.table_sources, sclab's source_holds: sclab would refuse the run for a source that doesn't; it records the
+    others without a source, and a replay of them refuses)."""
     if step != "gene_set_scores" or not params or "gene_table_sources" not in params:
         return params
     return {**params, "gene_table_sources": genomes.table_sources(params["gene_table_sources"], params.get("gene_tables"))}
