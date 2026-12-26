@@ -2,7 +2,7 @@
 // reading (scan, preview, make; plain text only, no gzip) and the step Attach gene info (its panel extras and its run).
 // Pure: the mock passes the file texts and its var frame.
 import type { GeneInfoPanel, GeneTableDescription, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
-import { stripIdPrefix } from '../geneIds.ts';
+import { idLike, stripIdPrefix } from '../geneIds.ts';
 
 // ---------------------------------------------------------------- GFF3 / GTF
 
@@ -64,10 +64,45 @@ export const LOCATION = ['seqid', 'start', 'end', 'strand'];
 /** The attributes the normalized Description is read from, in order (gene_info.DESCRIPTION_ATTRS). */
 export const DESCRIPTION_ATTRS = ['description', 'gene_description'];
 
-/** A row's Description and its source (gene_info._descriptions, as sclab dev98 reads: no child product=). */
-export function rowDescription(a: Record<string, string>): { value: string; source: string | null } {
-  for (const k of DESCRIPTION_ATTRS) if (a[k]) return { value: a[k], source: k };
+/** A child's product= that a row without description= takes (sclab dev99): the value and the child's feature type. */
+export interface ChildProduct {
+  value: string;
+  type: string;
+}
+
+/** A row's Description and its source (gene_info._descriptions over sclab dev99's read_gene_annotation): its own
+ *  description= ("description"); else, a GFF3 row, the product= of the first feature under it (`child`: childProducts;
+ *  "product (mRNA)"); else a GTF's gene_description. */
+export function rowDescription(a: Record<string, string>, child: ChildProduct | null = null): { value: string; source: string | null } {
+  if (a.description) return { value: a.description, source: 'description' };
+  if (child) return { value: child.value, source: `product (${child.type})` };
+  for (const k of DESCRIPTION_ATTRS.slice(1)) if (a[k]) return { value: a[k], source: k };
   return { value: '', source: null };
+}
+
+/** sclab dev99's read_gene_annotation of a GFF3: a `feature` row without description= (an NCBI gene) takes the product=
+ *  of the first later row of another type whose Parent= names its ID (ids compared without an id prefix; e.g. its
+ *  mRNA). By the index of the row in `recs`; nothing for a GTF. */
+function childProducts(recs: readonly Rec[], gff3: boolean, feature: string): Map<number, ChildProduct> {
+  const out = new Map<number, ChildProduct>();
+  if (!gff3) return out;
+  const need = new Map<string, number>();
+  recs.forEach((r, i) => {
+    const a = parseAttributes(r.attrs, true);
+    if (r.type === feature) {
+      const id = a.ID ? stripIdPrefix(a.ID) : '';
+      if (!a.description && id && !need.has(id)) need.set(id, i);
+      return;
+    }
+    if (!need.size || !a.Parent || !a.product) return;
+    for (const k of a.Parent.split(',').map(stripIdPrefix)) {
+      const at = need.get(k);
+      if (at === undefined) continue;
+      out.set(at, { value: a.product, type: r.type });
+      need.delete(k);
+    }
+  });
+  return out;
 }
 
 /** The source the Columns row shows: the one most rows took (ties: the first seen); null without any. */
@@ -85,9 +120,10 @@ export function gffScan(name: string, text: string): GeneTableScan {
   const filled = new Map<string, Map<string, number>>();
   const sample = new Map<string, Map<string, string>>();
   const descs = new Map<string, { sources: (string | null)[]; sample: string }>();
-  let gff3: boolean | null = null;
-  for (const r of records(text)) {
-    gff3 ??= isGff3(r.attrs);
+  const recs = [...records(text)];
+  const gff3 = recs.length ? isGff3(recs[0].attrs) : false;
+  const products = new Map<string, Map<number, ChildProduct>>();
+  recs.forEach((r, i) => {
     counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
     if (!filled.has(r.type)) [filled.set(r.type, new Map()), sample.set(r.type, new Map()), descs.set(r.type, { sources: [], sample: '' })];
     const f = filled.get(r.type)!;
@@ -98,11 +134,12 @@ export function gffScan(name: string, text: string): GeneTableScan {
       f.set(k, (f.get(k) ?? 0) + 1);
       if (!s.has(k)) s.set(k, v);
     }
-    const d = rowDescription(attrs);
+    if (!products.has(r.type)) products.set(r.type, childProducts(recs, gff3, r.type));
+    const d = rowDescription(attrs, products.get(r.type)!.get(i));
     const ds = descs.get(r.type)!;
     ds.sources.push(d.source);
     if (!ds.sample) ds.sample = d.value;
-  }
+  });
   if (!counts.size) throw new Error(NO_FEATURES);
   const features = [...counts].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
   const attributes: GeneTableScan['attributes'] = {};
@@ -121,7 +158,8 @@ export function gffScan(name: string, text: string): GeneTableScan {
 
 const clean = (v: unknown) => (v == null ? '' : String(v).replace(/[\t\r\n]/g, ' '));
 /** Attributes named like read_gene_annotation's own columns: gene_info.py reads them as the id of another pass, so
- *  sclab dev98 strips an id prefix from them as from the id (description excepted: the normalized Description, rowDescription). */
+ *  sclab strips an id prefix from those that hold ids (idLike: gene_id) as from an id-like ID from (dev99; description
+ *  excepted: the normalized Description, rowDescription). */
 const ID_PASS = new Set(['gene_id', 'gene_id_version', 'symbol', 'biotype', ...LOCATION]);
 
 export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { header: string[]; rows: string[][]; repeats: number; no_id: number } {
@@ -134,12 +172,14 @@ export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { hea
   const seen = new Set<string>();
   let repeats = 0;
   let noId = 0;
-  let gff3: boolean | null = null;
-  for (const r of records(text)) {
-    gff3 ??= isGff3(r.attrs);
+  const recs = [...records(text)];
+  const gff3 = recs.length ? isGff3(recs[0].attrs) : false;
+  const products = desc ? childProducts(recs, gff3, o.feature) : new Map<number, ChildProduct>();
+  const strip = (attr: string, v: string) => (idLike(attr) ? stripIdPrefix(v) : v); // sclab dev99: id-like attributes only
+  for (const [i, r] of recs.entries()) {
     if (r.type !== o.feature) continue;
     const a = parseAttributes(r.attrs, gff3);
-    const id = a[o.id_from] ? stripIdPrefix(a[o.id_from]) : ''; // sclab dev98: without an id prefix, any id_attr
+    const id = a[o.id_from] ? strip(o.id_from, a[o.id_from]) : '';
     if (!id) {
       noId++;
       continue;
@@ -149,7 +189,7 @@ export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { hea
       continue;
     }
     seen.add(id);
-    rows.push([id, ...cols.map((c) => (ID_PASS.has(c) && a[c] ? stripIdPrefix(a[c]) : (a[c] ?? ''))), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : []), ...(desc ? [rowDescription(a).value] : [])].map(clean));
+    rows.push([id, ...cols.map((c) => (ID_PASS.has(c) && a[c] ? strip(c, a[c]) : (a[c] ?? ''))), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : []), ...(desc ? [rowDescription(a, products.get(i)).value] : [])].map(clean));
   }
   return { header, rows, repeats, no_id: noId };
 }

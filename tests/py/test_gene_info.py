@@ -199,42 +199,25 @@ def ncbi_text() -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_description_ncbi_dev98(files):
-    """sclab dev98: the gene's own description= only (no child product=); the source "description"."""
-    (files / "ncbi.gff3").write_text(ncbi_text())
-    if gene_info._reads_description_source():
-        pytest.skip("this sclab reads the child product= (test_description_source_hook)")
-    d = call("gene_table.scan", path=str(files / "ncbi.gff3"))["description"]["gene"]
-    assert d["filled"] == 0.25 and d["source"] == "description" and d["sample"] == "own text"
-
-
-def test_description_source_hook(files, monkeypatch):
-    """An sclab whose read_gene_annotation takes description_source (0.5.0.dev99): its per-row source is read, the
-    label the one most rows took ("product (mRNA)")."""
-    import sclab.io
-
-    real = sclab.io.read_gene_annotation
-
-    def dev99(path, *, description_source=False, **kw):  # a stand-in: the child product= of genes without one
-        df = real(path, **kw)
-        if "description" not in df:
-            df.insert(2, "description", None)
-        missing = df["description"].isna()
-        df.loc[missing.to_numpy(), "description"] = [f"protein {i}" for i in range(int(missing.sum()))]
-        if description_source:
-            df.insert(df.columns.get_loc("description") + 1, "description_source",
-                      np.where(missing, "product (mRNA)", "description"))
-        return df
-
-    monkeypatch.setattr(sclab.io, "read_gene_annotation", dev99)
+def test_description_ncbi_child_product(files):
+    """sclab dev99: read_gene_annotation takes description_source (the app asks for it), and a GFF3 gene without
+    description= takes its mRNA's product=: every gene has a Description, its source "description" or "product (mRNA)"
+    (the label the one most rows took). The scan's sample of the raw description attribute stays the gene's own."""
     assert gene_info._reads_description_source()
     (files / "ncbi.gff3").write_text(ncbi_text())
-    d = call("gene_table.scan", path=str(files / "ncbi.gff3"))["description"]["gene"]
-    assert d["filled"] == 1.0 and d["source"] == "product (mRNA)" and d["keys"] == ["description"]
+    s = call("gene_table.scan", path=str(files / "ncbi.gff3"))
+    d = s["description"]["gene"]
+    assert d["filled"] == 1.0 and d["sample"] == "own text" and d["keys"] == ["description"]
+    assert d["source"] == "product (mRNA)"  # 1 own, 3 products
     t = call("gene_table.preview", path=str(files / "ncbi.gff3"), feature="gene", id_from="ID",
              columns=["Name", "description"])
-    assert t["header"] == ["ID", "Name", "description"] and t["rows"][0][2] == "own text"
-    assert t["rows"][1][2] == "protein 0"
+    assert t["header"] == ["ID", "Name", "description"]
+    assert t["rows"] == [["G0", "G0", "own text"], ["G1", "G1", "protein 1"], ["G2", "G2", "protein 2"],
+                         ["G3", "G3", "protein 3"]]
+    raw = {a["key"]: a["sample"] for a in s["attributes"]["gene"]}
+    assert raw["description"] == "own text"
+    _, _, _, _, sources = gene_info._read_attrs(str(files / "ncbi.gff3"), None, "gene", ["description"])
+    assert list(sources) == ["description", "product (mRNA)", "product (mRNA)", "product (mRNA)"]
 
 
 def test_description_attached_to_var(files):

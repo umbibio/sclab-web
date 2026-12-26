@@ -242,8 +242,9 @@ class LibraryStore {
   /** Where a replay reads each read gene table again (gene_set_scores' `gene_table_sources`; sclab records a table by
    *  reference, {source, n, sha}, and reads `source` with read_gene_source, GTF / GFF3 or TSV / CSV): the table's own
    *  file (its TSV in Files: made with Make gene table, uploaded or hosted). The backend sends sclab only those that
-   *  hold the table sent (genomes.table_sources: sclab dev98 refuses a run whose source doesn't); a table whose file
-   *  sclab reads otherwise (no gene_id / id / ID column, another name column) is recorded without a source. null: none. */
+   *  hold the table sent (genomes.table_sources, sclab's source_holds: sclab refuses a run whose source doesn't); a
+   *  table whose file sclab reads otherwise (no id column it knows, the first column taken as the ID: geneIndexOf) is
+   *  recorded without a source. null: none. */
   tableSources(r: Reference): Record<string, string> | null {
     const reg = genomeStore.reg;
     const out: Record<string, string> = {};

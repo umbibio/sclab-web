@@ -5,7 +5,7 @@
 // (sclab's unmatched, "X*" prefix rules expanded), FASTA names, the registry's migration (v1 and v2), Export / Import
 // with duplicates (into the registry's references); and the mock backend's mirrors of sclab (mockGeneSets.ts:
 // validate, parse_gene_list, match, gtf_gene_ids, assign_summary, read_obo + read_gaf + go_collections; gene ids without
-// an id prefix as sclab dev98: geneIds.ts).
+// an id prefix as sclab dev98, a gene table's columns picked as dev99: geneIds.ts).
 //
 //   node scripts/test-references.mjs
 import * as M from '../src/lib/backend/mockGeneSets.ts';
@@ -178,6 +178,15 @@ eq(M.matchGenes(['ENSG00000141510.5', 'CD3E', 'NOPE', 'ENSG00000000009'], ['CD3E
 const ix = R.geneIndexOf('ID\tName\tdescription\nENSG00000000001.5\tMT-CO1\tx\nENSG00000000002.3\tMT-ND1\tx\nENSG00000000003\tRPS3\tx\nENSG00000000004\tRPL5\tx\nENSG00000000005\tCD3E\tx\n');
 eq([ix.ids.length, ix.names[0]], [5, 'MT-CO1'], 'a gene table read: ids and names');
 eq(R.geneIndexOf('ID\tsymbol\ngene:ENSG1\tA\nrna-NM_2\tB\nX3\t\n'), { ids: ['ENSG1', 'NM_2', 'X3'], names: ['A', 'B', ''] }, 'a gene table read: ids without an id prefix (sclab dev98 read_gene_table)');
+// sclab dev99 (these from sclab.genomes._pick): a table's columns, as written first, else ignoring case, spaces and _
+const pick = (cols) => [I.pickColumn(cols, I.TABLE_ID_COLUMNS), I.pickColumn(cols, I.TABLE_NAME_COLUMNS)];
+eq([pick(['Gene stable ID', 'Gene name']), pick(['id', 'GENE_ID']), pick(['GENE NAME', 'x']), pick(['Name', 'gene_name']), pick(['a'])],
+  [['Gene stable ID', 'Gene name'], ['id', null], [null, 'GENE NAME'], [null, 'gene_name'], [null, null]], "pickColumn: sclab dev99's picks");
+eq([I.idLike('ID'), I.idLike('parent'), I.idLike('Gene_ID'), I.idLike('transcript_id'), I.idLike('Name'), I.idLike('locus_tag'), I.idLike('gene_id_version')], [true, true, true, true, false, false, false], "idLike: sclab dev99's _id_like");
+eq(R.geneIndexOf('Gene stable ID\tGene name\tGene description\ngene:ENSG1\tA\tx\nENSG2\t\ty\n'), { ids: ['ENSG1', 'ENSG2'], names: ['A', ''] }, "a gene table read: BioMart's headers (sclab dev99 read_gene_table)");
+eq(R.geneIndexOf('symbol\tGENE_ID\nA\tX1\nB\tX2\n'), { ids: ['X1', 'X2'], names: ['A', 'B'] }, 'a gene table read: the ID column wherever it is, any case');
+eq(R.geneIndexOf('locus_tag\tName\nL1\tA\n'), { ids: ['L1'], names: ['A'] }, 'a gene table read: no ID column sclab knows, the first column');
+eq(R.geneIndexOf('Name\tdescription\nA\tx\n'), { ids: ['A'], names: [''] }, 'a gene table read: a name column taken as the ID gives no names');
 const listed = ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'NOPE1', 'RPS*', 'RPL*', 'XYZ*'];
 const um = M.matchGenes(listed.filter((t) => !R.isRule(t)), [...ix.ids, ...ix.names]).unmatched;
 eq(um, ['NOPE1'], "match's unmatched: versions stripped, IDs and names");
@@ -268,6 +277,10 @@ eq(M.geneTableSha(['b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66
 // sclab dev98: ids hashed without an id prefix, names as they are
 eq(M.geneTableSha({ gene_id: ['gene:X2', 'X1', 'é'], gene_name: ['b', null, 'ä'] }), 'sha256:240f1dd2bad9adeffd8fa7038c46597d5efe5153c91f78ceb4cd79c1da75048b', 'gene_table_sha: ids without their prefix (the same sha)');
 eq(M.geneTableSha(['rna-b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78', 'gene_table_sha: a list of ids without their prefix');
+// sclab dev99: the same columns under other headers, the same sha
+eq([M.geneTableSha({ 'Gene stable ID': ['gene:X2', 'X1', 'é'], 'Gene name': ['b', null, 'ä'] }), M.geneTableSha({ GENE_ID: ['X2', 'X1', 'é'], Symbol: ['b', null, 'ä'] }), M.geneTableSha({ id: ['X2', 'X1', 'é'], GENE_ID: ['Q', 'Q', 'Q'], gene_symbol: ['b', null, 'ä'] })],
+  Array(3).fill('sha256:240f1dd2bad9adeffd8fa7038c46597d5efe5153c91f78ceb4cd79c1da75048b'), "gene_table_sha: BioMart's and other-case headers (an exact alias first)");
+eq(M.recordTables({ gene_tables: { 'g:1': ['X1'] }, gene_table_sources: { 'g:1': '/x.tsv' }, gene_table_source_mismatch: 'record_null' }).gene_table_source_mismatch, undefined, 'gene_table_source_mismatch not recorded');
 eq([M.geneTableSha({ gene_name: ['gene:A', 'B'] }), M.geneTableSha({ gene_name: ['A', 'B'] })], ['sha256:7b13a9e1e27eeafa4b342b4fd406727149e293e171e9096b2473f0d3a58e3b51', 'sha256:23519a43c66b4c342f25b32e09797ec5f3fc0be388cd8243fb3449afbdce4013'], 'gene_table_sha: names keep theirs');
 {
   const t = { gene_id: ['X1', 'X2', 'X3'], gene_name: ['A', null, 'C'] };
@@ -282,11 +295,16 @@ eq([M.geneTableSha({ gene_name: ['gene:A', 'B'] }), M.geneTableSha({ gene_name: 
   eq([M.tableProblem(rec), M.tableProblem({ gene_tables: { 'g:1': t } })], ['', ''], 'a source, or a table inlined (dev96): no problem');
 }
 
-// ---------------------------------------------------------------- sclab dev98 in the mock's gene info (mockGeneInfo.ts)
+// ---------------------------------------------------------------- sclab dev98 / dev99 in the mock's gene info (mockGeneInfo.ts)
 {
   const gff = ['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:ENSG1;Name=A;gene_id=gene:ENSG1;description=gene-rich%20protein', 'c\tx\tgene\t20\t29\t.\t+\t.\tID=gene:ENSG2;Name=B'].join('\n');
   const t = GI.gffTable(gff, { feature: 'gene', id_from: 'ID', columns: ['Name', 'gene_id', 'description'], location: false });
   eq([t.header, t.rows], [['ID', 'Name', 'gene_id', 'description'], [['ENSG1', 'A', 'ENSG1', 'gene-rich protein'], ['ENSG2', 'B', '', '']]], 'Make gene table, ID from ID: ids without gene: (a gene_id column too), the description as written');
+  // dev99: an ID from that holds no ids (Name) is kept whole; a symbol column too
+  const named = ['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene-G1;Name=gene-rich1;symbol=gene-s', 'c\tx\tmRNA\t1\t9\t.\t+\t.\tID=rna-T1;Parent=gene-G1;product=p%201'].join('\n');
+  const tn = GI.gffTable(named, { feature: 'gene', id_from: 'Name', columns: ['symbol', 'description'], location: false });
+  eq(tn.rows, [['gene-rich1', 'gene-s', 'p 1']], "Make gene table, ID from Name: kept whole (sclab dev99), the mRNA's product the Description");
+  eq(GI.gffScan('n.gff3', named).description.gene, { filled: 1, sample: 'p 1', source: 'product (mRNA)', keys: [] }, "the scan: the child's product, its source");
   eq(GI.matchIds(['gene:ENSG1', 'ENSG2.3', 'X'], ['ENSG1', 'rna-ENSG2']), { pos: [0, 1, -1], strip: true }, "attach_gene_info's retry: versions and id prefixes stripped on both sides");
   eq(GI.matchIds(['ENSG1', 'ENSG2'], ['ENSG1', 'ENSG2']).strip, false, '…only when that matches more');
 }

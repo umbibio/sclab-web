@@ -152,4 +152,15 @@ eq([ps3.params.id_column.value, ps3.gene_info.matched], ['gene_id', genes.length
 const r3 = await call('step.run', { step: STEP, params: { path: t2, columns: ['gene_name', 'tag', 'strand'] } });
 const v3 = await call('var.table', { limit: 1, columns: ['gene_name', 'tag', 'strand'] });
 eq([r3.entry.params.strip_version, v3.rows[0]], [true, [genes[0], 'G0', 'a,b', '-']], 'GTF attributes attached (repeated tag joined)');
+
+// ---------------------------------------------------------------- NCBI-style GFF3 (sclab dev99: a child's product=)
+const ncbi = ['##gff-version 3', ...genes.slice(0, 4).flatMap((g, i) => [
+  `chr1\tRefSeq\tgene\t${1 + i * 10}\t${8 + i * 10}\t.\t+\t.\tID=gene-${g};Name=gene-n${i}${i === 0 ? ';description=own%20text' : ''}`,
+  `chr1\tRefSeq\tmRNA\t${1 + i * 10}\t${8 + i * 10}\t.\t+\t.\tID=rna-${g}.1;Parent=gene-${g};product=protein%20${i}`,
+])];
+const nf = libFile('ncbi.gff3', new TextEncoder().encode(ncbi.join('\n') + '\n'));
+const scan3 = await call('gene_table.scan', { path: nf });
+eq(scan3.description.gene, { filled: 1, sample: 'own text', source: 'product (mRNA)', keys: ['description'] }, "NCBI GFF3: every gene a Description, from product (mRNA)");
+const pv3 = await call('gene_table.preview', { path: nf, feature: 'gene', id_from: 'Name', columns: ['ID', 'description'], location: false });
+eq(pv3.rows.slice(0, 2), [['gene-n0', `gene-${genes[0]}`, 'own text'], ['gene-n1', `gene-${genes[1]}`, 'protein 1']], 'NCBI GFF3: ID from Name kept whole, the own description first, else the product');
 console.log(`\n${n} checks passed\nSMOKE OK`);

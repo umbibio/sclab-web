@@ -1,12 +1,13 @@
-// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev98; the real ones run in
+// The mock backend's mirrors of sclab's reference and gene set functions (sclab 0.5.0.dev99; the real ones run in
 // Python: sclab_web/genomes.py): `sclab.gene_sets` validate, parse_gene_list, match, read_obo + read_gaf +
 // go_collections (the lab's defaults: column 2 ids, NOT and ND rows dropped, alt_id to primary, obsolete to its single
 // replaced_by, is_a + part_of propagation, at least 3 genes, roots removed), `sclab.genomes` gtf_gene_ids,
 // assign_summary and gene_table_sha, and Gene Set Scores' gene tables recorded by reference ({source, n, sha}) and the
 // replay's refusal of one without a source; gene ids compared and hashed without an id prefix (gene:, rna-, …: geneIds.ts),
-// as sclab dev98. Pure: the mock passes texts, its registry and its genes (scripts/test-references.mjs).
+// as sclab dev98, a table's columns picked as dev99 does (pickColumn). Pure: the mock passes texts, its registry and its
+// genes (scripts/test-references.mjs).
 import { compilePattern, type IdPattern, type Registry } from '../genomes.ts';
-import { stripIdPrefix } from '../geneIds.ts';
+import { pickColumn, stripIdPrefix, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from '../geneIds.ts';
 import type { GeneSet, GeneSetCollection, GeneSetItem, SummaryRow } from '../references.ts';
 import { Sha256 } from '../storage/sha256.ts';
 
@@ -141,12 +142,14 @@ export function gtfGeneIds(t: string): string[] {
  *  component whose ID patterns match; a genome without patterns uses its organism's organism-level ones), then the
  *  genes of none. Throws for an unknown reference. */
 /** A component's gene table as assign_components takes it: gene ids (or names), or `{column: values}` with an id column
- *  (gene_id, id, ID: the first found) and / or a name column (gene_name, name, symbol, Name). */
+ *  (gene_id, id, ID, Gene stable ID: the first found) and / or a name column (gene_name, name, symbol, Name, gene_symbol,
+ *  Gene name), headers compared as sclab dev99 does (pickColumn: as written, else ignoring case, spaces and underscores). */
 export type GeneTableWire = readonly string[] | Record<string, readonly (string | null)[]>;
 
-const TABLE_ID_COLUMNS = ['gene_id', 'id', 'ID'];
-const TABLE_NAME_COLUMNS = ['gene_name', 'name', 'symbol', 'Name'];
 const unversioned = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
+
+const noColumns = (cols: readonly string[]) =>
+  `A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}; case, spaces and underscores ignored); got ${JSON.stringify(cols)}`;
 
 /** A gene table's keys (ids without an id prefix, and names; versions stripped) and its size (rows, or entries). */
 function tableKeys(t: GeneTableWire): { keys: Set<string>; size: number } {
@@ -155,8 +158,8 @@ function tableKeys(t: GeneTableWire): { keys: Set<string>; size: number } {
     return { keys: new Set(v.map((x) => unversioned(stripIdPrefix(x)))), size: v.length };
   }
   const cols = Object.keys(t);
-  const [idCol, nameCol] = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((names) => names.find((n) => cols.includes(n)));
-  if (!idCol && !nameCol) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(cols)}`);
+  const [idCol, nameCol] = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((names) => pickColumn(cols, names));
+  if (!idCol && !nameCol) throw new Error(noColumns(cols));
   const rec = t as Record<string, readonly (string | null)[]>;
   const keys = new Set<string>();
   if (idCol) for (const x of rec[idCol]) if (x != null) keys.add(unversioned(stripIdPrefix(String(x))));
@@ -174,9 +177,9 @@ export function geneTableSha(t: GeneTableWire): string {
   else {
     const rec = t as Record<string, readonly (string | null)[]>;
     const names = Object.keys(rec);
-    const picked = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((ns) => ns.find((n) => names.includes(n))).filter((c): c is string => !!c);
-    if (!picked.length) throw new Error(`A gene table needs a gene id column (one of ${JSON.stringify(TABLE_ID_COLUMNS)}) or a name column (one of ${JSON.stringify(TABLE_NAME_COLUMNS)}); got ${JSON.stringify(names)}`);
-    ids = TABLE_ID_COLUMNS.includes(picked[0]);
+    const picked = [TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS].map((ns) => pickColumn(names, ns)).filter((c): c is string => !!c);
+    if (!picked.length) throw new Error(noColumns(names));
+    ids = pickColumn(names, TABLE_ID_COLUMNS) === picked[0];
     cols = picked.map((c) => rec[c]);
   }
   const cell = (v: string | null | undefined, j: number) => (v == null ? '' : j === 0 && ids ? stripIdPrefix(String(v)) : String(v));
@@ -201,10 +204,12 @@ const isRef = (t: unknown): t is GeneTableRef => isObj(t) && Object.keys(t).sort
 
 /** Gene Set Scores' recorded `gene_tables` (sclab dev97+): each table by reference, its source `sources[component]`
  *  (gene_table_sources), else the table of the component's annotation in `registry`, else null; a reference as it is.
- *  `gene_table_sources` itself is not recorded. The mock reads no file: a source is taken to hold the table (sclab dev98
- *  reads it first and refuses the run when it doesn't; the app's backend sends only those that do). */
+ *  `gene_table_sources` itself is not recorded, nor dev99's `gene_table_source_mismatch`. The mock reads no file: a
+ *  source is taken to hold the table (sclab dev98+ reads it first and refuses the run when it doesn't; the app's backend
+ *  sends only those that do: genomes.table_sources, sclab's source_holds). */
 export function recordTables(params: Record<string, unknown>): Record<string, unknown> {
-  const { gene_table_sources: given, ...out } = params;
+  const { gene_table_sources: given, gene_table_source_mismatch: _mismatch, ...out } = params;
+  void _mismatch;
   const tables = params.gene_tables;
   if (!isObj(tables)) return out;
   const sources = isObj(given) ? (given as Record<string, unknown>) : {};
