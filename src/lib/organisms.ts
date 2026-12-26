@@ -19,6 +19,7 @@
 // build_regex only (sclab's rule), and every guess carries its genome's id (`genome_id`). Without one, the guesses are
 // the built-in rules' alone, unchanged.
 import { buildMatches, ORIGIN, userRules, type Registry } from './genomes.ts';
+import { GENE_ID_RE_G } from './geneIds.ts';
 
 /** The presets of the Genomes… dialog and the filter menu, in this order, each with its organism. Per organism, the first
  *  is the most recent (the one an organism-only guess suggests). */
@@ -231,7 +232,7 @@ export function guessInput(name: string, head: string): { ids: string[]; header:
       const m = /^#[#!]\s*(genome-build|genome-version|species)\s+(.+)$/i.exec(l);
       if (m && !(m[1].toLowerCase() in header)) header[m[1].toLowerCase()] = m[2].trim();
     }
-    const ids = [...head.matchAll(/(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]);
+    const ids = [...head.matchAll(GENE_ID_RE_G)].map((m) => m[1]);
     return { ids, header, kind: /\.gtf$/.test(n) ? 'GTF' : 'GFF' };
   }
   if (isGmt(n)) return { ids: gmtGenes(head), header: {}, kind: '' };
@@ -293,7 +294,7 @@ export function guessAnnotation(name: string, head: string, reg?: Registry): Gue
     if (/homo sapiens/.test(org)) return withIds([byOrganism('human', evidence, 'medium')], reg);
     if (/mus musculus/.test(org)) return withIds([byOrganism('mouse', evidence, 'medium')], reg);
   }
-  const ids = [...head.matchAll(/(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]);
+  const ids = [...head.matchAll(GENE_ID_RE_G)].map((m) => m[1]);
   return guessFromIds(ids, reg);
 }
 

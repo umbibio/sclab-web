@@ -4,7 +4,9 @@
 // the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids),
 // dataset_info.get with the user's registry; the reference library: references in load / check (and the JS mirror's
 // refusal agreeing), summary (assign_summary on the open dataset, by ID patterns and by gene table), Gene Set Scores'
-// gene tables by reference (sclab dev97: gene_table_sources, a replay reading them again or refusing), gene_ids (gtf_gene_ids of a text), gene_sets.validate
+// gene tables by reference (sclab dev97+: gene_table_sources, a GTF, a TSV gene table and a GFF3 made with "ID from" ID
+// recorded and replayed, one that holds another table recorded without a source, the run going on; a replay reading
+// them again or refusing), gene_ids (gtf_gene_ids of a text), gene_sets.validate
 // / parse / match, gene_sets.go (read_obo + read_gaf + go_collections on files in the FS).
 //
 //   node scripts/smoke-genomes.mjs path/to/data.h5ad
@@ -20,8 +22,9 @@ if (!data) throw new Error('usage: node scripts/smoke-genomes.mjs path/to/data.h
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'genomes-smoke-'));
-await build({ configFile: false, root, logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/genomes.ts'), formats: ['es'], fileName: 'genomes' } } });
+await build({ configFile: false, root, logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: { genomes: join(root, 'src/lib/genomes.ts'), references: join(root, 'src/lib/references.ts') }, formats: ['es'], fileName: (_f, name) => `${name}.js` } } });
 const G = await import(pathToFileURL(join(out, 'genomes.js')).href);
+const R = await import(pathToFileURL(join(out, 'references.js')).href);
 
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
@@ -132,6 +135,29 @@ eq('pct_counts_genome_SY1' in Object.fromEntries((await call('session.replay', {
 await reopen();
 const refused = JSON.parse(await rpcReply(py, 'session.replay', { entries: [gs2] }));
 eq([refused.ok, refused.error?.message.startsWith('Cannot replay the loaded history here, nothing was applied:'), refused.error?.message.includes('recorded without its source')], [false, true, true], "replay: no source, refused with sclab's reason");
+// sclab dev98: a TSV gene table as its own source (the app's gene table file, read as the app reads it: geneIndexOf)
+const tsvText = ['gene_id\tgene_name\tdescription', ...tableNames.map((x, i) => `gene-ID${i}.1\t${x}\tprotein ${i}`)].join('\n') + '\n';
+py.FS.writeFile('/data/sy_genes.tsv', tsvText);
+const tsvParams = { ...gsParams, gene_tables: { 'genome:SY1': R.geneTableWire(R.geneIndexOf(tsvText)) } };
+eq(tsvParams.gene_tables['genome:SY1'].gene_id, tableNames.map((_, i) => `ID${i}.1`), 'the app reads the TSV ids without gene-');
+const gs3 = (await call('step.run', { step: 'gene_set_scores', params: { ...tsvParams, gene_table_sources: { 'genome:SY1': '/data/sy_genes.tsv' } } })).entry;
+eq([gs3.params.gene_tables['genome:SY1'].source, gs3.params.gene_tables['genome:SY1'].sha], ['/data/sy_genes.tsv', ref1.sha], 'a TSV gene table recorded as its source (the same sha as the GTF)');
+// a source that holds another table: dropped by the backend, recorded without a source, the run goes on
+py.FS.writeFile('/data/other_genes.tsv', `gene_id\tgene_name\nID0.1\t${tableNames[0]}\n`);
+const gs4 = await call('step.run', { step: 'gene_set_scores', params: { ...tsvParams, gene_table_sources: { 'genome:SY1': '/data/other_genes.tsv' } } });
+eq([gs4.entry.status, gs4.entry.params.gene_tables['genome:SY1'].source, 'pct_counts_genome_SY1' in Object.fromEntries(gs4.summary.obs.map((o) => [o.name, 1]))], ['success', null, true], 'a mismatched source: recorded as null, the run not failed');
+// Make gene table from a GFF3 with "ID from" ID (Ensembl ID=gene:…): its TSV and the GFF3 both hold the table
+py.FS.writeFile('/data/sy.gff3', ['##gff-version 3', ...tableNames.map((x, i) => `c\tx\tgene\t${i * 10 + 1}\t${i * 10 + 9}\t.\t+\t.\tID=gene:ID${i}.1;Name=${x}`)].join('\n') + '\n');
+const made = await call('gene_table.make', { path: '/data/sy.gff3', feature: 'gene', id_from: 'ID', columns: ['Name'] });
+eq(made.text.split('\n')[1], `ID0.1\t${tableNames[0]}`, 'Make gene table, ID from ID: the ids without gene:');
+py.FS.writeFile('/data/sy_gff_genes.tsv', made.text);
+const madeParams = { ...gsParams, gene_tables: { 'genome:SY1': R.geneTableWire(R.geneIndexOf(made.text)) } };
+for (const src of ['/data/sy_gff_genes.tsv', '/data/sy.gff3']) {
+  const e = (await call('step.run', { step: 'gene_set_scores', params: { ...madeParams, gene_table_sources: { 'genome:SY1': src } } })).entry;
+  eq(e.params.gene_tables['genome:SY1'].source, src, `a table made from a GFF3 by ID: ${basename(src)} recorded as its source`);
+}
+await reopen();
+eq('pct_counts_genome_SY1' in Object.fromEntries((await call('session.replay', { entries: [gs3] })).obs.map((o) => [o.name, 1])), true, 'replay: the TSV read again, the column written');
 const gtf = ['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "NeoR";'].join('\n');
 eq((await call('genomes.gene_ids', { text: gtf })).ids, ['tdTomato', 'NeoR'], 'gene_ids: gtf_gene_ids of the text');
 const set = { id: 'gene_set:x', name: 'X', kind: 'qc', component: 'genome:SY1', genes: names.slice(0, 2), source: { kind: 'custom' } };

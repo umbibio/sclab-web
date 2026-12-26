@@ -261,7 +261,7 @@ gene table), `src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the
 `ExtraSequencesDialog.svelte`, `GafDialog.svelte`; the mock backend's mirrors of sclab: `src/lib/backend/mockGeneSets.ts`.
 Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/test_references.py`.
 
-### Shapes and checks (sclab 0.5.0.dev97)
+### Shapes and checks (sclab 0.5.0.dev98)
 
 - Reference: the registry's `references` section (`sclab.genomes`), so it is stored with the registry (this browser's
   `sclab.genomes.v2`, and `<root>/.sclab/genomes.json` with a kernel), merged per entry (`modified`, tombstones in
@@ -281,15 +281,35 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   `ambiguous`. That gives the line under Components: "<dataset> · 98% of genes
   found in this reference" (muted; whole percents, rounded down, the name without its extension), or "<dataset> · 312
   genes not in this reference" (amber) under 90% found (`FOUND_NOTABLE`; the spec has no threshold).
-- Gene Set Scores (dev97) records each gene table sent by reference, `{source, n, sha}` (sclab's `gene_table_sha`),
-  not its rows. `source` is the file a replay reads it from again with `gtf_genes` (GTF / GFF3 only): the app sends
-  `gene_table_sources`, per component the GFF / GTF the table was made from (Make gene table: the table file's
-  `meta.source.sha256`, in Files) or else the release's annotation URL; the rpc keeps a source only when `gtf_genes`
-  of it gives the table sent (same sha), else null. So an uploaded or hosted TSV table, or one made from a GFF3 whose
-  IDs keep the `gene:` prefix, is recorded without a source, and a replay of that entry is refused before anything
-  is applied with sclab's reason ("The gene table of '…' (n rows, sha256:…) was recorded without its source: …"), shown
-  as "Replay stopped at Gene sets · <reason>". The registry is sent without the annotations' `table` (a TSV, not a
-  `gtf_genes` source). The mock records the source sent (else the annotation's table) without checking it.
+- Gene Set Scores (dev97+) records each gene table sent by reference, `{source, n, sha}` (sclab's `gene_table_sha`:
+  ids and names, ids without an id prefix since dev98), not its rows. `source` is the file a replay reads it from again
+  with `read_gene_source` (dev98: a GTF / GFF3, or a TSV / CSV table whose header names a `gene_id` / `id` / `ID` and / or
+  a `gene_name` / `name` / `symbol` / `Name` column). The app sends `gene_table_sources`, per component the table's own
+  file (its TSV in Files, the annotation's `table`: made with Make gene table, uploaded or hosted).
+  sclab dev98 reads each source given before the run and raises `ValueError` (nothing runs, nothing recorded) when it
+  doesn't hold the table sent ("The gene table source of 'G' ('…') does not hold the table given: …") or can't be read
+  ("… cannot be read: …"). So the rpc first reads each source the same way (`genomes.table_sources`: `read_gene_source`
+  + `gene_table_sha`, once per file version) and sends only those that give the table sent; another is dropped and the
+  table recorded with `source: null`, and the run goes on. That is the case of a TSV sclab reads otherwise than the
+  app (`geneIndexOf`: the first column is the ID, a name / gene_name / gene_symbol / symbol column the name, any case):
+  e.g. made with "ID from" `locus_tag` (no ID column for sclab), a BioMart export ("Gene stable ID"), a
+  `gene_symbol` column. A replay of such an entry is refused before anything is applied with sclab's reason ("The gene
+  table of '…' (n rows, sha256:…) was recorded without its source: …"), shown as "Replay stopped at Gene sets ·
+  <reason>". A table made from a GFF3 with "ID from" `ID` (Ensembl `ID=gene:ENSG…`) now gets its source: sclab dev98
+  writes its ids without `gene:` and hashes ids without it. The registry is still sent without the annotations'
+  `table` (a library path as the browser names it, unlocalized on a kernel; sclab would read it at every run and record
+  a mismatch without a source, with a warning). History shows each table as "Human (62,700 genes)", not its source.
+  The mock records the source sent (else the annotation's table) without reading it.
+- Gene ids (dev98): one leading `gene:`, `gene-`, `transcript:`, `transcript-`, `rna-` or `cds-` is stripped wherever
+  sclab reads or compares ids (`gtf_genes`, `gtf_gene_ids`, `read_gene_table`, `read_gene_annotation` with any
+  `id_attr`, `gene_table_sha`, `assign_components` on both sides, `attach_gene_info`'s retry). The app's own readers do
+  the same (`src/lib/geneIds.ts`: a gene table's IDs in `geneIndexOf`, the ids sniffed from a GFF / GTF head) and the
+  mock mirrors it (`mockGeneSets.ts`, `mockGeneInfo.ts`).
+- Descriptions (dev98, not shown yet): `gtf_genes` / `read_gene_source` return a third column, `description` (a GTF's
+  `gene_description` / `description`, a GFF3 gene's `description=`, else its first child's `description=` or
+  `product=`); `read_gene_table` reads a `description` / `desc` / `product` column. They never change a sha. Make gene
+  table's "description" column is `read_gene_annotation`'s own `description` (a gene feature's attribute only, no
+  child `product=`). The gene tables the app sends carry no description.
 - An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's
   sequence names (app-side; sclab has no FASTA reader).
 - Gene set (`sclab.gene_sets`): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,

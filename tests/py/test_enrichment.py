@@ -187,49 +187,137 @@ GTF = """##gtf
 1\tlab\tgene\t200\t300\t.\t+\t.\tgene_id "X2"; gene_name "gene4";
 """
 GFF3 = """##gff-version 3
-1\tlab\tgene\t1\t100\t.\t+\t.\tID=gene:X1;Name=gene3
+1\tlab\tgene\t1\t100\t.\t+\t.\tID=gene:X1;Name=gene3;description=gene-rich%20region%20protein
+1\tlab\tmRNA\t1\t100\t.\t+\t.\tID=transcript:T1;Parent=gene:X1
 1\tlab\tgene\t200\t300\t.\t+\t.\tID=gene:X2;Name=gene4
 """
+# a gene table as the app keeps it in Files (Make gene table's TSV, an upload): a header, the ID first
+TSV = "gene_id\tgene_name\tdescription\nX1\tgene3\tkinase\nX2\tgene4\t\n"
 
 
-def test_gene_table_sources(opened, prepared, tmp_path):
-    """sclab dev97: gene tables recorded as {source, n, sha}; the app's gene_table_sources kept where the file reads back
-    (gtf_genes) to the table sent, else dropped (source null). A replay re-reads the source; one without a source, or
-    whose file changed, is refused before anything is applied, with sclab's reason."""
-    from sclab.genomes import gene_table_sha
+def _app_table(text: str) -> dict:
+    """A TSV gene table as the app reads it and sends it (references.ts geneIndexOf + geneTableWire): the first column
+    the ID (an id prefix stripped), a name / gene_name / gene_symbol / symbol column the name."""
+    import re
 
+    lines = [x for x in text.splitlines() if x]
+    head = lines[0].split("\t")
+    ni = next((k for k, h in enumerate(head) if re.fullmatch(r"(name|gene_name|gene_symbol|symbol)", h.strip(), re.I)), -1)
+    rows = [x.split("\t") for x in lines[1:]]
+    ids = [re.sub(r"^(gene:|gene-|transcript:|transcript-|rna-|cds-)", "", r[0]) for r in rows]
+    if ni > 0:
+        return {"gene_id": ids, "gene_name": [(r[ni] if ni < len(r) else "") or None for r in rows]}
+    return {"gene_id": ids}
+
+
+@pytest.fixture
+def lab_params():
     lab = {"id": "genome:LAB", "name": "LAB1", "organism": "organism:Tg", "id_patterns": [{"prefix": "gene1"}]}
     ref = {"id": "reference:lab", "name": "Lab", "components": [{"genome": "genome:LAB", "annotation": None}], "extras": []}
     doc = {"version": 2, "organisms": [{"id": "organism:Tg", "name": "Toxoplasma lab", "taxon_id": "5811"}], "strains": [],
            "genomes": [lab], "annotations": [], "references": [ref], "deleted": {}}
-    gtf, gff = tmp_path / "lab.gtf", tmp_path / "lab.gff3"
+    return {"sets": [], "reference": "reference:lab", "registry": doc}
+
+
+def test_gene_table_sources(opened, prepared, tmp_path, lab_params, monkeypatch, capsys):
+    """sclab dev97+: gene tables recorded as {source, n, sha}. dev98 reads a gene_table_sources entry before the run and
+    raises when it doesn't hold the table; the app's gene_table_sources are kept where the file reads back
+    (read_gene_source: GTF / GFF3 or TSV) to the table sent, else dropped (source null) and the run goes on. A replay
+    re-reads the source; one without a source, or whose file changed, is refused before anything is applied, with
+    sclab's reason."""
+    from sclab.genomes import gene_table_sha
+
+    from sclab_web import genomes
+
+    gtf, gff, tsv = tmp_path / "lab.gtf", tmp_path / "lab.gff3", tmp_path / "lab_genes.tsv"
     gtf.write_text(GTF)
     gff.write_text(GFF3)
-    table = {"gene_id": ["X1", "X2"], "gene_name": ["gene3", "gene4"]}  # as the app read it from its gene table
+    tsv.write_text(TSV)
+    table = _app_table(TSV)  # {gene_id: [X1, X2], gene_name: [gene3, gene4]}
     sha = gene_table_sha(table)
-    params = {"sets": [], "reference": "reference:lab", "registry": doc, "gene_tables": {"genome:LAB": table}}
-    r = call("step.run", step="gene_set_scores", params={**params, "gene_table_sources": {"genome:LAB": str(gtf)}})
-    entry = r["entry"]
-    assert entry["params"]["gene_tables"] == {"genome:LAB": {"source": str(gtf), "n": 2, "sha": sha}}
-    assert "gene_table_sources" not in entry["params"]
-    # a GFF3 whose IDs carry "gene:" in the table: it reads back to other IDs, so no source is recorded
-    r = call("step.run", step="gene_set_scores", params={**params, "gene_tables": {"genome:LAB": {
-        "gene_id": ["gene:X1", "gene:X2"], "gene_name": ["gene3", "gene4"]}}, "gene_table_sources": {"genome:LAB": str(gff)}})
-    unsourced = r["entry"]
-    assert unsourced["params"]["gene_tables"]["genome:LAB"]["source"] is None
-    # replay: the GTF read again and checked
-    call("dataset.open", path=prepared, name="syn.h5ad")
-    assert "pct_counts_genome_LAB" in call("session.replay", entries=[entry])["gene_set_columns"]
+    params = {**lab_params, "gene_tables": {"genome:LAB": table}}
+
+    def run(source, tables=None):
+        p = {**params, **({"gene_tables": tables} if tables else {}), "gene_table_sources": {"genome:LAB": str(source)}}
+        r = call("step.run", step="gene_set_scores", params=p)
+        assert "gene_table_sources" not in r["entry"]["params"]
+        return r["entry"], r["entry"]["params"]["gene_tables"]["genome:LAB"]
+
+    entry, rec = run(gtf)
+    assert rec == {"source": str(gtf), "n": 2, "sha": sha}
+    # the app's own TSV gene table as its source (dev98 read_gene_table): recorded, and replayed below
+    tsv_entry, rec = run(tsv)
+    assert rec == {"source": str(tsv), "n": 2, "sha": sha}
+    assert genomes.table_sources({"genome:LAB": str(tsv)}, {"genome:LAB": table}) == {"genome:LAB": str(tsv)}
+    # a GFF3 whose IDs carry gene: in the table and the file: ids are compared without it (dev98), the source kept
+    gff_entry, rec = run(gff, {"genome:LAB": {"gene_id": ["gene:X1", "gene:X2"], "gene_name": ["gene3", "gene4"]}})
+    assert rec["source"] == str(gff) and rec["sha"] == sha
+    # a source that holds another table, or none that can be read: dropped, recorded without a source, the run goes on
+    other = tmp_path / "other.tsv"
+    other.write_text("gene_id\tgene_name\nX1\tgene3\n")
+    rpc.S.adata.obs.drop(columns=["pct_counts_genome_LAB"], inplace=True)
+    mismatched, rec = run(other)
+    assert rec == {"source": None, "n": 2, "sha": sha} and mismatched["status"] == "success"
+    assert "pct_counts_genome_LAB" in rpc.S.adata.obs
+    assert "another table (1 rows" in capsys.readouterr().out
+    _, rec = run(tmp_path / "missing.tsv")
+    assert rec["source"] is None
+    biomart = tmp_path / "biomart.tsv"  # a header sclab doesn't read as a gene table
+    biomart.write_text("Gene stable ID\tGene name\nX1\tgene3\nX2\tgene4\n")
+    _, rec = run(biomart, {"genome:LAB": _app_table(biomart.read_text())})
+    assert rec["source"] is None
+    # without the app's check sclab refuses the run (nothing runs or is recorded): what the check avoids
+    monkeypatch.setattr(genomes, "table_sources", lambda sources, tables: sources)
+    n = len(call("dataset.summary")["history"])
+    err = error("step.run", step="gene_set_scores", params={**params, "gene_table_sources": {"genome:LAB": str(other)}})
+    assert "does not hold the table given" in err["message"]
+    assert len(call("dataset.summary")["history"]) == n
+    monkeypatch.undo()
+    # replay: the GTF, the TSV and the GFF3 read again and checked
+    for e in (entry, tsv_entry, gff_entry):
+        call("dataset.open", path=prepared, name="syn.h5ad")
+        assert "pct_counts_genome_LAB" in call("session.replay", entries=[e])["gene_set_columns"]
     # recorded without a source: refused, nothing applied, sclab's reason
     call("dataset.open", path=prepared, name="syn.h5ad")
-    err = error("session.replay", entries=[unsourced])
+    err = error("session.replay", entries=[mismatched])
     assert err["message"].startswith("Cannot replay the loaded history here, nothing was applied:")
     assert "recorded without its source" in err["message"]
     assert "pct_counts_genome_LAB" not in rpc.S.adata.obs
     # the file changed since: refused
-    gtf.write_text(GTF.replace("gene4", "gene9"))
-    err = error("session.replay", entries=[entry])
+    tsv.write_text(TSV.replace("gene4", "gene9"))
+    err = error("session.replay", entries=[tsv_entry])
     assert "changed" in err["message"] and "nothing was applied" in err["message"]
+
+
+def test_gene_table_made_from_gff3_by_id_gets_a_source(opened, tmp_path, lab_params):
+    """Make gene table from an Ensembl-style GFF3 with "ID from" ID (sclab dev98 strips gene: whatever id_attr is): the
+    table's TSV and the GFF3 itself both read back to the table the app sends, so either is recorded as its source; the
+    description column is the attribute as written (no prefix stripped from "gene-rich ...")."""
+    from sclab.genomes import gene_table_sha
+
+    gff = tmp_path / "ens.gff3"
+    gff.write_text(GFF3)
+    made = call("gene_table.make", path=str(gff), feature="gene", id_from="ID", columns=["Name", "description"])
+    lines = made["text"].splitlines()
+    assert lines == ["ID\tName\tdescription", "X1\tgene3\tgene-rich region protein", "X2\tgene4\t"]
+    tsv = tmp_path / "ens_genes.tsv"
+    tsv.write_text(made["text"])
+    table = _app_table(made["text"])
+    for source in (tsv, gff):
+        r = call("step.run", step="gene_set_scores", params={**lab_params, "gene_tables": {"genome:LAB": table},
+                                                            "gene_table_sources": {"genome:LAB": str(source)}})
+        assert r["entry"]["params"]["gene_tables"]["genome:LAB"] == {"source": str(source), "n": 2,
+                                                                     "sha": gene_table_sha(table)}
+    # only the ID: the GFF3 also has names (another sha), its own TSV still holds it
+    only_id = call("gene_table.make", path=str(gff), feature="gene", id_from="ID")["text"]
+    tsv.write_text(only_id)
+    table = _app_table(only_id)
+    got = {}
+    for source in (tsv, gff):
+        r = call("step.run", step="gene_set_scores", params={**lab_params, "gene_tables": {"genome:LAB": table},
+                                                            "gene_table_sources": {"genome:LAB": str(source)}})
+        got[source.name] = r["entry"]["params"]["gene_tables"]["genome:LAB"]["source"]
+    assert got == {"ens_genes.tsv": str(tsv), "ens.gff3": None}
 
 
 def test_staged_in_panel_state_and_back_as_sent(opened):

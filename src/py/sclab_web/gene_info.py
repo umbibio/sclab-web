@@ -122,7 +122,8 @@ def _read(path: str, progress, feature: str, **kw):
 def _read_attrs(path: str, progress, feature: str, names, id_attr: str | None = None, location: bool = False):
     """The ``feature`` rows' attributes ``names``: ``(ids (the ``id_attr`` values, None where missing), {name: values
     (None where missing)}, location (a DataFrame of seqid, start, end, strand, or None), stats)``. An attribute
-    named like one of sclab's own columns is read as the id of another pass."""
+    named like one of sclab's own columns is read as the id of another pass (sclab dev98 strips an id prefix such as
+    ``gene-`` from it), but ``description``: sclab's own ``description`` column is that attribute, as written."""
     import numpy as np
 
     plain = [n for n in names if n not in _FIXED]
@@ -131,7 +132,9 @@ def _read_attrs(path: str, progress, feature: str, names, id_attr: str | None = 
     cols = {c: df.iloc[:, n - n_f + i].to_numpy(dtype=object) for i, c in enumerate(plain)}
     loc = df.iloc[:, n - n_f - len(LOCATION) : n - n_f] if location else None
     for c in names:
-        if c in _FIXED:
+        if c == "description":  # sclab leaves the column out when no row has one
+            cols[c] = df[c].to_numpy(dtype=object) if c in df else np.full(len(df), None, dtype=object)
+        elif c in _FIXED:
             cols[c] = np.asarray(_read(path, progress, feature, id_attr=c, location=False).index.to_numpy(dtype=object))
     return df.index.to_numpy(dtype=object), {c: cols[c] for c in names}, loc, df.attrs["stats"]
 

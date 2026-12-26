@@ -138,7 +138,7 @@ class GeneSetsUi {
   /** The panel's values: the sets ticked (sclab.gene_sets' JSON), and with Score each genome the reference, the
    *  registry (without the annotations' gene tables) and the components' gene tables the app has read (`gene_tables`:
    *  a component with one is scored by its genes, one without by its ID patterns) with the files a replay reads them
-   *  from (`gene_table_sources`, sclab dev97: the GFF / GTF each was made from); sent when they differ from the last
+   *  from (`gene_table_sources`: each table's own file); sent when they differ from the last
    *  sent. */
   apply(key: string) {
     const ctx = refContext();

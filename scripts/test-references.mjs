@@ -4,11 +4,15 @@
 // checks (a genome twice, an extra gene id twice, an extra id equal to a genome id), the unassigned line, the gene check
 // (sclab's unmatched, "X*" prefix rules expanded), FASTA names, the registry's migration (v1 and v2), Export / Import
 // with duplicates (into the registry's references); and the mock backend's mirrors of sclab (mockGeneSets.ts:
-// validate, parse_gene_list, match, gtf_gene_ids, assign_summary, read_obo + read_gaf + go_collections).
+// validate, parse_gene_list, match, gtf_gene_ids, assign_summary, read_obo + read_gaf + go_collections; gene ids without
+// an id prefix as sclab dev98: geneIds.ts).
 //
 //   node scripts/test-references.mjs
 import * as M from '../src/lib/backend/mockGeneSets.ts';
+import * as GI from '../src/lib/backend/mockGeneInfo.ts';
 import * as G from '../src/lib/genomes.ts';
+import * as I from '../src/lib/geneIds.ts';
+import * as O from '../src/lib/organisms.ts';
 import * as R from '../src/lib/references.ts';
 
 let n = 0;
@@ -134,6 +138,9 @@ const mixed = M.assignSummary(treg, 'reference:hs-syn', ['GFP', 'S1', 'SYN_0001'
 eq(mixed.map((r) => [r.component, r.n_genes, r.method]), [['builtin:GRCh38', 1, 'table'], ['genome:SYN1', 1, 'pattern'], ['extra:GFP', 1, 'list'], [null, 2, null]], 'per component: a table where given, ID patterns for the other; extras exactly');
 const twice = M.assignSummary(treg, 'reference:hs-syn', ['S1', 'Q'], { 'builtin:GRCh38': R.geneTableWire(small), 'genome:SYN1': ['S1', 'Q'] });
 eq(twice.map((r) => [r.component, r.n_genes, r.ambiguous]), [['builtin:GRCh38', 1, 1], ['genome:SYN1', 1, 0], ['extra:GFP', 0, 0], [null, 0, 0]], 'a gene in two tables: the first component, counted ambiguous');
+// sclab dev98: ids compared without an id prefix on both sides (gene:ENSG… in the data, ENSG… in the table, or back)
+const pre = M.assignSummary(treg, 'reference:hs', ['gene:ENSG00000000001', 'ENSG00000000002.1', 'rna-S3', 'x'], { 'builtin:GRCh38': { gene_id: ['ENSG00000000001.7', 'gene:ENSG00000000002'], gene_name: ['S1', 'S2'] } });
+eq(pre.map((r) => [r.component, r.n_genes]), [['builtin:GRCh38', 2], ['extra:GFP', 0], [null, 2]], 'assign_summary: id prefixes stripped on both sides (not from names)');
 let refused = '';
 try {
   M.assignSummary(treg, 'reference:hs', ['x'], { 'genome:none': ['x'] });
@@ -157,12 +164,20 @@ eq(rerr({ ...two, components: [] }), ['Needs a genome'], 'no component');
 eq(R.fastaNames('>tdTomato synthetic\nACGT\n>GFP\nAC\n'), ['tdTomato', 'GFP'], 'FASTA sequence names');
 eq(M.gtfGeneIds(['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t2";', 'c\tx\texon\t30\t39\t.\t+\t.\tgene_id "NeoR";'].join('\n')), ['tdTomato', 'NeoR'], "GTF: every row's gene_id (exons only)");
 eq(M.gtfGeneIds(['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:G1;Name=a', 'c\tx\tmRNA\t1\t9\t.\t+\t.\tID=T1;Parent=gene:G1'].join('\n')), ['G1'], 'GFF3: the gene features’ ID=');
+// sclab dev98 (these from sclab.genomes.gtf_gene_ids): every id without its prefix, a gene_id= of any feature
+eq(M.gtfGeneIds(['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene-G1;Name=a', 'c\tx\tmRNA\t1\t9\t.\t+\t.\tID=rna-T1;Parent=gene-G1', 'c\tx\tCDS\t1\t9\t.\t+\t.\tID=cds-C1;gene_id=transcript:G2', 'c\tx\tncRNA_gene\t1\t9\t.\t+\t.\tID=gene:G3'].join('\n')), ['G1', 'G2', 'G3'], 'GFF3: id prefixes stripped (gene-, transcript:, gene:), a gene_id= of any feature');
+eq(M.gtfGeneIds('c\tx\texon\t1\t9\t.\t+\t.\tgene_id "gene:tdTomato"; transcript_id "t1";\n'), ['tdTomato'], 'GTF: gene_id without its prefix');
+eq([I.stripIdPrefix('gene:ENSG1'), I.stripIdPrefix('rna-gene-x'), I.stripIdPrefix('cds-1'), I.stripIdPrefix('transcript-T'), I.stripIdPrefix('genes:x'), I.stripIdPrefix('MT-CO1')], ['ENSG1', 'gene-x', '1', 'T', 'genes:x', 'MT-CO1'], "stripIdPrefix: one of sclab's GENE_ID_PREFIXES, once");
+eq([...'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:ENSG00000000001;Name=a\nc\tx\tgene\t1\t9\t.\t+\t.\tgene_id "rna-TGME49_1";'.matchAll(I.GENE_ID_RE_G)].map((m) => m[1]), ['ENSG00000000001', 'TGME49_1'], 'the ids sniffed from a GFF / GTF head: without their prefix');
+eq(G.sniffAnnotation('x.gff3', '##gff-version 3\nc\tx\tgene\t1\t9\t.\t+\t.\tID=gene-TGME49_200010\nc\tx\tgene\t1\t9\t.\t+\t.\tID=gene-TGME49_200020\n').id_prefix, 'TGME49_', "sniffAnnotation: an NCBI gene- prefix isn't the ID prefix");
+eq(O.guessInput('x.gff3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:ENSG00000141510\n')?.ids, ['ENSG00000141510'], "guessInput: a GFF3's ids without gene:");
 
 // ---------------------------------------------------------------- gene sets
 eq(M.parseGeneList('TGME49_200010, TGME49_200020\n# a comment\nTGME49_200030;TGME49_200010  # tail\r\n\tMT-*'), ['TGME49_200010', 'TGME49_200020', 'TGME49_200030', 'MT-*'], 'parse_gene_list: whitespace, commas, semicolons, newlines; # comments dropped; once each');
 eq(M.matchGenes(['ENSG00000141510.5', 'CD3E', 'NOPE', 'ENSG00000000009'], ['CD3E', 'ENSG00000141510', 'MT-CO1', 'ENSG00000000009.2_PAR_Y']), { matched: ['CD3E', 'ENSG00000141510'], unmatched: ['NOPE', 'ENSG00000000009'] }, 'match: var_names in their order, versions stripped both ways (_PAR_Y kept)');
 const ix = R.geneIndexOf('ID\tName\tdescription\nENSG00000000001.5\tMT-CO1\tx\nENSG00000000002.3\tMT-ND1\tx\nENSG00000000003\tRPS3\tx\nENSG00000000004\tRPL5\tx\nENSG00000000005\tCD3E\tx\n');
 eq([ix.ids.length, ix.names[0]], [5, 'MT-CO1'], 'a gene table read: ids and names');
+eq(R.geneIndexOf('ID\tsymbol\ngene:ENSG1\tA\nrna-NM_2\tB\nX3\t\n'), { ids: ['ENSG1', 'NM_2', 'X3'], names: ['A', 'B', ''] }, 'a gene table read: ids without an id prefix (sclab dev98 read_gene_table)');
 const listed = ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'NOPE1', 'RPS*', 'RPL*', 'XYZ*'];
 const um = M.matchGenes(listed.filter((t) => !R.isRule(t)), [...ix.ids, ...ix.names]).unmatched;
 eq(um, ['NOPE1'], "match's unmatched: versions stripped, IDs and names");
@@ -246,10 +261,14 @@ eq(cols.map((c) => [c.id, c.component, c.sets.length, c.source.namespace]), [['g
 eq([cols[0].sets[0].id, cols[0].sets[0].genes, cols[0].sets[0].source.term, M.validateGeneSet(cols[0])], ['GO:0000001', ['SYN_0001', 'SYN_0002', 'SYN_0004'], 'GO:0000001', ''], "a term's set; the collection in sclab's shape");
 eq([T.goNames.BP, T.addedGo(2), T.readingPct('Reading go.obo', 44.6)], ['GO · biological process', 'Added GO · 2 terms', 'Reading go.obo · 45%'], "the board's names, the toast, the progress line");
 
-// ---------------------------------------------------------------- sclab dev97: gene tables recorded by reference
+// ---------------------------------------------------------------- sclab dev97+: gene tables recorded by reference
 // gene_table_sha as sclab computes it (these shas from sclab.genomes.gene_table_sha in Python)
 eq(M.geneTableSha({ gene_id: ['X2', 'X1', 'é'], gene_name: ['b', null, 'ä'] }), 'sha256:240f1dd2bad9adeffd8fa7038c46597d5efe5153c91f78ceb4cd79c1da75048b', 'gene_table_sha: id and name columns, rows sorted by code point');
 eq(M.geneTableSha(['b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78', 'gene_table_sha: a list of ids');
+// sclab dev98: ids hashed without an id prefix, names as they are
+eq(M.geneTableSha({ gene_id: ['gene:X2', 'X1', 'é'], gene_name: ['b', null, 'ä'] }), 'sha256:240f1dd2bad9adeffd8fa7038c46597d5efe5153c91f78ceb4cd79c1da75048b', 'gene_table_sha: ids without their prefix (the same sha)');
+eq(M.geneTableSha(['rna-b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78', 'gene_table_sha: a list of ids without their prefix');
+eq([M.geneTableSha({ gene_name: ['gene:A', 'B'] }), M.geneTableSha({ gene_name: ['A', 'B'] })], ['sha256:7b13a9e1e27eeafa4b342b4fd406727149e293e171e9096b2473f0d3a58e3b51', 'sha256:23519a43c66b4c342f25b32e09797ec5f3fc0be388cd8243fb3449afbdce4013'], 'gene_table_sha: names keep theirs');
 {
   const t = { gene_id: ['X1', 'X2', 'X3'], gene_name: ['A', null, 'C'] };
   const reg = { annotations: [{ id: 'ann:1', genome: 'g:1', release: 'r1', table: '/files/aa/t.tsv' }], references: [{ id: 'ref:1', components: [{ genome: 'g:1', annotation: 'ann:1' }, { genome: 'g:2', annotation: null }] }] };
@@ -261,6 +280,15 @@ eq(M.geneTableSha(['b', 'a']), 'sha256:7e18f737311b2dc3b2f269dd78396b0351f14fb66
   eq(R.withoutTables(reg).annotations, [{ id: 'ann:1', genome: 'g:1', release: 'r1' }], 'withoutTables: the annotations without their table');
   eq(M.tableProblem(bare).startsWith("The gene table of 'g:1' (3 rows, sha256:") && M.tableProblem(bare).includes('recorded without its source'), true, "a replay's reason: no source");
   eq([M.tableProblem(rec), M.tableProblem({ gene_tables: { 'g:1': t } })], ['', ''], 'a source, or a table inlined (dev96): no problem');
+}
+
+// ---------------------------------------------------------------- sclab dev98 in the mock's gene info (mockGeneInfo.ts)
+{
+  const gff = ['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:ENSG1;Name=A;gene_id=gene:ENSG1;description=gene-rich%20protein', 'c\tx\tgene\t20\t29\t.\t+\t.\tID=gene:ENSG2;Name=B'].join('\n');
+  const t = GI.gffTable(gff, { feature: 'gene', id_from: 'ID', columns: ['Name', 'gene_id', 'description'], location: false });
+  eq([t.header, t.rows], [['ID', 'Name', 'gene_id', 'description'], [['ENSG1', 'A', 'ENSG1', 'gene-rich protein'], ['ENSG2', 'B', '', '']]], 'Make gene table, ID from ID: ids without gene: (a gene_id column too), the description as written');
+  eq(GI.matchIds(['gene:ENSG1', 'ENSG2.3', 'X'], ['ENSG1', 'rna-ENSG2']), { pos: [0, 1, -1], strip: true }, "attach_gene_info's retry: versions and id prefixes stripped on both sides");
+  eq(GI.matchIds(['ENSG1', 'ENSG2'], ['ENSG1', 'ENSG2']).strip, false, '…only when that matches more');
 }
 
 console.log(`test-references: ${n} checks passed`);
