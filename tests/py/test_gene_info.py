@@ -92,10 +92,10 @@ def test_scan_gtf_gz(files):
 def test_preview_repeats_and_location(files):
     p = call("gene_table.preview", path=str(files / "syn.gff3"), feature="gene", id_from="ID",
              columns=["Name", "description"], location=True)
-    assert p["header"] == ["ID", "Name", "description", "seqid", "start", "end", "strand"]
+    assert p["header"] == ["ID", "Name", "seqid", "start", "end", "strand", "description"]  # Description last
     assert p["n_rows"] == 20 and p["repeats"] == 1 and len(p["rows"]) == 5
-    assert p["rows"][0] == ["XYZ_000000", "Gn0", "", "chr1", "1", "900", "+"]  # first row kept, not "Dup"
-    assert p["rows"][1][2] == "protein 1, putative"
+    assert p["rows"][0] == ["XYZ_000000", "Gn0", "chr1", "1", "900", "+", ""]  # first row kept, not "Dup"
+    assert p["rows"][1][-1] == "protein 1, putative"
     # mRNA: repeats by Parent
     m = call("gene_table.preview", path=str(files / "syn.gff3"), feature="mRNA", id_from="Parent", columns=["ID"])
     assert m["n_rows"] == 20 and m["repeats"] == 20 and m["header"] == ["Parent", "ID"]
@@ -110,7 +110,7 @@ def test_attributes_named_like_sclabs_columns(files):
     d = call("gene_table.make", path=str(files / "syn.gff3"), feature="gene", id_from="Name",
              columns=["description", "ID"], location=False)
     lines = d["text"].splitlines()
-    assert lines[0] == "Name\tdescription\tID" and lines[2] == "Gn1\tprotein 1, putative\tXYZ_000001"
+    assert lines[0] == "Name\tID\tdescription" and lines[2] == "Gn1\tXYZ_000001\tprotein 1, putative"
     s = call("gene_table.scan", path=str(files / "syn.gff3"))
     assert {a["key"]: a["sample"] for a in s["attributes"]["gene"]}["description"] == "protein 1, putative"
 
@@ -147,6 +147,121 @@ def test_unreadable(files):
         call("gene_table.scan", path=str(files / "bad.gff"))
     with pytest.raises(ValueError, match="No such file"):
         call("gene_table.scan", path=str(files / "none.gff"))
+
+
+# ---------------------------------------------------------------- Description: one normalized column
+
+
+def test_scan_description_gff3(files):
+    """GFF3: the gene's description= is the Description; Columns lists it once (the raw attribute stays an ID option)."""
+    s = call("gene_table.scan", path=str(files / "syn.gff3"))
+    d = s["description"]["gene"]
+    assert d["filled"] == pytest.approx(15 / 21) and d["sample"] == "protein 1, putative"
+    assert d["source"] == "description" and d["keys"] == ["description"]
+    assert "description" in [a["key"] for a in s["attributes"]["gene"]]  # "ID from" lists the raw attributes
+    s = call("gene_table.scan", path=str(files / "syn.gff3"), feature="mRNA")
+    assert s["description"]["mRNA"] is None  # no row has one: no Description row
+
+
+def gtf_desc_text() -> str:
+    """4 genes: two gene_description, one description, one none (a GTF's descriptions)."""
+    rows = [("XYZ_000000", 'gene_description "kinase A";'), ("XYZ_000001", 'gene_description "kinase B";'),
+            ("XYZ_000002", 'description "transporter";'), ("XYZ_000003", "")]
+    return "".join(f'chr1\tsyn\tgene\t{i * 100 + 1}\t{i * 100 + 90}\t.\t+\t.\tgene_id "{g}"; gene_name "Gn{i}"; {a}\n'
+                   for i, (g, a) in enumerate(rows))
+
+
+def test_description_gtf_normalized(files):
+    """GTF: description, else gene_description, as one column named description, last; the source most rows took;
+    empty where neither (a blank cell)."""
+    (files / "desc.gtf").write_text(gtf_desc_text())
+    s = call("gene_table.scan", path=str(files / "desc.gtf"))
+    d = s["description"]["gene"]
+    assert d["filled"] == 0.75 and d["source"] == "gene_description"
+    assert d["keys"] == ["description", "gene_description"]  # both fed it: Columns doesn't list them again
+    t = call("gene_table.make", path=str(files / "desc.gtf"), feature="gene", id_from="gene_id",
+             columns=["description", "gene_name"])
+    lines = t["text"].splitlines()
+    assert lines[0] == "gene_id\tgene_name\tdescription"  # the saved name: gene-names auto-detect finds it
+    assert [ln.split("\t")[2] for ln in lines[1:]] == ["kinase A", "kinase B", "transporter", ""]
+    assert gene_info.description_source(["description", "gene_description", None, "gene_description"]) == "gene_description"
+    assert gene_info.description_source(["a", "b"]) == "a" and gene_info.description_source([None]) is None
+
+
+def ncbi_text() -> str:
+    """NCBI-style GFF3: genes without description=, their mRNAs with product= (one gene has its own description)."""
+    lines = ["##gff-version 3"]
+    for i in range(4):
+        own = ";description=own%20text" if i == 0 else ""
+        lines.append(f"chr1\tRefSeq\tgene\t{i * 100 + 1}\t{i * 100 + 90}\t.\t+\t.\tID=gene-G{i};Name=G{i}{own}")
+        lines.append(f"chr1\tRefSeq\tmRNA\t{i * 100 + 1}\t{i * 100 + 90}\t.\t+\t.\tID=rna-T{i};Parent=gene-G{i};"
+                     f"product=protein%20{i}")
+    return "\n".join(lines) + "\n"
+
+
+def test_description_ncbi_dev98(files):
+    """sclab dev98: the gene's own description= only (no child product=); the source "description"."""
+    (files / "ncbi.gff3").write_text(ncbi_text())
+    if gene_info._reads_description_source():
+        pytest.skip("this sclab reads the child product= (test_description_source_hook)")
+    d = call("gene_table.scan", path=str(files / "ncbi.gff3"))["description"]["gene"]
+    assert d["filled"] == 0.25 and d["source"] == "description" and d["sample"] == "own text"
+
+
+def test_description_source_hook(files, monkeypatch):
+    """An sclab whose read_gene_annotation takes description_source (0.5.0.dev99): its per-row source is read, the
+    label the one most rows took ("product (mRNA)")."""
+    import sclab.io
+
+    real = sclab.io.read_gene_annotation
+
+    def dev99(path, *, description_source=False, **kw):  # a stand-in: the child product= of genes without one
+        df = real(path, **kw)
+        if "description" not in df:
+            df.insert(2, "description", None)
+        missing = df["description"].isna()
+        df.loc[missing.to_numpy(), "description"] = [f"protein {i}" for i in range(int(missing.sum()))]
+        if description_source:
+            df.insert(df.columns.get_loc("description") + 1, "description_source",
+                      np.where(missing, "product (mRNA)", "description"))
+        return df
+
+    monkeypatch.setattr(sclab.io, "read_gene_annotation", dev99)
+    assert gene_info._reads_description_source()
+    (files / "ncbi.gff3").write_text(ncbi_text())
+    d = call("gene_table.scan", path=str(files / "ncbi.gff3"))["description"]["gene"]
+    assert d["filled"] == 1.0 and d["source"] == "product (mRNA)" and d["keys"] == ["description"]
+    t = call("gene_table.preview", path=str(files / "ncbi.gff3"), feature="gene", id_from="ID",
+             columns=["Name", "description"])
+    assert t["header"] == ["ID", "Name", "description"] and t["rows"][0][2] == "own text"
+    assert t["rows"][1][2] == "protein 0"
+
+
+def test_description_attached_to_var(files):
+    """Into the dataset only through Attach gene info: the table's description lands in var as description; genes
+    without one get an empty value (no "No description" text), which the label columns read as none."""
+    (files / "desc.gtf").write_text(gtf_desc_text())
+    t = call("gene_table.make", path=str(files / "desc.gtf"), feature="gene", id_from="gene_id",
+             columns=["gene_name", "description"])
+    (files / "desc_genes.tsv").write_text(t["text"])
+    c = np.ones((3, G), dtype=np.float32)
+    a = ad.AnnData(sp.csr_matrix(c), obs=pd.DataFrame(index=["c0", "c1", "c2"]), var=pd.DataFrame(index=GENES))
+    a.write_h5ad(files / "d.h5ad")
+    call("dataset.open", path=str(files / "d.h5ad"), name="d.h5ad", roles={"X": "lognorm"}, analyze="X")
+    try:
+        st = call("step.panel_state", step=gene_info.STEP, params={"path": str(files / "desc_genes.tsv")})
+        assert list(st["params"]["columns"]["value"]) == ["gene_name", "description"]  # checked, as every column
+        call("step.run", step=gene_info.STEP, params={"path": str(files / "desc_genes.tsv")})
+        var = rpc.S.adata.var
+        assert var.loc[GENES[0], "description"] == "kinase A" and var.loc[GENES[2], "description"] == "transporter"
+        assert pd.isna(var.loc[GENES[3], "description"]) and pd.isna(var.loc[GENES[9], "description"])
+        info = {c["name"]: c for c in call("var.label_info")["columns"]}
+        assert info["description"]["filled"] == pytest.approx(3 / G)
+        lab = call("var.labels", descs="description")["descriptions"]
+        assert [lab["values"][k] if k >= 0 else None for k in lab["codes"][:4]] == ["kinase A", "kinase B", "transporter", None]
+        assert "No description" not in lab["values"]
+    finally:
+        rpc.S.__init__()
 
 
 # ---------------------------------------------------------------- Attach gene info

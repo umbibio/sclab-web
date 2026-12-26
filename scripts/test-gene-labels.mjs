@@ -95,6 +95,18 @@ eq(L.geneRows({ id: 'TGME49_1' }), { main: 'TGME49_1', mainMono: true, sub: '', 
 eq([L.geneCsvCols(true), L.geneCsvCols(false)], [['gene_id', 'symbol', 'description'], ['gene_id', 'symbol']], 'CSV: gene_id and symbol, description when there is one');
 eq([L.geneCsvVals(sag, true, false), L.geneCsvVals({ id: 'CD3E', altId: 'ENSG1' }, false, true), L.geneCsvVals(bare, false, false)], [['TGME49_233460', 'SAG1', 'surface antigen 1'], ['ENSG1', 'CD3E'], ['TGME49_200001', '']], 'CSV values in both layouts');
 
+// ---------------------------------------------------------------- a Make gene table description attached (gene descriptions in gene tables)
+{
+  // var["description"] as Attach gene info writes it from a Make gene table TSV: blank where the table had none
+  eq(L.pickLabelCols('id', [st('Name'), st('description', 0.76, 0.76)]).descs, 'description', 'the saved name: auto-detect finds it (over half filled)');
+  eq(L.pickLabelCols('id', [st('description', 0.3, 0.3)]).descs, null, 'under half filled: not auto-detected (gene-names unchanged)');
+  const dx = new L.LabelIndex({ ids: ['XYZ_1', 'XYZ_2'], names: ['abcA', 'abcB'], alt: null, descriptions: { codes: [0, -1], values: ['kinase A'] } });
+  const [d1, d2] = [dx.label('XYZ_1'), dx.label('XYZ_2')];
+  eq([L.geneTip(d1), L.geneTip(d2)], ['abcA · XYZ_1\nkinase A', 'abcB · XYZ_2'], 'tooltip: the description line; none: the line dropped');
+  eq([L.geneRows(d1).desc, L.geneRows(d2).desc], ['kinase A', ''], 'search rows: line 2; none: one line');
+  eq(L.geneCsvVals(d2, true, false), ['XYZ_2', 'abcB', ''], 'CSV: an empty cell, no "No description"');
+}
+
 // ---------------------------------------------------------------- 60,000 genes
 {
   const N = 60000;

@@ -11,7 +11,12 @@
   columns, ``location``); its ``attrs["stats"]`` give the feature counts, the fill rates and the repeated / missing
   IDs. It has no progress hook ("Reading" shows the start and the end) and ``"gene"`` is every gene-level type
   there (gene, pseudogene, ``*_gene``). An attribute named like one of its own columns (``gene_id``, ``symbol``,
-  ``biotype``, ``description``, ``seqid``, ...) is read as the ID of another pass.
+  ``biotype``, ``seqid``, ...) is read as the ID of another pass.
+  Description is one normalized column whatever the source (:data:`DESCRIPTION_ATTRS`, :func:`_descriptions`):
+  sclab's own ``description`` (the feature's description=; from sclab 0.5.0.dev99, a GFF3 gene without one takes a
+  child's product=, which its ``description_source`` names, e.g. "product (mRNA)"), else a GTF's gene_description.
+  The scan gives its fill, sample and source per feature type (``description``); a table puts it last, as
+  ``description``.
 - Attach gene info: sclab's own step Attach Gene Info (``name`` attach_gene_info; History, replay and code are sclab's).
   Its params: ``path`` (the table), ``key`` ("Match on": the gene ids or a names column of ``var``), ``id_column`` (the
   app always passes one: the table column matching most genes), ``columns``, ``on_conflict`` ("If a column exists":
@@ -50,6 +55,9 @@ NO_FEATURES = "No features · is it a GFF or GTF file?"  # invented
 
 #: the location columns ("Location")
 LOCATION = ("seqid", "start", "end", "strand")
+#: the attributes the normalized Description is read from, in order: ``description`` (sclab's own column), then a GTF's
+#: ``gene_description``; the Columns checklist lists them as one row, "Description"
+DESCRIPTION_ATTRS = ("description", "gene_description")
 #: preferred ID attributes, in order
 _ID_PREF = ("ID", "gene_id", "locus_tag", "Name", "gene_name", "transcript_id")
 #: the rows a preview shows
@@ -119,24 +127,75 @@ def _read(path: str, progress, feature: str, **kw):
     return df
 
 
+def _reads_description_source() -> bool:
+    """sclab's read_gene_annotation takes ``description_source`` (0.5.0.dev99 and later: a GFF3 gene without
+    description= takes a child's product=, and the column says which, e.g. "product (mRNA)")."""
+    import inspect
+
+    from sclab.io import read_gene_annotation
+
+    try:
+        return "description_source" in inspect.signature(read_gene_annotation).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _read_attrs(path: str, progress, feature: str, names, id_attr: str | None = None, location: bool = False):
     """The ``feature`` rows' attributes ``names``: ``(ids (the ``id_attr`` values, None where missing), {name: values
-    (None where missing)}, location (a DataFrame of seqid, start, end, strand, or None), stats)``. An attribute
-    named like one of sclab's own columns is read as the id of another pass (sclab dev98 strips an id prefix such as
-    ``gene-`` from it), but ``description``: sclab's own ``description`` column is that attribute, as written."""
+    (None where missing)}, location (a DataFrame of seqid, start, end, strand, or None), stats, description sources
+    (None unless ``description`` is asked))``. ``description`` is the normalized Description (:func:`_descriptions`),
+    each row's source beside it. An attribute named like one of sclab's own columns is read as the id of another pass
+    (sclab dev98 strips an id prefix such as ``gene-`` from it)."""
     import numpy as np
 
+    want = "description" in names
     plain = [n for n in names if n not in _FIXED]
-    df = _read(path, progress, feature, id_attr=id_attr, fields=plain, location=location)
-    n, n_f = df.shape[1], len(plain)
-    cols = {c: df.iloc[:, n - n_f + i].to_numpy(dtype=object) for i, c in enumerate(plain)}
+    alts = [a for a in DESCRIPTION_ATTRS[1:]] if want else []
+    fields = [*plain, *(a for a in alts if a not in plain)]
+    kw = {"description_source": True} if want and _reads_description_source() else {}
+    df = _read(path, progress, feature, id_attr=id_attr, fields=fields, location=location, **kw)
+    n, n_f = df.shape[1], len(fields)
+    cols = {c: df.iloc[:, n - n_f + i].to_numpy(dtype=object) for i, c in enumerate(fields)}
     loc = df.iloc[:, n - n_f - len(LOCATION) : n - n_f] if location else None
+    sources = None
     for c in names:
-        if c == "description":  # sclab leaves the column out when no row has one
-            cols[c] = df[c].to_numpy(dtype=object) if c in df else np.full(len(df), None, dtype=object)
+        if c == "description":
+            cols[c], sources = _descriptions(df, [cols[a] for a in alts])
         elif c in _FIXED:
             cols[c] = np.asarray(_read(path, progress, feature, id_attr=c, location=False).index.to_numpy(dtype=object))
-    return df.index.to_numpy(dtype=object), {c: cols[c] for c in names}, loc, df.attrs["stats"]
+    return df.index.to_numpy(dtype=object), {c: cols[c] for c in names}, loc, df.attrs["stats"], sources
+
+
+def _descriptions(df, alts):
+    """Each row's normalized Description and its source: sclab's own ``description`` column ("description"; its
+    ``description_source`` where sclab gives one, e.g. "product (mRNA)"), else the first of ``alts`` (the values of
+    DESCRIPTION_ATTRS after it, e.g. "gene_description") with a value; None for neither."""
+    import numpy as np
+
+    n = len(df)
+    values = df["description"].to_numpy(dtype=object).copy() if "description" in df else np.full(n, None, dtype=object)
+    has = np.fromiter((not _empty(v) for v in values), dtype=bool, count=n)
+    sources = np.full(n, None, dtype=object)
+    if "description_source" in df:
+        given = df["description_source"].to_numpy(dtype=object)
+        sources[has] = [None if _empty(v) else str(v) for v in given[has]]
+    sources[has & np.fromiter((v is None for v in sources), dtype=bool, count=n)] = "description"
+    for name, alt in zip(DESCRIPTION_ATTRS[1:], alts):
+        take = ~has & np.fromiter((not _empty(v) for v in alt), dtype=bool, count=n)
+        values[take] = alt[take]
+        sources[take] = name
+        has |= take
+    values[~has] = None
+    return values, sources
+
+
+def description_source(sources) -> str | None:
+    """The Description's source as the Columns row shows it ("from <source>"): the one most rows took (ties: the
+    first seen), None without any."""
+    from collections import Counter
+
+    counts = Counter(s for s in sources if s is not None)
+    return counts.most_common(1)[0][0] if counts else None
 
 
 def _empty(v) -> bool:
@@ -154,7 +213,8 @@ def scan(path: str, progress=None, feature: str | None = None) -> dict:
     Returns ``{"name", "size", "format" ("gff3" or "gtf"), "features": [{"type", "count"}] (most rows first),
     "default_feature" ("gene" when the file has gene-level rows, else the most common type), "attributes": {type:
     [{"key", "filled" (the share of the type's rows with a value), "sample" (the first value)}]} (in the order first
-    seen), "id_default": {type: key}}``. ``attributes`` has the default feature and every ``feature`` asked for so far
+    seen), "id_default": {type: key}, "description": {type: the normalized Description's {filled, sample, source,
+    keys} or None (:func:`_scan_attributes`)}}``. ``attributes`` has the default feature and every ``feature`` asked for so far
     (each costs a pass over the file; ``feature``: read that type's too). ``"gene"`` is every gene-level type, as
     sclab reads it. ValueError (NO_FEATURES) without a data line."""
     key = _version(path)
@@ -191,24 +251,37 @@ def _scan_base(path: str, progress) -> dict:
         "default_feature": default,
         "attributes": {},
         "id_default": {},
+        "description": {},
     }
     _scan_attributes(path, progress, default, out, stats)
     return out
 
 
 def _scan_attributes(path: str, progress, feature: str, out: dict, stats: dict | None = None) -> None:
-    """``feature``'s attributes into ``out``: the fill rates from sclab's stats, the samples from a read of them."""
+    """``feature``'s attributes into ``out``: the fill rates from sclab's stats, the samples from a read of them; and
+    its normalized Description (``out["description"][feature]``: {``filled`` (the share of rows with one), ``sample``,
+    ``source`` (the attribute most rows took it from, or sclab's "product (mRNA)"), ``keys`` (the DESCRIPTION_ATTRS
+    the rows have: Columns lists them as this one row)}, None when no row has one)."""
     if stats is None:
         stats = _read(path, progress, feature, location=False).attrs["stats"]
     keys = list(stats["filled"])
+    names = [*keys, *([] if "description" in keys else ["description"])]
+    _, values, _, _, sources = _read_attrs(path, progress, feature, names)
     sample = {}
-    if keys:
-        _, values, _, _ = _read_attrs(path, progress, feature, keys)
-        for k, v in values.items():
-            sample[k] = next((str(x) for x in v if not _empty(x)), "")
+    for k in keys:
+        v = values[k]
+        if k == "description":  # the attribute's own, not the normalized column's
+            v = (x for x, s in zip(v, sources) if s == "description")
+        sample[k] = next((str(x) for x in v if not _empty(x)), "")
     attrs = [{"key": k, "filled": stats["filled"][k], "sample": sample.get(k, "")} for k in keys]
     out["attributes"][feature] = attrs
     out["id_default"][feature] = _id_default(attrs)
+    desc = values["description"]
+    n = sum(1 for x in desc if not _empty(x))
+    out.setdefault("description", {})[feature] = {
+        "filled": n / len(desc), "sample": next(str(x) for x in desc if not _empty(x)),
+        "source": description_source(sources), "keys": [k for k in DESCRIPTION_ATTRS if k in stats["filled"]],
+    } if n else None
 
 
 def _id_default(attrs: list[dict]) -> str | None:
@@ -226,25 +299,31 @@ def _clean_cell(v) -> str:
 def table(path: str, feature: str, id_from: str, columns=(), location: bool = False, progress=None) -> dict:
     """The gene table of ``feature``'s rows: ``{"header", "rows" (lists of text, "" when not filled), "repeats" (rows
     whose ID came before: the first row is kept), "no_id" (rows without the ID attribute, left out)}``. The header:
-    ``id_from``, ``columns`` (other attributes; the ID itself left out), then LOCATION when ``location``. Read with
-    read_gene_annotation (``id_attr``, ``fields``, ``location``); ``repeats`` and ``no_id`` are its stats."""
+    ``id_from``, ``columns`` (other attributes; the ID itself left out), LOCATION when ``location``, then
+    ``description`` (the normalized Description, last) when among ``columns``. Read with read_gene_annotation
+    (``id_attr``, ``fields``, ``location``); ``repeats`` and ``no_id`` are its stats."""
     import pandas as pd
 
     if not id_from:
         raise ValueError(NO_ID)
     columns = [c for c in dict.fromkeys(columns or ()) if c != id_from]
-    key = (*_version(path), feature, id_from, tuple(columns), bool(location))
+    desc = "description" in columns
+    columns = [c for c in columns if c != "description"]
+    key = (*_version(path), feature, id_from, tuple(columns), bool(location), desc)
     if _TABLE.get("key") == key:
         return _TABLE["out"]
-    ids, values, loc, stats = _read_attrs(path, progress, feature, columns, id_attr=id_from, location=location)
+    names = [*columns, *(["description"] if desc else [])]
+    ids, values, loc, stats, _ = _read_attrs(path, progress, feature, names, id_attr=id_from, location=location)
     index = pd.Index(ids)
     first = (index.notna() & ~index.duplicated()) & (index != "")
     arrays = [ids, *(values[c] for c in columns)]
     if location:
         arrays += [loc.iloc[:, i].to_numpy(dtype=object) for i in range(len(LOCATION))]
+    if desc:
+        arrays.append(values["description"])
     rows = [[_clean_cell(v) for v in r] for r in zip(*(a[first] for a in arrays))]
-    out = {"header": [id_from, *columns, *(LOCATION if location else ())], "rows": rows,
-           "repeats": int(stats["repeated_ids"]), "no_id": int(stats["missing_ids"])}
+    out = {"header": [id_from, *columns, *(LOCATION if location else ()), *(["description"] if desc else [])],
+           "rows": rows, "repeats": int(stats["repeated_ids"]), "no_id": int(stats["missing_ids"])}
     _TABLE.clear()
     if len(rows) <= _ROWS_MAX:
         _TABLE.update(key=key, out=out)

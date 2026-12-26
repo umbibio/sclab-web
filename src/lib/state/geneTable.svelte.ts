@@ -6,7 +6,7 @@
 //
 // The dialog (ui/geneinfo/MakeGeneTableDialog.svelte) is opened through geneInfoUi.openMake (Files' ⋯ menu, Attach gene
 // info's "From GFF/GTF…", Add gene info); its state is one MakeGeneTable per opening (geneTable.of).
-import type { GeneTablePreview, GeneTableScan } from '../backend/protocol';
+import type { GeneTableDescription, GeneTablePreview, GeneTableScan } from '../backend/protocol';
 import { mbPair, type FileMeta, type LibraryFile } from '../files';
 import { GENOMES_TEXT, genomeById, genomeOfSniff, tagId, tagIds, toSclab, type AnnotationEntry, type ResolvedAnnotation, type ResolvedGenome } from '../genomes';
 import { fmtInt } from './clock.svelte';
@@ -33,6 +33,10 @@ export const GENE_TABLE_TEXT = {
   columns: 'Columns',
   /** "Name · 98%" */
   colOpt: (key: string, filled: number) => `${key} · ${Math.round(filled * 100)}%`,
+  /** the normalized Description row: "Description · 76%", then muted "from description" / "from product (mRNA)" /
+   *  "from gene_description" (the source as the backend reads it) */
+  description: 'Description',
+  descFrom: (source: string) => `from ${source}`,
   location: 'Location',
   locationTip: 'seqid, start, end, strand', // invented (the spec's parenthesis)
   preview: 'Preview', // invented
@@ -98,6 +102,12 @@ async function headOf(src: MakeSource): Promise<(Blob & { name: string }) | null
     return null;
   }
 }
+
+/** The normalized Description's column (gene_info.py): its key in Columns and its name in the saved table. */
+export const DESCRIPTION = 'description';
+
+/** A Columns checklist row: an attribute, or the Description (with its `source`). */
+export type ColumnChoice = GeneTableScan['attributes'][string][number] & { source?: string | null };
 
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 const MB = 1024 * 1024;
@@ -237,9 +247,19 @@ export class MakeGeneTable {
     return this.scan?.attributes[this.feature] ?? [];
   }
 
-  /** Columns: the attributes but the ID */
-  get columnChoices(): GeneTableScan['attributes'][string] {
-    return this.attributes.filter((a) => a.key !== this.idFrom);
+  /** the chosen feature type's normalized Description (null: no row has one, or its attribute is the ID) */
+  get description(): GeneTableDescription | null {
+    const d = this.scan?.description?.[this.feature] ?? null;
+    return d && this.idFrom !== DESCRIPTION ? d : null;
+  }
+
+  /** Columns: the attributes but the ID and those that feed the Description, then the Description row (key
+   *  `description`, its `source`), whatever the source */
+  get columnChoices(): ColumnChoice[] {
+    const d = this.description;
+    const fed = new Set(d?.keys ?? []);
+    const attrs: ColumnChoice[] = this.attributes.filter((a) => a.key !== this.idFrom && !fed.has(a.key));
+    return d ? [...attrs, { key: DESCRIPTION, filled: d.filled, sample: d.sample, source: d.source }] : attrs;
   }
 
   /** Save and attach: only with a dataset open */
@@ -342,9 +362,8 @@ export class MakeGeneTable {
   }
 
   private applyFeature(type: string, refresh: boolean) {
-    const attrs = this.scan?.attributes[type] ?? [];
-    this.idFrom = this.scan?.id_default[type] ?? attrs[0]?.key ?? '';
-    this.columns = attrs.filter((a) => a.key !== this.idFrom && a.filled > 0.5).map((a) => a.key);
+    this.idFrom = this.scan?.id_default[type] ?? this.scan?.attributes[type]?.[0]?.key ?? '';
+    this.columns = this.columnChoices.filter((a) => a.filled > 0.5).map((a) => a.key);
     if (refresh) this.schedule();
   }
 
@@ -355,7 +374,7 @@ export class MakeGeneTable {
   }
 
   toggleColumn(key: string) {
-    this.columns = this.columns.includes(key) ? this.columns.filter((c) => c !== key) : this.attributes.map((a) => a.key).filter((c) => c === key || this.columns.includes(c));
+    this.columns = this.columns.includes(key) ? this.columns.filter((c) => c !== key) : this.columnChoices.map((a) => a.key).filter((c) => c === key || this.columns.includes(c));
     this.schedule();
   }
 

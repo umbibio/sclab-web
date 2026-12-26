@@ -44,6 +44,10 @@ Unique symbols stay short.
   display-only, so no History entry.
 - If var_names are already symbols, nothing changes: no ID column, no doubled labels.
 
+Gene tables made with Make gene table save their one normalized Description as `description`
+(docs/contracts/gene-info.md, "Gene descriptions in gene tables"); Attach gene info puts it in var under that name, and
+the rules here apply unchanged. A gene without one has no description: no second line, no "No description" text.
+
 ## 6) Tables (DE results, Genes summaries)
 
 - The "Gene" column shows the symbol, following 3 and 4.
