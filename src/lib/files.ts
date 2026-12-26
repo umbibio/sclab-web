@@ -14,6 +14,7 @@
 // Strings: the designer's spec and review (Files, 2026-12-15) unless marked "invented".
 import { fmtCount, fmtSize, GB, KB, MB, sizePair } from './nb';
 import { ORG_TEXT } from './organisms';
+import { DESC_COLS } from './state/geneLabels';
 
 /** `gene_table`: reserved (a gene info table, from a GTF/GFF; spec 2026-12-17): its label and icon exist, no step
  *  takes it yet and Add file doesn't offer it. */
@@ -263,6 +264,25 @@ export function detectKind(name: string, head = ''): FileKind {
 
 /** A short preview of a file's first bytes (the Add file dialog): a table's first rows × columns, a .gmt's first sets.
  *  `complete`: the text is the whole file (row and set counts are exact). */
+/** A table's Description column (docs/contracts/gene-names.md's description columns, any case): the first header
+ *  that is one, in DESC_COLS' order; -1 for none. */
+export function descColumn(columns: readonly string[]): number {
+  const low = columns.map((c) => String(c).toLowerCase());
+  for (const d of DESC_COLS) {
+    const i = low.indexOf(d);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+/** The columns a table preview shows (files.preview_path's too): the first `max`, but a Description column always and
+ *  last (one line, cut, its text in a tooltip: PreviewView). */
+export function previewColumns(columns: readonly string[], max = 6): number[] {
+  const d = descColumn(columns);
+  const all = columns.map((_, i) => i);
+  return d < 0 ? all.slice(0, max) : [...all.filter((i) => i !== d).slice(0, max - 1), d];
+}
+
 export function textPreview(name: string, text: string, complete: boolean): FilePreview {
   const n = name.toLowerCase().replace(/\.gz$/, '');
   const lines = text.split(/\r?\n/);
@@ -277,7 +297,8 @@ export function textPreview(name: string, text: string, complete: boolean): File
     const sep = n.endsWith('.csv') ? ',' : '\t';
     const cells = (l: string) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
     const head = rows.length ? cells(rows[0]) : [];
-    return { kind: 'table', columns: head.slice(0, 6), rows: rows.slice(1, 6).map((r) => cells(r).slice(0, 6)), n_rows: complete ? Math.max(0, rows.length - 1) : null, n_cols: head.length };
+    const at = previewColumns(head);
+    return { kind: 'table', columns: at.map((i) => head[i]), rows: rows.slice(1, 6).map((r) => ((c) => at.map((i) => c[i] ?? ''))(cells(r))), n_rows: complete ? Math.max(0, rows.length - 1) : null, n_cols: head.length };
   }
   return { kind: 'none' };
 }

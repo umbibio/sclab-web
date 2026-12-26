@@ -1,7 +1,7 @@
 // The mock's gene info (docs/contracts/gene-info.md), as sclab_web.gene_info does it: Make gene table's GFF3 / GTF
 // reading (scan, preview, make; plain text only, no gzip) and the step Attach gene info (its panel extras and its run).
 // Pure: the mock passes the file texts and its var frame.
-import type { GeneInfoPanel, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
+import type { GeneInfoPanel, GeneTableDescription, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
 import { stripIdPrefix } from '../geneIds.ts';
 
 // ---------------------------------------------------------------- GFF3 / GTF
@@ -61,45 +61,75 @@ export const NO_FEATURES = 'No features · is it a GFF or GTF file?';
 const ID_PREF = ['ID', 'gene_id', 'locus_tag', 'Name', 'gene_name', 'transcript_id'];
 export const LOCATION = ['seqid', 'start', 'end', 'strand'];
 
+/** The attributes the normalized Description is read from, in order (gene_info.DESCRIPTION_ATTRS). */
+export const DESCRIPTION_ATTRS = ['description', 'gene_description'];
+
+/** A row's Description and its source (gene_info._descriptions, as sclab dev98 reads: no child product=). */
+export function rowDescription(a: Record<string, string>): { value: string; source: string | null } {
+  for (const k of DESCRIPTION_ATTRS) if (a[k]) return { value: a[k], source: k };
+  return { value: '', source: null };
+}
+
+/** The source the Columns row shows: the one most rows took (ties: the first seen); null without any. */
+export function descriptionSource(sources: readonly (string | null)[]): string | null {
+  const n = new Map<string, number>();
+  for (const s of sources) if (s != null) n.set(s, (n.get(s) ?? 0) + 1);
+  let best: string | null = null;
+  for (const [s, k] of n) if (best === null || k > n.get(best)!) best = s;
+  return best;
+}
+
 export function gffScan(name: string, text: string): GeneTableScan {
   if (/\.gz$/i.test(name)) throw new Error('gzip is not read by the mock');
   const counts = new Map<string, number>();
   const filled = new Map<string, Map<string, number>>();
   const sample = new Map<string, Map<string, string>>();
+  const descs = new Map<string, { sources: (string | null)[]; sample: string }>();
   let gff3: boolean | null = null;
   for (const r of records(text)) {
     gff3 ??= isGff3(r.attrs);
     counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
-    if (!filled.has(r.type)) [filled.set(r.type, new Map()), sample.set(r.type, new Map())];
+    if (!filled.has(r.type)) [filled.set(r.type, new Map()), sample.set(r.type, new Map()), descs.set(r.type, { sources: [], sample: '' })];
     const f = filled.get(r.type)!;
     const s = sample.get(r.type)!;
-    for (const [k, v] of Object.entries(parseAttributes(r.attrs, gff3))) {
+    const attrs = parseAttributes(r.attrs, gff3);
+    for (const [k, v] of Object.entries(attrs)) {
       if (v === '') continue;
       f.set(k, (f.get(k) ?? 0) + 1);
       if (!s.has(k)) s.set(k, v);
     }
+    const d = rowDescription(attrs);
+    const ds = descs.get(r.type)!;
+    ds.sources.push(d.source);
+    if (!ds.sample) ds.sample = d.value;
   }
   if (!counts.size) throw new Error(NO_FEATURES);
   const features = [...counts].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
   const attributes: GeneTableScan['attributes'] = {};
   const id_default: GeneTableScan['id_default'] = {};
+  const description: Record<string, GeneTableDescription | null> = {};
   for (const [t, n] of counts) {
+    const ds = descs.get(t)!;
+    const k = ds.sources.filter((x) => x !== null).length;
+    description[t] = k ? { filled: k / n, sample: ds.sample, source: descriptionSource(ds.sources), keys: DESCRIPTION_ATTRS.filter((a) => filled.get(t)!.has(a)) } : null;
     attributes[t] = [...filled.get(t)!].map(([key, k]) => ({ key, filled: k / n, sample: sample.get(t)!.get(key) ?? '' }));
     const full = new Set(attributes[t].filter((a) => a.filled >= 0.99).map((a) => a.key));
     id_default[t] = ID_PREF.find((k) => full.has(k)) ?? [...attributes[t]].sort((a, b) => b.filled - a.filled)[0]?.key ?? null;
   }
-  return { name, size: new TextEncoder().encode(text).length, format: gff3 ? 'gff3' : 'gtf', features, default_feature: counts.has('gene') ? 'gene' : features[0].type, attributes, id_default };
+  return { name, size: new TextEncoder().encode(text).length, format: gff3 ? 'gff3' : 'gtf', features, default_feature: counts.has('gene') ? 'gene' : features[0].type, attributes, id_default, description };
 }
 
 const clean = (v: unknown) => (v == null ? '' : String(v).replace(/[\t\r\n]/g, ' '));
 /** Attributes named like read_gene_annotation's own columns: gene_info.py reads them as the id of another pass, so
- *  sclab dev98 strips an id prefix from them as from the id (description excepted: sclab's own column, as written). */
+ *  sclab dev98 strips an id prefix from them as from the id (description excepted: the normalized Description, rowDescription). */
 const ID_PASS = new Set(['gene_id', 'gene_id_version', 'symbol', 'biotype', ...LOCATION]);
 
 export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { header: string[]; rows: string[][]; repeats: number; no_id: number } {
   if (!o.id_from) throw new Error('Choose an ID column');
-  const cols = [...new Set(o.columns ?? [])].filter((c) => c !== o.id_from);
-  const header = [o.id_from, ...cols, ...(o.location ? LOCATION : [])];
+  const all = [...new Set(o.columns ?? [])].filter((c) => c !== o.id_from);
+  const desc = all.includes('description'); // the normalized Description, last
+  const cols = all.filter((c) => c !== 'description');
+  const header = [o.id_from, ...cols, ...(o.location ? LOCATION : []), ...(desc ? ['description'] : [])];
   const rows: string[][] = [];
   const seen = new Set<string>();
   let repeats = 0;
@@ -119,7 +149,7 @@ export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { hea
       continue;
     }
     seen.add(id);
-    rows.push([id, ...cols.map((c) => (ID_PASS.has(c) && a[c] ? stripIdPrefix(a[c]) : (a[c] ?? ''))), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : [])].map(clean));
+    rows.push([id, ...cols.map((c) => (ID_PASS.has(c) && a[c] ? stripIdPrefix(a[c]) : (a[c] ?? ''))), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : []), ...(desc ? [rowDescription(a).value] : [])].map(clean));
   }
   return { header, rows, repeats, no_id: noId };
 }

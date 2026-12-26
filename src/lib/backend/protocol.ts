@@ -1112,6 +1112,18 @@ export interface GeneTableScan {
   default_feature: string;
   attributes: Record<string, { key: string; filled: number; sample: string }[]>;
   id_default: Record<string, string | null>;
+  /** per feature type, its normalized Description (null: no row has one); absent from an older backend */
+  description?: Record<string, GeneTableDescription | null>;
+}
+
+/** Make gene table's one Description row, whatever the source: `filled` the share of rows with one, `source` where most
+ *  came from ("description", "gene_description", or sclab's "product (mRNA)"; null when it can't tell), `keys` the raw
+ *  attributes that feed it (Columns doesn't list them again). A table writes it as `description`, last. */
+export interface GeneTableDescription {
+  filled: number;
+  sample: string;
+  source: string | null;
+  keys: string[];
 }
 
 /** gene_table.preview: the table's first rows; `repeats`: rows whose ID came before (the first kept). */

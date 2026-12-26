@@ -58,6 +58,19 @@ def test_preview_of_a_table_and_of_gene_sets(tmp_path):
         files.preview_path(str(tmp_path / "nope.csv"))
 
 
+def test_preview_of_a_gene_table_keeps_the_description_last(tmp_path):
+    """A gene table's Description column (as the app's previewColumns): shown, last, past the 6 columns; blank when
+    empty."""
+    t = tmp_path / "w_genes.tsv"
+    t.write_text("ID\tdescription\ta\tb\tc\td\te\tf\nX1\tdesc 1\t1\t2\t3\t4\t5\t6\nX2\t\t1\t2\t3\t4\t5\t6\n")
+    pv = files.preview_path(str(t))
+    assert pv["columns"] == ["ID", "a", "b", "c", "d", "description"] and pv["n_cols"] == 8
+    assert pv["rows"] == [["X1", "1", "2", "3", "4", "desc 1"], ["X2", "1", "2", "3", "4", ""]]
+    assert files.preview_columns(["id", "Product"]) == [0, 1]
+    assert files.preview_columns(["id", "gene_description", "description"]) == [0, 1, 2]
+    assert files.preview_columns(list("abcdefg")) == [0, 1, 2, 3, 4, 5]
+
+
 # ---------------------------------------------------------------- a kernel's library (KernelLibrary)
 
 

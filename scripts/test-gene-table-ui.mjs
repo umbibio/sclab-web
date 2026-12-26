@@ -14,7 +14,8 @@
 //      one, both toasts, the replace confirm (Cancel, Replace), "Add genome…" returning the new genome chosen.
 //
 //   node scripts/test-gene-table-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,7 +46,7 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, isGffName, makeSourceOf, geneInfoUi, geneTable, genomeStore, genomeForm, GENE_TABLE_TEXT: G, GENE_TABLE_LIMITS, defaultTableName, FILES_TEXT: T, FP_TEXT } = U;
-const { FilesPage, MakeGeneTableDialog, GeneInfoDialogs } = U;
+const { FilesPage, MakeGeneTableDialog, GeneInfoDialogs, PreviewView, DESCRIPTION, gffScan, gffTable, descColumn, previewColumns, textPreview } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -163,8 +164,13 @@ runtime.backend.gffMs = 5;
   eq(G.colOpt('Name', 0.98), 'Name · 98%', 'columns: the spec line');
   ok(/value="Name" checked/.test(h), 'Name (86%) checked');
   has(t, 'Name · 86%', 'Name · 86%');
-  has(t, 'description · 29%', 'description · 29%');
-  ok(/value="description"(?! checked)/.test(h), 'description (29%) not checked');
+  has(bare(h), 'Description · 29%<span class="src">from description</span>', 'one Description row: "Description · 29%", muted "from description"');
+  eq((h.match(/name="gt-col" value="description"/g) ?? []).length, 1, 'the raw description attribute not listed again');
+  ok(/value="description"(?! checked)/.test(h), 'Description (29%) not checked');
+  hasnt(h, '<option value="description"', 'ID from: not the description attribute');
+  eq(d.idChoices.map((a) => a.key), ['ID', 'Name', 'Note'].filter((k) => d.attributes.some((a) => a.key === k)), 'ID from: the attributes but the description ones');
+  eq(G.idOpt('ID', 'XYZ_1'), 'ID · XYZ_1', 'ID from: a short sample as is');
+  eq(G.idOpt('Note', 'kinase A, a rather long description\nof a gene'), 'Note · kinase A, a rather long…', 'ID from: a long sample one line, cut with an ellipsis');
   hasnt(h, 'name="gt-col" value="ID"', 'the ID attribute is not a column');
   ok(/name="gt-location"(?! checked)/.test(h), 'Location off by default');
   has(h, `title="${G.locationTip}"`, "Location's tip");
@@ -198,7 +204,7 @@ runtime.backend.gffMs = 5;
   d.toggleColumn('Name');
   d.setLocation(true);
   await settled(d, 'preview (Location)');
-  eq(d.preview.header, ['ID', 'Name', 'description', 'seqid', 'start', 'end', 'strand'], 'Location: seqid, start, end, strand (columns in file order)');
+  eq(d.preview.header, ['ID', 'Name', 'seqid', 'start', 'end', 'strand', 'description'], 'Location: seqid, start, end, strand; the Description last');
   h = dialog();
   ok(/name="gt-location" checked/.test(h), 'Location checked');
   section('dialog');
@@ -314,6 +320,130 @@ runtime.backend.gffMs = 5;
   has(h, 'value="toy_genes.tsv"', 'picked: the default name');
   d.close();
   section('GTF, errors, Reading, picker');
+}
+
+// ================================================================ 4b. Description: one normalized column
+{
+  // a GTF's descriptions: gene_description on 2 of 4 genes, description on 1, none on 1 (75% filled)
+  const GTF_DESC = tsv([
+    g('chrA', 'gene', 100, 900, '+', 'gene_id "XYZ_300001"; gene_name "abcA"; gene_description "kinase A, a rather long description of what this made-up gene does in the toy genome";'),
+    g('chrA', 'gene', 1000, 1900, '-', 'gene_id "XYZ_300002"; gene_name "abcB"; gene_description "kinase B";'),
+    g('chrA', 'gene', 2000, 2900, '+', 'gene_id "XYZ_300003"; gene_name "abcC"; description "transporter";'),
+    g('chrA', 'gene', 3000, 3900, '+', 'gene_id "XYZ_300004"; gene_name "abcD";'),
+  ]);
+  await add('desc.gtf', GTF_DESC);
+  await fp.refresh();
+  await pg.refresh();
+  pg.makeTable(pitem('desc.gtf'));
+  const d = cur();
+  await until(() => d.preview && !d.busy, 'desc.gtf previewed');
+  let h = dialog();
+  const t = text(h);
+  has(bare(h), 'Description · 75%<span class="src">from gene_description</span>', 'Description · 75%, from the attribute most rows took');
+  eq(G.descFrom('product (mRNA)'), 'from product (mRNA)', "sclab's source as given");
+  hasnt(h, 'name="gt-col" value="gene_description"', 'gene_description fed it: not listed again');
+  eq((h.match(/name="gt-col" value="description"/g) ?? []).length, 1, 'one Description checkbox');
+  hasnt(h, '<option value="gene_description"', 'ID from: not gene_description (it feeds the Description)');
+  hasnt(h, '<option value="description"', 'ID from: not description');
+  eq(d.idFrom, 'gene_id', 'ID from: gene_id');
+  eq(d.columnChoices.at(-1)?.key, DESCRIPTION, 'Description: the last row of Columns');
+  eq(d.columns, ['gene_name', 'description'], 'checked over 50%, as every column');
+  ok(/value="description" checked/.test(h), 'Description (75%) checked');
+  eq(d.preview.header, ['gene_id', 'gene_name', 'description'], 'preview: the Description last, named description');
+  eq(d.preview.rows.map((r) => r[2]), ['kinase A, a rather long description of what this made-up gene does in the toy genome', 'kinase B', 'transporter', ''], 'normalized: description, else gene_description; empty where neither');
+  const b = bare(h);
+  has(b, ' desc">description</th>', 'the Description header: max 320 px');
+  has(b, '<td class="desc" title="kinase A, a rather long description of what this made-up gene does in the toy genome"><span class="clip">kinase A, a rather long', 'one line, cut, the full text in a tooltip');
+  has(b, '<td class="desc"><span class="clip"></span></td>', 'empty: a blank cell, no tooltip');
+  ok(/<table class="[^"]*\bfit\b/.test(b), 'the table fills the width (the Description takes what is left)');
+  hasnt(t, 'No description', 'no "No description" text');
+  // the threshold: under half filled, not checked; the default again on another feature type
+  d.toggleColumn('description');
+  eq(d.columns, ['gene_name'], 'unchecked');
+  d.toggleColumn('description');
+  eq(d.columns, ['gene_name', 'description'], 'checked again, in Columns order');
+  await settled(d, 'preview');
+  const f = await d.save(false);
+  const tbl = new TextDecoder().decode((await files.call('files.read', { sha256: f.sha256 })).bytes);
+  eq(tbl.split('\n')[0], 'gene_id\tgene_name\tdescription', 'saved as description: gene-names auto-detect finds it');
+  eq(tbl.split('\n')[4], 'XYZ_300004\tabcD\t', 'an empty value: an empty cell');
+  eq(f.meta?.source?.columns, ['gene_name', 'description'], 'the source records the column');
+  // the gene table views: Files and a release's table in Genomes (PreviewView): the same column, cut, a tooltip
+  const pv = (await files.call('files.read_preview', { sha256: f.sha256 }));
+  eq(pv.columns, ['gene_id', 'gene_name', 'description'], 'Files preview: the Description column');
+  const ph = bare(html(PreviewView, { pv }));
+  has(ph, ' desc">description</th>', 'Files preview: the header');
+  has(ph, '<td class="desc" title="kinase B"><span class="clip">kinase B</span></td>', 'Files preview: the tooltip');
+  has(ph, '<td class="desc"><span class="clip"></span></td>', 'Files preview: a blank cell');
+  ok(/<table class="[^"]*\bfit\b/.test(ph), 'Files preview: the table fills its box');
+  ok(!/\bfit\b/.test(bare(html(PreviewView, { pv: textPreview('t.csv', 'a,b\n1,2\n', true) }))), 'no Description: the table as before');
+  // a wide table: the Description is shown, last, past the 6 columns
+  const wide = textPreview('w_genes.tsv', 'ID\tdescription\ta\tb\tc\td\te\tf\nX1\tdesc 1\t1\t2\t3\t4\t5\t6\n', true);
+  eq([wide.columns, wide.rows[0], wide.n_cols], [['ID', 'a', 'b', 'c', 'd', 'description'], ['X1', '1', '2', '3', '4', 'desc 1'], 8], 'a wide table: the Description last');
+  eq([descColumn(['id', 'Product']), descColumn(['id', 'gene_description', 'description']), descColumn(['id', 'name'])], [1, 2, -1], "the Description column: gene-names' names, any case, description first");
+  eq(previewColumns(['a', 'b', 'c']), [0, 1, 2], 'no Description: the first columns');
+  section('Description');
+}
+
+// ================================================================ 4b'. the Description column never widens a table (static CSS)
+{
+  // no layout engine here: the rules that make it so, in each table with a Description column. The table fills its
+  // box (width: 100%); the column asks 120 px and takes the rest (width: 100%; min-width = max-width = 120px, so its
+  // text never widens the table); its text is one line of at most 320 px, cut with an ellipsis. So in the 360 px
+  // inspector (Attach gene info) the Description is what gives way, not the panel.
+  const decl = (css, sel) => {
+    const m = new RegExp(`(?:^|})\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*{([^}]*)}`).exec(css);
+    return m ? Object.fromEntries(m[1].split(';').map((x) => x.split(':').map((y) => y.trim())).filter((x) => x[0])) : null;
+  };
+  for (const [file, sel] of [['src/lib/ui/geneinfo/MakeGeneTableDialog.svelte', '.desc'], ['src/lib/ui/files/PreviewView.svelte', '.desc'], ['src/lib/ui/workspace/GeneInfoFields.svelte', '.pv .desc']]) {
+    const css = readFileSync(join(root, file), 'utf8').split('<style>')[1].replace(/\/\*[\s\S]*?\*\//g, '');
+    eq(decl(css, '.fit'), { width: '100%' }, `${file}: the table fills its box`);
+    eq(decl(css, sel), { width: '100%', 'min-width': '120px', 'max-width': '120px' }, `${file}: the Description column takes the width left, from 120 px`);
+    eq(decl(css, '.clip'), { display: 'block', 'max-width': '320px', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }, `${file}: one line, at most 320 px, an ellipsis`);
+    ok(!/\.desc[^{]*{[^}]*sc-num|font-variant-numeric/.test(css.slice(css.indexOf('.desc'))), `${file}: no tabular figures on the Description`);
+  }
+  section('Description column: fills the width left (CSS)');
+}
+
+// ================================================================ 4c. the mock as Python reads it (gene_info.py)
+{
+  const NCBI = '##gff-version 3\n' + tsv([
+    g('chrA', 'gene', 1, 90, '+', 'ID=XYZ_400001;Name=n1;description=own%20text'),
+    g('chrA', 'mRNA', 1, 90, '+', 'ID=XYZ_400001-t1;Parent=XYZ_400001;product=protein%201'),
+    g('chrA', 'gene', 100, 190, '+', 'ID=XYZ_400002;Name=n2'),
+    g('chrA', 'mRNA', 100, 190, '+', 'ID=XYZ_400002-t1;Parent=XYZ_400002;product=protein%202'),
+  ]);
+  const GTF_D = tsv([
+    g('chrA', 'gene', 1, 90, '+', 'gene_id "XYZ_500001"; gene_description "kinase A";'),
+    g('chrA', 'gene', 100, 190, '+', 'gene_id "XYZ_500002"; description "transporter";'),
+    g('chrA', 'gene', 200, 290, '+', 'gene_id "XYZ_500003"; gene_description "kinase B";'),
+    g('chrA', 'gene', 300, 390, '+', 'gene_id "XYZ_500004";'),
+  ]);
+  const cases = [['ncbi.gff3', NCBI, 'ID', ['Name', 'description']], ['d.gtf', GTF_D, 'gene_id', ['description']], ['toy.gff3', GFF3, 'ID', ['description', 'Name']]];
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'gene-desc-'));
+  for (const [name, body] of cases) writeFileSync(join(dir, name), body);
+  const PY = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from sclab_web import gene_info
+out = {}
+for name, idf, cols in json.loads(sys.argv[3]):
+    path = sys.argv[2] + "/" + name
+    s = gene_info.scan(path)
+    t = gene_info.table(path, "gene", idf, cols)
+    out[name] = {"description": s["description"]["gene"], "header": t["header"], "rows": t["rows"]}
+print(json.dumps(out))
+`;
+  const py = JSON.parse(execFileSync(join(root, '.venv-kernel/bin/python'), ['-I', '-c', PY, join(root, 'src/py'), dir, JSON.stringify(cases.map(([n, , i, c]) => [n, i, c]))], { encoding: 'utf8' }));
+  for (const [name, body, idf, cols] of cases) {
+    const s = gffScan(name, body);
+    const t = gffTable(body, { feature: 'gene', id_from: idf, columns: cols, location: false });
+    const want = py[name];
+    const round = (x) => x && { ...x, filled: Math.round(x.filled * 1e6) / 1e6 };
+    eq(round(s.description.gene), round(want.description), `${name}: the Description row as Python's`);
+    eq([t.header, t.rows], [want.header, want.rows], `${name}: the table as Python's`);
+  }
+  section('Description: mock and Python agree');
 }
 
 // ================================================================ 5. Save and attach, from Attach gene info

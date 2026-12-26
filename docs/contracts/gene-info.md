@@ -86,7 +86,7 @@ Designer's spec (2026-12-18), strings verbatim.
 - "gene" is what sclab reads for it: every gene-level type (`gene`, `pseudogene`, `*_gene`). Its count in "Feature type" is their sum.
 - The scan lists the attributes of the default type; another type's come with `gene_table.scan` `feature` (one more pass; the dialog asks on choosing it).
 - sclab has no progress hook: "Reading" shows the start and the end.
-- An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `seqid`, ...) is read as the ID of a separate pass; `description` is sclab's own `description` column (the attribute, as written).
+- An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `seqid`, ...) is read as the ID of a separate pass; `description` is the normalized Description ("Gene descriptions in gene tables" below).
 - IDs (sclab 0.5.0.dev98): one leading `gene:`, `gene-`, `transcript:`, `transcript-`, `rna-` or `cds-` is stripped whatever "ID from" is (Ensembl GFF3 `ID=gene:ENSG…` gives `ENSG…`), so are the columns read as an ID pass. Attach gene info's retry strips them too, with versions, on both sides. The mock (`mockGeneInfo.ts`) and the app's own readers (`src/lib/geneIds.ts`) use the same list.
 
 ## Make gene table: Genome and Release (designer, 2026-12-21, strings verbatim)
@@ -109,3 +109,28 @@ As built (`state/geneTable.svelte.ts`, `ui/geneinfo/MakeGeneTableDialog.svelte`;
 - A source tag that names no registry genome (plain text) is still copied to the table when Genome is empty; a registry genome cleared here is not.
 - A built-in release takes the link as the user's entry of its id (a built-in with a table asks like any other).
 - Invented strings: "None" (the empty Genome choice).
+
+## Gene descriptions in gene tables (designer, 2026-12-25, for sclab dev98; strings verbatim)
+
+Extends Make gene table (above) and gene-names.md, which stay in force.
+
+- **Make gene table › Columns:** one normalized row "Description · 76%", whatever the source. Muted source after it: "from description", "from product (mRNA)" for NCBI child features, or "from gene_description". The raw attributes that fed it are not listed again. Same default rule as other columns: checked over 50%. Saved column name `description`, so gene-names auto-detect finds it.
+- **Preview:** Description is the last column, max 320 px, one line, ellipsis, with the full text in a tooltip. No wrapping.
+- **Gene table views** (Files preview and the release's gene table in Genomes): same Description column, same truncation and tooltip.
+- **After Attach gene info:** description is in the Columns checklist (same rule) and lands in var as `description`. From then on, gene-names.md applies: line 2 in search rows, the second tooltip line on gene chips and titles, and "Description" in table column menus. This covers Enrichment's gene and leading-edge chips; no new surface.
+- **Not added:** a separate gene info panel, a dataset-level description editor, any extra step.
+- **Empty values:** a blank cell in tables and previews. The tooltip drops the description line, and search rows show a single line. No "No description" string anywhere; the fill % in Columns already says how many genes have one.
+
+As built (`gene_info.py` `_descriptions` / `_scan_attributes` / `table`, `mockGeneInfo.ts` `rowDescription` / `gffScan` / `gffTable`, `state/geneTable.svelte.ts` `columnChoices`, `ui/geneinfo/MakeGeneTableDialog.svelte`, `files.ts` `descColumn` / `previewColumns`, `files.py` `preview_columns`, `ui/files/PreviewView.svelte`; tests `test:gene-table` (sections "Description", "mock and Python agree"), `test:gene-labels`, pytest `test_gene_info.py`, `test_files.py`)
+- A row's Description: sclab's own `description` column of read_gene_annotation (the feature's `description=`), else a GTF's `gene_description` (read as a field; `DESCRIPTION_ATTRS`). Its source per row is the attribute used; the row's label is the source most rows took (ties: the first seen).
+- With an sclab whose read_gene_annotation takes `description_source` (0.5.0.dev99; told by its signature), the app asks for it: a GFF3 gene without `description=` then takes its first child's `product=`, and the per-row `description_source` ("description", "product (mRNA)") is the source. sclab dev98 reads no child `product=`: an NCBI gene without its own description is blank, and "from product (mRNA)" can't show yet. The mock mirrors dev98. The mock's synthetic annotation (a .gff3 / .gtf URL added to Files) carries the mock genes' descriptions (GFF3 `description=`, GTF `gene_description`).
+- `gene_table.scan` gives, per feature type, `description`: `{filled, sample, source, keys}` or null (no row has one). `keys`: the description attributes the rows have; Columns leaves them out and adds the Description row last; "ID from" leaves them out too.
+- A table with the Description has it last, as `description` (after Location too). Its cells are blank where no row value; the History of Attach gene info and the var column are as for any column (all checked in its Columns, as sclab's step has them).
+- Previews: the Make gene table preview, the Files preview (FileField's disclosure: Files, a release's gene table in Genomes; the Add file dialog) mark the Description column (`desc`: the width left, 120-320 px, one line, ellipsis, `title` the full text; none on a blank cell). A table preview's Description column is the first header, any case, of gene-names' description columns (description, gene_description, product); the preview shows it last, also when it is past the first 6 columns. No tabular figures on it.
+- Mockups' fixes (2026-12-25, approved with these):
+  - Narrow containers: the Description column fills the width the other columns leave, 120-320 px, one line with an ellipsis inside the panel; it never makes a table scroll sideways (the table `fit`: width 100%; the column width 100% from 120 px; its text in a `clip` span of at most 320 px). Every table with one: the Make gene table preview, the Files preview, Attach gene info's own Preview (the 360 px inspector).
+  - Headers keep the raw column names (`description`); "Description" is only the checkbox's.
+  - "ID from" leaves out the attributes that feed the Description (description, gene_description); every option's sample is one line, cut at 24 characters with an ellipsis ("ID · XYZ_1").
+  - Attach gene info's Preview: a Description column (description, gene_description, product; not the ID column) gets the same treatment, in place among the chosen columns; names sans, IDs mono as before.
+- Invented strings: none. "Description" and "from <source>" are the spec's; the source text is the attribute name or sclab's.
+

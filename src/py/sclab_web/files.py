@@ -83,9 +83,24 @@ def _open_text(path: str):
     return open(path, encoding="utf-8", errors="replace", newline="")
 
 
+#: a table's Description columns (docs/contracts/gene-names.md; the app's DESC_COLS), in the order one is picked
+_DESC_COLS = ("description", "gene_description", "product")
+
+
+def preview_columns(columns: list[str], n: int = 6) -> list[int]:
+    """The columns a table preview shows: the first ``n``, but a Description column (the first header, any case, of
+    _DESC_COLS' names) always and last (as the app's previewColumns)."""
+    low = [c.lower() for c in columns]
+    d = next((low.index(x) for x in _DESC_COLS if x in low), None)
+    if d is None:
+        return list(range(min(n, len(columns))))
+    return [i for i in range(len(columns)) if i != d][: n - 1] + [d]
+
+
 @rpc.method("files.preview_path")
 def preview_path(path: str):
-    """A short preview of a library file: a table's first 5 rows × 6 columns, its row count and column count; a .gmt's
+    """A short preview of a library file: a table's first 5 rows × 6 columns (a Description column last:
+    :func:`preview_columns`), its row count and column count; a .gmt's
     gene set count, median set size and first 3 set names; ``{"kind": "none"}`` for any other file."""
     s = _table_suffix(str(path))
     try:
@@ -114,8 +129,9 @@ def preview_path(path: str):
                 with _open_text(path) as f:
                     n_rows = max(0, sum(1 for line in f if line.strip()) - 1)
             cols = [str(c) for c in df.columns]
-            rows = [[str(v) for v in r[:6]] for r in df.head(5).itertuples(index=False, name=None)]
-            return {"kind": "table", "columns": cols[:6], "rows": rows, "n_rows": n_rows, "n_cols": len(cols)}
+            at = preview_columns(cols)
+            rows = [[str(r[i]) for i in at] for r in df.head(5).itertuples(index=False, name=None)]
+            return {"kind": "table", "columns": [cols[i] for i in at], "rows": rows, "n_rows": n_rows, "n_cols": len(cols)}
     except (OSError, ImportError, ValueError, UnicodeError) as e:
         raise ValueError(rpc._table_error(e, str(path))) from None
     return {"kind": "none"}
