@@ -322,38 +322,45 @@ def test_gene_table_sources(opened, prepared, tmp_path, lab_params, monkeypatch,
     # the file changed since: refused
     tsv.write_text(TSV.replace("gene4", "gene9"))
     err = error("session.replay", entries=[tsv_entry])
-    assert "changed" in err["message"] and "nothing was applied" in err["message"]
+    assert "does not match the recorded table" in err["message"] and "nothing was applied" in err["message"]
 
 
 def test_dev98_gene_table_records_replay(opened, prepared, tmp_path, lab_params):
-    """History recorded under sclab dev98 replays under dev99 when its source reads to the same sha: a GTF / GFF3, a TSV
-    whose headers dev98 already read. A TSV with a header only dev99 reads (BioMart's "Gene name", gene_symbol, other
-    cases) gets another sha: dev98 recorded its ids alone, so the replay is refused, nothing applied, sclab's reason
-    naming the source and both shas."""
-    from sclab.genomes import gene_table_sha
+    """History recorded under sclab dev98 replays under dev100 when its source reads to the recorded sha today, as dev97
+    read a GTF / GFF3, or as dev98 read a TSV (its exact aliases only): a TSV with a header only dev99+ reads (BioMart's
+    "Gene name") gave dev98 its ids alone, and now replays with today's table. A source whose file really changed is
+    refused, nothing applied, with sclab's reason naming the source, both shas and the sclab that recorded it."""
+    from sclab.genomes import gene_table_sha, read_gene_source
 
     gtf, plain, biomart = tmp_path / "lab.gtf", tmp_path / "plain.tsv", tmp_path / "biomart_names.tsv"
     gtf.write_text(GTF)
     plain.write_text(TSV)
     biomart.write_text("gene_id\tGene name\nX1\tgene3\nX2\tgene4\n")
-    # dev98's records: {source, n, sha} with dev98's sha (the same as dev99's for a GTF and for gene_id + gene_name)
+    # dev98's records: {source, n, sha} with dev98's sha (the same as today's for a GTF and for gene_id + gene_name)
     ids_only = gene_table_sha({"gene_id": ["X1", "X2"]})  # dev98 read biomart_names.tsv as its ids alone
     both = gene_table_sha({"gene_id": ["X1", "X2"], "gene_name": ["gene3", "gene4"]})
+    assert gene_table_sha(read_gene_source(biomart)) == both  # today's reading: another sha than dev98's
     r = call("step.run", step="gene_set_scores", params={**lab_params, "gene_tables": {"genome:LAB": _app_table(TSV)},
                                                         "gene_table_sources": {"genome:LAB": str(plain)}})
     entry = r["entry"]
 
     def recorded(source, sha):
-        return {**entry, "params": {**entry["params"], "gene_tables": {"genome:LAB": {"source": str(source), "n": 2,
-                                                                                         "sha": sha}}}}
+        return {**entry, "versions": {**(entry.get("versions") or {}), "sclab": "0.5.0.dev98"},
+                "params": {**entry["params"], "gene_tables": {"genome:LAB": {"source": str(source), "n": 2, "sha": sha}}}}
 
-    for source in (gtf, plain):
+    for source, sha in ((gtf, both), (plain, both), (biomart, ids_only)):
         call("dataset.open", path=prepared, name="syn.h5ad")
-        assert "pct_counts_genome_LAB" in call("session.replay", entries=[recorded(source, both)])["gene_set_columns"]
+        assert "pct_counts_genome_LAB" in call("session.replay", entries=[recorded(source, sha)])["gene_set_columns"]
+    # a file that changed since dev98 recorded it: no reading gives the recorded sha
+    changed = tmp_path / "changed.tsv"
+    changed.write_text("gene_id\tGene name\nX1\tgene3\nX3\tgene4\n")
+    got = gene_table_sha(read_gene_source(changed))
     call("dataset.open", path=prepared, name="syn.h5ad")
-    err = error("session.replay", entries=[recorded(biomart, ids_only)])
+    err = error("session.replay", entries=[recorded(changed, ids_only)])
     assert err["message"].startswith("Cannot replay the loaded history here, nothing was applied:")
-    assert str(biomart) in err["message"] and ids_only in err["message"] and both in err["message"]
+    assert (f"The gene table of 'genome:LAB' (2 rows, {ids_only}) at '{changed}' does not match the recorded table: it "
+            f"has 2 rows, sha {got}. The file changed, or this sclab version reads it differently (recorded with sclab "
+            "0.5.0.dev98)") in err["message"]
     assert "pct_counts_genome_LAB" not in rpc.S.adata.obs
 
 

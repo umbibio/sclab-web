@@ -303,11 +303,14 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   was recorded without its source: …"), shown as "Replay stopped at Gene sets · <reason>". A table made from a GFF3
   with "ID from" `ID` (Ensembl `ID=gene:ENSG…`) gets its source: sclab writes its ids without `gene:` and hashes ids
   without it.
-- History recorded with sclab dev98 replays with dev99 as before, but for a TSV source whose header has a column only
-  dev99 reads beside the one dev98 read (e.g. `gene_id` with BioMart's `Gene name`, or a `gene_symbol` / `GENE_NAME`
-  column): dev98 recorded the sha of its ids alone, dev99 reads its names too, so the replay is refused, nothing
-  applied: "The gene table of 'G' (n rows, sha256:…) at '<source>' changed: it has n rows, sha sha256:…". GTF / GFF3
-  sources and tables dev98 already read whole give the same sha (pytest `test_dev98_gene_table_records_replay`). The registry is still sent without the annotations'
+- A replay reads each recorded source again and accepts, in order, today's sha, the sha sclab dev97 recorded for a
+  GTF / GFF3 whose ids it read with a prefix, and the sha dev98 recorded for a TSV / CSV (dev98's exact aliases only:
+  a `gene_id` beside BioMart's `Gene name`, or a `gene_symbol` / `GENE_NAME` column, gave it the ids alone); on a match
+  the step runs with today's table (sclab dev100). The generated code checks today's sha only. A source that gives the
+  recorded sha under no reading is refused, nothing applied, with sclab's reason shown as is: "The gene table of 'G'
+  (n rows, sha256:…) at '<source>' does not match the recorded table: it has m rows, sha sha256:…. The file changed,
+  or this sclab version reads it differently (recorded with sclab <version>)", the version from the entry's
+  `versions` (left out without one) (pytest `test_dev98_gene_table_records_replay`). The registry is still sent without the annotations'
   `table` (a library path as the browser names it, unlocalized on a kernel; sclab would read it at every run and record
   a mismatch without a source, with a warning). History shows each table as "Human (62,700 genes)", not its source.
   The mock records the source sent (else the annotation's table) without reading it.
