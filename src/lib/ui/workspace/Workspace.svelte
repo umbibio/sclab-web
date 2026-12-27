@@ -5,7 +5,11 @@
      With no dataset open, opening one keeps the card over the loader, as before.
      The dataset dialogs (load ask, unload and remove asks, close, merge) float above it. With no dataset (after Close), or
      after the switcher's "Open dataset…", Analyze shows the loader (the Picker, embedded) with the size check over it
-     instead of the step row, plot and inspector. -->
+     instead of the step row, plot and inspector. With nothing open (`ui.screen` 'picker': the app's start, and after the
+     last dataset is unloaded or closed, docs/contracts/start-page.md) this frame is the start page: the start header
+     (StartHeader) in place of the top bar, the same rail (History & tables off), Analyze the start page itself (the
+     Picker with its Backend and runtime cards, Stored in this browser, Example datasets); Datasets, Files, Genomes,
+     Workflows and Settings as here. A row's Load with nothing open shows its progress on the row: no card, no dim. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -41,6 +45,8 @@
   import ViewLinkBanner from './ViewLinkBanner.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import TopBar from './TopBar.svelte';
+  import StartHeader from '../picker/StartHeader.svelte';
+  import { NAV_TEXT } from '../../pages';
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
   import DatasetsPage from '../datasets/DatasetsPage.svelte';
@@ -55,20 +61,27 @@
   // pinned views are written to the dataset when they or the data change, once Python is free
   $effect(() => views.autosave());
 
+  /** nothing open: the start page in this frame (the start header, the rail, Analyze the start page) */
+  const start = $derived(ui.screen !== 'workspace');
   /** History & tables needs a dataset: with none, the section shows Analyze (the loader) */
   const section = $derived(ui.section === 'data' && datasets.none ? 'analyze' : ui.section);
   /** the size check over the loader (the job card takes over while it reads) */
   const checking = $derived(dataset.pending && (dataset.pending.phase === 'check' || dataset.pending.phase === 'error'));
   /** restoring, or switching, opening or merging datasets: a light dim, no input */
   const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
-  /** with no dataset open, opening one keeps its card over the loader (nothing to dim; the chip has it too) */
-  const openCard = $derived(!!steps.job.dataset && datasets.none);
-  const held = $derived((runtime.conn.state === 'moved' || runtime.conn.state === 'gone') && runtime.isKernel && section !== 'settings');
+  /** with no dataset open, opening one keeps its card over the loader (nothing to dim; the chip has it too); a row's Load
+   *  shows on its row instead */
+  const openCard = $derived(!!steps.job.dataset && datasets.none && !datasets.rowLoad);
+  const held = $derived((runtime.conn.state === 'moved' || runtime.conn.state === 'gone') && runtime.isKernel && section !== 'settings' && !start); // the start page stays usable (as before the rail)
 </script>
 
-<div class="root">
-  <TopBar />
-  <div class="main" class:soft={covered && !openCard} inert={covered} data-covered={covered || undefined}>
+<div class="root" data-start={start || undefined}>
+  {#if start}
+    <StartHeader label={section === 'analyze' ? 'Open data' : NAV_TEXT[section]} />
+  {:else}
+    <TopBar />
+  {/if}
+  <div class="main" class:soft={covered && !openCard && !datasets.rowLoad} inert={covered} data-covered={covered || undefined}>
     <Rail />
     <div class="content">
       <KernelBanner />
@@ -76,7 +89,12 @@
       <ViewLinkBanner />
       <!-- this tab lost its kernel (moved to another tab, shut down): the work dims and takes no input; Settings stays -->
       <div class="held" class:dim={held} inert={held}>
-      {#if datasets.loaderIn(section)}
+      {#if start && section === 'analyze'}
+        <div class="loader">
+          <Picker header={false} />
+          <Toasts page />
+        </div>
+      {:else if datasets.loaderIn(section)}
         <div class="loader">
           <Picker embedded />
           {#if checking}<SizeCheck embedded />{/if}

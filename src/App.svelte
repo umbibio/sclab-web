@@ -1,5 +1,7 @@
-<!-- Root: Python boots on load; the picker shows first, with the boot strip beside it. The Connect to S3 dialog floats
-     above any screen (the picker, Browse S3, Settings, Export open it). -->
+<!-- Root: Python boots on load; the start page shows first (the picker, with the boot strip beside it), in the
+     workspace's frame with its rail (docs/contracts/start-page.md); nothing open again (the last dataset unloaded or
+     closed) is the start page again. The Connect to S3 dialog floats above any screen (the picker, Browse S3, Settings,
+     Export open it). -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runtime } from './lib/state/runtime.svelte';
@@ -8,15 +10,12 @@
   import { storagePersist } from './lib/state/storagePersist.svelte';
   import { ui } from './lib/state/ui.svelte';
   import BootScreen from './lib/ui/boot/BootScreen.svelte';
-  import Picker from './lib/ui/picker/Picker.svelte';
   import Workspace from './lib/ui/workspace/Workspace.svelte';
   import S3ConnectDialog from './lib/ui/s3/S3ConnectDialog.svelte';
   import InstallDialog from './lib/ui/settings/InstallDialog.svelte';
   import RestartDialog from './lib/ui/settings/RestartDialog.svelte';
   import AddFileDialog from './lib/ui/files/AddFileDialog.svelte';
   import LabCancelDialog from './lib/ui/workspace/LabCancelDialog.svelte';
-  import KernelBanner from './lib/ui/workspace/KernelBanner.svelte';
-  import ViewLinkBanner from './lib/ui/workspace/ViewLinkBanner.svelte';
   import Toasts from './lib/ui/workspace/Toasts.svelte';
   import { viewLinks } from './lib/state/viewLinks.svelte';
   import { examples } from './lib/state/examples.svelte';
@@ -35,6 +34,12 @@
   import { debugFlags } from './lib/state/debugFlags.svelte';
   import { troubleshoot } from './lib/state/troubleshoot.svelte';
   import TroubleshootDialog from './lib/ui/settings/TroubleshootDialog.svelte';
+  import { datasets } from './lib/state/datasets.svelte';
+
+  // nothing open once the work is over: the start page (rail on)
+  $effect(() => {
+    datasets.toStartPage();
+  });
 
   onMount(() => {
     // debug tools (?debug=umap): read once, the address bar cleaned, kept for this tab's session
@@ -60,18 +65,13 @@
   });
 </script>
 
-{#if ui.screen === 'workspace'}
-  <Workspace />
-{:else if ui.screen === 'boot'}
+{#if ui.screen === 'boot'}
   <BootScreen />
   <Toasts page />
 {:else}
-  <!-- this tab lost its kernel before opening a dataset: the same banner as the workspace's -->
-  <KernelBanner />
-  <!-- a view link waiting for its dataset; its toasts (link unreadable, newer version) show here too -->
-  <ViewLinkBanner />
-  <Picker />
-  <Toasts page />
+  <!-- the start page too (ui.screen 'picker'): the start header, the rail, Analyze the picker; its kernel banner, a view
+       link waiting for its dataset and the toasts are the frame's -->
+  <Workspace />
 {/if}
 <S3ConnectDialog />
 <!-- Settings › Troubleshoot over the start page and Startup details -->

@@ -4,7 +4,9 @@
      records…). Toolbar: Filter datasets, the segments All · Open · Stored · Not stored, the storage line (Keep them).
      A row opens the dataset view (DatasetView); on hover or focus it shows one action for its status and ⋯ (Download
      .h5ad, Duplicate, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
-     the column picker sit over the page. State: state/datasetsPage.svelte.ts. -->
+     the column picker sit over the page. With nothing open (docs/contracts/start-page.md): the Open section reads "No
+     datasets open" + Open…, and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, a failure "Can't load
+     <name> · <detail>" under its name with Retry as its action. State: state/datasetsPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { DSP_TEXT as T, statusTags, whenText, type EntryStatus } from '../../storage/records';
@@ -13,6 +15,8 @@
   import { dataset } from '../../state/dataset.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import { fmtInt } from '../../state/clock.svelte';
+  import { DS_TEXT } from '../../pages';
+  import { START_TEXT } from '../../startPage';
   import Icon from '../Icon.svelte';
   import DatasetView from './DatasetView.svelte';
   import ColumnPicker from './ColumnPicker.svelte';
@@ -183,12 +187,17 @@
                       <span>{g.label}</span><span class="sec-num sc-num">{g.n}</span>
                     </button>
                     {#if !g.n}<span class="sec-empty">{g.empty}</span>{/if}
+                    {#if !g.n && g.id === 'open' && !dp.query.trim()}
+                      <button type="button" class="link" data-sc="link" data-dsp-open-empty onclick={() => dp.openData()}>{DS_TEXT.openBtn}</button>
+                    {/if}
                   </span>
                 </div>
                 {#if g.expanded}
                   {#each g.rows as row (row.id)}
                     {@const act = dp.action(row)}
-                    <div class="tr row" class:menu-open={dp.menu === row.id} role="row" tabindex="0" aria-label={row.name} data-dsp-row={row.id} onclick={() => dp.show(row.id)} onkeydown={(e) => rowKey(e, row)}>
+                    {@const ld = row.r && datasets.rowLoad?.id === row.r.id ? datasets.rowLoad : null}
+                    {@const err = row.r && datasets.rowError?.id === row.r.id ? datasets.rowError.text : ''}
+                    <div class="tr row" class:menu-open={dp.menu === row.id} class:failed={!!err} role="row" tabindex="0" aria-label={row.name} data-dsp-row={row.id} onclick={() => dp.show(row.id)} onkeydown={(e) => rowKey(e, row)}>
                       <span class="td name" role="cell">
                         <span class="name-line"><span class="name-txt" title={row.name}>{row.name}</span>{#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}</span>
                         {#if row.line}<span class="lin" title={row.line}>{row.line}</span>{/if}
@@ -197,14 +206,19 @@
                           <!-- the Reference column joins this line where it is hidden (narrow) -->
                           <span class="sub" class:ref-only={!row.src} title={sub}>{row.src}{#if !row.reference.muted}<span class="subref">{row.src ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
                         {/if}
+                        {#if err}<span class="row-err" role="alert" title={err} data-dsp-row-error>{err}</span>{/if}
                       </span>
                       <span class="td num sc-num" role="cell">{row.shape ? `${fmtInt(row.shape[0])} × ${fmtInt(row.shape[1])}` : '—'}</span>
                       <span class="td" class:muted={row.species.muted} role="cell" title={row.species.tip}><span class="ell">{row.species.text}</span></span>
                       <span class="td ref" class:muted={row.reference.muted} role="cell" title={row.reference.tip}><span class="ell">{row.reference.text}</span></span>
-                      <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsaved).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
+                      {#if ld}
+                        <span class="td tags loading sc-num" role="cell" data-dsp-status data-dsp-loading><Icon name="loader-circle" size={14} spin /><span class="ell">{START_TEXT.loading(ld.done, ld.total)}</span></span>
+                      {:else}
+                        <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsaved).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
+                      {/if}
                       <span class="td when sc-num" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>
-                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{act.short}</button>
+                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={err ? undefined : act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{err ? START_TEXT.retry : act.short}</button>
                         <span class="rel">
                           <button type="button" class="more" data-sc="btn-icon" aria-label={T.rowMenu(row.name)} title={T.moreActions} aria-haspopup="menu" aria-expanded={dp.menu === row.id} onclick={(e) => (e.stopPropagation(), dp.toggleMenu(row.id))}>
                             <Icon name="ellipsis" size={16} />
@@ -601,6 +615,18 @@
     flex-wrap: nowrap;
     gap: var(--sc-s-1-5);
   }
+  .tags.loading {
+    gap: var(--sc-s-1);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  .row-err {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sc-danger);
+    font-size: var(--sc-fs-sm);
+  }
   .tag {
     display: inline-flex;
     align-items: center;
@@ -672,7 +698,8 @@
   }
   .row:hover .act,
   .row:focus-within .act,
-  .row.menu-open .act {
+  .row.menu-open .act,
+  .row.failed .act {
     visibility: visible;
   }
   .rel {

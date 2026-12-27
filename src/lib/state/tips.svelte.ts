@@ -76,8 +76,9 @@ const store = (): Storage | null => {
   }
 };
 
-/** The page a tip shows on: the screen, and in the workspace its section ("picker", "workspace:analyze", ...). */
-export const pageKey = (): string => (ui.screen === 'workspace' ? `workspace:${ui.section}` : ui.screen);
+/** The page a tip shows on: the screen, and in the workspace its section ("picker", "workspace:analyze", ...). The start
+ *  page's other sections (its rail: Datasets, Files, ...) are those pages. */
+export const pageKey = (): string => (ui.screen === 'workspace' || (ui.screen === 'picker' && ui.section !== 'analyze') ? `workspace:${ui.section}` : ui.screen);
 
 /** The next tip to show, or null: not dismissed, not on a page that had one this visit, its page (if it names one) the
  *  current page, its target present. In registry order. */

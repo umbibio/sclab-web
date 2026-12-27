@@ -6,7 +6,10 @@
      demo/demo.json; none without it). Resume session and Import are not built. `embedded` (Picker.dc.html):
      the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
-     workspace already runs Python); the host (Workspace) shows the size check over it. -->
+     workspace already runs Python); the host (Workspace) shows the size check over it. `header` false: the start page
+     inside the workspace's frame with nothing open (docs/contracts/start-page.md): the frame has the header (StartHeader)
+     and the rail; the page scrolls in its box. "Stored in this browser" (StoredDatasets) above Example datasets, on the
+     start page only. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -18,10 +21,7 @@
   import PackagesDialog from '../settings/PackagesDialog.svelte';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { troubleshoot } from '../../state/troubleshoot.svelte';
-  import { TROUBLE_TEXT } from '../../troubleshoot';
-  import { ui } from '../../state/ui.svelte';
-  import AppHeader from '../common/AppHeader.svelte';
+  import StartHeader from './StartHeader.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import { stripModel } from '../boot/bootModel';
   import LocalSource from './LocalSource.svelte';
@@ -30,13 +30,12 @@
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import ExampleDatasets from './ExampleDatasets.svelte';
+  import StoredDatasets from './StoredDatasets.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
   import { glossaryScope } from '../../state/glossary.svelte';
-  import { REPORT_TEXT } from '../../reportProblem';
-  import { reportProblem } from '../../state/reportProblem.svelte';
 
-  let { embedded = false }: { embedded?: boolean } = $props();
+  let { embedded = false, header = true }: { embedded?: boolean; header?: boolean } = $props();
 
   // glossary terms (file types) underlined once per source tab
   glossaryScope(() => picker.tab);
@@ -75,29 +74,13 @@
   }
 
   const strip = $derived(stripModel());
-  /** the dataset Back returns to: the current one, else the one left for an open that failed */
-  const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
   /** embedded: after Open dataset… with a dataset open (the No-dataset state has nothing to go back to), or from the Datasets page */
   const embedBack = $derived(embedded ? datasets.backTitle : null);
-
-  function details(hash = '') {
-    ui.bootReturn = 'picker';
-    ui.screen = 'boot';
-    if (hash) requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView());
-  }
 </script>
 
-<div class="page" class:embedded>
-  {#if !embedded}
-    <AppHeader label="Open data">
-      {#if backTo}
-        <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
-      {/if}
-      <button type="button" class="link" onclick={() => details()}>Startup details</button>
-      <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
-      <button type="button" class="link" data-report-link onclick={() => reportProblem.show()}>{REPORT_TEXT.title}</button>
-      <button type="button" class="link" data-troubleshoot-link onclick={() => (troubleshoot.panel = true)}>{TROUBLE_TEXT.title}</button>
-    </AppHeader>
+<div class="page" class:inset={embedded || !header} data-start-page={!embedded || undefined}>
+  {#if !embedded && header}
+    <StartHeader label="Open data" />
   {/if}
 
   <main>
@@ -188,6 +171,7 @@
       </div>
     </div>
 
+    {#if !embedded}<StoredDatasets />{/if}
     <ExampleDatasets />
   </main>
 </div>
@@ -206,8 +190,8 @@
     flex-direction: column;
     background: var(--sc-canvas);
   }
-  /* inside the workspace: fills the loader's box and scrolls on its own */
-  .page.embedded {
+  /* inside the workspace's frame: fills the loader's box and scrolls on its own */
+  .page.inset {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
