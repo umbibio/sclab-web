@@ -50,10 +50,12 @@ start mode), `src/lib/ui/workspace/Rail.svelte`, `src/App.svelte`, `src/lib/stat
 - With nothing open (the start page, the Datasets page), the load shows on its row, line 2: "Loading · 40 of 120 MB"
   ("Loading · 120 MB" before the first progress; a copy's progress is its share of the read), no job card over the page,
   no dim. Then Analyze.
-- While it loads, the other rows' Load is disabled with the tooltip "Loading <name> · wait for it to finish"
-  (`datasets.loadingWait`, a load or switch job; invented, no existing string said it). The Datasets page's Load and
-  Switch to buttons show the same tooltip then. Other reasons keep `datasets.block` ("Unavailable while a step runs ·
-  stop it or wait", "Python not ready").
+- The loading row has no Load button: line 2's progress says it (Retry keeps the slot on error).
+- One load at a time on the whole start page: while a dataset loads (`datasets.loadingNow`, a load or switch job), the
+  other rows' Load, Example datasets' Open and Selected data's Open are disabled and refuse a click, tooltip
+  "Loading <name>" (`DS_ACT_TEXT.loading`, the chip's text). The Datasets page's Load and Switch to buttons show the
+  same tooltip then. Other reasons keep `datasets.block` ("Unavailable while a step runs · stop it or wait", "Python
+  not ready").
 - The row stays where it was while it loads and after a failure: its last opened day and the order change only once
   the load succeeded (the entry's `openedAt`, records.entered). The same on the Datasets page.
 - Error: line 2 reads "Can't load <name> · <detail>", Retry takes Load's place on line 1 (the same Load again); no error

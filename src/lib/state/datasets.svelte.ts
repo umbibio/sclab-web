@@ -710,11 +710,12 @@ class Datasets {
     return '';
   }
 
-  /** A dataset loading or being switched to (its job): a row's Load says so, "Loading pbmc-12k · wait for it to
-   *  finish" ('' none). The start page's rows and the Datasets page's Load show it instead of `block`. */
-  get loadingWait(): string {
+  /** A dataset loading or being switched to (its job): "Loading pbmc-12k" (the chip's text), '' none. One load at a
+   *  time: the start page's Load, Example datasets' Open and Selected data's Open are off with it as their tooltip; the
+   *  Datasets page's Load and Switch to show it too. */
+  get loadingNow(): string {
     const d = steps.job.dataset;
-    return d?.name && (d.kind === 'load' || d.kind === 'switch') ? START_TEXT.loadingWait(d.name) : '';
+    return d?.name && (d.kind === 'load' || d.kind === 'switch') ? DS_ACT_TEXT.loading(d.name) : '';
   }
 
   // ---------------------------------------------------------------- menu

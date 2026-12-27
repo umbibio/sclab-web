@@ -21,6 +21,8 @@ export { dayText } from '../src/lib/storage/records';
 export { default as Workspace } from '../src/lib/ui/workspace/Workspace.svelte';
 export { default as Rail } from '../src/lib/ui/workspace/Rail.svelte';
 export { default as Picker } from '../src/lib/ui/picker/Picker.svelte';
+export { openSelected } from '../src/lib/ui/picker/SelectedData.svelte';
+export { picker } from '../src/lib/state/picker.svelte';
 export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';
 export { default as FilesPage } from '../src/lib/ui/files/FilesPage.svelte';
 export { default as MakeGeneTableDialog } from '../src/lib/ui/geneinfo/MakeGeneTableDialog.svelte';

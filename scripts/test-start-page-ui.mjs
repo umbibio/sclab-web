@@ -5,9 +5,10 @@
 //      off with "Open a dataset first"; Analyze the start page; Datasets, Files, Genomes, Workflows, Settings work); no
 //      browser copy: no section;
 //   3. Load from the start page: the Datasets page's Load (datasetsPage.load → datasets.pick, a row's load), the
-//      progress on the row ("Loading · 40 of 120 MB", no job card, no dim), the other Loads off with "Loading <name> ·
-//      wait for it to finish" (the Datasets page's too), then Analyze in the workspace; Example datasets in the main
-//      column under the source card (the start page, the embedded loader);
+//      progress on the row ("Loading · 40 of 120 MB", no job card, no dim; no Load on that row), one load at a time:
+//      the other Loads, Example datasets' Open and Selected data's Open off with "Loading <name>" and refusing (the
+//      Datasets page's Load the same tooltip), then Analyze in the workspace; Example datasets in the main column
+//      under the source card (the start page, the embedded loader);
 //   4. Unload of the last dataset: back to the start page, the rail on, the dataset Stored again;
 //   5. a failed load: "Can't load <name> · <detail>" on the row with Retry (no error toast); Retry loads it;
 //   6. the Datasets page with nothing open: "No datasets open" + Open…, the row's progress, its error and Retry;
@@ -48,7 +49,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true, storage: { persisted: async () => true, persist: async () => true } }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, runtime, steps, toasts, ui, files, filesPage: pg, geneInfoUi, geneTable, pageKey, examples } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, runtime, steps, toasts, ui, files, filesPage: pg, geneInfoUi, geneTable, pageKey, examples, picker, openSelected } = U;
 const { START_TEXT: T, STORED_MAX, storedList, storedFacts, dayText, Workspace, Rail, Picker, DatasetsPage, FilesPage, MakeGeneTableDialog } = U;
 
 let n = 0;
@@ -80,6 +81,8 @@ const rowNamed = (name) => dp.rows.find((r) => r.name === name);
 const navTag = (h, id) => new RegExp(`<button[^>]*data-nav="${id}"[^>]*>`).exec(h)?.[0] ?? '';
 const idle = () => !steps.busy && !dataset.pending && !records.busy && !steps.job.dataset;
 const mock = runtime.backend;
+/** a synthetic example (Example datasets shows with one) */
+const EX = { id: 'pbmc3k', name: 'PBMC 3k', file: 'pbmc3k.h5ad', cells: 2700, genes: 32738, bytes: 5e6, sha256: '0'.repeat(64), source: '10x Genomics', source_url: 'https://example.org', license: 'CC BY 4.0', license_url: 'https://example.org', citation: '' };
 
 // ================================================================ 1. the stored list (its rule)
 {
@@ -173,8 +176,7 @@ await runtime.boot();
   eq(storedNames(h), ['pbmc-12k', 'lung-fibroblasts', 'bladder-atlas', 'retina-dev', 'gut-organoid'], '7 stored: the 5 most recent');
   has(h, '>All 7 datasets →<', 'footer: "All 7 datasets →"');
   // Example datasets: in the main column under the source card, not under both columns (a tall Stored list doesn't push it down)
-  const ex = { id: 'pbmc3k', name: 'PBMC 3k', file: 'pbmc3k.h5ad', cells: 2700, genes: 32738, bytes: 5e6, sha256: '0'.repeat(64), source: '10x Genomics', source_url: 'https://example.org', license: 'CC BY 4.0', license_url: 'https://example.org', citation: '' };
-  examples.list = [ex];
+  examples.list = [EX];
   for (const [what, hx] of [['the start page', html(Picker, { header: false })], ['the embedded loader', html(Picker, { embedded: true })]]) {
     const main = hx.indexOf('data-start-main');
     const src = hx.indexOf('aria-label="Data source"', main);
@@ -208,14 +210,33 @@ await runtime.boot();
   const id = datasets.rowLoad.id;
   eq([calls.length, calls[0][1], calls[0][2]], [1, 'datasets', true], "the Datasets page's Load, as a row's load");
   eq(datasets.rec(id).entry, row.id, 'for its entry');
+  // one load at a time: an example and a chosen file are there to open
+  examples.list = [EX];
+  picker.tab = 'local';
+  picker.file = new File([new Uint8Array(8)], 'synthetic.h5ad');
   const h = html(Workspace);
   ok(/Loading · \d+ of 120 MB/.test(text(h)), `"Loading · 40 of 120 MB" on the row (${/Loading[^<]*/.exec(text(h))?.[0]})`);
-  // the other rows' Load: off, and the reason is the load, not a step
-  const wait = 'Loading pbmc-12k · wait for it to finish';
-  eq([datasets.loadingWait, T.loadingWait('pbmc-12k')], [wait, wait], `the reason: "${wait}"`);
+  // the loading row: no button (line 2 says it); the other rows' Load off, the reason the load, not a step
+  const wait = 'Loading pbmc-12k';
+  eq(datasets.loadingNow, wait, `the reason: "${wait}" (the chip's text)`);
+  const at = h.indexOf(`data-stored-row="${row.id}"`);
+  hasnt(h.slice(at, h.indexOf('</li>', at)), 'data-stored-act', 'the loading row: no Load');
   const loads = [...h.matchAll(/<button[^>]*data-stored-act="load"[^>]*>/g)].map((m) => m[0]);
-  ok(loads.length && loads.every((b) => / disabled/.test(b) && b.includes(`title="${wait}"`)), 'every Load: disabled, that tooltip');
+  eq(loads.length, 4, 'the other 4 rows: Load');
+  ok(loads.every((b) => / disabled/.test(b) && b.includes(`title="${wait}"`)), 'every other Load: disabled, that tooltip');
   hasnt(h, 'Unavailable while a step runs', 'not the step reason');
+  // Example datasets' Open and Selected data's Open: off with the same tooltip, and a click starts nothing
+  const exOpen = /<button[^>]*data-example-act="open"[^>]*>/.exec(h)?.[0] ?? '';
+  ok(/ disabled/.test(exOpen) && exOpen.includes(`title="${wait}"`), "Example datasets' Open: disabled, that tooltip");
+  const selOpen = /<button[^>]*data-sc="btn-primary"[^>]*>\s*Open\s*</.exec(h)?.[0] ?? '';
+  ok(/ disabled/.test(selOpen) && selOpen.includes(`title="${wait}"`), `Selected data's Open: disabled, that tooltip (${selOpen})`);
+  const exTry = examples.open(EX); // an open that starts sets these at once
+  eq([examples.opening, dataset.opening], [null, null], 'an example: no second load started');
+  eq(await exTry, false, 'an example: not opened');
+  eq(openSelected(), false, 'the chosen file: not opened');
+  eq([examples.opening, dataset.opening, dataset.pending], [null, null, null], 'no second load started');
+  picker.file = null;
+  examples.list = [];
   ui.goto('datasets');
   const dh = html(DatasetsPage);
   const dLoads = [...dh.matchAll(/<button[^>]*data-dsp-act[^>]*>Load</g)].map((m) => m[0]);
@@ -345,7 +366,7 @@ await runtime.boot();
   const at = h.indexOf(`data-dsp-row="${row.id}"`);
   const tr = h.slice(at, h.indexOf('data-dsp-row=', at + 20));
   has(tr, 'data-dsp-loading', 'the Status cell shows the load');
-  ok([...h.matchAll(/<button[^>]*data-dsp-act[^>]*>Load</g)].every((m) => m[0].includes('title="Loading retina-dev · wait for it to finish"')), 'the other Load buttons: "Loading retina-dev · wait for it to finish"');
+  ok([...h.matchAll(/<button[^>]*data-dsp-act[^>]*>Load</g)].every((m) => m[0].includes('title="Loading retina-dev"')), 'the other Load buttons: "Loading retina-dev"');
   ok(/Loading · \d+ of \d+ MB/.test(text(tr)), 'Loading · 40 of 120 MB');
   ok(!/class="scrim[ "]/.test(html(Workspace)), 'no job card over the page');
   await until(() => idle() && datasets.current, 'loaded');

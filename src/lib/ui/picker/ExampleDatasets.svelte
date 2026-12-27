@@ -5,6 +5,7 @@
      demo.json: no section. An unknown `?demo=<id>` scrolls here. -->
 <script lang="ts">
   import { examples, EX_TEXT as T } from '../../state/examples.svelte';
+  import { datasets } from '../../state/datasets.svelte';
   import type { Example } from '../../examples';
   import Icon from '../Icon.svelte';
 
@@ -40,12 +41,12 @@
               <span class="err" role="alert">
                 <Icon name="x" size={16} style="color:var(--sc-danger);flex:0 0 auto;margin-top:2px" />
                 <span class="err-text">{err}</span>
-                <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-example-act="retry" disabled={busy}>{T.retry}</button>
+                <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-example-act="retry" disabled={busy} title={datasets.loadingNow || undefined}>{T.retry}</button>
               </span>
             {/if}
           </div>
           {#if !err}
-            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-example-act="open" disabled={busy}>{T.open}</button>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-example-act="open" disabled={busy} title={datasets.loadingNow || undefined}>{T.open}</button>
           {/if}
         </li>
       {/each}

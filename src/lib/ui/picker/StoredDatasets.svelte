@@ -29,7 +29,7 @@
   const busy = $derived(!!datasets.rowLoad || !!dataset.pending || !!dataset.opening);
   const block = $derived(datasets.block);
   /** a disabled Load's tooltip: a dataset loading says so, else why the switcher can't change datasets */
-  const why = $derived(datasets.loadingWait || block);
+  const why = $derived(datasets.loadingNow || block);
 
   const bytesOf = (row: DsRow) => row.e.copy?.bytes ?? row.r?.copy ?? null;
   const loadingOf = (row: DsRow) => (row.r && datasets.rowLoad?.id === row.r.id ? datasets.rowLoad : null);
@@ -54,7 +54,8 @@
         <li class="row" class:off={busy || !!block} data-stored-row={row.id} aria-busy={!!ld} onclick={() => load(row)}>
           <div class="l1">
             <span class="name" title={row.name}>{row.name}</span>
-            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block} title={why || undefined}>{err ? T.retry : T.load}</button>
+            <!-- the loading row: no button, line 2's progress says it -->
+            {#if !ld}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block} title={why || undefined}>{err ? T.retry : T.load}</button>{/if}
           </div>
           {#if ld}
             <span class="l2 loading sc-num" role="status" data-stored-loading><Icon name="loader-circle" size={14} spin />{T.loading(ld.done, ld.total)}</span>
