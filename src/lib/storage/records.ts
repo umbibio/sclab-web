@@ -511,7 +511,7 @@ export const DSP_TEXT = {
   emptyText: 'Open data to start',
   noMatch: 'No datasets match',
   clearFilter: 'Clear filter',
-  noOpen: 'No open datasets',
+  noOpen: 'No datasets open', // the start page spec (HANDOFF "Start page reaches stored data"), with Open…
   noStored: 'No stored datasets',
   allStored: 'Every dataset is stored',
   noMatches: 'No matches',

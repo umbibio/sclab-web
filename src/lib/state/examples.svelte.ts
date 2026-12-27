@@ -84,7 +84,8 @@ class Examples {
   }
   /** an open is under way (this one, or any other: the picker opens one dataset at a time) */
   get busy(): boolean {
-    return !!this.opening || !!dataset.opening || !!dataset.pending;
+    // one load at a time: a dataset loading (a Stored row's Load, a switch) too
+    return !!this.opening || !!dataset.opening || !!dataset.pending || !!datasets.loadingNow;
   }
 
   byId(id: string | null | undefined): Example | undefined {

@@ -1,14 +1,15 @@
-<!-- Header of the boot and picker screens (Boot.dc.html, Picker.dc.html). -->
+<!-- Header of the boot and picker screens (Boot.dc.html, Picker.dc.html). No label: the logo and the links only (the
+     start page's, docs/contracts/start-page.md). -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Logo from './Logo.svelte';
 
-  let { label, children }: { label: string; children?: Snippet } = $props();
+  let { label = '', children }: { label?: string; children?: Snippet } = $props();
 </script>
 
 <header>
   <Logo />
-  <span class="label">{label}</span>
+  {#if label}<span class="label">{label}</span>{/if}
   <div class="spacer"></div>
   {@render children?.()}
 </header>

@@ -296,7 +296,7 @@ export const FP_TEXT = {
   makeTable: 'Make gene table…',
   useAttach: 'Use in Attach Metadata',
   useGeneInfo: 'Use in Attach gene info',
-  openDatasetFirst: 'Open a dataset first', // invented (Use in … with no dataset)
+  openDatasetFirst: 'Open a dataset first', // Use in … with no dataset (HANDOFF "Start page reaches stored data")
   noStep: 'No such step here', // invented (Use in … without the step)
   rename: 'Rename', // invented (the name's in-place field)
   nFiles: (n: number) => fmtCount(n, 'file'),

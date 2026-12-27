@@ -6,7 +6,10 @@
      demo/demo.json; none without it). Resume session and Import are not built. `embedded` (Picker.dc.html):
      the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
-     workspace already runs Python); the host (Workspace) shows the size check over it. -->
+     workspace already runs Python); the host (Workspace) shows the size check over it. `header` false: the start page
+     inside the workspace's frame with nothing open (docs/contracts/start-page.md): the frame has the header (StartHeader)
+     and the rail; the page scrolls in its box. "Stored in this browser" (StoredDatasets) in the right column under Selected
+     data, on the start page only. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -18,10 +21,7 @@
   import PackagesDialog from '../settings/PackagesDialog.svelte';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { troubleshoot } from '../../state/troubleshoot.svelte';
-  import { TROUBLE_TEXT } from '../../troubleshoot';
-  import { ui } from '../../state/ui.svelte';
-  import AppHeader from '../common/AppHeader.svelte';
+  import StartHeader from './StartHeader.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import { stripModel } from '../boot/bootModel';
   import LocalSource from './LocalSource.svelte';
@@ -30,13 +30,12 @@
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import ExampleDatasets from './ExampleDatasets.svelte';
+  import StoredDatasets from './StoredDatasets.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
   import { glossaryScope } from '../../state/glossary.svelte';
-  import { REPORT_TEXT } from '../../reportProblem';
-  import { reportProblem } from '../../state/reportProblem.svelte';
 
-  let { embedded = false }: { embedded?: boolean } = $props();
+  let { embedded = false, header = true }: { embedded?: boolean; header?: boolean } = $props();
 
   // glossary terms (file types) underlined once per source tab
   glossaryScope(() => picker.tab);
@@ -75,29 +74,13 @@
   }
 
   const strip = $derived(stripModel());
-  /** the dataset Back returns to: the current one, else the one left for an open that failed */
-  const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
   /** embedded: after Open dataset… with a dataset open (the No-dataset state has nothing to go back to), or from the Datasets page */
   const embedBack = $derived(embedded ? datasets.backTitle : null);
-
-  function details(hash = '') {
-    ui.bootReturn = 'picker';
-    ui.screen = 'boot';
-    if (hash) requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView());
-  }
 </script>
 
-<div class="page" class:embedded>
-  {#if !embedded}
-    <AppHeader label="Open data">
-      {#if backTo}
-        <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
-      {/if}
-      <button type="button" class="link" onclick={() => details()}>Startup details</button>
-      <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
-      <button type="button" class="link" data-report-link onclick={() => reportProblem.show()}>{REPORT_TEXT.title}</button>
-      <button type="button" class="link" data-troubleshoot-link onclick={() => (troubleshoot.panel = true)}>{TROUBLE_TEXT.title}</button>
-    </AppHeader>
+<div class="page" class:inset={embedded || !header} data-start-page={!embedded || undefined}>
+  {#if !embedded && header}
+    <StartHeader />
   {/if}
 
   <main>
@@ -141,54 +124,58 @@
     {/if}
 
     <div class="cols">
-      <section class="source" aria-label="Data source">
-        <div role="tablist" aria-label="Data source" class="tabs">
-          {#each tabs as t (t.id)}
-            <!-- a disabled source still opens: its panel gives the reason -->
-            <button
-              type="button"
-              role="tab"
-              data-sc="tab"
-              id="tab-{t.id}"
-              aria-selected={picker.tab === t.id}
-              aria-disabled={t.off ? 'true' : undefined}
-              title={t.off || undefined}
-              aria-controls="panel-source"
-              class:on={picker.tab === t.id}
-              class:off={!!t.off}
-              onclick={() => (picker.tab = t.id)}
-            >
-              {t.label}
-            </button>
-          {/each}
-        </div>
-        <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
-          {#if tabNa}
-            <div role="status" class="na">
-              <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px;flex:0 0 auto" />
-              <div class="na-lines">
-                <strong>{tabNa.title}</strong>
-                {#if tabNa.sub}<span>{tabNa.sub}</span>{/if}
+      <!-- the main column: the source card, the examples under it (a tall right column doesn't push them down) -->
+      <div class="main-col" data-start-main>
+        <section class="source" aria-label="Data source">
+          <div role="tablist" aria-label="Data source" class="tabs">
+            {#each tabs as t (t.id)}
+              <!-- a disabled source still opens: its panel gives the reason -->
+              <button
+                type="button"
+                role="tab"
+                data-sc="tab"
+                id="tab-{t.id}"
+                aria-selected={picker.tab === t.id}
+                aria-disabled={t.off ? 'true' : undefined}
+                title={t.off || undefined}
+                aria-controls="panel-source"
+                class:on={picker.tab === t.id}
+                class:off={!!t.off}
+                onclick={() => (picker.tab = t.id)}
+              >
+                {t.label}
+              </button>
+            {/each}
+          </div>
+          <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
+            {#if tabNa}
+              <div role="status" class="na">
+                <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px;flex:0 0 auto" />
+                <div class="na-lines">
+                  <strong>{tabNa.title}</strong>
+                  {#if tabNa.sub}<span>{tabNa.sub}</span>{/if}
+                </div>
               </div>
-            </div>
-          {:else if picker.tab === 's3'}
-            <S3Source />
-          {:else if picker.tab === 'url'}
-            <UrlSource />
-          {:else if picker.tab === 'server'}
-            <ServerSource />
-          {:else}
-            <LocalSource />
-          {/if}
-        </div>
-      </section>
+            {:else if picker.tab === 's3'}
+              <S3Source />
+            {:else if picker.tab === 'url'}
+              <UrlSource />
+            {:else if picker.tab === 'server'}
+              <ServerSource />
+            {:else}
+              <LocalSource />
+            {/if}
+          </div>
+        </section>
+
+        <ExampleDatasets />
+      </div>
 
       <div class="side">
         {#if !tabNa}<SelectedData />{/if}
+        {#if !embedded}<StoredDatasets />{/if}
       </div>
     </div>
-
-    <ExampleDatasets />
   </main>
 </div>
 
@@ -206,8 +193,8 @@
     flex-direction: column;
     background: var(--sc-canvas);
   }
-  /* inside the workspace: fills the loader's box and scrolls on its own */
-  .page.embedded {
+  /* inside the workspace's frame: fills the loader's box and scrolls on its own */
+  .page.inset {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
@@ -245,9 +232,14 @@
     gap: var(--sc-s-4);
     align-items: flex-start;
   }
-  .source {
+  .main-col {
     flex: 999 1 600px;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-4);
+  }
+  .source {
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-lg);

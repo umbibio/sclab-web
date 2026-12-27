@@ -4,16 +4,38 @@
      listing, local folder or folder URL) shows its three roles: a select each (prefilled by detection, collapsed to
      "10x mtx · 3 files · Change" when all were found) or, for a folder URL, what probing found. The reason Open is
      off sits under it. -->
+<script module lang="ts">
+  import { dataset } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
+  import { picker } from '../../state/picker.svelte';
+  import { openView } from '../../state/session';
+
+  /** Open: the selected source into Python, then the size check. One load at a time: nothing while a dataset opens
+   *  or loads (a Stored row's Load), false then. */
+  export function openSelected(): boolean {
+    const src = picker.source;
+    if (!src || dataset.opening || dataset.pending || datasets.loadingNow) return false;
+    dataset
+      .prepare(src)
+      .then(() => {
+        // a Zarr skips the size check: it opens in view only
+        if (dataset.pending?.info.format === 'zarr') void openView();
+      })
+      .catch(() => {
+        /* shown below */
+      });
+    return true;
+  }
+</script>
+
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
-  import { dataset } from '../../state/dataset.svelte';
-  import { FMT_LONG, fmtLong, formatOf, picker } from '../../state/picker.svelte';
+  import { FMT_LONG, fmtLong, formatOf } from '../../state/picker.svelte';
   import { loadEstimate } from '../../storage/mtx';
   import { sizePair } from '../../nb';
   import { kernelOpenError } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { EARLY_WARNING_NOTE, earlyWarning, earlyWarningText } from '../../sizing';
-  import { openView } from '../../state/session';
   import Icon from '../Icon.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import type { StripModel } from '../boot/bootModel';
@@ -184,19 +206,7 @@
   const err = $derived(dataset.error);
   const kerr = $derived(kernelOpenError(err));
 
-  function go() {
-    const src = picker.source;
-    if (!src || dataset.opening || dataset.pending) return;
-    dataset
-      .prepare(src)
-      .then(() => {
-        // a Zarr skips the size check: it opens in view only
-        if (dataset.pending?.info.format === 'zarr') void openView();
-      })
-      .catch(() => {
-        /* shown below */
-      });
-  }
+  const go = openSelected;
 </script>
 
 <aside class="sel" aria-label="Selected data">
@@ -303,8 +313,8 @@
       type="button"
       class="btn"
       data-sc="btn-primary"
-      disabled={!sel || !!blocked || !!dataset.opening || !!dataset.pending}
-      title={!sel ? 'No dataset selected' : undefined}
+      disabled={!sel || !!blocked || !!dataset.opening || !!dataset.pending || !!datasets.loadingNow}
+      title={!sel ? 'No dataset selected' : datasets.loadingNow || undefined}
       aria-describedby={continueNote ? 'continue-note' : undefined}
       onclick={go}
     >

@@ -46,6 +46,7 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
+import { START_TEXT } from '../startPage';
 
 /** '' clean · Modified: changed since opened or last exported · Saved: exported (HANDOFF "Saved means exported"). */
 export type EditState = '' | 'Modified' | 'Saved';
@@ -305,6 +306,12 @@ class Datasets {
   private pickFrom: 'analyze' | 'datasets' = 'analyze';
   /** "Not enough kernel memory" */
   memAsk = $state<MemAsk | null>(null);
+  /** A Load from a row with nothing open (the start page's Stored in this browser, a Datasets page row;
+   *  docs/contracts/start-page.md): its progress shows on that row (the record's id; `done` null before the first
+   *  progress), not in the job card over the page */
+  rowLoad = $state<{ id: string; done: number | null; total: number | null } | null>(null);
+  /** such a Load that failed: "Can't load <name> · <detail>" on its row with Retry (the record's id) */
+  rowError = $state<{ id: string; text: string } | null>(null);
   private seq = 0;
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
@@ -644,7 +651,9 @@ class Datasets {
       live: null,
       storedSource: c.source,
       adopting: true,
-      openedAt: Date.now(),
+      // not opened yet: its entry's day stays until a load succeeds (records.entered); a Load in progress or failed
+      // leaves its row where it was
+      openedAt: records.get(entry)?.openedAt ?? 0,
       savedAt: null,
       entry,
     };
@@ -699,6 +708,14 @@ class Datasets {
     if (steps.busy || steps.queueHold) return 'Unavailable while a step runs · stop it or wait'; // the step queue too
     if (runtime.status !== 'ready') return 'Python not ready';
     return '';
+  }
+
+  /** A dataset loading or being switched to (its job): "Loading pbmc-12k" (the chip's text), '' none. One load at a
+   *  time: the start page's Load, Example datasets' Open and Selected data's Open are off with it as their tooltip; the
+   *  Datasets page's Load and Switch to show it too. */
+  get loadingNow(): string {
+    const d = steps.job.dataset;
+    return d?.name && (d.kind === 'load' || d.kind === 'switch') ? DS_ACT_TEXT.loading(d.name) : '';
   }
 
   // ---------------------------------------------------------------- menu
@@ -996,7 +1013,7 @@ class Datasets {
   /** A row (the switcher, the Datasets page's Open): the current one closes the menu, a live one (kernel) switches at
    *  once, one kept in a kernel left is not available, one in browser storage switches; a Not loaded one runs the size
    *  check (loadNotLoaded). */
-  pick(id: string, from: 'analyze' | 'datasets' = 'analyze') {
+  pick(id: string, from: 'analyze' | 'datasets' = 'analyze', row = false) {
     const r = this.rec(id);
     if (!r || this.block) return;
     this.pickFrom = from;
@@ -1016,20 +1033,20 @@ class Datasets {
       return;
     }
     if (r.copy != null && !this.noStore) {
-      void this.openCopy(id);
+      void this.openCopy(id, row);
       return;
     }
-    void this.loadNotLoaded(id);
+    void this.loadNotLoaded(id, row);
   }
 
-  /** A row in browser storage: is its copy there? Then switch to it. */
-  private async openCopy(id: string): Promise<void> {
+  /** A row in browser storage: is its copy there? Then switch to it. `row`: a row's Load (switchTo). */
+  private async openCopy(id: string, row = false): Promise<void> {
     const r = this.rec(id);
     if (!r) return;
     const state = await this.checkOne(r);
     if (!this.list.includes(r)) return;
     if (state === 'copy-lost') this.loadError(r, state);
-    else await this.switchTo(id, false);
+    else await this.switchTo(id, false, false, row);
   }
 
   /** Its size check without reading anything: the first read's estimate (dataset.inspect's headers), else the size it
@@ -1054,7 +1071,7 @@ class Datasets {
    * then is the current one (a kernel short of memory asks to unload others first); it warns (or nothing is known): the
    * size check dialog as on first open (the loader; its Open loads into this row: reusableFor).
    */
-  async loadNotLoaded(id: string): Promise<void> {
+  async loadNotLoaded(id: string, row = false): Promise<void> {
     const r = this.rec(id);
     if (!r || this.block || !this.notLoaded(r)) return;
     if (!(await this.sourceThere(r))) {
@@ -1081,7 +1098,7 @@ class Datasets {
       }
       return;
     }
-    const go = () => void this.switchTo(id, true);
+    const go = () => void this.switchTo(id, true, false, row);
     if (this.askMemory(r.name, r.bytes, 'open', go)) return;
     go();
   }
@@ -1269,14 +1286,20 @@ class Datasets {
     if (from === 'live') {
       summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
     } else if (from === 'copy') {
-      summary = await runtime.backend.call('snapshot.restore', {
-        id: copyId(r),
-        dir: COPY_DIR,
-        workflow: workflows.ref,
-        name: r.name,
-        source: this.codeSource(r),
-        max_barcodes: r.maxBarcodes,
-      });
+      // its progress (a share of the read) as bytes of the copy
+      const size = r.copy ?? r.bytes;
+      summary = await runtime.backend.call(
+        'snapshot.restore',
+        {
+          id: copyId(r),
+          dir: COPY_DIR,
+          workflow: workflows.ref,
+          name: r.name,
+          source: this.codeSource(r),
+          max_barcodes: r.maxBarcodes,
+        },
+        { onEvent: (e) => e.type === 'progress' && !!e.total && size > 0 && onLoad?.(Math.round((size * Math.min(e.done ?? 0, e.total)) / e.total), size) },
+      );
     } else {
       summary = await this.readSource(r, true, onLoad);
     }
@@ -1295,6 +1318,8 @@ class Datasets {
     this.loaderOpen = false;
     r.backing = 'ok';
     await this.prepare(r);
+    // a dataset open: the workspace (from the start page: a row's Load, a kernel's dataset)
+    if (ui.screen === 'picker') ui.screen = 'workspace';
     if (from === 'copy') this.seed(r);
     // the records: opened now; info edited on the Info tab while it was not open goes into the data
     const e = records.of(r);
@@ -1370,9 +1395,11 @@ class Datasets {
    * (`fromSource`, after the load ask; or no copy): that save, if any, as the switch job, then the job "Loading dataset"
    * with Cancel and Stop, both back to the dataset left ("Loading cancelled · back to X", "Loading stopped · back to
    * X"). Toast "Switched to <name>" (not when `quiet`: the caller says it). A source that isn't there any more asks
-   * "Can't load pbmc-12k · the original file isn't available" instead of the error toast.
+   * "Can't load pbmc-12k · the original file isn't available" instead of the error toast. `row`: a row's Load (the
+   * start page, the Datasets page); with nothing open its progress and error show on the row (rowLoad, rowError, no
+   * error toast), and Analyze follows.
    */
-  async switchTo(id: string, fromSource: boolean, quiet = false) {
+  async switchTo(id: string, fromSource: boolean, quiet = false, row = false) {
     const r = this.rec(id);
     if (!r || this.block || id === this.currentId) return;
     if (this.isLive(r)) {
@@ -1383,62 +1410,75 @@ class Datasets {
     if (from === 'source' && !r.source) return;
     this.closeMenu();
     const prev = this.current;
-    const loading = () => `Loading ${r.name} · ${gb(r.copy ?? r.bytes)}`;
-    views.autosave();
-    const save = !!prev && this.mustWrite(prev);
-    const load = from === 'source';
-    const beginLoad = () =>
-      steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '', name: r.name, chip: DS_ACT_TEXT.loading(r.name) }, loading(), () => this.stopLoad(prev));
-    let t =
-      load && !save
-        ? beginLoad()
-        : steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false, name: r.name }, save ? `Saving ${prev!.name} to browser storage` : loading());
-    const line = (s: string) => {
-      if (steps.datasetJobIs(t)) steps.job.lastLine = s;
-    };
-    try {
-      await this.leave(line);
-    } catch (e) {
-      steps.endDatasetJob();
-      toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
-      return;
+    // a row's Load with nothing open: the progress and an error on the row, then Analyze
+    const onRow = row && !prev;
+    if (onRow) {
+      this.rowLoad = { id: r.id, done: null, total: from === 'copy' ? (r.copy ?? null) : null };
+      this.rowError = null;
     }
-    if (load && save) t = beginLoad(); // the dataset left is safe: loading can be cancelled or stopped now
     try {
-      line(loading());
-      await this.enter(r, from, (done, total) => {
-        line(`Loading ${r.name} · ${bytesPair(done, total)}`);
-        if (steps.datasetJobIs(t)) steps.job.progress = done / total;
-      });
-      if (!steps.datasetJobIs(t)) return;
-      steps.endDatasetJob();
-      log.event(`${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
-      if (!quiet) toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
-    } catch (e) {
-      const err = toErrorInfo(e);
-      if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
-      const cancelled = isInterrupt(err.type);
-      const missing = cancelled ? null : this.noteMissing(r, err, from === 'copy' ? 'copy' : 'source');
-      log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · canceled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
-      steps.resumeDatasetJob();
-      // the dataset left is no longer in Python: bring it back
-      const back = this.backTo(prev, r);
-      if (back) {
-        try {
-          line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
-          await this.enter(back, this.fromOf(back));
-        } catch (e2) {
-          if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
-          this.noteMissing(back, toErrorInfo(e2), back.copy != null ? 'copy' : 'source');
-          steps.stale = true;
-        }
-      } else steps.stale = true;
-      if (!steps.datasetJobIs(t)) return;
-      steps.endDatasetJob();
-      if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
-      else if (missing) this.loadError(r, missing.backing);
-      else if (load && isGone(err) && this.list.includes(r)) this.dialog = { kind: 'gone', id: r.id };
-      else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      const loading = () => `Loading ${r.name} · ${gb(r.copy ?? r.bytes)}`;
+      views.autosave();
+      const save = !!prev && this.mustWrite(prev);
+      const load = from === 'source';
+      const beginLoad = () =>
+        steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '', name: r.name, chip: DS_ACT_TEXT.loading(r.name) }, loading(), () => this.stopLoad(prev));
+      let t =
+        load && !save
+          ? beginLoad()
+          : steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false, name: r.name }, save ? `Saving ${prev!.name} to browser storage` : loading());
+      const line = (s: string) => {
+        if (steps.datasetJobIs(t)) steps.job.lastLine = s;
+      };
+      try {
+        await this.leave(line);
+      } catch (e) {
+        steps.endDatasetJob();
+        toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
+        return;
+      }
+      if (load && save) t = beginLoad(); // the dataset left is safe: loading can be cancelled or stopped now
+      try {
+        line(loading());
+        await this.enter(r, from, (done, total) => {
+          line(`Loading ${r.name} · ${bytesPair(done, total)}`);
+          if (steps.datasetJobIs(t)) steps.job.progress = done / total;
+          if (onRow && this.rowLoad?.id === r.id) this.rowLoad = { id: r.id, done, total };
+        });
+        if (!steps.datasetJobIs(t)) return;
+        steps.endDatasetJob();
+        if (onRow) ui.section = 'analyze'; // then Analyze (the start page's or the Datasets page's Load)
+        log.event(`${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
+        if (!quiet) toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
+      } catch (e) {
+        const err = toErrorInfo(e);
+        if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
+        const cancelled = isInterrupt(err.type);
+        const missing = cancelled ? null : this.noteMissing(r, err, from === 'copy' ? 'copy' : 'source');
+        log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · canceled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
+        steps.resumeDatasetJob();
+        // the dataset left is no longer in Python: bring it back
+        const back = this.backTo(prev, r);
+        if (back) {
+          try {
+            line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
+            await this.enter(back, this.fromOf(back));
+          } catch (e2) {
+            if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
+            this.noteMissing(back, toErrorInfo(e2), back.copy != null ? 'copy' : 'source');
+            steps.stale = true;
+          }
+        } else steps.stale = true;
+        if (!steps.datasetJobIs(t)) return;
+        steps.endDatasetJob();
+        if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+        else if (missing) this.loadError(r, missing.backing);
+        else if (load && isGone(err) && this.list.includes(r)) this.dialog = { kind: 'gone', id: r.id };
+        else if (onRow) this.rowError = { id: r.id, text: START_TEXT.cantLoad(r.name, firstLine(err.message) || err.type) };
+        else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      }
+    } finally {
+      if (onRow && this.rowLoad?.id === r.id) this.rowLoad = null;
     }
   }
 
@@ -1511,6 +1551,12 @@ class Datasets {
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();
+    if (ui.screen !== 'workspace') {
+      // nothing open: Analyze is the start page, the loader itself (docs/contracts/start-page.md)
+      this.loaderFrom = 'analyze';
+      ui.section = 'analyze';
+      return;
+    }
     this.loaderFrom = from;
     if (from === 'analyze') ui.section = 'analyze';
     this.loaderOpen = true;
@@ -1619,6 +1665,21 @@ class Datasets {
   }
 
   // ---------------------------------------------------------------- leave without a dataset
+
+  /**
+   * Nothing open once the work is over (Unload or Close of the last dataset, Remove, a kernel change, a load that
+   * failed): the start page, the rail on, the page in view kept (History & tables needs a dataset: Analyze). The app's
+   * root calls it whenever these change (docs/contracts/start-page.md). True when it moved there.
+   */
+  toStartPage(): boolean {
+    if (ui.screen !== 'workspace' || viewerMode.on || !this.none) return false;
+    if (dataset.pending || dataset.opening || steps.busy || steps.job.dataset || steps.job.phase === 'restoring') return false;
+    this.loaderOpen = false;
+    this.loaderFrom = 'analyze';
+    if (ui.section === 'data') ui.section = 'analyze';
+    ui.screen = 'picker';
+    return true;
+  }
 
   /** The backend switch without the dataset (backendSwitch "bare"): the current one closes at once, nothing written.
    *  Its browser copy is cleared: one with a source turns Not loaded, one without (a merge) leaves the list. */

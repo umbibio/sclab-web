@@ -1057,10 +1057,10 @@ export class MockBackend implements Backend {
   async storedCopies(): Promise<StoredCopies> {
     const copies = [...this.dsSnaps.keys()].map((id) => {
       const r = this.dsRecords.get(id);
-      return { id, name: r?.name ?? null, n_obs: r?.n_obs ?? null, n_vars: r?.n_vars ?? null, bytes: 0.4 * GB, saved_at: r?.saved_at ?? new Date().toISOString(), ...(r?.source ? { source: r.source } : {}) };
+      return { id, name: r?.name ?? null, n_obs: r?.n_obs ?? null, n_vars: r?.n_vars ?? null, bytes: r?.bytes ?? 0.4 * GB, saved_at: r?.saved_at ?? new Date().toISOString(), ...(r?.source ? { source: r.source } : {}) };
     });
     const persisted = (await globalThis.navigator?.storage?.persisted?.().catch(() => null)) ?? null;
-    return { copies, persisted, usage_bytes: copies.length * 0.4 * GB, quota_bytes: 8 * GB };
+    return { copies, persisted, usage_bytes: copies.reduce((a, c) => a + c.bytes, 0), quota_bytes: 8 * GB };
   }
   /** merge inputs read so far (merge.stage), by key */
   private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string; lin?: LineageRecord | null }>();
@@ -1299,6 +1299,30 @@ export class MockBackend implements Backend {
   /** the open dataset's lineage record (sclab's uns["sclab"]["lineage"]; mockLineage), and the browser copies' */
   private lin: LineageRecord | null = null;
   private dsLin = new Map<string, LineageRecord | null>();
+  /** `?backend=mock&stored=7`: that many browser copies already in storage (the start page's Stored in this browser,
+   *  the Datasets page's Stored section; docs/contracts/start-page.md), opened on the days before today */
+  readonly seeded = this.seedCopies(typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('stored')) || 0 : 0);
+  /** Reading a browser copy (snapshot.restore, dir datasets) fails halfway this many more times (tests; `?loadfail=1`:
+   *  always) */
+  restoreFails = 0;
+
+  /** `n` browser copies with their records, as an earlier visit left them (synthetic names and shapes). */
+  seedCopies(n: number): number {
+    const names = ['pbmc-12k', 'lung-fibroblasts', 'bladder-atlas', 'retina-dev', 'gut-organoid', 'liver-sn', 'tcell-stim', 'kidney-podocytes', 'heart-atlas', 'skin-wound', 'brain-organoid', 'marrow-cd34'];
+    const day = 86_400_000;
+    const now = Date.now();
+    for (let i = 0; i < Math.min(n, 48); i++) {
+      const name = i < names.length ? names[i] : `dataset-${i + 1}`;
+      const id = `ds-seed-${i + 1}`;
+      const n_obs = MOCK_N_OBS - i * 1_237;
+      const n_vars = MOCK_SUMMARY.n_vars - i * 211;
+      const bytes = 120e6 + i * 85e6;
+      this.dsSnaps.set(id, { ...MOCK_SUMMARY, name, n_obs, n_vars });
+      this.dsLin.set(id, null);
+      this.dsRecords.set(id, { ...makeRecord(id, { name, n_obs, n_vars, source: { kind: 'file', label: `${name}.h5ad` } }, bytes), saved_at: new Date(now - (i + 1) * day).toISOString() });
+    }
+    return Math.min(n, 48);
+  }
   private content = (): ML.MockContent => ({ key: this.contentKey, n_obs: MOCK_SUMMARY.n_obs, n_vars: MOCK_SUMMARY.n_vars, history: MOCK_SUMMARY.history });
 
   /** read_adata's record of a raw file: its sha256 (a picked file's bytes; else the source's name), its name. `sign`
@@ -3803,7 +3827,13 @@ export class MockBackend implements Backend {
         if (p.dir === 'datasets') {
           const s = this.dsSnaps.get(p.id);
           if (!s) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.id}` });
-          await this.work(800, 'Reading browser copy', opts);
+          // `?backend=mock&hang=1`: a slow read (a row's "Loading · 40 of 120 MB" stays); `restoreFails`, `?loadfail=1`: fails halfway
+          if (this.restoreFails > 0 || this.loadFail) {
+            this.restoreFails--;
+            await this.work(400, 'Reading browser copy', opts);
+            throw new BackendError({ type: 'OSError', message: 'browser copy unreadable' });
+          }
+          await this.work(this.hang ? 20000 : 800, 'Reading browser copy', opts);
           this.name = p.name ?? s.name;
           this.lazy = false;
           this.example = s.example ?? null;

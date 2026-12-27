@@ -1,7 +1,8 @@
 <!-- Left rail (LayoutB.dc.html): page buttons only. Analysis first: Analyze · History & tables · Workflows, a thin
      divider, Datasets · Files · Genomes (docs/contracts/genomes.md), then Settings and the version at the bottom (docs/contracts/datasets-files-pages.md §0;
-     order changed by the user 2026-12-20, the left panel removed). With no dataset, History & tables is
-     disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
+     order changed by the user 2026-12-20, the left panel removed). The same rail on the start page (docs/contracts/start-page.md):
+     with no dataset, History & tables is disabled ("Open a dataset first"); Analyze shows the start page, Workflows,
+     Datasets, Files, Genomes and Settings still work. The
      footer: a keyboard icon ("Keyboard shortcuts · ?", opens the shortcuts dialog), then the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
      Settings › About. -->
 <script lang="ts">
@@ -9,6 +10,7 @@
   import { datasets } from '../../state/datasets.svelte';
   import { ui, type Section } from '../../state/ui.svelte';
   import { NAV_TEXT } from '../../pages';
+  import { START_TEXT } from '../../startPage';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import { openShortcuts } from '../../state/shortcuts.svelte';
@@ -28,6 +30,7 @@
     ],
   ];
 
+  /** needs a dataset: History & tables (Workflows works without one) */
   const off = (id: Section) => id === 'data' && datasets.none;
 </script>
 
@@ -37,7 +40,7 @@
     class={cls}
     data-nav={id}
     data-sc={ui.section === id ? undefined : 'btn-ghost'}
-    title={off(id) ? `${label} · no dataset loaded` : label}
+    title={off(id) ? START_TEXT.openFirst : label}
     aria-current={ui.section === id ? 'page' : undefined}
     aria-disabled={off(id)}
     class:on={ui.section === id}
@@ -92,9 +95,12 @@
     text-align: center;
     cursor: pointer;
   }
+  /* needs a dataset: icon and label at 45%, no hover (tokens.css skips aria-disabled), the default cursor */
   button.off {
-    color: var(--sc-rail-faint, var(--sc-faint));
-    cursor: not-allowed;
+    cursor: default;
+  }
+  button.off > :global(*) {
+    opacity: 0.45;
   }
   /* the footer under the last item: the version, monospace 11 px muted; wraps after "-" in the 72 px rail */
   .divider {

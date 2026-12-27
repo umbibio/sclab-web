@@ -449,13 +449,15 @@ class DatasetsPage {
   }
 
   /** Load: a stored one from its browser copy, one with a source from there (the size check may ask); then the
-   *  columns chosen for it are attached (one Attach Metadata step per table). */
+   *  columns chosen for it are attached (one Attach Metadata step per table). With nothing open (this page, the start
+   *  page's Stored in this browser): the progress and an error show on the row, then Analyze (docs/contracts/start-page.md). */
   async load(row: DsRow) {
     if (datasets.block) return;
     const { e } = row;
     let r = row.r;
     if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
-    if (r) datasets.pick(r.id, 'datasets');
+    if (datasets.rowError && datasets.rowError.id === r?.id) datasets.rowError = null;
+    if (r) datasets.pick(r.id, 'datasets', datasets.none);
     else {
       const src = reloadSource(e.source);
       if (!src) return this.openFile(row);
