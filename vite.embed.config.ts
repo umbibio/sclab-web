@@ -70,7 +70,8 @@ export default defineConfig(({ mode }) => {
     plugins: [svelte(), asIndex(), fixtures(dir)],
     publicDir: 'public-embed',
     base: './',
-    server: { port: 5175, open: '/embed.html#src=https://data.example.org/small-csc.zarr&color=cell_type&start=now' },
+    // e.g. http://localhost:5175/embed.html#src=https://data.example.org/small-csc.zarr&color=cell_type&start=now
+    server: { port: 5175 },
     build: {
       outDir: OUT,
       emptyOutDir: true,

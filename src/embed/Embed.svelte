@@ -10,7 +10,7 @@
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, numbers, categories, findBasis, type Resolved } from './resolve';
-  import { checkSrc, openDataset, readFailure, Arrays, type Failure, type ReadFailure } from './session';
+  import { checkSrc, openDataset, readFailure, failureOf, Arrays, type Failure, type ReadFailure } from './session';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
   import { scatterModel, distData, type ScatterModel, type DistData } from './draw';
@@ -204,8 +204,7 @@
       if (my !== gen) return;
       if (firstDraw && !scatter && !dist) {
         // the first draw: nothing to keep; a network failure is the reach state
-        const rf = readFailure(e, '');
-        if (rf.kind === 'network') return failed({ code: 'unreachable', host });
+        if (readFailure(e, '').kind === 'network') return failed(failureOf(e, host));
       }
       readFail = readFailure(e, failedName);
       phase = 'ready';
@@ -224,6 +223,15 @@
     }
     postView();
     void firstDraw;
+  }
+  /** `height`: the frame height the current plot would use without scrolling (a 1D plot with many groups); sent when
+   *  it changes. A host may grow the frame; embed.js leaves it as it is. */
+  let lastHeight = 0;
+  function postHeight(extra: number) {
+    const hh = Math.round(height + extra);
+    if (hh === lastHeight) return;
+    lastHeight = hh;
+    post(window, { type: 'height', height: hh });
   }
   function postView() {
     if (!shown) return;
@@ -788,7 +796,7 @@
         {#if exploreOffered}<div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>{/if}
       </div>
     {:else if scatter || dist}
-      <Plot2 {scatter} {dist} {free} touch={coarse} {mac} label={plotLabel} {colorName} />
+      <Plot2 {scatter} {dist} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} />
       {#if legend && (legendCol || legendOpen)}
         <Legend {legend} panel={!legendCol} wide={width >= 900} />
       {/if}

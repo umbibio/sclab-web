@@ -52,7 +52,7 @@ whose preflight doesn't allow `Range` gets a `HEAD` (for the size) and a plain r
 
 ## Guardrails
 
-All caps are in `src/limits.ts` (`DEFAULT_LIMITS`), each a proposed value measured in [MEASUREMENTS.md](MEASUREMENTS.md).
+All caps are in `src/limits.ts` (`DEFAULT_LIMITS`); [MEASUREMENTS.md](MEASUREMENTS.md) has the numbers behind them.
 
 - Addresses: https only; public host names only (no IP literal in any form, no localhost, no single-label or
   special-use names, no credentials in the address); a blocklist.
@@ -60,6 +60,7 @@ All caps are in `src/limits.ts` (`DEFAULT_LIMITS`), each a proposed value measur
   index's size; arrays over a cap are refused at open (listed in `summary.refused`).
 - Sizes checked while reading: a response's `Content-Length`, then its bytes as they arrive; the decoded bytes of a
   read; the bytes received per view.
+- Time: a request fails when its answer doesn't start within `timeoutMs`, or its body stops for that long.
 - Decompression: a zstd frame must declare its content size and it must equal what the metadata says the chunk holds;
   the output is allocated at that size only. gzip and Blosc are cut off at the chunk's size.
 - Strings: at most `maxStringBytes` each, at most `maxCategories` distinct values in a column. Strings are returned as

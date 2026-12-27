@@ -19,7 +19,18 @@
     mac = false,
     label,
     colorName = '',
-  }: { scatter?: ScatterModel | null; dist?: DistData | null; free?: boolean; touch?: boolean; mac?: boolean; label: string; colorName?: string } = $props();
+    onheight,
+  }: {
+    scatter?: ScatterModel | null;
+    dist?: DistData | null;
+    free?: boolean;
+    touch?: boolean;
+    mac?: boolean;
+    label: string;
+    colorName?: string;
+    /** px the plot needs beyond its box (a 1D plot with many groups scrolls); 0 when it fits */
+    onheight?: (extra: number) => void;
+  } = $props();
 
   let wrap: HTMLDivElement | undefined = $state();
   let cv: HTMLCanvasElement | undefined = $state();
@@ -57,6 +68,7 @@
       cv.height = Math.round(ph * dpr);
       geo = drawDistPlot(cv, dist, w, ph, dpr, theme);
     }
+    onheight?.(dist ? Math.max(0, Math.ceil(distH - h)) : 0);
   });
 
   onMount(() => {
@@ -86,6 +98,8 @@
     const r = cv!.getBoundingClientRect();
     view = zoomAt(view, scatterRect(scatter, w, h), e.clientX - r.left, e.clientY - r.top, Math.exp(e.deltaY * 0.002));
     zoomed = true;
+    tip = null;
+    hint = '';
   }
 
   // pointers: drag pans (mouse, or one finger in the modal); two fingers pan and zoom
@@ -206,6 +220,7 @@
   }
   .pa.scroll {
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   canvas {
     display: block;

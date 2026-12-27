@@ -135,7 +135,7 @@
   style:max-height={sheet ? null : fromTop ? `${anchor.frameH - anchor.bottomBar - 8}px` : `${anchor.frameH - anchor.bottomBar - anchor.bottom - 8}px`}
 >
   {#if search !== null}
-    <input bind:this={input} bind:value={query} type="search" placeholder={search} aria-label={search} aria-controls={id} autocomplete="off" spellcheck="false" />
+    <input bind:this={input} bind:value={query} id={`${id}-q`} name="q" type="search" placeholder={search} aria-label={search} aria-controls={id} autocomplete="off" spellcheck="false" />
   {/if}
   <div class="rows" role="listbox" id={id} aria-label={label} aria-multiselectable={multi || undefined}>
     {#each rows as r, i (i)}
@@ -211,6 +211,7 @@
   .rows {
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .head {
     padding: var(--sc-s-1) var(--sc-s-2) var(--sc-s-half);

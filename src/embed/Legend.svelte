@@ -34,6 +34,7 @@
     min-width: 0;
     padding: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) var(--sc-s-half);
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .lg.wide {
     flex-basis: 164px;
