@@ -92,6 +92,11 @@ Actions by status: Analyze (current), Switch to, Load, Open source again (row bu
 Open… (a record: the file opened next is linked to it, then its Add on open columns are attached). ⋯: Download
 .h5ad, Duplicate, Unload, Remove from list…. List ⋯: Merge…, Export list…, Export records…, Import records….
 
+With nothing open (docs/contracts/start-page.md): the Open section reads "No datasets open" + "Open…" (the start page
+spec; the segment's empty text too), and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, then Analyze;
+a failure shows "Can't load <name> · <detail>" under its name with Retry as its action, no toast. The start page's
+"Stored in this browser" lists this page's Stored rows and loads them through the same Load.
+
 Escape closes the top one only (a confirm or the column picker, then a popover or menu, the checklist), focus back
 on what opened it; with none open, the dataset view goes back. A dialog of another part of the app handles its own.
 
