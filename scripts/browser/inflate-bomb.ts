@@ -1,4 +1,7 @@
-// See inflate-bomb.html.
+// See inflate-bomb.html. The page checks what it can see (a large gzip decodes right; the bomb is refused for its
+// decoded bytes); whether memory stayed low is the runner's verdict (npm run browser:inflate-bomb, scripts/test-inflate-bomb-browser.mjs: the
+// browser's processes' RSS, sampled), since a page can't see the memory its streams hold. The title says the phase:
+// "bomb made" (the runner's baseline), then "done · checks ok" or "done · checks FAILED".
 import { inflate } from '../../packages/anndata-zarr/src/codecs';
 
 const q = new URLSearchParams(location.search);
@@ -75,6 +78,7 @@ async function main() {
     for (let i = 0; i < gb * 1024; i++) yield MB;
   });
   say({ check: 'bomb made', compressedBytes: bomb.length, decodesTo: `${gb} GB`, heapMB: heap() });
+  document.title = `inflate bomb (${mode}): bomb made`;
   await new Promise((r) => setTimeout(r, 2000)); // a quiet moment to read the memory before
   const t0 = performance.now();
   let result = '';
@@ -82,7 +86,7 @@ async function main() {
     if (mode === 'old') await oneWrite(bomb, CAP);
     else await inflate(bomb, 'gzip', CAP, CAP);
     result = 'decoded (not refused)';
-    pass = false;
+    if (mode === 'new') pass = false;
   } catch (e) {
     const z = e as { name?: string; code?: string; reason?: string; message?: string };
     result = `${z.name} ${z.code ?? ''} ${z.reason ?? ''} ${z.message ?? ''}`.trim();
@@ -90,10 +94,10 @@ async function main() {
   }
   say({ check: `bomb through the ${mode} decoder`, result, ms: Math.round(performance.now() - t0), heapMB: heap() });
   await new Promise((r) => setTimeout(r, 3000)); // and after
-  document.title = `inflate bomb (${mode}): ${pass ? 'PASS' : 'FAIL'}`;
+  document.title = `inflate bomb (${mode}): done · checks ${pass ? 'ok' : 'FAILED'}`;
   say({ done: true, pass });
 }
 main().catch((e) => {
   say({ error: String(e) });
-  document.title = 'inflate bomb: FAIL';
+  document.title = 'inflate bomb: done · checks FAILED';
 });

@@ -99,6 +99,7 @@
     "test:hdf5-header": "node scripts/test-hdf5-header.mjs",
     "test:anndata-zarr": "node scripts/test-anndata-zarr.mjs",
     "test:anndata-zarr-guards": "node --expose-gc scripts/test-anndata-zarr-guards.mjs",
+    "browser:inflate-bomb": "node scripts/test-inflate-bomb-browser.mjs",
     "test:embed": "node scripts/test-embed.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",

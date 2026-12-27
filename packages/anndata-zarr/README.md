@@ -62,9 +62,18 @@ All caps are in `src/limits.ts` (`DEFAULT_LIMITS`); [MEASUREMENTS.md](MEASUREMEN
   (`maxReadBytes`), and the view's decoded bytes (`maxViewDecodedBytes`) and requests (`maxViewRequests`). A missing
   chunk fills only the part read.
 - While reading: a response's `Content-Length`, then its bytes as they arrive; the bytes received per view
-  (`maxViewBytes`); strings' UTF-8 bytes on the view's decoded count; at most `maxConcurrentRequests` in flight.
+  (`maxViewBytes`); at most `maxConcurrentRequests` in flight, and a read never fetches more than that many chunks
+  ahead of decoding them; two chunks decoded at once per store. A read stops at its first failure: the chunks not yet
+  asked for are not asked for, and the ones not yet decoded are not decoded.
+- Strings: a compressed string chunk decodes to at most min(`maxChunkBytes`, 4 + n · (4 + `maxStringBytes`), what is
+  left of the view's decoded bytes); its output is counted against the view before it is allocated (zstd and Blosc:
+  the size they declare; gzip: piece by piece as it arrives, nothing allocated up front). An uncompressed one counts
+  its UTF-8 bytes.
 - Time: a request fails when its answer doesn't start within `timeoutMs`, when its body stops for that long, or when
-  it isn't done within `requestDeadlineMs`.
+  it isn't done within `requestDeadlineMs` (60 s: a 64 MB response needs about 1.1 MB/s).
+- Two request caps: `maxChunksPerRead` bounds the chunks one read decodes; `maxViewRequests` the requests of a view. A
+  sharded read fetches neighbouring chunks in one range request, so it may touch many more chunks than it makes
+  requests.
 - Decompression: a zstd frame must declare its content size and it must equal what the metadata says the chunk holds;
   the output is allocated at that size only. gzip goes to DecompressionStream in 8 KB slices (a browser inflates each
   write whole) and is cut off at the chunk's size; Blosc frames are checked (block size, block starts) before
@@ -91,5 +100,7 @@ to the repo).
 
 `npm run test:anndata-zarr-guards` (scripts/test-anndata-zarr-guards.mjs): stores built byte by byte in memory
 (scripts/zarr-memory-store.mjs) to break each guardrail: a gzip bomb, lying indptr / indices, reads that amplify,
-very many chunks, bad Blosc frames, huge string and fill chunks, an aborted view, a host that drips. The gzip bomb in a
-browser: `scripts/browser/inflate-bomb.html` on the embed's dev server (`?mode=old` for the one-write decoder).
+very many chunks, bad Blosc frames, huge string and fill chunks, an aborted view, a host that drips, string chunks that
+decode to 64 MB each, a read whose first chunk fails. The gzip bomb in browsers, judged by the browser's memory:
+`npm run browser:inflate-bomb` (scripts/test-inflate-bomb-browser.mjs, Playwright; the page is
+`scripts/browser/inflate-bomb.html`, `?mode=old` for the one-write decoder, the run's control).

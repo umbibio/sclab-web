@@ -1,7 +1,9 @@
 // The codecs the reader decodes, and nothing else (the allowlist is CODECS_V3 / COMPRESSORS_V2 in zarr.ts):
 //   zstd     fzstd (MIT, pure JS); a frame must declare its content size, which must match what the metadata says
-//            the chunk holds (or stay under the chunk cap for strings): the output is allocated at that size only
-//   gzip     zlib, the platform's DecompressionStream, read with the same cap
+//            the chunk holds (or stay under the string chunk's cap): the output is allocated at that size only, and
+//            for strings only once that size is counted against the view (`reserve`)
+//   gzip     zlib, the platform's DecompressionStream, read with the same cap; strings: the output grows as it
+//            arrives, each piece counted against the view before it is kept (`reserve`)
 //   blosc    Blosc 1 frames with lz4, zstd or zlib inside, byte shuffle (Zarr v2 stores written by anndata)
 //   crc32c   checked, then stripped
 //   bytes    little or big endian
@@ -31,12 +33,16 @@ export function zstdContentSize(b: Uint8Array): number | null {
   return v;
 }
 
+/** Counts decoded bytes against the view before they are allocated (throws past its cap). */
+export type Reserve = (n: number) => void;
+
 /** zstd: one frame, its declared size `expect` (exact) or at most `cap` (expect null: strings). */
-export function zstd(b: Uint8Array, expect: number | null, cap: number): Uint8Array {
+export function zstd(b: Uint8Array, expect: number | null, cap: number, reserve?: Reserve): Uint8Array {
   const size = zstdContentSize(b);
   if (size === null) throw refused('decoded-bytes', 'zstd frame without a content size');
   if (expect !== null && size !== expect) throw size > expect ? refused('decoded-bytes', `zstd frame of ${size} bytes, chunk holds ${expect}`) : malformed(`zstd frame of ${size} bytes, chunk holds ${expect}`);
   if (size > cap) throw refused('decoded-bytes', `zstd frame of ${size} bytes over the cap of ${cap}`);
+  reserve?.(size);
   const out = new Uint8Array(size);
   // the output buffer bounds what the decoder writes, whatever the frame does
   zstdDecompress(b, out);
@@ -49,8 +55,10 @@ export function zstd(b: Uint8Array, expect: number | null, cap: number): Uint8Ar
  *  drained that output (the stream's backpressure) and counted it against the cap. */
 export const INFLATE_SLICE = 8 * 1024;
 
-/** gzip or zlib through DecompressionStream, fed in slices and cut off past `cap` (or past `expect`). */
-export async function inflate(b: Uint8Array, format: 'gzip' | 'deflate', expect: number | null, cap: number): Promise<Uint8Array> {
+/** gzip or zlib through DecompressionStream, fed in slices and cut off past `cap` (or past `expect`). With `expect`
+ *  (counted before the request) the output is allocated at that size; without, it is kept as it arrives (nothing
+ *  allocated up front), each piece counted with `reserve` first. */
+export async function inflate(b: Uint8Array, format: 'gzip' | 'deflate', expect: number | null, cap: number, reserve?: Reserve): Promise<Uint8Array> {
   const limit = Math.min(expect ?? cap, cap);
   const ds = new DecompressionStream(format);
   const writer = ds.writable.getWriter();
@@ -65,14 +73,19 @@ export async function inflate(b: Uint8Array, format: 'gzip' | 'deflate', expect:
     }
     if (!stop) await writer.close();
   })().catch(() => {});
-  const out = new Uint8Array(limit);
+  const out = expect !== null ? new Uint8Array(limit) : null;
+  const parts: Uint8Array[] = [];
   let n = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (n + value.length > out.length) throw refused('decoded-bytes', `${format} data over ${out.length} bytes`);
-      out.set(value, n);
+      if (n + value.length > limit) throw refused('decoded-bytes', `${format} data over ${limit} bytes`);
+      if (out) out.set(value, n);
+      else {
+        reserve?.(value.length);
+        parts.push(value);
+      }
       n += value.length;
     }
   } catch (e) {
@@ -84,7 +97,15 @@ export async function inflate(b: Uint8Array, format: 'gzip' | 'deflate', expect:
   }
   await feed;
   if (expect !== null && n !== expect) throw malformed(`${format} data of ${n} bytes, chunk holds ${expect}`);
-  return out.subarray(0, n);
+  if (out) return out.subarray(0, n);
+  if (parts.length === 1) return parts[0];
+  const all = new Uint8Array(n);
+  let p = 0;
+  for (const x of parts) {
+    all.set(x, p);
+    p += x.length;
+  }
+  return all;
 }
 
 // ---------------------------------------------------------------- crc32c
@@ -186,16 +207,16 @@ const BLOSC_ZSTD = 4;
 
 /** A Blosc 1 frame: header nbytes must be `expect` (or under `cap`); lz4, zstd or zlib; byte shuffle. A frame that
  *  doesn't hold together (sizes, block starts) is malformed, whatever the decoder trips on. */
-export async function blosc(b: Uint8Array, expect: number | null, cap: number): Promise<Uint8Array> {
+export async function blosc(b: Uint8Array, expect: number | null, cap: number, reserve?: Reserve): Promise<Uint8Array> {
   try {
-    return await bloscFrame(b, expect, cap);
+    return await bloscFrame(b, expect, cap, reserve);
   } catch (e) {
     if (e instanceof Error && e.name === 'ZarrError') throw e;
     throw malformed('blosc: bad frame');
   }
 }
 
-async function bloscFrame(b: Uint8Array, expect: number | null, cap: number): Promise<Uint8Array> {
+async function bloscFrame(b: Uint8Array, expect: number | null, cap: number, reserve?: Reserve): Promise<Uint8Array> {
   if (b.length < 16) throw malformed('blosc: too short');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const flags = b[2];
@@ -215,6 +236,7 @@ async function bloscFrame(b: Uint8Array, expect: number | null, cap: number): Pr
   const dontSplit = flags & 0x10;
   const compressor = flags >> 5;
   if (bitshuffle) throw refused('codec', 'blosc bit shuffle');
+  reserve?.(nbytes);
   const out = new Uint8Array(nbytes);
   if (memcpyed) {
     if (16 + nbytes > b.length) throw malformed('blosc: cut');

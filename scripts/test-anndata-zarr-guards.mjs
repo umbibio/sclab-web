@@ -1,7 +1,7 @@
 // The AnnData Zarr reader's guardrails against stores built to hurt (packages/anndata-zarr), each a store made byte by
 // byte in memory (scripts/zarr-memory-store.mjs), no fixtures, no network:
 //   H1 a gzip bomb: the input goes to DecompressionStream in slices, cut off at the cap (in a browser too:
-//      scripts/browser/inflate-bomb.html)
+//      scripts/browser/inflate-bomb.html, judged by memory: npm run browser:inflate-bomb)
 //   H2 a CSR / CSC X whose indptr or indices lie: malformed, at once (no endless scan)
 //   H3 a read that touches large chunks for a few values: refused before any request; the view's decoded bytes
 //      (strings by their UTF-8 bytes)
@@ -11,6 +11,9 @@
 //   M3 a string array with huge chunks: refused at open; fill chunks: only the part read
 //   L1 an aborted view's reads are not handed to the next view
 //   L2 a host that drips its answer: the request deadline
+//   S1 string chunks that decode to 64 MB each (gzip, a zstd run-length frame): counted against the view before they
+//      decode, clamped to what their strings can hold; the read stops at the first failure
+//   S2 a read whose first chunk fails: no request after that, and at most a few made before it
 //
 //   node --expose-gc scripts/test-anndata-zarr-guards.mjs
 import { mkdtempSync } from 'node:fs';
@@ -386,6 +389,91 @@ const GZIP = [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'g
   const ms = Date.now() - t0;
   ok(ms >= 650 && ms < 1500, `at the deadline (${ms} ms), not at the idle timeout`);
   ok(/not done in 700 ms/.test(e.message), 'the error says which');
+}
+
+// ================================================================ S1 string chunks: counted before they decode
+{
+  /** A zstd frame of `size` bytes of one byte: run-length blocks of 128 KB, 4 bytes each (2 KB for 64 MB). */
+  const zstdRle = (size, byte = 0x41) => {
+    const B = 131072;
+    const nb = Math.ceil(size / B);
+    const f = new Uint8Array(13 + nb * 4);
+    const dv = new DataView(f.buffer);
+    dv.setUint32(0, 0xfd2fb528, true);
+    f[4] = 0xe0; // single segment, 8-byte content size
+    dv.setBigUint64(5, BigInt(size), true);
+    for (let i = 0, p = 13; i < nb; i++, p += 4) {
+      const h = (i === nb - 1 ? 1 : 0) | (1 << 1) | (Math.min(B, size - i * B) << 3);
+      f[p] = h & 255;
+      f[p + 1] = (h >> 8) & 255;
+      f[p + 2] = (h >> 16) & 255;
+      f[p + 3] = byte;
+    }
+    return f;
+  };
+  const CH = 256;
+  const NCH = 200;
+  const N = CH * NCH;
+  const gz = gzipSync(Buffer.alloc(64_000_000, 0x41), { level: 9 });
+  for (const [mode, big] of [
+    ['gzip', gz],
+    ['zstd', zstdRle(64_000_000)],
+  ]) {
+    const S = memoryStore();
+    anndataBase(S, N, 2);
+    obsColumns(S, N, ['s']);
+    S.arr('obs/s', 'string', [N], [CH], [{ name: 'vlen-utf8' }, { name: mode }], '');
+    for (let i = 0; i < NCH; i++) S.put(`obs/s/c/${i}`, big);
+    S.finish();
+    const d = await openS(S);
+    const before = S.stats().calls;
+    const t0 = Date.now();
+    const m = await peak('rss', () => within(d.column('s'), 10_000, `${mode}: 200 string chunks of 64 MB`));
+    const ms = Date.now() - t0;
+    ok(isZ('refused', 'decoded-bytes')(m.error), `${mode}: refused (decoded bytes), not ${m.error?.code}/${m.error?.reason}: ${m.error?.message}`);
+    ok(ms < 3000, `${mode}: at once (${ms} ms)`);
+    ok(m.delta() < 300_000_000, `${mode}: memory stays low (${Math.round(m.delta() / 1e6)} MB; the old reader: 12.9 GB)`);
+    const at = S.stats().calls - before;
+    await new Promise((r) => setTimeout(r, 300));
+    ok(S.stats().calls - before === at, `${mode}: no request after the read failed`);
+    ok(at <= R.DEFAULT_LIMITS.maxConcurrentRequests, `${mode}: ${at} requests of 200 made (at most the requests in flight)`);
+    ok(d.viewStats().decoded < 64_000_000, `${mode}: under 64 MB counted (${d.viewStats().decoded})`);
+  }
+  // a string chunk legitimately long: decodes (the clamp is what its strings can hold)
+  const S = memoryStore();
+  anndataBase(S, 4, 2);
+  obsColumns(S, 4, ['s']);
+  S.arr('obs/s', 'string', [4], [4], [{ name: 'vlen-utf8' }, { name: 'gzip' }], '');
+  const long = 'x'.repeat(R.DEFAULT_LIMITS.maxStringBytes);
+  S.put('obs/s/c/0', gzipSync(S.vlen([long, 'a', long, 'b'])));
+  S.finish();
+  const d = await openS(S);
+  const col = await d.column('s');
+  ok(col.kind === 'category' && col.categories.length === 3, 'strings at the string cap: read');
+}
+
+// ================================================================ S2 a read stops at its first failure
+{
+  const CH = 100;
+  const NCH = 200;
+  const S = memoryStore();
+  anndataBase(S, CH * NCH, 2);
+  obsColumns(S, CH * NCH, ['x']);
+  S.arr('obs/x', 'float64', [CH * NCH], [CH]);
+  const vals = f64(Array.from({ length: CH }, (_, i) => i));
+  for (let i = 0; i < NCH; i++) {
+    S.put(`obs/x/c/${i}`, vals);
+    // the others answer slowly; chunk 3 is cut (malformed)
+    S.answer(`obs/x/c/${i}`, (b) => (i === 3 ? new Response(b.slice(0, 7)) : new Promise((r) => setTimeout(() => r(new Response(b)), 50))));
+  }
+  S.finish();
+  const d = await openS(S);
+  const before = S.stats().calls;
+  await rejects(d.column('x'), isZ('malformed'), 'a cut chunk: malformed');
+  const at = S.stats().calls - before;
+  await new Promise((r) => setTimeout(r, 400));
+  ok(S.stats().calls - before === at, `no request after the read failed (${at} made, ${S.stats().calls - before} later)`);
+  ok(at <= 2 * R.DEFAULT_LIMITS.maxConcurrentRequests, `${at} of ${NCH} chunks asked for`);
 }
 
 console.log(`test-anndata-zarr-guards: ${n} checks passed`);

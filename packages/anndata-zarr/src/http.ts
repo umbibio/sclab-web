@@ -199,6 +199,8 @@ const rangeLength = (r: Range) => ('suffix' in r ? r.suffix : r.end - r.start + 
  */
 export async function get(ctx: HttpContext, url: string, range?: Range, cap = ctx.maxRequestBytes): Promise<Uint8Array | null> {
   if (range && rangeLength(range) > cap) throw refused('request-bytes', `range of ${rangeLength(range)} bytes over the cap of ${cap}`);
+  // a read that has failed (or a view that was left) asks for nothing more
+  if (ctx.signal?.aborted) throw new ZarrError('aborted', 'aborted');
   ctx.budget.request();
   await ctx.gate.enter(ctx.signal);
   const t = withTimeout(ctx);
@@ -237,6 +239,7 @@ export async function get(ctx: HttpContext, url: string, range?: Range, cap = ct
 
 /** The object's size from a HEAD (Content-Length is a CORS-safelisted response header); null when not given. */
 export async function headSize(ctx: HttpContext, url: string): Promise<number | null> {
+  if (ctx.signal?.aborted) throw new ZarrError('aborted', 'aborted');
   ctx.budget.request();
   await ctx.gate.enter(ctx.signal);
   const t = withTimeout(ctx);

@@ -4,7 +4,7 @@
 // size); an array that fails is kept as a refused node with the reason, and is never requested.
 import { blosc, inflate, stripCrc32c, vlenUtf8, zstd } from './codecs';
 import { malformed, refused, ZarrError } from './errors';
-import { get, getTail, type Budget, type HttpContext } from './http';
+import { Gate, get, getTail, type Budget, type HttpContext } from './http';
 import type { Limits } from './limits';
 
 export type DType = 'bool' | 'int8' | 'uint8' | 'int16' | 'uint16' | 'int32' | 'uint32' | 'int64' | 'uint64' | 'float32' | 'float64' | 'string';
@@ -69,7 +69,12 @@ export interface Store {
   /** shard indexes read so far (by shard URL), and the ones being read */
   shardIndex: Map<string, Float64Array | null>;
   shardPending: Map<string, { p: Promise<Float64Array | null>; budget: object }>;
+  /** chunks being decoded at once (a decode holds its output; the rest wait) */
+  decodeGate: Gate;
 }
+
+/** Chunks decoded at once, per store. */
+export const DECODE_CONCURRENCY = 2;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -282,7 +287,7 @@ export async function openStore(base: string, ctx: HttpContext, limits: Limits):
     const nodes = new Map<string, Node>();
     nodes.set('', { kind: 'group', path: '', attrs: rootAttrs });
     for (const [k, m] of Object.entries(meta)) nodes.set(k.replace(/^\/+|\/+$/g, ''), nodeV3(k, m, limits));
-    return { ok: true, store: { base, format: 3, nodes, limits, shardIndex: new Map(), shardPending: new Map() }, rootAttrs };
+    return { ok: true, store: { base, format: 3, nodes, limits, shardIndex: new Map(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs };
   }
   const zm = await get(ctx, `${base}/.zmetadata`, undefined, cap);
   if (!zm) {
@@ -314,7 +319,7 @@ export async function openStore(base: string, ctx: HttpContext, limits: Limits):
     }
   }
   if (!nodes.has('')) return { ok: false, why: 'not-zarr' };
-  return { ok: true, store: { base, format: 2, nodes, limits, shardIndex: new Map(), shardPending: new Map() }, rootAttrs: attrsOf('') };
+  return { ok: true, store: { base, format: 2, nodes, limits, shardIndex: new Map(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs: attrsOf('') };
 }
 
 // ---------------------------------------------------------------- reading
@@ -385,8 +390,11 @@ function fromBytes(b: Uint8Array, dtype: DType, n: number, little: boolean): Val
 }
 
 /** Undo the bytes → bytes codecs (last applied first), then the array codec. Whatever a decoder trips on in bytes
- *  that don't hold together is malformed (not a network failure). Strings: their UTF-8 bytes go on the view's
- *  decoded count (the 8 bytes each were counted before the request). */
+ *  that don't hold together is malformed (not a network failure). Strings (their decoded size isn't known before the
+ *  request; 8 bytes each were counted then): a compressed chunk decodes to at most min(the chunk cap, 4 + n · (4 +
+ *  the string cap), what is left of the view's decoded bytes), and its output is counted against the view before it
+ *  is allocated (zstd, blosc: the size they declare; gzip, zlib: piece by piece); an uncompressed one counts its
+ *  UTF-8 bytes. */
 async function decodeChunk(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: number, limits: Limits, budget: Budget): Promise<Values> {
   try {
     return await decodeChunkBytes(raw, c, dtype, n, limits, budget);
@@ -399,6 +407,14 @@ async function decodeChunk(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: num
 async function decodeChunkBytes(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: number, limits: Limits, budget: Budget): Promise<Values> {
   const isStr = c.values.kind === 'vlen-utf8';
   const expect = isStr ? null : n * ITEMSIZE[dtype];
+  const cap = isStr ? Math.min(limits.maxChunkBytes, 4 + n * (4 + limits.maxStringBytes), budget.maxDecoded - budget.decoded) : limits.maxChunkBytes;
+  let counted = false;
+  const reserve = isStr
+    ? (k: number) => {
+        counted = true;
+        budget.addDecoded(k);
+      }
+    : undefined;
   let b = raw;
   for (let k = c.bytes.length - 1; k >= 0; k--) {
     const codec = c.bytes[k];
@@ -406,13 +422,13 @@ async function decodeChunkBytes(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n
     const last = c.bytes.slice(0, k).every((x) => x.kind === 'crc32c');
     const want = last ? expect : null;
     if (codec.kind === 'crc32c') b = stripCrc32c(b);
-    else if (codec.kind === 'zstd') b = zstd(b, want, limits.maxChunkBytes);
-    else if (codec.kind === 'gzip') b = await inflate(b, 'gzip', want, limits.maxChunkBytes);
-    else if (codec.kind === 'zlib') b = await inflate(b, 'deflate', want, limits.maxChunkBytes);
-    else b = await blosc(b, want, limits.maxChunkBytes);
+    else if (codec.kind === 'zstd') b = zstd(b, want, cap, reserve);
+    else if (codec.kind === 'gzip') b = await inflate(b, 'gzip', want, cap, reserve);
+    else if (codec.kind === 'zlib') b = await inflate(b, 'deflate', want, cap, reserve);
+    else b = await blosc(b, want, cap, reserve);
   }
   if (c.values.kind === 'vlen-utf8') {
-    budget.addDecoded(Math.max(0, b.length - 4 - 4 * n));
+    if (!counted) budget.addDecoded(Math.max(0, b.length - 4 - 4 * n));
     return vlenUtf8(b, n, limits.maxStringBytes);
   }
   return fromBytes(b, dtype, n, c.values.little);
@@ -548,15 +564,66 @@ export async function readArray(s: Store, ctx: HttpContext, path: string, sel?: 
   if (decoded > s.limits.maxReadBytes) throw refused('decoded-bytes', `${touched} chunks of ${nUnit} elements of ${path} for one read`);
   if (!ctx.budget.fits(a.sharding ? 1 : touched)) throw refused('requests', `${touched} chunks of ${path}: over the view's requests`);
   ctx.budget.addDecoded(decoded);
-  const out = alloc(a.dtype, n);
+  // the read's own signal: the view's, and aborted at the first chunk that fails, so the others are neither fetched
+  // nor decoded after the read has failed
+  const ac = new AbortController();
+  const outer = ctx.signal;
+  const onOuter = () => ac.abort();
+  if (outer?.aborted) ac.abort();
+  else outer?.addEventListener('abort', onOuter, { once: true });
+  try {
+    return await readChunks(s, { ...ctx, signal: ac.signal }, a, path, box, unit, nUnit, ac);
+  } finally {
+    outer?.removeEventListener('abort', onOuter);
+  }
+}
+
+/** Every chunk of `box`, each job aborting the read (`ac`) when it fails. A job (a chunk, or a run of a shard's
+ *  chunks) holds one of the read's slots from its request to the end of its decode, so fetching never runs more than
+ *  a few chunks ahead of decoding; decodes also wait for the store's decode gate. */
+async function readChunks(s: Store, ctx: HttpContext, a: ArrayNode, path: string, box: [number, number][], unit: number[], nUnit: number, ac: AbortController): Promise<Values> {
+  const stopped = () => {
+    if (ac.signal.aborted) throw new ZarrError('aborted', 'aborted');
+  };
+  const failFast = <T>(p: Promise<T>) =>
+    p.catch((e) => {
+      ac.abort();
+      throw e;
+    });
+  const slots = new Gate(s.limits.maxConcurrentRequests);
+  const slot = async <T>(f: () => Promise<T>): Promise<T> => {
+    await slots.enter(ac.signal);
+    try {
+      stopped();
+      return await f();
+    } finally {
+      slots.leave();
+    }
+  };
+  const decode = async (raw: Uint8Array, codecs: ChunkCodecs): Promise<Values> => {
+    stopped();
+    await s.decodeGate.enter(ac.signal);
+    try {
+      stopped();
+      return await decodeChunk(raw, codecs, a.dtype, nUnit, s.limits, ctx.budget);
+    } finally {
+      s.decodeGate.leave();
+    }
+  };
+  const out = alloc(a.dtype, prod(box.map(([x, y]) => y - x)));
   const jobs: ChunkJob[] = chunksFor(unit, box).map((coords) => ({ coords, shape: unit }));
   if (!a.sharding) {
     await Promise.all(
-      jobs.map(async (j) => {
-        const raw = await get(ctx, chunkUrl(s, a, j.coords));
-        if (!raw) return fillPart(out, a, j.coords, unit, box);
-        place(out, await decodeChunk(raw, a.codecs!, a.dtype, nUnit, s.limits, ctx.budget), j.coords, unit, box);
-      }),
+      jobs.map((j) =>
+        failFast(
+          slot(async () => {
+            const raw = await get(ctx, chunkUrl(s, a, j.coords));
+            stopped();
+            if (!raw) return fillPart(out, a, j.coords, unit, box);
+            place(out, await decode(raw, a.codecs!), j.coords, unit, box);
+          }),
+        ),
+      ),
     );
     return out;
   }
@@ -571,42 +638,48 @@ export async function readArray(s: Store, ctx: HttpContext, path: string, sel?: 
     g.jobs.push(j);
     byShard.set(k, g);
   }
-  await Promise.all(
-    [...byShard.values()].map(async ({ shard, jobs: js }) => {
-      const url = chunkUrl(s, a, shard);
-      const index = await shardIndex(s, ctx, a, url);
-      const located = js.map((j) => {
-        const local = j.coords.map((c, d) => c - shard[d] * per[d]);
-        let lin = 0;
-        for (let d = 0; d < local.length; d++) lin = lin * per[d] + local[d];
-        const off = index ? index[lin * 2] : -1;
-        const len = index ? index[lin * 2 + 1] : -1;
-        return { j, off, len };
-      });
-      const present = located.filter((x) => x.off >= 0).sort((p, q) => p.off - q.off);
-      for (const x of located) if (x.off < 0) fillPart(out, a, x.j.coords, unit, box);
-      // runs of chunks stored back to back (small gaps read through), each at most the request cap
-      const runs: (typeof present)[] = [];
-      for (const x of present) {
-        if (x.len > s.limits.maxRequestBytes) throw refused('request-bytes', `chunk of ${x.len} bytes in ${path}`);
-        const run = runs[runs.length - 1];
-        const end = run ? run[run.length - 1].off + run[run.length - 1].len : -1;
-        if (run && x.off >= end && x.off - end <= 4096 && x.off + x.len - run[0].off <= s.limits.maxRequestBytes) run.push(x);
-        else runs.push([x]);
-      }
-      await Promise.all(
-        runs.map(async (run) => {
-          const start = run[0].off;
-          const last = run[run.length - 1];
-          const bytes = await get(ctx, url, { start, end: last.off + last.len - 1 });
-          if (!bytes) throw malformed(`shard gone: ${url}`);
-          for (const x of run) {
-            const vals = await decodeChunk(bytes.subarray(x.off - start, x.off - start + x.len), sh.codecs, a.dtype, nUnit, s.limits, ctx.budget);
-            place(out, vals, x.j.coords, unit, box);
-          }
-        }),
-      );
-    }),
-  );
+  await Promise.all([...byShard.values()].map(({ shard, jobs: js }) => failFast(shardJob(shard, js))));
   return out;
+
+  /** One shard's chunks: its index, then runs of neighbouring chunks. */
+  async function shardJob(shard: number[], js: ChunkJob[]) {
+    const url = chunkUrl(s, a, shard);
+    const index = await shardIndex(s, ctx, a, url);
+    stopped();
+    const located = js.map((j) => {
+      const local = j.coords.map((c, d) => c - shard[d] * per[d]);
+      let lin = 0;
+      for (let d = 0; d < local.length; d++) lin = lin * per[d] + local[d];
+      const off = index ? index[lin * 2] : -1;
+      const len = index ? index[lin * 2 + 1] : -1;
+      return { j, off, len };
+    });
+    const present = located.filter((x) => x.off >= 0).sort((p, q) => p.off - q.off);
+    for (const x of located) if (x.off < 0) fillPart(out, a, x.j.coords, unit, box);
+    // runs of chunks stored back to back (small gaps read through), each at most the request cap
+    const runs: (typeof present)[] = [];
+    for (const x of present) {
+      if (x.len > s.limits.maxRequestBytes) throw refused('request-bytes', `chunk of ${x.len} bytes in ${path}`);
+      const run = runs[runs.length - 1];
+      const end = run ? run[run.length - 1].off + run[run.length - 1].len : -1;
+      if (run && x.off >= end && x.off - end <= 4096 && x.off + x.len - run[0].off <= s.limits.maxRequestBytes) run.push(x);
+      else runs.push([x]);
+    }
+    await Promise.all(
+      runs.map((run) =>
+        failFast(
+          slot(async () => {
+            const start = run[0].off;
+            const last = run[run.length - 1];
+            const bytes = await get(ctx, url, { start, end: last.off + last.len - 1 });
+            if (!bytes) throw malformed(`shard gone: ${url}`);
+            for (const x of run) {
+              const vals = await decode(bytes.subarray(x.off - start, x.off - start + x.len), sh.codecs);
+              place(out, vals, x.j.coords, unit, box);
+            }
+          }),
+        ),
+      ),
+    );
+  }
 }

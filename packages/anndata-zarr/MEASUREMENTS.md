@@ -56,10 +56,10 @@ one gene (process RSS moved too little to read).
 | Request timeout (`timeoutMs`) | 8 s | 8 s, as a wait for the answer and the longest pause in a body | a whole-response timeout failed the 20k store's CSR X on the slow link (it arrives, slowly); the idle timeout fails a host that stops sending, not one that is slow |
 | Still loading | 5 s | 5 s (src/embed/config.ts) | fast and 4G links draw well before it up to 500k cells; on the slow link 100k cells take 4.7 s, 500k 21 s |
 | Bytes per view (`maxViewBytes`) | – | 64 MB | 16× the 500k first view; a CSR gene read under the cap fits. The embed starts a view per drawn plot (a field change, a `set` message, a new fragment), so the 64 MB is per plot |
-| Decoded bytes per view (`maxViewDecodedBytes`) | – | 256 MB | the 500k first view decodes 4 MB; the 20k CSR X 9.7 MB. Strings count 8 bytes each plus their UTF-8 bytes |
-| Chunks per read (`maxChunksPerRead`), requests per view (`maxViewRequests`) | – | 4,096, 1,024 | the largest array here has 1,832 inner chunks in all (X/data of the 500k CSC store; a gene reads a few); a first view takes 7–9 requests, a gene 6 |
+| Decoded bytes per view (`maxViewDecodedBytes`) | – | 256 MB | the 500k first view decodes 4 MB; the 20k CSR X 9.7 MB. Strings count 8 bytes each before the request, then a compressed chunk's decoded bytes before they are allocated (each chunk at most what its strings can hold: 4 + n · (4 + 16,384) bytes) |
+| Chunks per read (`maxChunksPerRead`), requests per view (`maxViewRequests`) | – | 4,096, 1,024 | the largest array here has 1,832 inner chunks in all (X/data of the 500k CSC store; a gene reads a few); a first view takes 7–9 requests, a gene 6. Two caps because a sharded read fetches neighbouring inner chunks in one range request: up to 4,096 chunks may cost far fewer requests; an unsharded read is held to the view's requests left before it starts |
 | Requests in flight (`maxConcurrentRequests`) | – | 8 | the timings above did not move with it (rerun 2026-12-27: within 5% everywhere) |
-| Request deadline (`requestDeadlineMs`) | – | 60 s | the longest single request measured: the 20k CSR X on the slow link, 31 s |
+| Request deadline (`requestDeadlineMs`) | – | 60 s | the longest single request measured: the 20k CSR X on the slow link, 31 s. What it implies: a response at the 64 MB request cap needs about 1.1 MB/s (9 Mbit/s) to arrive in time; on a slower link the largest chunks fail with a timeout |
 | Bytes per response (`maxRequestBytes`), per chunk (`maxChunkBytes`) | – | 64 MB each | larger than any shard run the reader asks for at 1M cells |
 | Metadata (`maxMetadataBytes`) | – | 16 MB | the consolidated metadata is 50 KB here; anndata stores with many columns stay far under it |
 
