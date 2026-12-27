@@ -39,6 +39,20 @@
 
   let box: HTMLDivElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
+  let list: HTMLDivElement | undefined = $state();
+  // the list takes a scrollbar gutter only when it scrolls (else the highlight is short of the right edge)
+  let scrolls = $state(false);
+  $effect(() => {
+    void rows;
+    void query;
+    const el = list;
+    if (!el) return;
+    const check = () => (scrolls = el.scrollHeight > el.clientHeight + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   let active = $state(-1);
   const opts = $derived(rows.map((r, i) => (r.kind === 'opt' && !r.off ? i : -1)).filter((i) => i >= 0));
   const id = `pk${Math.random().toString(36).slice(2, 8)}`;
@@ -137,7 +151,7 @@
   {#if search !== null}
     <input bind:this={input} bind:value={query} id={`${id}-q`} name="q" type="search" placeholder={search} aria-label={search} aria-controls={id} autocomplete="off" spellcheck="false" />
   {/if}
-  <div class="rows" role="listbox" id={id} aria-label={label} aria-multiselectable={multi || undefined}>
+  <div class="rows" class:scrolls bind:this={list} role="listbox" id={id} aria-label={label} aria-multiselectable={multi || undefined}>
     {#each rows as r, i (i)}
       {#if r.kind === 'head'}
         <div class="head" role="presentation">{r.text}</div>
@@ -178,7 +192,7 @@
     flex-direction: column;
     min-width: 160px;
     max-width: min(260px, calc(100% - 8px));
-    padding: var(--sc-s-1) 0 var(--sc-s-1) var(--sc-s-1);
+    padding: var(--sc-s-1);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-lg);
     background: var(--sc-surface);
@@ -191,13 +205,14 @@
     bottom: 24px;
     max-width: none;
     max-height: calc(100% - 68px);
+    padding: var(--sc-s-1-5);
     border-width: 1px 0 0;
-    border-radius: var(--sc-r-xl) var(--sc-r-xl) 0 0;
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -8px 24px rgba(27, 30, 35, 0.16);
   }
   input {
     flex: none;
-    /* the box has no right padding (the rows' gutter stands in for it): the field keeps its own */
-    width: calc(100% - var(--sc-s-1));
+    width: 100%;
     height: 26px;
     margin-bottom: var(--sc-s-1);
     padding: 0 var(--sc-s-2);
@@ -207,12 +222,19 @@
     color: var(--sc-ink);
     font: inherit;
   }
+  /* no native clear button: Esc and the field's own text do that */
+  input::-webkit-search-cancel-button {
+    appearance: none;
+  }
   .sheet input {
     height: 36px;
   }
   .rows {
     min-height: 0;
-    overflow: auto;
+    overflow: hidden;
+  }
+  .rows.scrolls {
+    overflow-y: auto;
     scrollbar-gutter: stable;
   }
   .head {
@@ -249,6 +271,7 @@
   }
   .opt.on {
     background: var(--sc-accent-soft);
+    font-weight: var(--sc-fw-medium);
   }
   .opt.off {
     color: var(--sc-faint);

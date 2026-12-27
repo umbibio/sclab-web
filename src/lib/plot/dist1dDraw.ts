@@ -206,6 +206,33 @@ function titles(ctx: CanvasRenderingContext2D, t: PlotTheme, o: DistOptions, x0:
   ctx.restore();
 }
 
+/** Longest characters of `s` that fit in `max` px. The same result as cutting two characters at a time and adding '…'
+ *  (the largest prefix of at most length - 2 characters, plus '…', that fits; '…' at least), found by doubling then
+ *  halving, so a long label (16 KB) costs a few short measures, not one per character. Over 256 characters a label
+ *  is taken as wider than a slot (at most 180 px) without measuring it. */
+export function cutLabel(ctx: Pick<CanvasRenderingContext2D, 'measureText'>, s: string, max: number): string {
+  if (s.length <= 1) return s;
+  if (s.length <= 256 && ctx.measureText(s).width <= max) return s;
+  const top = s.length - 2;
+  const fits = (m: number) => ctx.measureText(s.slice(0, m) + '…').width <= max;
+  let good = 0;
+  let bad = top + 1;
+  for (let m = Math.min(top, 8); ; m = Math.min(top, m * 2)) {
+    if (!fits(m)) {
+      bad = m;
+      break;
+    }
+    good = m;
+    if (m === top) break;
+  }
+  while (bad - good > 1) {
+    const mid = (good + bad) >> 1;
+    if (fits(mid)) good = mid;
+    else bad = mid;
+  }
+  return s.slice(0, good) + '…';
+}
+
 /** Draw the plot in a w × h CSS px area of `ctx` (the transform is set from `scale`); returns its geometry. */
 export function drawDist(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: number, scale: number, o: DistOptions): DistGeometry {
   const t = o.theme;
@@ -559,9 +586,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     ctx.fillStyle = dim ? t.axis : t.ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    let lab = cats[g.code] ?? String(g.code);
-    while (lab.length > 1 && ctx.measureText(lab).width > slot - 6) lab = lab.slice(0, -2) + '…';
-    if (slot >= 14) ctx.fillText(lab, cx, row.y1 + 6);
+    if (slot >= 14) ctx.fillText(cutLabel(ctx, cats[g.code] ?? String(g.code), slot - 6), cx, row.y1 + 6);
   });
   titles(ctx, t, o, gx0, gx1, rows[0].y0, rows[rows.length - 1].y1, h);
   if (band) {

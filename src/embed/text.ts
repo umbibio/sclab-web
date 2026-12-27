@@ -16,6 +16,7 @@ export const EMBED_TEXT = {
   searchGenes: 'Search genes',
   pickerColumns: 'Columns',
   pickerGenes: 'Genes',
+  typeToSearch: (n: number) => `Type to search ${n.toLocaleString('en-US')} genes`,
   genesMax: (n: number) => `${n} genes at most`,
   noMatch: 'No match',
   splineLine: 'Spline fit · in the viewer',
@@ -51,8 +52,8 @@ export const EMBED_TEXT = {
   notZarr: 'Not a Zarr store',
   notZarrWhy: 'The embed reads Zarr only · no zarr.json or .zmetadata at this address',
   notZarrH5ad: 'The embed reads Zarr only · .h5ad files open in the viewer',
-  /** invented: Zarr without consolidated metadata (its arrays can't be listed) */
-  notConsolidated: 'The embed reads consolidated metadata only · no list of arrays in zarr.json',
+  /** Zarr without consolidated metadata (its arrays can't be listed) */
+  notConsolidated: 'Not readable here · the store has no consolidated metadata',
   notAnnData: ['Not an AnnData Zarr', 'This Zarr store has no cell and gene tables (obs, var)'],
   tooLarge: 'Too large to preview',
   tooLargeWhy: (n: number, cap: number) => `${n.toLocaleString('en-US')} cells · limit ${cap.toLocaleString('en-US')}`,

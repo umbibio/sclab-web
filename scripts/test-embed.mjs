@@ -244,6 +244,8 @@ async function openFx(name, limits) {
   ok(loading.includes('Loading') && !loading.includes(E.EMBED_TEXT.noMatch), 'picker: names loading, no "No match"');
   const none = E.render(E.Picker, { props: { label: 'Color', rows: [], search: 'Search columns and genes', query: 'zzz', anchor, onpick() {}, onclose() {} } }).body;
   ok(none.includes(E.EMBED_TEXT.noMatch), 'picker: nothing found, "No match"');
+  eq(E.EMBED_TEXT.typeToSearch(20000), 'Type to search 20,000 genes', 'picker: genes before typing (SPEC §4)');
+  eq(E.EMBED_TEXT.notConsolidated, 'Not readable here · the store has no consolidated metadata', 'no consolidated metadata (SPEC §4)');
   // the legend, from the malicious store's categories
   const ds = await openFx('evil-html');
   const cats = await ds.column('cell_type');
@@ -334,6 +336,25 @@ await srv.close();
   const kb = (s) => Math.round(Buffer.byteLength(s) / 1024);
   const { gzipSync } = await import('node:zlib');
   console.log(`  embed bundle: ${kb(js)} KB, ${kb(gzipSync(js))} KB gzipped; embed.js ${kb(host)} KB`);
+}
+
+// group labels cut to their slot: the same text as the old two-characters-at-a-time loop, and few measures for a long one
+{
+  const w = (t) => [...t].reduce((a, c) => a + (c === '…' ? 7 : c === 'i' ? 2 : c === 'W' ? 9 : 5.5), 0);
+  let calls = 0;
+  const ctx = { measureText: (t) => (calls++, { width: w(t) }) };
+  const old = (s, max) => {
+    let lab = s;
+    while (lab.length > 1 && w(lab) > max) lab = lab.slice(0, -2) + '…';
+    return lab;
+  };
+  let same = true;
+  const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300)];
+  for (const s of words) for (let max = 0; max <= 180; max += 3) if (E.cutLabel(ctx, s, max) !== old(s, max)) same = false;
+  ok(same, 'cutLabel: the same labels as the old loop');
+  calls = 0;
+  E.cutLabel(ctx, 'y'.repeat(16384), 60);
+  ok(calls < 40, `cutLabel: a 16 KB label in ${calls} measures`);
 }
 
 console.log(`test-embed: ${n} checks passed`);

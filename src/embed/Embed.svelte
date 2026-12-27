@@ -525,10 +525,11 @@
   function geneRows(q: string): Row[] {
     if (!summary || summary.genes === 'none') return [];
     if (summary.genes === 'over-cap') return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.genesNeedCopy }];
-    // the names still loading: say so (not "No match")
-    if (!geneIndex) return q.trim() ? [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.loading.replace(/\s*·$/, '') }] : [];
     const ql = q.trim().toLowerCase();
-    if (!ql) return [];
+    // before typing: how many genes the search covers
+    if (!ql) return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.typeToSearch(summary.nVars) }];
+    // the names still loading: say so (not "No match")
+    if (!geneIndex) return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.loading.replace(/\s*·$/, '') }];
     const { ids, sym, count } = geneIndex;
     const hits: { rank: number; j: number }[] = [];
     for (let j = 0; j < ids.length && hits.length < 4 * PICKER_GENES; j++) {
@@ -1096,13 +1097,14 @@
     flex: none;
     display: inline-flex;
     align-items: center;
-    height: 26px;
-    padding: 0 var(--sc-s-2);
-    border: 1px solid var(--sc-line-strong);
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-sm);
     background: var(--sc-surface);
     color: var(--sc-ink);
     font: inherit;
+    font-weight: var(--sc-fw-medium);
     text-decoration: none;
     cursor: pointer;
   }
@@ -1113,7 +1115,6 @@
   .btn.quiet {
     border-color: transparent;
     background: transparent;
-    font-weight: var(--sc-fw-medium);
   }
   .btn.quiet:hover {
     background: var(--sc-surface-sunk);
@@ -1206,19 +1207,20 @@
     font-weight: var(--sc-fw-semibold);
     text-decoration: none;
   }
+  /* the mark in the light colors (the app's top bar may be dark and use paler ones) */
   .mk {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
     stroke: none;
   }
   .mk .a {
-    fill: var(--sc-top-mark, var(--sc-top-accent));
+    fill: var(--sc-accent);
   }
   .mk .r {
-    fill: var(--sc-top-mark-2, var(--sc-top-run));
+    fill: var(--sc-run-9);
   }
   .mk .o {
-    fill: var(--sc-top-mark-3, var(--sc-top-ok));
+    fill: var(--sc-ok);
   }
   .from {
     display: flex;
@@ -1231,6 +1233,7 @@
   }
   .from .host {
     min-width: 0;
+    font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
     direction: rtl;

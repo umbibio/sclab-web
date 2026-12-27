@@ -11,3 +11,4 @@ export { default as Legend } from '../src/embed/Legend.svelte';
 export { default as Embed } from '../src/embed/Embed.svelte';
 export { encodeFragment } from '../src/lib/state/viewLink';
 export { DEFAULT_LIMITS } from '../packages/anndata-zarr/src/index';
+export { cutLabel } from '../src/lib/plot/dist1dDraw';

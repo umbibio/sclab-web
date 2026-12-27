@@ -34,10 +34,8 @@ export interface ScatterModel {
 }
 
 export function scatterModel(x: Float32Array, y: Float32Array, color: PlotColor | null, gene: boolean, xl: string, yl: string, ticks: boolean): ScatterModel {
-  // the embed's colors follow its mocks, not the app: every number (a gene too) on viridis, dots of one size, zeros
-  // on the scale (the app draws a gene on Oryel, zeros grey and small, the others larger by rank)
-  void gene;
-  const enc = encode(x.length, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false, highOnTop: true });
+  // the app's encoding (the viewer's look): a gene on Oryel, zeros grey, dots larger by rank; other numbers on viridis
+  const enc = encode(x.length, color, { highlight: [], colorscale: gene ? 'Oryel' : 'viridis', emphasize: true, gene, highOnTop: true });
   const rank = new Uint32Array(x.length);
   for (let j = 0; j < enc.order.length; j++) rank[enc.order[j]] = j;
   const xr = finiteRange(x);
