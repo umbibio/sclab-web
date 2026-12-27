@@ -1,0 +1,22 @@
+/* The embed's page: the frame is the whole page; no scrolling of its own. */
+html,
+body,
+#embed {
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+  background: var(--sc-surface);
+}
+#embed *,
+#embed *::before,
+#embed *::after {
+  box-sizing: border-box;
+}
+
+/* slim, quiet scrollbars, as the app's (src/styles/base.css): the pickers' reserved gutter stays narrow */
+#embed * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sc-line-hover) transparent;
+}

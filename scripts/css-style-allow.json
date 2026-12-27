@@ -376,5 +376,13 @@
 {"file":"src/styles/base.css","selector":".notice.warn","property":"generic-class","value":".notice","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/styles/base.css","selector":".notice.warn","property":"generic-class","value":".warn","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/styles/base.css","selector":".notice.danger","property":"generic-class","value":".notice","reason":"baseline 2026-12-24 · to fix"},
-{"file":"src/styles/base.css","selector":".notice.danger","property":"generic-class","value":".danger","reason":"baseline 2026-12-24 · to fix"}
+{"file":"src/styles/base.css","selector":".notice.danger","property":"generic-class","value":".danger","reason":"baseline 2026-12-24 · to fix"},
+{"file":"src/embed/Embed.svelte","selector":".fld .v.mono","property":"font-size","value":"11px","reason":"embed mock (embed-frame.html): mono values at .92em of 12 px"},
+{"file":"src/embed/Embed.svelte","selector":".msg .a","property":"font-size","value":"13px","reason":"embed mock (embed-frame.html, SPEC §2.6): message titles 13 px"},
+{"file":"src/embed/Picker.svelte","selector":".head","property":"font-size","value":"11px","reason":"embed mock (shared.css .menu .h): picker headings 11 px"},
+{"file":"src/embed/Picker.svelte","selector":".mono","property":"font-size","value":"11px","reason":"embed mock (embed-frame.html): mono values at .92em of 12 px"},
+{"file":"src/embed/Embed.svelte","selector":".btn","property":"padding","value":"0 10px","reason":"embed mock (shared.css .btn): 10 px sides"},
+{"file":"src/embed/Embed.svelte","selector":".from .host","property":"font-size","value":"11px","reason":"embed mock (embed-frame.html): mono host at .92em of 12 px"},
+{"file":"src/embed/Picker.svelte","selector":".pk.sheet","property":"border-radius","value":"10px 10px 0 0","reason":"embed mock (embed-frame.html #menu.sheet)"},
+{"file":"src/embed/Picker.svelte","selector":".pk.sheet","property":"box-shadow","value":"0 -8px 24px rgba(27, 30, 35, 0.16)","reason":"embed mock (embed-frame.html #menu.sheet): an upward shadow, no token"}
 ]

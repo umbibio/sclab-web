@@ -8,7 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:embed": "vite -c vite.embed.config.ts",
     "build": "vite build",
+    "build:embed": "vite build -c vite.embed.config.ts && vite build -c vite.embed.config.ts --mode host",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "build:genome-presets": "node scripts/genome-presets.mjs",
@@ -95,6 +97,10 @@
     "bump": "node scripts/bump.mjs",
     "test:heap": "node scripts/test-heap-2gb.mjs",
     "test:hdf5-header": "node scripts/test-hdf5-header.mjs",
+    "test:anndata-zarr": "node scripts/test-anndata-zarr.mjs",
+    "test:anndata-zarr-guards": "node --expose-gc scripts/test-anndata-zarr-guards.mjs",
+    "browser:inflate-bomb": "node scripts/test-inflate-bomb-browser.mjs",
+    "test:embed": "node scripts/test-embed.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",
@@ -174,6 +180,7 @@
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "coi-serviceworker": "^0.1.7",
+    "fzstd": "0.1.1",
     "lucide-static": "0.460.0",
     "plotly.js-dist-min": "^4.3.1"
   },

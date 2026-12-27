@@ -1,0 +1,14 @@
+{
+  "name": "@sclab/anndata-zarr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-only AnnData Zarr reader for browsers: summary, embeddings, columns, one gene",
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "fzstd": "0.1.1"
+  }
+}

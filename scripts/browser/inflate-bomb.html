@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>inflate bomb: running</title>
+  </head>
+  <body>
+    <!-- The reader's gzip decoder against a 1 GB gzip bomb, in a real browser (H1). The verdict, with the memory the
+         browser used: npm run browser:inflate-bomb (scripts/test-inflate-bomb-browser.mjs). By hand: from the
+         embed's dev server (npm run dev:embed), /scripts/browser/inflate-bomb.html; ?mode=old runs the one-write
+         decoder it replaced; ?gb=N for N GB. The title ends "checks ok" or "checks FAILED"; #out holds the numbers;
+         watch the browser's memory meanwhile. -->
+    <pre id="out"></pre>
+    <script type="module" src="./inflate-bomb.ts"></script>
+  </body>
+</html>

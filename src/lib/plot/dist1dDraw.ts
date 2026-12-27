@@ -120,6 +120,12 @@ export interface DistOptions {
   /** strips: the points' colors and draw order (the 2D plot's encoding of the Color by: the group column, a column, a
    *  gene, or none); null: the group colors */
   color?: Encoded | null;
+  /** the embed's look (all optional; the app leaves them out): every group in one row (labels cut to their slot);
+   *  axis titles (x: the value or the group column, y: the value or `Cells`); `pale`: violins a light fill with an
+   *  outline and no marks, histogram bars in the first category color */
+  oneRow?: boolean;
+  titles?: { x: string; y: string };
+  pale?: boolean;
 }
 
 /** Strip points as drawn (CSS px), in draw order (the last on top): for the hover. */
@@ -172,8 +178,8 @@ const LABEL_H = 24;
 export const STRIP_MAX = 700;
 
 /** Height the grouped plot needs in a w × h box (rows of at most 150 px make the box scroll). */
-export function distHeight(m: DistModel, w: number, h: number, right: number): number {
-  if (!m.groups) return h;
+export function distHeight(m: DistModel, w: number, h: number, right: number, oneRow = false): number {
+  if (!m.groups || oneRow) return h;
   const av = Math.max(60, w - MARGIN.l - right);
   const per = Math.max(1, Math.floor(av / GROUP_W));
   const rows = Math.ceil(m.groups.length / per) || 1;
@@ -181,6 +187,53 @@ export function distHeight(m: DistModel, w: number, h: number, right: number): n
 }
 
 const font = (t: PlotTheme, bold = false) => `${bold ? '600 ' : ''}${t.fsSm - 1}px ${t.font}`;
+/** room the axis titles take (left, bottom) */
+const TITLE_W = 14;
+
+/** The axis titles (DistOptions.titles): x centered under [x0, x1], y turned along [y0, y1]. */
+function titles(ctx: CanvasRenderingContext2D, t: PlotTheme, o: DistOptions, x0: number, x1: number, y0: number, y1: number, h: number) {
+  if (!o.titles) return;
+  ctx.fillStyle = t.muted;
+  ctx.font = `${t.fsSm}px ${t.font}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(o.titles.x, (x0 + x1) / 2, h - 2);
+  ctx.save();
+  ctx.translate(12, (y0 + y1) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(o.titles.y, 0, 0);
+  ctx.restore();
+}
+
+/** Longest characters of `s` that fit in `max` px. The same result as cutting two characters at a time and adding '…'
+ *  (the largest prefix of at most length - 2 characters, plus '…', that fits; '…' at least), found by doubling then
+ *  halving, so a long label (16 KB) costs a few short measures, not one per character. Over 256 characters a label
+ *  is taken as wider than `max` without measuring it: drawGroups clamps every slot to 180 px, in one row too (`slot`
+ *  below), and 256 characters at the labels' font are wider than that (an 'i' is over 2 px). A caller with wider
+ *  slots must raise the 256. */
+export function cutLabel(ctx: Pick<CanvasRenderingContext2D, 'measureText'>, s: string, max: number): string {
+  if (s.length <= 1) return s;
+  if (s.length <= 256 && ctx.measureText(s).width <= max) return s;
+  const top = s.length - 2;
+  const fits = (m: number) => ctx.measureText(s.slice(0, m) + '…').width <= max;
+  let good = 0;
+  let bad = top + 1;
+  for (let m = Math.min(top, 8); ; m = Math.min(top, m * 2)) {
+    if (!fits(m)) {
+      bad = m;
+      break;
+    }
+    good = m;
+    if (m === top) break;
+  }
+  while (bad - good > 1) {
+    const mid = (good + bad) >> 1;
+    if (fits(mid)) good = mid;
+    else bad = mid;
+  }
+  return s.slice(0, good) + '…';
+}
 
 /** Draw the plot in a w × h CSS px area of `ctx` (the transform is set from `scale`); returns its geometry. */
 export function drawDist(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: number, scale: number, o: DistOptions): DistGeometry {
@@ -227,10 +280,11 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   const t = o.theme;
   const { values, scale } = m.input;
   const { lo, hi } = m;
-  const x0 = MARGIN.l;
+  const tw = o.titles ? TITLE_W : 0;
+  const x0 = MARGIN.l + tw;
   const x1 = Math.max(x0 + 20, w - MARGIN.r - o.right);
   const y0 = MARGIN.t;
-  const y1 = Math.max(y0 + 20, h - MARGIN.b);
+  const y1 = Math.max(y0 + 20, h - MARGIN.b - tw);
   const X = (v: number) => x0 + ((v - lo) / (hi - lo)) * (x1 - x0);
   const band = o.band;
   const cells = o.cells && o.cells.length === values.length ? o.cells : null;
@@ -324,7 +378,9 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
       ctx.closePath();
       ctx.fill();
     };
-    series.forEach((c, k) => bar(k, c, marked ? t.na : t.point));
+    if (o.pale && !marked) ctx.globalAlpha = 0.85;
+    series.forEach((c, k) => bar(k, c, marked ? t.na : o.pale ? t.cat[0] : t.point));
+    ctx.globalAlpha = 1;
     if (sel) sel.forEach((c, k) => bar(k, c, t.overlay));
   }
   if (band) {
@@ -350,6 +406,7 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
     ctx.fillText(tk.label, x, y1 + 6);
     labels.x.push(textBox(ctx.measureText(tk.label).width, x, y1 + 6, 'center', 'top', fs));
   }
+  titles(ctx, t, o, x0, x1, y0, y1, h);
   return { kind: 'h', x0, x1, y0, y1, lo, hi, bins: density ? null : series, labels };
 }
 
@@ -361,14 +418,16 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   const band = o.band;
   const cells = o.cells && o.cells.length === values.length ? o.cells : null;
   const marked = !!band || !!cells;
-  const av = Math.max(60, w - MARGIN.l - o.right);
-  let per = Math.max(1, Math.floor(av / GROUP_W));
+  const tw = o.titles ? TITLE_W : 0;
+  const ml = MARGIN.l + tw;
+  const av = Math.max(60, w - ml - o.right);
+  let per = o.oneRow ? Math.max(1, groups.length) : Math.max(1, Math.floor(av / GROUP_W));
   const nRows = Math.ceil(groups.length / per) || 1;
   per = Math.ceil(groups.length / nRows) || 1;
   const slot = Math.min(av / per, 180);
-  const rowH = Math.max(ROW_MIN, (h - 8) / nRows);
+  const rowH = o.oneRow ? h - 8 - tw : Math.max(ROW_MIN, (h - 8) / nRows);
   // few groups: the block (with its value axis) is centered in the space left of the legend
-  const gx0 = MARGIN.l + Math.max(0, (av - per * slot) / 2);
+  const gx0 = ml + Math.max(0, (av - per * slot) / 2);
   const gx1 = gx0 + per * slot;
   const rows = Array.from({ length: nRows }, (_, r) => ({ y0: 8 + r * rowH + 6, y1: 8 + (r + 1) * rowH - LABEL_H }));
   const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), scale, true);
@@ -437,6 +496,17 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
         ctx.fill();
         ctx.globalAlpha = 1;
       }
+      return;
+    }
+    if (o.pale) {
+      ctx.fillStyle = col;
+      ctx.globalAlpha = dim ? 0.2 : 0.3;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
       return;
     }
     ctx.fillStyle = col;
@@ -518,10 +588,9 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     ctx.fillStyle = dim ? t.axis : t.ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    let lab = cats[g.code] ?? String(g.code);
-    while (lab.length > 1 && ctx.measureText(lab).width > slot - 6) lab = lab.slice(0, -2) + '…';
-    ctx.fillText(lab, cx, row.y1 + 6);
+    if (slot >= 14) ctx.fillText(cutLabel(ctx, cats[g.code] ?? String(g.code), slot - 6), cx, row.y1 + 6);
   });
+  titles(ctx, t, o, gx0, gx1, rows[0].y0, rows[rows.length - 1].y1, h);
   if (band) {
     for (const row of rows) {
       const a = YR(row, band[1]);
