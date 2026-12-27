@@ -1,7 +1,8 @@
 // Node smoke test of the Zarr view-only path (sclab's lazy Session) on the self-hosted bundle (public/pyodide/), on
 // synthetic data only: writes a small store with sclab.io.write_web_zarr, then calls the RPC methods the worker calls,
 // the way it calls them (dataset.inspect, dataset.view, step panels, plot.* and result.dotplot through take_buffers,
-// views.save, dataset.load with the progress hook, Cancel through the interrupt buffer). With URL=1 the store is also served over HTTP from this process and opened by URL
+// views.save, dataset.load with the progress hook, Cancel through the interrupt buffer), then sclab dev101's previews
+// (write_web_zarr x="csc": X column-major; x="none": no X). With URL=1 the stores are also served over HTTP from this process and opened by URL
 // (sclab's FetchStore: needs JSPI in this node).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
@@ -259,6 +260,47 @@ assert(noSummary && /No dataset is open/.test(noSummary.message ?? String(noSumm
 const back = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
 assert(back.lazy === true, 'after dataset.close: dataset.view opens again');
 
+// ---- sclab dev101 previews (write_web_zarr x="csc" | "none"): X itself column-major (no X/csc), or no X at all
+await py.runPythonAsync(`
+write_web_zarr(src, "/data/prev_csc.zarr", x="csc")
+write_web_zarr(src, "/data/prev_none.zarr", x="none", obsm_keys=["X_umap"])
+`);
+const NO_MATRIX = 'No expression matrix · the file has no X and no layers';
+{
+  const p = '/data/prev_csc.zarr';
+  const pi = await call('dataset.inspect', { path: p });
+  assert(pi.n_obs === 4000 && pi.n_vars === 600 && pi.gene_columns === true && pi.matrices.map((m) => m.name).join() === 'X', 'csc preview: inspect, gene_columns');
+  const pv = await call('dataset.view', { path: p, name: 'prev_csc.zarr', workflow: 'standard', replace: true });
+  assert(pv.lazy === true && pv.layers.length === 0, 'csc preview: view only, no layers');
+  const pc = await call('plot.color', { gene });
+  const pvals = buffers().values;
+  assert(pc.layer === 'X' && want.every((w, i) => Math.abs(w - pvals[i]) < 1e-6), 'csc preview: plot.color gene from the column-major X');
+  await call('plot.coords', { data_key: 'metadata', x: 'total_counts', y: gene, gene_y: true });
+  assert(buffers().y.length === 4000, 'csc preview: plot.coords gene_y');
+  const pg = await call('genes.by_group', { gene, groupby: 'leiden' });
+  assert(pg.layer === 'X' && pg.groups.length === 6, 'csc preview: genes.by_group');
+  const pl = await call('dataset.load', { workflow: 'standard' });
+  assert(pl.lazy === false && pl.n_obs === 4000 && pl.x_sparse, 'csc preview: load');
+  await call('plot.color', { gene });
+  const lvals = buffers().values;
+  assert(want.every((w, i) => Math.abs(w - lvals[i]) < 1e-6), 'csc preview, loaded: plot.color gene as in view only');
+}
+{
+  const p = '/data/prev_none.zarr';
+  const pi = await call('dataset.inspect', { path: p });
+  assert(pi.n_obs === 4000 && pi.n_vars === 600 && pi.matrices.length === 0 && pi.gene_columns === false, 'none preview: inspect, the shape from obs and var');
+  const pv = await call('dataset.view', { path: p, name: 'prev_none.zarr', workflow: 'standard', replace: true });
+  assert(pv.n_obs === 4000 && pv.lazy === false && pv.roles_pending === true, 'none preview: opens view only');
+  await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+  assert(buffers().x.length === 4000, 'none preview: plot.coords X_umap');
+  await call('plot.color', { column: 'leiden' });
+  assert(buffers().codes.length === 4000, 'none preview: plot.color leiden');
+  for (const [m, args] of [['plot.color', { gene }], ['genes.by_group', { gene, groupby: 'leiden' }], ['dataset.load', {}]]) {
+    const e = await call(m, args).then(() => null, (x) => x);
+    assert(e && e.message.endsWith(NO_MATRIX), `none preview: ${m} refused (${e?.message})`);
+  }
+}
+
 // ---- over HTTP (sclab's FetchStore through JSPI)
 if (process.env.URL === '1') {
   const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-zarr-'));
@@ -272,8 +314,10 @@ if (process.env.URL === '1') {
       } else writeFileSync(join(to, name), py.FS.readFile(f));
     }
   };
-  mkdirSync(join(out, 'synth.zarr'));
-  copy(path, join(out, 'synth.zarr'));
+  for (const name of ['synth.zarr', 'prev_csc.zarr', 'prev_none.zarr']) {
+    mkdirSync(join(out, name));
+    copy(`/data/${name}`, join(out, name));
+  }
   const server = createServer((req, res) => {
     const file = join(out, decodeURIComponent(new URL(req.url, 'http://x').pathname));
     let st;
@@ -303,6 +347,17 @@ if (process.env.URL === '1') {
     assert(buffers().values.length === 4000, 'URL: plot.color gene over HTTP');
     const ul = await call('dataset.load', {});
     assert(ul.lazy === false && ul.n_obs === 4000, 'URL: load');
+    const host = `http://127.0.0.1:${server.address().port}`;
+    const ci = await call('dataset.inspect', { path: `${host}/prev_csc.zarr` });
+    assert(ci.gene_columns === true && ci.n_obs === 4000, 'URL: csc preview inspect');
+    await call('dataset.view', { path: `${host}/prev_csc.zarr`, name: 'prev_csc.zarr', workflow: 'standard', replace: true });
+    await call('plot.color', { gene });
+    const uv = buffers().values;
+    assert(want.every((w, i) => Math.abs(w - uv[i]) < 1e-6), 'URL: csc preview plot.color gene over HTTP');
+    const ni = await call('dataset.inspect', { path: `${host}/prev_none.zarr` });
+    assert(ni.n_obs === 4000 && ni.n_vars === 600 && ni.matrices.length === 0, 'URL: none preview inspect');
+    const nv = await call('dataset.view', { path: `${host}/prev_none.zarr`, name: 'prev_none.zarr', workflow: 'standard', replace: true });
+    assert(nv.n_obs === 4000, 'URL: none preview view');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;
