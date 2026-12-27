@@ -3,7 +3,7 @@
   export type Row =
     | { kind: 'head'; text: string }
     | { kind: 'note'; text: string }
-    | { kind: 'opt'; value: string; label: string; sub?: string; mono?: boolean; on?: boolean; off?: boolean; title?: string };
+    | { kind: 'opt'; value: string; label: string; sub?: string; mono?: boolean; on?: boolean; off?: boolean; title?: string; pair?: boolean };
 </script>
 
 <script lang="ts">
@@ -146,6 +146,7 @@
       {:else}
         <div
           class="opt"
+          class:pair={r.pair}
           class:on={r.on}
           class:off={r.off}
           role="option"
@@ -163,7 +164,7 @@
         </div>
       {/if}
     {/each}
-    {#if search !== null && query && !rows.some((r) => r.kind === 'opt')}
+    {#if search !== null && query && !rows.some((r) => r.kind === 'opt' || r.kind === 'note')}
       <div class="note" role="presentation">{T.noMatch}</div>
     {/if}
   </div>
@@ -175,9 +176,9 @@
     z-index: 5;
     display: flex;
     flex-direction: column;
-    min-width: 180px;
-    max-width: min(320px, calc(100% - 8px));
-    padding: var(--sc-s-1);
+    min-width: 160px;
+    max-width: min(260px, calc(100% - 8px));
+    padding: var(--sc-s-1) 0 var(--sc-s-1) var(--sc-s-1);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-lg);
     background: var(--sc-surface);
@@ -195,7 +196,8 @@
   }
   input {
     flex: none;
-    width: 100%;
+    /* the box has no right padding (the rows' gutter stands in for it): the field keeps its own */
+    width: calc(100% - var(--sc-s-1));
     height: 26px;
     margin-bottom: var(--sc-s-1);
     padding: 0 var(--sc-s-2);
@@ -215,8 +217,9 @@
   }
   .head {
     padding: var(--sc-s-1) var(--sc-s-2) var(--sc-s-half);
-    color: var(--sc-muted);
-    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-faint);
+    font-size: 11px;
+    font-weight: var(--sc-fw-medium);
   }
   .note {
     padding: var(--sc-s-1) var(--sc-s-2);
@@ -265,5 +268,17 @@
   }
   .mono {
     font-family: var(--sc-font-mono);
+    font-size: 11px;
+  }
+  /* Options: the field's label muted on the left, its value on the right */
+  .pair .lab {
+    flex: 1 1 auto;
+    color: var(--sc-muted);
+  }
+  .pair .sub {
+    flex: none;
+    color: var(--sc-ink);
+    font-family: inherit;
+    font-weight: var(--sc-fw-medium);
   }
 </style>

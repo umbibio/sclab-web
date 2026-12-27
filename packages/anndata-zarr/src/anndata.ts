@@ -365,17 +365,19 @@ export class Dataset {
     const g = this.store.nodes.get('var');
     const idx = g && g.kind === 'group' && typeof g.attrs._index === 'string' ? g.attrs._index : '_index';
     if (this.summary.nVars > this.limits.maxGenes) return Promise.reject(refused('shape', `${this.summary.nVars} genes`));
-    return this.keep('var', () => this.strings(`var/${idx}`).then((v) => v.map((x) => x ?? '')));
+    return this.keep('var', () => this.strings(`var/${idx}`, false).then((v) => v.map((x) => x ?? '')));
   }
 
   /** A var column of strings (symbols), null for missing values. */
   symbols(column: string): Promise<(string | null)[]> {
     if (!this.summary.symbolColumns.includes(column)) return Promise.reject(new ZarrError('missing', `no var column ${column}`));
-    return this.keep(`symbols|${column}`, () => this.strings(`var/${column}`));
+    return this.keep(`symbols|${column}`, () => this.strings(`var/${column}`, false));
   }
 
-  /** Strings of a string-array, a nullable-string-array, or a categorical of strings (missing: null). */
-  private async strings(p: string): Promise<(string | null)[]> {
+  /** Strings of a string-array, a nullable-string-array, or a categorical of strings (missing: null). `mask` false: a
+   *  nullable-string-array's mask is not read and '' stands for missing (gene names and symbols: a mask with nothing
+   *  masked is stored as no chunk at all, and asking for it is a 404 in the browser's console). */
+  private async strings(p: string, mask = true): Promise<(string | null)[]> {
     const n = this.store.nodes.get(p);
     if (!n || n.kind === 'refused') throw new ZarrError('missing', `no ${p}`);
     if (n.kind === 'array') {
@@ -387,10 +389,10 @@ export class Dataset {
       if (col.kind !== 'category') throw new ZarrError('missing', `${p} is not strings`);
       return Array.from(col.codes, (c) => (c >= 0 ? col.categories[c] : null));
     }
-    const [vals, mask] = await Promise.all([this.read(`${p}/values`), arrayAt(this.store, `${p}/mask`) ? this.read(`${p}/mask`) : Promise.resolve(null)]);
+    const [vals, masked] = await Promise.all([this.read(`${p}/values`), mask && arrayAt(this.store, `${p}/mask`) ? this.read(`${p}/mask`) : Promise.resolve(null)]);
     const v = vals as string[];
-    const m = mask as Uint8Array | null;
-    return v.map((x, i) => (m && m[i] ? null : String(x)));
+    const m = masked as Uint8Array | null;
+    return v.map((x, i) => (m && m[i] ? null : !mask && x === '' ? null : String(x)));
   }
 
   /**

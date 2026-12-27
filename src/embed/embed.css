@@ -14,3 +14,9 @@ body {
 #embed *::after {
   box-sizing: border-box;
 }
+
+/* slim, quiet scrollbars, as the app's (src/styles/base.css): the pickers' reserved gutter stays narrow */
+#embed * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sc-line-hover) transparent;
+}

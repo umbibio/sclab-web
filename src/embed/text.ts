@@ -31,6 +31,8 @@ export const EMBED_TEXT = {
   explore: 'Explore in viewer ↗',
   exploreIcon: 'Explore in viewer',
   resetZoom: 'Reset zoom',
+  /** a histogram's and a density's y title (the mock's) */
+  cellsAxis: 'Cells',
   // attribution row
   badge: 'sclab',
   dataFrom: 'Data from',

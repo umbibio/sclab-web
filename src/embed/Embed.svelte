@@ -9,7 +9,7 @@
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
-  import { resolve, genesAsked, plotsOf, numbers, categories, findBasis, type Resolved } from './resolve';
+  import { resolve, genesAsked, plotsOf, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, type Failure, type ReadFailure } from './session';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
@@ -74,7 +74,9 @@
   // ---- the shown view's fields ----
   type Field = { k: 'plot' | 'color' | 'basis' | 'x' | 'y' | 'value' | 'group' | 'split' | 'layer'; label: string; value: string; mono: boolean };
   const shown: Shown | null = $derived(res?.shown ?? null);
-  const fields: Field[] = $derived.by(() => fieldsOf(shown, params));
+  /** the view asked for when its read failed: the fields keep its values under the error band (§2.6) */
+  let asked = $state.raw<Shown | null>(null);
+  const fields: Field[] = $derived.by(() => (readFail ? fieldsOf(asked, params) : fieldsOf(shown, params)));
 
   function fieldsOf(s: Shown | null, p: Params): Field[] {
     const plot = (s?.plot ?? p.plot ?? 'embedding') as Plot;
@@ -97,9 +99,11 @@
       case 'strip':
         return [val, grp, ...(gene ? [{ k: 'split', label: T.fields.split, value: v(s ? s.split : p.split), mono: !!(s ? s.split : p.split) } as Field] : []), ...g];
       default:
-        return [col, { k: 'basis', label: T.fields.basis, value: v(s ? s.basis : p.basis, ''), mono: true }, ...g];
+        // before the store is read: the basis asked for, else the one the embed takes first
+        return [col, { k: 'basis', label: T.fields.basis, value: v(s ? s.basis : (p.basis ?? (summary ? defaultBasis(summary) : DEFAULT_BASIS)), ''), mono: true }, ...g];
     }
   }
+  const DEFAULT_BASIS = 'X_umap';
   const inRow = $derived(fields.slice(0, nInRow));
   const inOptions = $derived(fields.slice(nInRow));
 
@@ -185,11 +189,13 @@
     a.view();
     busy = true;
     readFail = null;
+    asked = null;
     try {
       const genes = new Map<string, number | null>();
       if (summary.genes !== 'none') for (const g of genesAsked(p)) genes.set(g, await a.findGene(g));
       const r = resolve(summary, p, genes);
       if (my !== gen || mine !== shows) return;
+      asked = r.shown;
       if (r.noEmbedding || r.geneCopy) {
         res = r;
         scatter = null;
@@ -298,8 +304,9 @@
     };
     const [group, split] = await Promise.all([cat(s.group), cat(s.split)]);
     const hist = s.plot === 'density' ? 'density' : 'hist';
-    const d = distData(values, s.plot === 'hist' ? null : group, split, hist, s.plot === 'strip' ? 'strip' : 'violin', vname);
-    const lg = group && s.plot !== 'hist' ? { kind: 'cat' as const, items: (split ?? group).categories.map((label, k) => ({ label, slot: k % PALETTE_SIZE, count: 0 })), na: 0 } : null;
+    const d = distData(values, s.plot === 'hist' ? null : group, split, hist, s.plot === 'strip' ? 'strip' : 'violin', vname, s.group ?? '');
+    // a legend only for what the axis doesn't name: the split levels, or a density's groups
+    const lg = group && (split || s.plot === 'density') ? { kind: 'cat' as const, items: (split ?? group).categories.map((label, k) => ({ label, slot: k % PALETTE_SIZE, count: 0 })), na: 0 } : null;
     return { scatter: null, dist: d, legend: lg, colorName: vname };
   }
 
@@ -455,6 +462,7 @@
   function dismissBand() {
     if (readFail && good) {
       readFail = null;
+      asked = null;
       params = good;
       try {
         history.replaceState(null, '', `#${serialize(good)}`);
@@ -517,7 +525,8 @@
   function geneRows(q: string): Row[] {
     if (!summary || summary.genes === 'none') return [];
     if (summary.genes === 'over-cap') return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.genesNeedCopy }];
-    if (!geneIndex) return [{ kind: 'head', text: T.pickerGenes }];
+    // the names still loading: say so (not "No match")
+    if (!geneIndex) return q.trim() ? [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.loading.replace(/\s*·$/, '') }] : [];
     const ql = q.trim().toLowerCase();
     if (!ql) return [];
     const { ids, sym, count } = geneIndex;
@@ -619,6 +628,9 @@
   const curPlot = $derived((shown?.plot ?? params.plot ?? 'embedding') as Plot);
   const titleText = $derived(params.title ?? name);
   const meta = $derived(summary ? T.meta(titleText, summary.nObs, summary.genes === 'none' ? null : summary.nVars) : '');
+  const lead = (s: string) => s.trimEnd();
+  /** "Can't load <name> ·" around the name (the name in monospace) */
+  const loadParts = T.cantLoad('\u0000').split('\u0000');
   const errMessage = $derived.by((): [string, string] | null => {
     if (!fail) return null;
     switch (fail.code) {
@@ -626,14 +638,15 @@
         return [T.noSrc[0], T.noSrc[1]];
       case 'not-https':
         return [T.notHttps, ''];
+      // the host follows the lead in monospace (errHost)
       case 'blocked':
-        return [...T.blocked(fail.host)] as [string, string];
+        return [lead(T.blocked('')[0]), T.blocked(fail.host)[1]];
       case 'unreachable':
-        return [T.cantReach(fail.host), T.unreachable];
+        return [lead(T.cantReach('')), T.unreachable];
       case 'timeout':
-        return [T.cantReach(fail.host), T.timeout(DEFAULT_LIMITS.timeoutMs / 1000)];
+        return [lead(T.cantReach('')), T.timeout(DEFAULT_LIMITS.timeoutMs / 1000)];
       case 'http':
-        return [T.cantReach(fail.host), T.http(fail.status ?? 0)];
+        return [lead(T.cantReach('')), T.http(fail.status ?? 0)];
       case 'not-zarr':
         return [T.notZarr, fail.h5ad ? T.notZarrH5ad : fail.consolidated === false ? T.notConsolidated : T.notZarrWhy];
       case 'not-anndata':
@@ -642,6 +655,7 @@
         return [T.tooLarge, T.tooLargeWhy(fail.cells ?? 0, DEFAULT_LIMITS.maxCells)];
     }
   });
+  const errHost = $derived(fail && (fail.code === 'blocked' || fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http') ? fail.host : '');
   const retryable = $derived(!!fail && (fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http'));
   const plotLabel = $derived(T.plotLabel(fields.map((f) => f.value).filter(Boolean).join(' · ')));
   void findBasis;
@@ -687,7 +701,7 @@
               onkeydown={(e) => rowLive && keyOnField(e, f.k)}
             >
               <span class="l">{f.label}</span>
-              <span class="v" class:mono={f.mono}>{f.value}</span>
+              <span class="v" class:mono={f.mono} class:short={f.value.length <= 6}>{f.value}</span>
               <svg class="chev" viewBox="0 0 24 24" aria-hidden="true">{@html I.chevron}</svg>
             </button>
           {/each}
@@ -741,18 +755,22 @@
     <div class="band err" role="alert">
       {#if readFail.kind === 'network'}
         <span class="t parts" title={`${T.cantLoad(readFail.name)} ${host} ${T.didntAnswer}`}>
-          <span>{T.cantLoad(readFail.name)}</span><span class="host mono">{host}</span><span>{T.didntAnswer}</span>
+          <span>{loadParts[0]}<span class="mono">{readFail.name}</span>{loadParts[1]}</span><span class="host mono">{host}</span><span>{T.didntAnswer}</span>
         </span>
-        <button type="button" class="btn" onclick={retry}>{T.retry}</button>
+        <button type="button" class="btn quiet" onclick={retry}>{T.retry}</button>
       {:else}
         <span class="t" title={T.cantRead(readFail.name)}>{T.cantRead(readFail.name)}</span>
       {/if}
-      <button type="button" class="btn" onclick={dismissBand}>{T.dismiss}</button>
+      <button type="button" class="ib sm" title={T.dismiss} aria-label={T.dismiss} onclick={dismissBand}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">{@html I.close}</svg>
+      </button>
     </div>
   {:else if notes.length && phase === 'ready'}
     <div class="band" role="status">
       <span class="t" title={notes[0]}>{notes[0]}</span>
-      <button type="button" class="btn" onclick={() => (dismissed = [...dismissed, notes[0]])}>{T.dismiss}</button>
+      <button type="button" class="ib sm" title={T.dismiss} aria-label={T.dismiss} onclick={() => (dismissed = [...dismissed, notes[0]])}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">{@html I.close}</svg>
+      </button>
     </div>
   {/if}
 
@@ -773,7 +791,7 @@
     {:else if failedState && errMessage}
       <div class="msg" role="alert">
         <svg class="mi" viewBox="0 0 24 24" aria-hidden="true">{@html I.alert}</svg>
-        <span class="a">{errMessage[0]}</span>
+        <span class="a">{#if errHost}{errMessage[0]} <span class="mono">{errHost}</span>{:else}{errMessage[0]}{/if}</span>
         {#if errMessage[1]}<span class="b">{errMessage[1]}</span>{/if}
         {#if retryable || (exploreOffered && (fail?.code === 'too-large' || fail?.h5ad))}
           <div class="acts">
@@ -784,6 +802,7 @@
       </div>
     {:else if res?.noEmbedding}
       <div class="msg">
+        <svg class="mi" viewBox="0 0 24 24" aria-hidden="true">{@html I.cells}</svg>
         <span class="a">{T.noEmbedding}</span>
         {#if summary && numbers(summary).length}
           <span class="b">{T.noEmbeddingWhy}</span>
@@ -791,10 +810,7 @@
             {#each ['hist', 'density', 'violin', 'strip'] as const as p (p)}
               <button type="button" class="btn" onclick={() => setField('plot', p)}>{PLOT_LABEL[p]}</button>
             {/each}
-            {#if exploreOffered}<a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a>{/if}
           </div>
-        {:else if exploreOffered}
-          <div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>
         {/if}
       </div>
     {:else if res?.geneCopy}
@@ -842,7 +858,7 @@
     {#if open.k === 'options'}
       <Picker
         label={T.options}
-        rows={inOptions.map((f) => ({ kind: 'opt', value: f.k, label: f.label, sub: f.value }))}
+        rows={inOptions.map((f) => ({ kind: 'opt', value: f.k, label: f.label, sub: f.value, pair: true }))}
         anchor={anchorOf(open.from)}
         sheet={coarse}
         onpick={(k) => openPicker(k as never, btnOptions!, true)}
@@ -954,8 +970,18 @@
     text-overflow: ellipsis;
     font-weight: var(--sc-fw-medium);
   }
+  .fld .v.short {
+    flex: none;
+    min-width: 0;
+  }
+  .fld .v.mono {
+    font-size: 11px;
+  }
   .fld.pt {
     flex: none;
+  }
+  .fld.pt .v {
+    min-width: 0;
   }
   .fld.pt.ico .v {
     display: none;
@@ -966,12 +992,7 @@
     height: 14px;
     color: var(--sc-faint);
   }
-  .fld .pti {
-    color: var(--sc-ink-2);
-  }
-  .fld:not(.ico) .pti {
-    display: none;
-  }
+
   .ib {
     flex: none;
     display: inline-flex;
@@ -996,6 +1017,14 @@
   }
   .ib[aria-disabled='true'] {
     opacity: 0.5;
+  }
+  .ib.sm {
+    width: 24px;
+    height: 24px;
+  }
+  .ib.sm svg {
+    width: 14px;
+    height: 14px;
   }
   .ex {
     flex: none;
@@ -1081,6 +1110,14 @@
     border-color: var(--sc-line-hover);
     background: var(--sc-surface-2);
   }
+  .btn.quiet {
+    border-color: transparent;
+    background: transparent;
+    font-weight: var(--sc-fw-medium);
+  }
+  .btn.quiet:hover {
+    background: var(--sc-surface-sunk);
+  }
   .plot {
     position: relative;
     flex: 1 1 auto;
@@ -1126,8 +1163,11 @@
     text-align: center;
   }
   .msg .a {
-    font-size: var(--sc-fs-md);
+    font-size: 13px;
     font-weight: var(--sc-fw-semibold);
+  }
+  .msg .a .mono {
+    font-size: var(--sc-fs-sm);
   }
   .msg .b,
   .msg.load {

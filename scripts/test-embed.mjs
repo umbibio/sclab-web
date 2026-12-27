@@ -238,6 +238,12 @@ async function openFx(name, limits) {
   const html = E.render(E.Picker, { props: { label: 'Color', rows: [{ kind: 'head', text: '<b>Columns</b>' }, { kind: 'opt', value: evil, label: evil, sub: '<script>alert(2)</script>' }, { kind: 'note', text: '<i>n</i>' }], search: '"><svg onload=alert(3)>', anchor: { left: 0, top: 0, bottom: 30, width: 100, frameH: 400, bottomBar: 24 }, onpick() {}, onclose() {} } }).body;
   ok(!html.includes('<img') && !html.includes('<script') && !html.includes('<b>') && !html.includes('<i>') && !html.includes('<svg onload'), 'picker: names escaped');
   ok(html.includes('&lt;img src=x onerror=alert(1)>'), 'picker: the name shown as text');
+  // gene names still loading: the Genes group says so, never "No match"
+  const anchor = { left: 0, top: 0, bottom: 30, width: 100, frameH: 400, bottomBar: 24 };
+  const loading = E.render(E.Picker, { props: { label: 'Color', rows: [{ kind: 'head', text: 'Genes' }, { kind: 'note', text: 'Loading' }], search: 'Search columns and genes', query: 'cd3', anchor, onpick() {}, onclose() {} } }).body;
+  ok(loading.includes('Loading') && !loading.includes(E.EMBED_TEXT.noMatch), 'picker: names loading, no "No match"');
+  const none = E.render(E.Picker, { props: { label: 'Color', rows: [], search: 'Search columns and genes', query: 'zzz', anchor, onpick() {}, onclose() {} } }).body;
+  ok(none.includes(E.EMBED_TEXT.noMatch), 'picker: nothing found, "No match"');
   // the legend, from the malicious store's categories
   const ds = await openFx('evil-html');
   const cats = await ds.column('cell_type');

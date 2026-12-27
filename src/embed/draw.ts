@@ -10,6 +10,7 @@ import { drawTicks, TICK_MARGIN } from '../lib/plot/axes';
 import { finiteRange } from '../lib/plot/scale';
 import { distModel, drawDist, distHeight, binAt, slotAt, pointAt, type DistGeometry, type DistModel } from '../lib/plot/dist1dDraw';
 import type { PlotColor } from '../lib/backend';
+import { EMBED_TEXT } from './text';
 
 export { readTheme, type PlotTheme };
 
@@ -33,7 +34,10 @@ export interface ScatterModel {
 }
 
 export function scatterModel(x: Float32Array, y: Float32Array, color: PlotColor | null, gene: boolean, xl: string, yl: string, ticks: boolean): ScatterModel {
-  const enc = encode(x.length, color, { highlight: [], colorscale: gene ? 'Oryel' : 'viridis', emphasize: true, gene, highOnTop: true });
+  // the embed's colors follow its mocks, not the app: every number (a gene too) on viridis, dots of one size, zeros
+  // on the scale (the app draws a gene on Oryel, zeros grey and small, the others larger by rank)
+  void gene;
+  const enc = encode(x.length, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false, highOnTop: true });
   const rank = new Uint32Array(x.length);
   for (let j = 0; j < enc.order.length; j++) rank[enc.order[j]] = j;
   const xr = finiteRange(x);
@@ -48,6 +52,9 @@ export function scatterRect(m: ScatterModel, w: number, h: number): Rect {
   return { l, t: 8, w: Math.max(10, w - l - 10), h: Math.max(10, h - 8 - b) };
 }
 
+/** The embed's largest dot (CSS px across), by the frame's width: small dots, as the mocks draw them. */
+export const markerMax = (w: number) => (w < 520 ? 3.2 : 4.2);
+
 export const homeView = (m: ScatterModel, rect: Rect): View => fitView(m.xr, m.yr, rect, !m.ticks);
 
 /** Draw the scatter in a w × h CSS px canvas at `dpr` device px per CSS px. */
@@ -58,7 +65,7 @@ export function drawScatter(cv: HTMLCanvasElement, m: ScatterModel, view: View, 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = t.bg;
   ctx.fillRect(0, 0, cv.width, cv.height);
-  const d = autoMarkerSize(m.x.length, rect.w, rect.h);
+  const d = Math.min(markerMax(w), autoMarkerSize(m.x.length, rect.w, rect.h));
   const colors = slotColors(m.enc, t);
   const key = `${d.toFixed(2)}|${dpr}|${colors.join(',')}|${factorsOf(m.enc).join(',')}`;
   if (m.atlas?.key !== key) m.atlas = { key, atlas: buildAtlas(colors, m.enc.size ? factorsOf(m.enc) : false, d, dpr) };
@@ -119,11 +126,13 @@ export interface DistData {
   model: DistModel;
   hist: 'hist' | 'density';
   gkind: 'violin' | 'strip';
-  /** the value's name (tooltips) */
+  /** the value's name (tooltips, an axis title) */
   name: string;
+  /** the group column's name (the x title of a grouped plot) */
+  groupName: string;
 }
 
-export function distData(values: Float32Array, group: { codes: Int32Array; categories: string[] } | null, split: { codes: Int32Array; categories: string[] } | null, hist: 'hist' | 'density', gkind: 'violin' | 'strip', name: string): DistData | null {
+export function distData(values: Float32Array, group: { codes: Int32Array; categories: string[] } | null, split: { codes: Int32Array; categories: string[] } | null, hist: 'hist' | 'density', gkind: 'violin' | 'strip', name: string, groupName = ''): DistData | null {
   // codes ≥ categories.length are left out (missing: -1 becomes that)
   const fix = (g: { codes: Int32Array; categories: string[] } | null) => {
     if (!g) return null;
@@ -132,16 +141,18 @@ export function distData(values: Float32Array, group: { codes: Int32Array; categ
     return { codes: c, categories: g.categories };
   };
   const model = distModel({ values, scale: 'linear', group: fix(group), split: fix(split) });
-  return model ? { model, hist, gkind, name } : null;
+  return model ? { model, hist, gkind, name, groupName } : null;
 }
 
-/** The height the 1D plot needs in a w × h box (many groups wrap into rows; the box scrolls). */
-export const distNeeds = (d: DistData, w: number, h: number) => distHeight(d.model, w, h, 0);
+/** The height the 1D plot needs in a w × h box: the box itself (every group in one row). */
+export const distNeeds = (d: DistData, w: number, h: number) => distHeight(d.model, w, h, 0, true);
+
 
 export function drawDistPlot(cv: HTMLCanvasElement, d: DistData, w: number, h: number, dpr: number, t: PlotTheme): DistGeometry | null {
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
-  return drawDist(ctx, d.model, w, h, dpr, { hist: d.hist, bins: 'auto', gkind: d.gkind, highlight: [], band: null, cells: null, theme: t, right: 0, color: null });
+  const titles = d.model.groups ? { x: d.groupName, y: d.name } : { x: d.name, y: EMBED_TEXT.cellsAxis };
+  return drawDist(ctx, d.model, w, h, dpr, { hist: d.hist, bins: 'auto', gkind: d.gkind, highlight: [], band: null, cells: null, theme: t, right: 0, color: null, oneRow: true, titles, pale: true });
 }
 
 /** What a 1D plot's hover says at (x, y): a bin's range and cells, a strip point's value, or a group and its cells. */

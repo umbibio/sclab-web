@@ -40,6 +40,7 @@
     s.background = '#fff';
     s.border = '0';
     s.maxWidth = 'none';
+    s.boxShadow = vw < 600 ? 'none' : '0 12px 40px rgba(27,30,35,.3)';
     if (vw < 600) {
       s.left = '0';
       s.top = '0';
@@ -74,7 +75,7 @@
     if (open) return;
     const scrim = document.createElement('div');
     scrim.setAttribute('aria-hidden', 'true');
-    Object.assign(scrim.style, { position: 'fixed', inset: '0', zIndex: '2147483646', background: 'rgba(28,29,37,.56)' });
+    Object.assign(scrim.style, { position: 'fixed', inset: '0', zIndex: '2147483646', background: 'rgba(27,30,35,.5)' });
     scrim.addEventListener('click', () => shrink());
     let placeholder: HTMLElement | null = null;
     const style = f.getAttribute('style') ?? '';
