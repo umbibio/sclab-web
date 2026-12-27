@@ -291,6 +291,36 @@ async function openFx(name, limits) {
   a.view();
   ok((await a.column('cell_type')) === c && ds.viewStats().requests === 0, 'a read done in an earlier view: kept, no request');
 }
+// caches across views: byte-capped, the least recently used dropped first (reads: 256 MB; shard indexes: 16 MB)
+{
+  eq(E.READ_CACHE_BYTES, 256_000_000, 'reads kept: 256 MB');
+  eq(E.SHARD_INDEX_CACHE_BYTES, 16_000_000, 'shard indexes kept: 16 MB');
+  const L = new E.ByteLru(100, (v) => v.length);
+  L.set('a', 'x'.repeat(40));
+  L.set('b', 'x'.repeat(40));
+  L.get('a');
+  L.set('c', 'x'.repeat(40));
+  ok(L.has('a') && !L.has('b') && L.has('c') && L.bytes === 80, 'ByteLru: the least recently used goes, within the cap');
+  L.set('d', 'x'.repeat(500));
+  ok(L.count === 1 && L.has('d'), 'ByteLru: one entry over the cap stays alone until the next');
+  const calls = {};
+  const fake = {
+    newView() {},
+    column: async (name) => ((calls[name] = (calls[name] ?? 0) + 1), { kind: 'number', values: new Float32Array(100) }),
+  };
+  const a = new E.Arrays(fake, 1000);
+  a.view();
+  await a.column('a');
+  await a.column('b');
+  ok(a.kept.count === 2 && a.kept.bytes <= 1000, `two reads kept (${a.kept.bytes} bytes)`);
+  a.view();
+  await a.column('a'); // used: now the newest
+  await a.column('c'); // over the cap: b goes
+  await a.column('a');
+  await a.column('b');
+  ok(calls.a === 1 && calls.b === 2 && calls.c === 1, `the oldest read dropped, read again when asked (${JSON.stringify(calls)})`);
+  ok(a.kept.bytes <= 1000, 'within the cap');
+}
 await srv.close();
 
 // ---------------------------------------------------------------- 6. the build, the headers, the page

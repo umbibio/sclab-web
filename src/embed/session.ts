@@ -1,6 +1,6 @@
 // One dataset in the embed: the load checks of SPEC.md §2.6 (1 address, 2–4 the store's metadata, 5 size) as a
 // state, then the arrays a view needs (cached for the dataset's life: a field changed back costs nothing).
-import { checkAddress, open, ZarrError, isNetwork, type Dataset, type Column, type Limits, type FetchLike } from '../../packages/anndata-zarr/src/index';
+import { ByteLru, checkAddress, open, ZarrError, isNetwork, type Dataset, type Column, type Limits, type FetchLike } from '../../packages/anndata-zarr/src/index';
 
 /** The failed states, by the code `error` posts (§2.9). */
 export type FailCode = 'no-src' | 'not-https' | 'blocked' | 'unreachable' | 'timeout' | 'http' | 'not-zarr' | 'not-anndata' | 'too-large';
@@ -69,11 +69,36 @@ export function readFailure(e: unknown, name: string): ReadFailure {
 /** The arrays of one dataset, each read once (a failed read is forgotten, so Retry reads it again). Reads belong to a
  *  view (`view()`: the dataset's new budget and an AbortController): starting one aborts the last, and a read still
  *  pending from an earlier view is read again rather than shared. */
+/** Bytes of reads kept across views (the most recently used; the oldest dropped first). */
+export const READ_CACHE_BYTES = 256_000_000;
+
+/** About how many bytes a read's result holds (typed arrays by their length, strings at 2 bytes a character). */
+export function bytesOf(v: unknown): number {
+  if (ArrayBuffer.isView(v)) return v.byteLength;
+  if (typeof v === 'string') return 16 + 2 * v.length;
+  if (Array.isArray(v)) return v.reduce((n: number, x) => n + bytesOf(x), 16);
+  if (v && typeof v === 'object') return Object.values(v).reduce((n: number, x) => n + bytesOf(x), 16);
+  return 8;
+}
+
 export class Arrays {
-  private cache = new Map<string, { p: Promise<unknown>; view: number; ok: boolean }>();
+  /** reads done, kept across views within READ_CACHE_BYTES */
+  private done: ByteLru<string, unknown>;
+  /** reads in progress: handed only to the view that started them */
+  private pending = new Map<string, { p: Promise<unknown>; view: number }>();
   private ac: AbortController | null = null;
   private n = 0;
-  constructor(readonly ds: Dataset) {}
+  constructor(
+    readonly ds: Dataset,
+    maxBytes = READ_CACHE_BYTES,
+  ) {
+    this.done = new ByteLru(maxBytes, bytesOf);
+  }
+
+  /** bytes and reads kept (tests) */
+  get kept() {
+    return { bytes: this.done.bytes, count: this.done.count };
+  }
 
   /** A new view: aborts the last one's requests. */
   view(): AbortSignal {
@@ -90,14 +115,18 @@ export class Arrays {
   }
 
   private once<T>(key: string, f: () => Promise<T>): Promise<T> {
-    const e = this.cache.get(key);
-    if (e && (e.ok || e.view === this.n)) return e.p as Promise<T>;
+    if (this.done.has(key)) return Promise.resolve(this.done.get(key) as T);
+    const e = this.pending.get(key);
+    if (e && e.view === this.n) return e.p as Promise<T>;
     const p = f();
-    const entry = { p: p as Promise<unknown>, view: this.n, ok: false };
-    this.cache.set(key, entry);
+    const entry = { p: p as Promise<unknown>, view: this.n };
+    this.pending.set(key, entry);
     p.then(
-      () => (entry.ok = true),
-      () => this.cache.get(key) === entry && this.cache.delete(key),
+      (v) => {
+        if (this.pending.get(key) === entry) this.pending.delete(key);
+        this.done.set(key, v);
+      },
+      () => this.pending.get(key) === entry && this.pending.delete(key),
     );
     return p;
   }

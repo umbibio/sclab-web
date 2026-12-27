@@ -209,7 +209,9 @@ function titles(ctx: CanvasRenderingContext2D, t: PlotTheme, o: DistOptions, x0:
 /** Longest characters of `s` that fit in `max` px. The same result as cutting two characters at a time and adding '…'
  *  (the largest prefix of at most length - 2 characters, plus '…', that fits; '…' at least), found by doubling then
  *  halving, so a long label (16 KB) costs a few short measures, not one per character. Over 256 characters a label
- *  is taken as wider than a slot (at most 180 px) without measuring it. */
+ *  is taken as wider than `max` without measuring it: drawGroups clamps every slot to 180 px, in one row too (`slot`
+ *  below), and 256 characters at the labels' font are wider than that (an 'i' is over 2 px). A caller with wider
+ *  slots must raise the 256. */
 export function cutLabel(ctx: Pick<CanvasRenderingContext2D, 'measureText'>, s: string, max: number): string {
   if (s.length <= 1) return s;
   if (s.length <= 256 && ctx.measureText(s).width <= max) return s;

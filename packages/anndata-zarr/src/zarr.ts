@@ -6,6 +6,7 @@ import { blosc, inflate, stripCrc32c, vlenUtf8, zstd } from './codecs';
 import { malformed, refused, ZarrError } from './errors';
 import { Gate, get, getTail, type Budget, type HttpContext } from './http';
 import type { Limits } from './limits';
+import { ByteLru } from './lru';
 
 export type DType = 'bool' | 'int8' | 'uint8' | 'int16' | 'uint16' | 'int32' | 'uint32' | 'int64' | 'uint64' | 'float32' | 'float64' | 'string';
 
@@ -66,12 +67,17 @@ export interface Store {
   format: 2 | 3;
   nodes: Map<string, Node>;
   limits: Limits;
-  /** shard indexes read so far (by shard URL), and the ones being read */
-  shardIndex: Map<string, Float64Array | null>;
+  /** shard indexes read so far (by shard URL; the most recently used, SHARD_INDEX_CACHE_BYTES at most), and the ones
+   *  being read */
+  shardIndex: ByteLru<string, Float64Array | null>;
   shardPending: Map<string, { p: Promise<Float64Array | null>; budget: object }>;
   /** chunks being decoded at once (a decode holds its output; the rest wait) */
   decodeGate: Gate;
 }
+
+/** Bytes of shard indexes kept per store (the oldest dropped first). */
+export const SHARD_INDEX_CACHE_BYTES = 16_000_000;
+const shardIndexCache = () => new ByteLru<string, Float64Array | null>(SHARD_INDEX_CACHE_BYTES, (v) => (v ? v.byteLength : 8));
 
 /** Chunks decoded at once, per store. */
 export const DECODE_CONCURRENCY = 2;
@@ -127,6 +133,9 @@ function chunkCodecsV3(list: unknown, dtype: DType): ChunkCodecs {
     } else bytes.push(bytesCodecV3(c));
   }
   if (!values) throw new Refusal('codec', 'no array codec');
+  // one compressor at most (a stage further out would decode to the chunk cap, uncounted), one crc32c at most
+  if (bytes.filter((b) => b.kind !== 'crc32c').length > 1) throw new Refusal('codec', 'more than one compressor');
+  if (bytes.filter((b) => b.kind === 'crc32c').length > 1) throw new Refusal('codec', 'more than one crc32c');
   return { values, bytes };
 }
 
@@ -287,7 +296,7 @@ export async function openStore(base: string, ctx: HttpContext, limits: Limits):
     const nodes = new Map<string, Node>();
     nodes.set('', { kind: 'group', path: '', attrs: rootAttrs });
     for (const [k, m] of Object.entries(meta)) nodes.set(k.replace(/^\/+|\/+$/g, ''), nodeV3(k, m, limits));
-    return { ok: true, store: { base, format: 3, nodes, limits, shardIndex: new Map(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs };
+    return { ok: true, store: { base, format: 3, nodes, limits, shardIndex: shardIndexCache(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs };
   }
   const zm = await get(ctx, `${base}/.zmetadata`, undefined, cap);
   if (!zm) {
@@ -319,7 +328,7 @@ export async function openStore(base: string, ctx: HttpContext, limits: Limits):
     }
   }
   if (!nodes.has('')) return { ok: false, why: 'not-zarr' };
-  return { ok: true, store: { base, format: 2, nodes, limits, shardIndex: new Map(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs: attrsOf('') };
+  return { ok: true, store: { base, format: 2, nodes, limits, shardIndex: shardIndexCache(), shardPending: new Map(), decodeGate: new Gate(DECODE_CONCURRENCY) }, rootAttrs: attrsOf('') };
 }
 
 // ---------------------------------------------------------------- reading
@@ -409,23 +418,27 @@ async function decodeChunkBytes(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n
   const expect = isStr ? null : n * ITEMSIZE[dtype];
   const cap = isStr ? Math.min(limits.maxChunkBytes, 4 + n * (4 + limits.maxStringBytes), budget.maxDecoded - budget.decoded) : limits.maxChunkBytes;
   let counted = false;
-  const reserve = isStr
-    ? (k: number) => {
-        counted = true;
-        budget.addDecoded(k);
-      }
-    : undefined;
+  const reserve = (k: number) => {
+    counted = true;
+    budget.addDecoded(k);
+  };
   let b = raw;
   for (let k = c.bytes.length - 1; k >= 0; k--) {
     const codec = c.bytes[k];
-    // only the codec nearest the values knows the decoded size; one further out (crc32c) only strips
-    const last = c.bytes.slice(0, k).every((x) => x.kind === 'crc32c');
-    const want = last ? expect : null;
+    // only the codec nearest the values knows the decoded size (plus 4 bytes per crc32c applied before it); a stage
+    // further out is a crc32c (open() allows one compressor at most), which only strips
+    const before = c.bytes.slice(0, k);
+    const last = before.every((x) => x.kind === 'crc32c');
+    const want = last ? (expect === null ? null : expect + 4 * before.length) : null;
+    // a stage whose size isn't known (strings; a stage further out, should open() ever let one through): counted
+    // against the view before it is allocated, and at most what is left of it
+    const r = want === null ? reserve : undefined;
+    const stageCap = want === null ? Math.min(cap, budget.maxDecoded - budget.decoded) : cap;
     if (codec.kind === 'crc32c') b = stripCrc32c(b);
-    else if (codec.kind === 'zstd') b = zstd(b, want, cap, reserve);
-    else if (codec.kind === 'gzip') b = await inflate(b, 'gzip', want, cap, reserve);
-    else if (codec.kind === 'zlib') b = await inflate(b, 'deflate', want, cap, reserve);
-    else b = await blosc(b, want, cap, reserve);
+    else if (codec.kind === 'zstd') b = zstd(b, want, stageCap, r);
+    else if (codec.kind === 'gzip') b = await inflate(b, 'gzip', want, stageCap, r);
+    else if (codec.kind === 'zlib') b = await inflate(b, 'deflate', want, stageCap, r);
+    else b = await blosc(b, want, stageCap, r);
   }
   if (c.values.kind === 'vlen-utf8') {
     if (!counted) budget.addDecoded(Math.max(0, b.length - 4 - 4 * n));
@@ -440,8 +453,7 @@ const chunkUrl = (s: Store, a: ArrayNode, coords: number[]) => `${s.base}/${a.pa
  *  are kept; one being read is shared by the reads of the same view (a failure in one view, e.g. its byte budget, is
  *  not handed to the next). */
 async function shardIndex(s: Store, ctx: HttpContext, a: ArrayNode, url: string): Promise<Float64Array | null> {
-  const done = s.shardIndex.get(url);
-  if (done !== undefined) return done;
+  if (s.shardIndex.has(url)) return s.shardIndex.get(url) as Float64Array | null;
   const pending = s.shardPending.get(url);
   if (pending && pending.budget === ctx.budget) return pending.p;
   const sh = a.sharding!;

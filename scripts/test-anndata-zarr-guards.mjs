@@ -14,6 +14,7 @@
 //   S1 string chunks that decode to 64 MB each (gzip, a zstd run-length frame): counted against the view before they
 //      decode, clamped to what their strings can hold; the read stops at the first failure
 //   S2 a read whose first chunk fails: no request after that, and at most a few made before it
+//   S3 stacked compressors ([bytes, zstd, zstd]): refused at open
 //
 //   node --expose-gc scripts/test-anndata-zarr-guards.mjs
 import { mkdtempSync } from 'node:fs';
@@ -415,9 +416,22 @@ const GZIP = [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'g
   const NCH = 200;
   const N = CH * NCH;
   const gz = gzipSync(Buffer.alloc(64_000_000, 0x41), { level: 9 });
+  // a Blosc frame (lz4) that says it holds 64 MB
+  const bl = new Uint8Array(64);
+  {
+    const dv = new DataView(bl.buffer);
+    bl[0] = 2;
+    bl[1] = 1;
+    bl[2] = 1 << 5; // lz4, no shuffle
+    bl[3] = 1;
+    dv.setUint32(4, 64_000_000, true);
+    dv.setUint32(8, 262_144, true);
+    dv.setUint32(12, bl.length, true);
+  }
   for (const [mode, big] of [
     ['gzip', gz],
     ['zstd', zstdRle(64_000_000)],
+    ['blosc', bl],
   ]) {
     const S = memoryStore();
     anndataBase(S, N, 2);
@@ -474,6 +488,40 @@ const GZIP = [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'g
   await new Promise((r) => setTimeout(r, 400));
   ok(S.stats().calls - before === at, `no request after the read failed (${at} made, ${S.stats().calls - before} later)`);
   ok(at <= 2 * R.DEFAULT_LIMITS.maxConcurrentRequests, `${at} of ${NCH} chunks asked for`);
+}
+
+// ================================================================ S3 one compressor per chunk
+{
+  const N = 50;
+  const S = memoryStore();
+  anndataBase(S, N, 2);
+  obsColumns(S, N, ['zz', 'gz', 'ok', 'crc']);
+  const B = { name: 'bytes', configuration: { endian: 'little' } };
+  S.arr('obs/zz', 'float64', [N], [1], [B, { name: 'zstd', configuration: {} }, { name: 'zstd', configuration: {} }]);
+  S.arr('obs/gz', 'string', [N], [N], [{ name: 'vlen-utf8' }, { name: 'gzip' }, { name: 'zstd' }], '');
+  S.arr('obs/ok', 'float64', [N], [N], [B, { name: 'zstd', configuration: {} }, { name: 'crc32c' }]);
+  S.arr('obs/crc', 'float64', [N], [N], [B, { name: 'crc32c' }, { name: 'crc32c' }]);
+  // the probe's chunk would decode 64 MB in its outer stage: never asked for
+  for (let i = 0; i < N; i++) S.put(`obs/zz/c/${i}`, zstdRleNum());
+  S.finish();
+  const d = await openS(S);
+  const refusedAt = (p) => d.summary.refused.find((r) => r.path === p);
+  ok(/more than one compressor/.test(refusedAt('obs/zz')?.detail ?? refusedAt('obs/zz')?.reason ?? ''), `[bytes, zstd, zstd]: refused at open (${JSON.stringify(refusedAt('obs/zz'))})`);
+  ok(!!refusedAt('obs/gz'), '[vlen-utf8, gzip, zstd]: refused at open');
+  ok(!!refusedAt('obs/crc'), 'two crc32c: refused at open');
+  ok(!refusedAt('obs/ok'), '[bytes, zstd, crc32c]: allowed');
+  const before = S.stats().calls;
+  await rejects(d.column('zz'), (e) => e?.name === 'ZarrError', 'a stacked column: not read');
+  ok(S.stats().calls === before, 'no request for it');
+}
+function zstdRleNum() {
+  // a zstd frame of 1 MB (the outer stage of the probe, small here): never decoded, only stored
+  const f = new Uint8Array(17);
+  const dv = new DataView(f.buffer);
+  dv.setUint32(0, 0xfd2fb528, true);
+  f[4] = 0xe0;
+  dv.setBigUint64(5, 1_000_000n, true);
+  return f;
 }
 
 console.log(`test-anndata-zarr-guards: ${n} checks passed`);

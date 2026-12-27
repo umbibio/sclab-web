@@ -10,5 +10,5 @@ export { default as Picker } from '../src/embed/Picker.svelte';
 export { default as Legend } from '../src/embed/Legend.svelte';
 export { default as Embed } from '../src/embed/Embed.svelte';
 export { encodeFragment } from '../src/lib/state/viewLink';
-export { DEFAULT_LIMITS } from '../packages/anndata-zarr/src/index';
+export { DEFAULT_LIMITS, ByteLru, SHARD_INDEX_CACHE_BYTES } from '../packages/anndata-zarr/src/index';
 export { cutLabel } from '../src/lib/plot/dist1dDraw';

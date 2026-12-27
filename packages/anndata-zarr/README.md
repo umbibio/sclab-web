@@ -74,6 +74,11 @@ All caps are in `src/limits.ts` (`DEFAULT_LIMITS`); [MEASUREMENTS.md](MEASUREMEN
 - Two request caps: `maxChunksPerRead` bounds the chunks one read decodes; `maxViewRequests` the requests of a view. A
   sharded read fetches neighbouring chunks in one range request, so it may touch many more chunks than it makes
   requests.
+- Codecs: one compressor per chunk at most (zstd, gzip, zlib or Blosc; v2 has one by its format), one crc32c at most;
+  a chain with more is refused at open (a stage further out would decode up to the chunk cap before anything counts
+  it). A stage of unknown size is counted against the view before it is allocated, whatever it is.
+- Caches across views: reads kept by the embed (`READ_CACHE_BYTES`, 256 MB) and shard indexes
+  (`SHARD_INDEX_CACHE_BYTES`, 16 MB per store), each the most recently used within its byte cap (`ByteLru`).
 - Decompression: a zstd frame must declare its content size and it must equal what the metadata says the chunk holds;
   the output is allocated at that size only. gzip goes to DecompressionStream in 8 KB slices (a browser inflates each
   write whole) and is cut off at the chunk's size; Blosc frames are checked (block size, block starts) before
@@ -101,6 +106,6 @@ to the repo).
 `npm run test:anndata-zarr-guards` (scripts/test-anndata-zarr-guards.mjs): stores built byte by byte in memory
 (scripts/zarr-memory-store.mjs) to break each guardrail: a gzip bomb, lying indptr / indices, reads that amplify,
 very many chunks, bad Blosc frames, huge string and fill chunks, an aborted view, a host that drips, string chunks that
-decode to 64 MB each, a read whose first chunk fails. The gzip bomb in browsers, judged by the browser's memory:
+decode to 64 MB each (gzip, zstd, Blosc), a read whose first chunk fails, stacked compressors. The gzip bomb in browsers, judged by the browser's memory:
 `npm run browser:inflate-bomb` (scripts/test-inflate-bomb-browser.mjs, Playwright; the page is
 `scripts/browser/inflate-bomb.html`, `?mode=old` for the one-write decoder, the run's control).
