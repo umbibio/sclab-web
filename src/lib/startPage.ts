@@ -14,6 +14,8 @@ export const START_TEXT = {
   datasets: 'Datasets →',
   /** a rail page or an action that needs a dataset (also the Files page's Use in …) */
   openFirst: 'Open a dataset first',
+  /** a Load's tooltip while another dataset loads (the start page's rows, the Datasets page's) */
+  loadingWait: (name: string) => `Loading ${name} · wait for it to finish`,
   /** a row loading: "Loading · 40 of 120 MB" ("Loading · 120 MB" before the first progress) */
   loading: (done: number | null, total: number | null) => (total ? `Loading · ${done == null ? fmtSize(total) : sizePair(done, total)}` : 'Loading'),
   cantLoad: (name: string, detail: string) => `Can't load ${name} · ${detail}`,

@@ -710,6 +710,13 @@ class Datasets {
     return '';
   }
 
+  /** A dataset loading or being switched to (its job): a row's Load says so, "Loading pbmc-12k · wait for it to
+   *  finish" ('' none). The start page's rows and the Datasets page's Load show it instead of `block`. */
+  get loadingWait(): string {
+    const d = steps.job.dataset;
+    return d?.name && (d.kind === 'load' || d.kind === 'switch') ? START_TEXT.loadingWait(d.name) : '';
+  }
+
   // ---------------------------------------------------------------- menu
 
   toggleMenu() {

@@ -218,7 +218,7 @@
                       {/if}
                       <span class="td when sc-num" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>
-                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={err ? undefined : act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{err ? START_TEXT.retry : act.short}</button>
+                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={err ? undefined : (act.label === T.load || act.label === T.switchTo) && datasets.loadingWait ? datasets.loadingWait : act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{err ? START_TEXT.retry : act.short}</button>
                         <span class="rel">
                           <button type="button" class="more" data-sc="btn-icon" aria-label={T.rowMenu(row.name)} title={T.moreActions} aria-haspopup="menu" aria-expanded={dp.menu === row.id} onclick={(e) => (e.stopPropagation(), dp.toggleMenu(row.id))}>
                             <Icon name="ellipsis" size={16} />

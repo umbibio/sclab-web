@@ -14,6 +14,7 @@ export { files } from '../src/lib/state/files.svelte';
 export { filesPage } from '../src/lib/state/filesPage.svelte';
 export { geneInfoUi } from '../src/lib/state/geneInfo.svelte';
 export { geneTable } from '../src/lib/state/geneTable.svelte';
+export { examples } from '../src/lib/state/examples.svelte';
 export { pageKey } from '../src/lib/state/tips.svelte';
 export { START_TEXT, STORED_MAX, storedList, storedFacts } from '../src/lib/startPage';
 export { dayText } from '../src/lib/storage/records';

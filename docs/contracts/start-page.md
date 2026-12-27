@@ -29,7 +29,8 @@ start mode), `src/lib/ui/workspace/Rail.svelte`, `src/App.svelte`, `src/lib/stat
 
 ## 2. Stored in this browser
 
-- In the right column under Selected data, a card of the column's width; Example datasets stays in the main column.
+- In the right column under Selected data, a card of the column's width. Example datasets sits in the main column under
+  the source card (the embedded loader too), so a tall Stored list doesn't push it down.
   Hairline rows. Only Stored entries (a browser copy, not loaded: the Datasets page's Stored section); Not stored
   records stay on the Datasets page. Not in the embedded loader.
 - Two lines a row. Line 1: the name, "Load" on the right. Line 2, muted: "18,518 × 8,799 · 120 MB · Dec 26" (shape,
@@ -49,6 +50,10 @@ start mode), `src/lib/ui/workspace/Rail.svelte`, `src/App.svelte`, `src/lib/stat
 - With nothing open (the start page, the Datasets page), the load shows on its row, line 2: "Loading · 40 of 120 MB"
   ("Loading · 120 MB" before the first progress; a copy's progress is its share of the read), no job card over the page,
   no dim. Then Analyze.
+- While it loads, the other rows' Load is disabled with the tooltip "Loading <name> · wait for it to finish"
+  (`datasets.loadingWait`, a load or switch job; invented, no existing string said it). The Datasets page's Load and
+  Switch to buttons show the same tooltip then. Other reasons keep `datasets.block` ("Unavailable while a step runs ·
+  stop it or wait", "Python not ready").
 - The row stays where it was while it loads and after a failure: its last opened day and the order change only once
   the load succeeded (the entry's `openedAt`, records.entered). The same on the Datasets page.
 - Error: line 2 reads "Can't load <name> · <detail>", Retry takes Load's place on line 1 (the same Load again); no error

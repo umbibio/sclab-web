@@ -124,55 +124,58 @@
     {/if}
 
     <div class="cols">
-      <section class="source" aria-label="Data source">
-        <div role="tablist" aria-label="Data source" class="tabs">
-          {#each tabs as t (t.id)}
-            <!-- a disabled source still opens: its panel gives the reason -->
-            <button
-              type="button"
-              role="tab"
-              data-sc="tab"
-              id="tab-{t.id}"
-              aria-selected={picker.tab === t.id}
-              aria-disabled={t.off ? 'true' : undefined}
-              title={t.off || undefined}
-              aria-controls="panel-source"
-              class:on={picker.tab === t.id}
-              class:off={!!t.off}
-              onclick={() => (picker.tab = t.id)}
-            >
-              {t.label}
-            </button>
-          {/each}
-        </div>
-        <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
-          {#if tabNa}
-            <div role="status" class="na">
-              <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px;flex:0 0 auto" />
-              <div class="na-lines">
-                <strong>{tabNa.title}</strong>
-                {#if tabNa.sub}<span>{tabNa.sub}</span>{/if}
+      <!-- the main column: the source card, the examples under it (a tall right column doesn't push them down) -->
+      <div class="main-col" data-start-main>
+        <section class="source" aria-label="Data source">
+          <div role="tablist" aria-label="Data source" class="tabs">
+            {#each tabs as t (t.id)}
+              <!-- a disabled source still opens: its panel gives the reason -->
+              <button
+                type="button"
+                role="tab"
+                data-sc="tab"
+                id="tab-{t.id}"
+                aria-selected={picker.tab === t.id}
+                aria-disabled={t.off ? 'true' : undefined}
+                title={t.off || undefined}
+                aria-controls="panel-source"
+                class:on={picker.tab === t.id}
+                class:off={!!t.off}
+                onclick={() => (picker.tab = t.id)}
+              >
+                {t.label}
+              </button>
+            {/each}
+          </div>
+          <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
+            {#if tabNa}
+              <div role="status" class="na">
+                <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px;flex:0 0 auto" />
+                <div class="na-lines">
+                  <strong>{tabNa.title}</strong>
+                  {#if tabNa.sub}<span>{tabNa.sub}</span>{/if}
+                </div>
               </div>
-            </div>
-          {:else if picker.tab === 's3'}
-            <S3Source />
-          {:else if picker.tab === 'url'}
-            <UrlSource />
-          {:else if picker.tab === 'server'}
-            <ServerSource />
-          {:else}
-            <LocalSource />
-          {/if}
-        </div>
-      </section>
+            {:else if picker.tab === 's3'}
+              <S3Source />
+            {:else if picker.tab === 'url'}
+              <UrlSource />
+            {:else if picker.tab === 'server'}
+              <ServerSource />
+            {:else}
+              <LocalSource />
+            {/if}
+          </div>
+        </section>
+
+        <ExampleDatasets />
+      </div>
 
       <div class="side">
         {#if !tabNa}<SelectedData />{/if}
         {#if !embedded}<StoredDatasets />{/if}
       </div>
     </div>
-
-    <ExampleDatasets />
   </main>
 </div>
 
@@ -229,9 +232,14 @@
     gap: var(--sc-s-4);
     align-items: flex-start;
   }
-  .source {
+  .main-col {
     flex: 999 1 600px;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-4);
+  }
+  .source {
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-lg);
