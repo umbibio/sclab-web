@@ -1,26 +1,81 @@
 // The reader's only way out: GET (and a HEAD fallback for a shard's size) with no credentials, no referrer, no cache
-// reuse without revalidation, no redirects; a timeout per request; every response body read with a byte cap (the
-// announced Content-Length first, then the bytes as they arrive) and counted against the view's byte budget.
+// reuse without revalidation, no redirects; a few requests in flight at once; a timeout per request (an idle one and a
+// deadline); every response body read with a byte cap (the announced Content-Length first, then the bytes as they
+// arrive) and counted against the view's budget (bytes, decoded bytes, requests).
 import { refused, ZarrError } from './errors';
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Bytes received for one view; `add` refuses past `max`. */
+/** One view's budget: bytes received (`add`), bytes decoded (`addDecoded`), requests (`request`); each refuses past
+ *  its cap. */
 export class Budget {
   used = 0;
+  decoded = 0;
   requests = 0;
-  constructor(readonly max: number) {}
+  constructor(
+    readonly max: number,
+    readonly maxDecoded = Infinity,
+    readonly maxRequests = Infinity,
+  ) {}
   add(n: number) {
     this.used += n;
     if (this.used > this.max) throw refused('view-bytes', `more than ${this.max} bytes for one view`);
+  }
+  /** Decoded bytes, counted before the requests that bring them. */
+  addDecoded(n: number) {
+    if (this.decoded + n > this.maxDecoded) throw refused('decoded-bytes', `more than ${this.maxDecoded} decoded bytes for one view`);
+    this.decoded += n;
+  }
+  /** Whether `n` more requests fit. */
+  fits(n: number) {
+    return this.requests + n <= this.maxRequests;
+  }
+  request() {
+    if (this.requests + 1 > this.maxRequests) throw refused('requests', `more than ${this.maxRequests} requests for one view`);
+    this.requests++;
+  }
+}
+
+/** At most `max` requests in flight; the others wait their turn (or their signal). */
+export class Gate {
+  private active = 0;
+  private queue: (() => void)[] = [];
+  constructor(readonly max: number) {}
+  async enter(signal?: AbortSignal): Promise<void> {
+    if (this.active < this.max) {
+      this.active++;
+      return;
+    }
+    await new Promise<void>((res, rej) => {
+      const go = () => {
+        signal?.removeEventListener('abort', stop);
+        this.active++;
+        res();
+      };
+      const stop = () => {
+        const i = this.queue.indexOf(go);
+        if (i >= 0) this.queue.splice(i, 1);
+        rej(new ZarrError('aborted', 'aborted'));
+      };
+      if (signal?.aborted) return stop();
+      signal?.addEventListener('abort', stop, { once: true });
+      this.queue.push(go);
+    });
+  }
+  leave() {
+    this.active--;
+    const next = this.queue.shift();
+    if (next) next();
   }
 }
 
 export interface HttpContext {
   fetch: FetchLike;
   timeoutMs: number;
+  deadlineMs: number;
   maxRequestBytes: number;
   budget: Budget;
+  gate: Gate;
   signal?: AbortSignal;
 }
 
@@ -37,16 +92,18 @@ export const REQUEST_INIT: Readonly<RequestInit> = Object.freeze({
   redirect: 'error',
 });
 
-/** The request's timer: limits.timeoutMs until the answer starts, then the same as the longest pause in its body
- *  (a large chunk on a slow link takes as long as it takes, a stalled one fails). */
-function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void; timedOut: () => boolean; alive: () => void } {
+/** The request's timers: limits.timeoutMs until the answer starts, then the same as the longest pause in its body (a
+ *  large chunk on a slow link takes as long as it takes, a stalled one fails); and limits.requestDeadlineMs for all of
+ *  it (a host that sends a byte now and then fails too). */
+function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void; timedOut: () => 'idle' | 'deadline' | null; alive: () => void } {
   const ac = new AbortController();
-  let late = false;
-  const fire = () => {
-    late = true;
+  let late: 'idle' | 'deadline' | null = null;
+  const fire = (why: 'idle' | 'deadline') => () => {
+    late ??= why;
     ac.abort();
   };
-  let t = setTimeout(fire, ctx.timeoutMs);
+  let t = setTimeout(fire('idle'), ctx.timeoutMs);
+  const deadline = setTimeout(fire('deadline'), ctx.deadlineMs);
   const outer = ctx.signal;
   const onAbort = () => ac.abort();
   if (outer) {
@@ -57,25 +114,27 @@ function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void;
     signal: ac.signal,
     done: () => {
       clearTimeout(t);
+      clearTimeout(deadline);
       outer?.removeEventListener('abort', onAbort);
     },
     timedOut: () => late,
     alive: () => {
       clearTimeout(t);
-      t = setTimeout(fire, ctx.timeoutMs);
+      t = setTimeout(fire('idle'), ctx.timeoutMs);
     },
   };
 }
 
-function failure(e: unknown, timedOut: boolean, ctx: HttpContext, url: string): ZarrError {
+function failure(e: unknown, timedOut: 'idle' | 'deadline' | null, ctx: HttpContext, url: string): ZarrError {
   if (e instanceof ZarrError) return e;
+  if (timedOut === 'deadline') return new ZarrError('timeout', `not done in ${ctx.deadlineMs} ms: ${url}`);
   if (timedOut) return new ZarrError('timeout', `no answer in ${ctx.timeoutMs} ms: ${url}`);
   if (ctx.signal?.aborted) return new ZarrError('aborted', 'aborted');
   return new ZarrError('unreachable', `request failed: ${url}`);
 }
 
 /** Read a body with a cap: the announced length first, then the bytes as they arrive. */
-async function readCapped(res: Response, cap: number, ctx: HttpContext, alive: () => void = () => {}): Promise<Uint8Array> {
+async function readCapped(res: Response, cap: number, ctx: HttpContext, alive: () => void = () => {}, signal?: AbortSignal): Promise<Uint8Array> {
   const announced = Number(res.headers.get('content-length'));
   if (Number.isFinite(announced) && announced > cap) {
     await res.body?.cancel().catch(() => {});
@@ -88,10 +147,23 @@ async function readCapped(res: Response, cap: number, ctx: HttpContext, alive: (
     return buf;
   }
   const reader = res.body.getReader();
+  // the timers' abort ends the body too, whatever fetch made it
+  const stop = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    return await readParts(reader, cap, ctx, alive, signal);
+  } finally {
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+async function readParts(reader: ReadableStreamDefaultReader<Uint8Array>, cap: number, ctx: HttpContext, alive: () => void, signal?: AbortSignal): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let n = 0;
   for (;;) {
+    if (signal?.aborted) throw new Error('aborted'); // failure() says why: a timer or the caller
     const { done, value } = await reader.read();
+    if (signal?.aborted) throw new Error('aborted'); // failure() says why: a timer or the caller
     if (done) break;
     alive();
     n += value.length;
@@ -127,8 +199,9 @@ const rangeLength = (r: Range) => ('suffix' in r ? r.suffix : r.end - r.start + 
  */
 export async function get(ctx: HttpContext, url: string, range?: Range, cap = ctx.maxRequestBytes): Promise<Uint8Array | null> {
   if (range && rangeLength(range) > cap) throw refused('request-bytes', `range of ${rangeLength(range)} bytes over the cap of ${cap}`);
+  ctx.budget.request();
+  await ctx.gate.enter(ctx.signal);
   const t = withTimeout(ctx);
-  ctx.budget.requests++;
   try {
     const init: RequestInit = { ...REQUEST_INIT, signal: t.signal };
     if (range) init.headers = { Range: rangeHeader(range) };
@@ -140,13 +213,13 @@ export async function get(ctx: HttpContext, url: string, range?: Range, cap = ct
       return null;
     }
     if (res.status === 206 && range) {
-      const body = await readCapped(res, cap, ctx, t.alive);
+      const body = await readCapped(res, cap, ctx, t.alive, t.signal);
       if (body.length !== rangeLength(range) && !('suffix' in range && body.length < range.suffix)) throw new ZarrError('malformed', `range answered with ${body.length} bytes, asked ${rangeLength(range)}`);
       return body;
     }
     if (res.status === 200) {
       // a whole object: as asked, or a server that ignores Range (read whole within the cap, then sliced)
-      const body = await readCapped(res, range ? ctx.maxRequestBytes : cap, ctx, t.alive);
+      const body = await readCapped(res, range ? ctx.maxRequestBytes : cap, ctx, t.alive, t.signal);
       if (!range) return body;
       if ('suffix' in range) return body.subarray(Math.max(0, body.length - range.suffix));
       if (range.end >= body.length) throw new ZarrError('malformed', `range past the end of ${url}`);
@@ -158,13 +231,15 @@ export async function get(ctx: HttpContext, url: string, range?: Range, cap = ct
     throw failure(e, t.timedOut(), ctx, url);
   } finally {
     t.done();
+    ctx.gate.leave();
   }
 }
 
 /** The object's size from a HEAD (Content-Length is a CORS-safelisted response header); null when not given. */
 export async function headSize(ctx: HttpContext, url: string): Promise<number | null> {
+  ctx.budget.request();
+  await ctx.gate.enter(ctx.signal);
   const t = withTimeout(ctx);
-  ctx.budget.requests++;
   try {
     const res = await ctx.fetch(url, { ...REQUEST_INIT, method: 'HEAD', signal: t.signal });
     if (res.status === 404 || res.status === 410) return null;
@@ -175,6 +250,7 @@ export async function headSize(ctx: HttpContext, url: string): Promise<number | 
     throw failure(e, t.timedOut(), ctx, url);
   } finally {
     t.done();
+    ctx.gate.leave();
   }
 }
 

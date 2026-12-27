@@ -10,3 +10,4 @@ export type { ErrorCode, RefusalReason } from './errors';
 export { REQUEST_INIT } from './http';
 export type { FetchLike } from './http';
 export { CODECS_V3, COMPRESSORS_V2, FILTERS_V2 } from './zarr';
+export { INFLATE_SLICE } from './codecs';

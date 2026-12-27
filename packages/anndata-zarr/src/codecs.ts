@@ -43,31 +43,46 @@ export function zstd(b: Uint8Array, expect: number | null, cap: number): Uint8Ar
   return out;
 }
 
-/** gzip or zlib through DecompressionStream, cut off past `cap`. */
+/** Compressed bytes handed to DecompressionStream per write. A browser inflates each write whole before the reader
+ *  sees any of it (1 MB of gzip became 1 GB in Chromium and Firefox), so the input goes in slices: deflate expands at
+ *  most about 1032:1, so a slice decodes to at most ~8.5 MB, and the next slice is taken only once the reader has
+ *  drained that output (the stream's backpressure) and counted it against the cap. */
+export const INFLATE_SLICE = 8 * 1024;
+
+/** gzip or zlib through DecompressionStream, fed in slices and cut off past `cap` (or past `expect`). */
 export async function inflate(b: Uint8Array, format: 'gzip' | 'deflate', expect: number | null, cap: number): Promise<Uint8Array> {
-  const limit = expect ?? cap;
+  const limit = Math.min(expect ?? cap, cap);
   const ds = new DecompressionStream(format);
   const writer = ds.writable.getWriter();
-  writer.write(b as Uint8Array<ArrayBuffer>).catch(() => {});
-  writer.close().catch(() => {});
   const reader = ds.readable.getReader();
-  const out = new Uint8Array(Math.min(limit, cap));
+  let stop = false;
+  // the feed: a slice at a time, each when the stream asks for more (writer.ready: the last one was taken)
+  const feed = (async () => {
+    for (let o = 0; o < b.length && !stop; o += INFLATE_SLICE) {
+      await writer.ready;
+      if (stop) return;
+      writer.write(b.subarray(o, o + INFLATE_SLICE) as Uint8Array<ArrayBuffer>).catch(() => {});
+    }
+    if (!stop) await writer.close();
+  })().catch(() => {});
+  const out = new Uint8Array(limit);
   let n = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (n + value.length > out.length) {
-        await reader.cancel().catch(() => {});
-        throw refused('decoded-bytes', `${format} data over ${out.length} bytes`);
-      }
+      if (n + value.length > out.length) throw refused('decoded-bytes', `${format} data over ${out.length} bytes`);
       out.set(value, n);
       n += value.length;
     }
   } catch (e) {
+    stop = true;
+    await reader.cancel().catch(() => {});
+    await writer.abort().catch(() => {});
     if (e instanceof Error && e.name === 'ZarrError') throw e;
     throw malformed(`bad ${format} data`);
   }
+  await feed;
   if (expect !== null && n !== expect) throw malformed(`${format} data of ${n} bytes, chunk holds ${expect}`);
   return out.subarray(0, n);
 }
@@ -169,8 +184,18 @@ const BLOSC_LZ4 = 1;
 const BLOSC_ZLIB = 3;
 const BLOSC_ZSTD = 4;
 
-/** A Blosc 1 frame: header nbytes must be `expect` (or under `cap`); lz4, zstd or zlib; byte shuffle. */
+/** A Blosc 1 frame: header nbytes must be `expect` (or under `cap`); lz4, zstd or zlib; byte shuffle. A frame that
+ *  doesn't hold together (sizes, block starts) is malformed, whatever the decoder trips on. */
 export async function blosc(b: Uint8Array, expect: number | null, cap: number): Promise<Uint8Array> {
+  try {
+    return await bloscFrame(b, expect, cap);
+  } catch (e) {
+    if (e instanceof Error && e.name === 'ZarrError') throw e;
+    throw malformed('blosc: bad frame');
+  }
+}
+
+async function bloscFrame(b: Uint8Array, expect: number | null, cap: number): Promise<Uint8Array> {
   if (b.length < 16) throw malformed('blosc: too short');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const flags = b[2];
@@ -181,6 +206,9 @@ export async function blosc(b: Uint8Array, expect: number | null, cap: number): 
   if (expect !== null && nbytes !== expect) throw nbytes > expect ? refused('decoded-bytes', `blosc frame of ${nbytes} bytes, chunk holds ${expect}`) : malformed('blosc: size differs from the chunk');
   if (nbytes > cap) throw refused('decoded-bytes', `blosc frame of ${nbytes} bytes over the cap`);
   if (cbytes > b.length) throw malformed('blosc: cut');
+  if (nbytes === 0) return new Uint8Array(0);
+  // Blosc never writes a block larger than the data (it shrinks the block to nbytes)
+  if (blocksize === 0 || blocksize > nbytes) throw malformed(`blosc: block size ${blocksize} for ${nbytes} bytes`);
   const shuffle = flags & 0x1;
   const memcpyed = flags & 0x2;
   const bitshuffle = flags & 0x4;
@@ -193,14 +221,16 @@ export async function blosc(b: Uint8Array, expect: number | null, cap: number): 
     out.set(b.subarray(16, 16 + nbytes));
   } else {
     if (compressor !== BLOSC_LZ4 && compressor !== BLOSC_ZSTD && compressor !== BLOSC_ZLIB) throw refused('codec', `blosc compressor ${compressor}`);
-    if (!blocksize) throw malformed('blosc: block size 0');
     const nblocks = Math.ceil(nbytes / blocksize);
-    if (16 + nblocks * 4 > b.length) throw malformed('blosc: cut');
+    const first = 16 + nblocks * 4;
+    if (first > b.length) throw malformed('blosc: cut');
     for (let k = 0; k < nblocks; k++) {
       const start = dv.getInt32(16 + k * 4, true);
+      if (start < first || start >= b.length) throw malformed('blosc: block start outside the frame');
       const bsize = Math.min(blocksize, nbytes - k * blocksize);
       const leftover = bsize < blocksize; // the last block is never split
       const nsplit = !dontSplit && !leftover && typesize <= 16 && bsize / typesize >= 128 ? typesize : 1;
+      if (bsize % nsplit) throw malformed('blosc: block does not split');
       const neblock = bsize / nsplit;
       let p = start;
       const block = out.subarray(k * blocksize, k * blocksize + bsize);
@@ -225,7 +255,7 @@ export async function blosc(b: Uint8Array, expect: number | null, cap: number): 
 
 /** Undo Blosc's byte shuffle, block by block (the trailing bytes of a block that don't fill an item stay). */
 function unshuffle(buf: Uint8Array, typesize: number, blocksize: number) {
-  const tmp = new Uint8Array(blocksize);
+  const tmp = new Uint8Array(Math.min(blocksize, buf.length));
   for (let o = 0; o < buf.length; o += blocksize) {
     const bsize = Math.min(blocksize, buf.length - o);
     const nitems = Math.floor(bsize / typesize);

@@ -5,7 +5,7 @@
 //   npm run build:embed          both builds
 //   npm run dev:embed            dev server; fixtures (scripts/gen-zarr-fixtures.py) at https://data.example.org/…
 import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { join, normalize, resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 
@@ -19,6 +19,31 @@ function asIndex(): Plugin {
     generateBundle(_, bundle) {
       const page = bundle['embed.html']
       if (page) page.fileName = 'index.html'
+    },
+  }
+}
+
+/** The CSP of public-embed/_headers (for /*) without frame-ancestors, which a meta tag can't set. */
+export function metaCsp(headers: string): string {
+  const m = /^\/\*\s*$([\s\S]*?)^\S/m.exec(headers + '\n.')
+  const line = m && /^\s+Content-Security-Policy:\s*(.+)$/m.exec(m[1])
+  if (!line) throw new Error('public-embed/_headers: no Content-Security-Policy for /*')
+  return line[1]
+    .split(';')
+    .map((d) => d.trim())
+    .filter((d) => d && !/^frame-ancestors\b/.test(d))
+    .join('; ')
+}
+
+/** Build only: the same CSP as a meta tag, first in <head>, for a host that doesn't send _headers (the dev server
+ *  injects styles and a websocket the policy would block). */
+function cspMeta(): Plugin {
+  return {
+    name: 'sclab-embed-csp-meta',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: metaCsp(readFileSync(resolve('public-embed/_headers'), 'utf8')) }, injectTo: 'head-prepend' }],
     },
   }
 }
@@ -67,7 +92,7 @@ export default defineConfig(({ mode }) => {
   }
   const dir = resolve(process.env.SCLAB_FIXTURES ?? '/tmp/claude-1001/zarr-fixtures')
   return {
-    plugins: [svelte(), asIndex(), fixtures(dir)],
+    plugins: [svelte(), asIndex(), cspMeta(), fixtures(dir)],
     publicDir: 'public-embed',
     base: './',
     // e.g. http://localhost:5175/embed.html#src=https://data.example.org/small-csc.zarr&color=cell_type&start=now

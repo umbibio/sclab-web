@@ -13,12 +13,12 @@ const r = await open(src, { limits, blocked, fetch, signal }); // throws ZarrErr
 if (!r.ok) r.why; // 'not-zarr' | 'not-consolidated' | 'not-anndata'
 const d = r.dataset;
 d.summary; // nObs, nVars, tooLarge, obs (columns and kinds), embeddings, preview flag, x, genes, layers, refused
-d.newView(); // a new byte budget (limits.maxViewBytes)
+d.newView(signal); // a new view: its budget (bytes, decoded bytes, requests), its requests aborted by signal
 await d.embedding('X_umap', [0, 1]); // { x, y }: Float32Array
 await d.column('cell_type'); // { kind: 'category', codes: Int32Array (-1 missing), categories } | { kind: 'number', values: Float32Array (NaN missing) }
 await d.findGene('CD3E'); // index: the ID first, then a unique symbol
 await d.gene(j, layer?); // Float32Array of nObs
-d.viewStats(); d.totals; // bytes and requests
+d.viewStats(); d.totals; // bytes, requests (and the view's decoded bytes)
 ```
 
 `summary.genes` says how a gene is read:
@@ -56,13 +56,21 @@ All caps are in `src/limits.ts` (`DEFAULT_LIMITS`); [MEASUREMENTS.md](MEASUREMEN
 
 - Addresses: https only; public host names only (no IP literal in any form, no localhost, no single-label or
   special-use names, no credentials in the address); a blocklist.
-- Sizes checked before any request: the cell count, each array's declared size, each chunk's decoded size, a shard
-  index's size; arrays over a cap are refused at open (listed in `summary.refused`).
-- Sizes checked while reading: a response's `Content-Length`, then its bytes as they arrive; the decoded bytes of a
-  read; the bytes received per view.
-- Time: a request fails when its answer doesn't start within `timeoutMs`, or its body stops for that long.
+- Sizes checked at open: the cell count, each array's declared size, each chunk's decoded size (a string: 8 bytes at
+  least), a shard index's size; arrays over a cap are refused (listed in `summary.refused`).
+- Before a read's first request: the chunks it touches (`maxChunksPerRead`), their decoded size, whole
+  (`maxReadBytes`), and the view's decoded bytes (`maxViewDecodedBytes`) and requests (`maxViewRequests`). A missing
+  chunk fills only the part read.
+- While reading: a response's `Content-Length`, then its bytes as they arrive; the bytes received per view
+  (`maxViewBytes`); strings' UTF-8 bytes on the view's decoded count; at most `maxConcurrentRequests` in flight.
+- Time: a request fails when its answer doesn't start within `timeoutMs`, when its body stops for that long, or when
+  it isn't done within `requestDeadlineMs`.
 - Decompression: a zstd frame must declare its content size and it must equal what the metadata says the chunk holds;
-  the output is allocated at that size only. gzip and Blosc are cut off at the chunk's size.
+  the output is allocated at that size only. gzip goes to DecompressionStream in 8 KB slices (a browser inflates each
+  write whole) and is cut off at the chunk's size; Blosc frames are checked (block size, block starts) before
+  anything is allocated. Bytes that don't decode are `malformed`, never a network failure.
+- Sparse X: a CSR X's indptr (integers from 0, in order, ending at the values' count) and indices (within n_vars) are
+  checked when read; a CSC column's indptr pair and cell indices likewise.
 - Strings: at most `maxStringBytes` each, at most `maxCategories` distinct values in a column. Strings are returned as
   data; rendering them as text is the caller's job.
 
@@ -80,3 +88,8 @@ pure JS zstd decoding, pinned).
 (`anndata.read_zarr`, `sclab.io.gene_values`) on synthetic stores of every kind, request options, Range and CORS edge
 cases, the malicious set. Fixtures: `scripts/gen-zarr-fixtures.py` (written to `/tmp/claude-1001/zarr-fixtures`, never
 to the repo).
+
+`npm run test:anndata-zarr-guards` (scripts/test-anndata-zarr-guards.mjs): stores built byte by byte in memory
+(scripts/zarr-memory-store.mjs) to break each guardrail: a gzip bomb, lying indptr / indices, reads that amplify,
+very many chunks, bad Blosc frames, huge string and fill chunks, an aborted view, a host that drips. The gzip bomb in a
+browser: `scripts/browser/inflate-bomb.html` on the embed's dev server (`?mode=old` for the one-write decoder).

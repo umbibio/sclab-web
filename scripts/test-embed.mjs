@@ -255,6 +255,34 @@ async function openFx(name, limits) {
   ok(!page.includes('<b>x</b>'), 'the title is never HTML');
   delete globalThis.location;
 }
+// Explore: from an address that passes the check (full, else src); .h5ad passes (the viewer opens it)
+{
+  const X = (src, full) => E.exploreSource(src, full, ['blocked.example.org']);
+  eq(X('https://data.example.org/a.zarr', undefined), 'https://data.example.org/a.zarr', 'Explore: src');
+  eq(X('https://data.example.org/a.zarr', 'https://data.example.org/full.zarr'), 'https://data.example.org/full.zarr', 'Explore: full');
+  for (const bad of ['javascript:alert(1)', 'http://data.example.org/f.zarr', 'https://127.0.0.1/f.zarr', 'https://localhost/f.zarr', 'https://blocked.example.org/f.zarr', 'https://u:p@data.example.org/f.zarr', 'data:text/html,x'])
+    eq(X('https://data.example.org/a.zarr', bad), 'https://data.example.org/a.zarr', `Explore: full refused (${bad}), src instead`);
+  eq(X('javascript:alert(1)', 'javascript:alert(2)'), '', 'Explore: neither passes, no link');
+  eq(X('https://10.0.0.1/a.zarr', undefined), '', 'Explore: a private src, no link');
+  eq(X('https://data.example.org/a.h5ad', undefined), 'https://data.example.org/a.h5ad', 'Explore: an .h5ad src (the viewer opens it)');
+}
+// views: each show() is a view (a new budget, the last one's requests aborted); a pending read is not shared across
+{
+  const ds = await openFx('small-csc');
+  const a = new E.Arrays(ds);
+  const s1 = a.view();
+  const p1 = a.column('cell_type');
+  const s2 = a.view();
+  ok(s1.aborted && !s2.aborted, "a new view aborts the last one's requests");
+  let err = null;
+  await p1.catch((e) => (err = e));
+  ok(err?.code === 'aborted', 'the aborted read: aborted');
+  const c = await a.column('cell_type');
+  ok(c.kind === 'category', 'the new view reads it again');
+  ok(ds.viewStats().requests > 0 && ds.viewStats().bytes < E.DEFAULT_LIMITS.maxViewBytes, "the view's own count");
+  a.view();
+  ok((await a.column('cell_type')) === c && ds.viewStats().requests === 0, 'a read done in an earlier view: kept, no request');
+}
 await srv.close();
 
 // ---------------------------------------------------------------- 6. the build, the headers, the page
@@ -289,6 +317,13 @@ await srv.close();
   ok(!/Cross-Origin-(Opener|Embedder)-Policy/i.test(headers), 'no COOP/COEP');
   ok(/X-Robots-Tag:\s*noindex/.test(headers), 'X-Robots-Tag noindex');
   ok(/Referrer-Policy:\s*no-referrer/.test(headers), 'Referrer-Policy no-referrer');
+  // the same policy as a meta tag (a host without _headers), before anything it governs; frame-ancestors only as a header
+  const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page);
+  ok(meta, 'a CSP meta tag in the page');
+  const metaCsp = meta[1].replace(/&#39;/g, "'");
+  eq(metaCsp, csp.split(';').map((d) => d.trim()).filter((d) => d && !d.startsWith('frame-ancestors')).join('; '), "the meta CSP: the header's, minus frame-ancestors");
+  ok(page.indexOf('http-equiv="Content-Security-Policy"') < page.search(/<script|<link/), 'the meta CSP comes before the script and the style sheet');
+  ok(!readFileSync(join(root, 'embed.html'), 'utf8').includes('Content-Security-Policy'), 'no CSP in the dev page (the dev server injects styles)');
   ok(!existsSync(join(out, 'coi-serviceworker.min.js')) && !existsSync(join(out, 'pyodide')), "none of the app's files");
   const kb = (s) => Math.round(Buffer.byteLength(s) / 1024);
   const { gzipSync } = await import('node:zlib');

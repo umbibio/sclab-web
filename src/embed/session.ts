@@ -66,18 +66,39 @@ export function readFailure(e: unknown, name: string): ReadFailure {
   return { kind: e instanceof ZarrError && !isNetwork(e) && e.code !== 'http' ? 'refused' : 'network', name };
 }
 
-/** The arrays of one dataset, each read once (a failed read is forgotten, so Retry reads it again). */
+/** The arrays of one dataset, each read once (a failed read is forgotten, so Retry reads it again). Reads belong to a
+ *  view (`view()`: the dataset's new budget and an AbortController): starting one aborts the last, and a read still
+ *  pending from an earlier view is read again rather than shared. */
 export class Arrays {
-  private cache = new Map<string, Promise<unknown>>();
+  private cache = new Map<string, { p: Promise<unknown>; view: number; ok: boolean }>();
+  private ac: AbortController | null = null;
+  private n = 0;
   constructor(readonly ds: Dataset) {}
 
+  /** A new view: aborts the last one's requests. */
+  view(): AbortSignal {
+    this.ac?.abort();
+    this.ac = new AbortController();
+    this.n++;
+    this.ds.newView(this.ac.signal);
+    return this.ac.signal;
+  }
+
+  /** Abort the current view's requests (a new address). */
+  stop() {
+    this.ac?.abort();
+  }
+
   private once<T>(key: string, f: () => Promise<T>): Promise<T> {
-    let p = this.cache.get(key) as Promise<T> | undefined;
-    if (!p) {
-      p = f();
-      this.cache.set(key, p);
-      p.catch(() => this.cache.delete(key));
-    }
+    const e = this.cache.get(key);
+    if (e && (e.ok || e.view === this.n)) return e.p as Promise<T>;
+    const p = f();
+    const entry = { p: p as Promise<unknown>, view: this.n, ok: false };
+    this.cache.set(key, entry);
+    p.then(
+      () => (entry.ok = true),
+      () => this.cache.get(key) === entry && this.cache.delete(key),
+    );
     return p;
   }
 
@@ -93,4 +114,16 @@ export class Arrays {
   findGene(q: string) {
     return this.once(`f|${q}`, () => this.ds.findGene(q));
   }
+}
+
+/** The address Explore opens: `full` when it passes the same check as `src`, else `src`; a .h5ad address passes (the
+ *  viewer opens it). Empty when neither passes: no Explore link. */
+export function exploreSource(src: string | undefined, full: string | undefined, blocked: readonly string[]): string {
+  const pass = (a: string | undefined) => {
+    if (!a) return '';
+    const c = checkAddress(a, blocked);
+    if (c.ok) return c.url.href;
+    return c.why === 'not-zarr' ? a.trim() : '';
+  };
+  return pass(full) || pass(src);
 }

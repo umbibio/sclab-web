@@ -4,8 +4,8 @@
 // csc_matrix (anndata's, and sclab's write_web_zarr layouts: X/ as a csc_matrix in a preview with genes, X/csc beside a
 // CSR X in a full store, no X in a labels-only preview).
 import { checkAddress, storeBase } from './address';
-import { refused, ZarrError } from './errors';
-import { Budget, type FetchLike, type HttpContext } from './http';
+import { malformed, refused, ZarrError } from './errors';
+import { Budget, Gate, type FetchLike, type HttpContext } from './http';
 import { limitsWith, type Limits } from './limits';
 import { openStore, readArray, type ArrayNode, type Node, type Store, type Values } from './zarr';
 
@@ -97,7 +97,15 @@ export async function open(address: string, opts: OpenOptions = {}): Promise<Ope
   const limits = limitsWith(opts.limits);
   const base = storeBase(chk.url);
   const fetchImpl: FetchLike = opts.fetch ?? ((u, i) => globalThis.fetch(u, i));
-  const ctx: HttpContext = { fetch: fetchImpl, timeoutMs: limits.timeoutMs, maxRequestBytes: limits.maxRequestBytes, budget: new Budget(limits.maxMetadataBytes * 2), signal: opts.signal };
+  const ctx: HttpContext = {
+    fetch: fetchImpl,
+    timeoutMs: limits.timeoutMs,
+    deadlineMs: limits.requestDeadlineMs,
+    maxRequestBytes: limits.maxRequestBytes,
+    budget: new Budget(limits.maxMetadataBytes * 2),
+    gate: new Gate(Math.max(1, Math.floor(limits.maxConcurrentRequests))),
+    signal: opts.signal,
+  };
   const r = await openStore(base, ctx, limits);
   if (!r.ok) return r;
   const ds = Dataset.fromStore(r.store, r.rootAttrs, chk.host, ctx, limits);
@@ -143,9 +151,9 @@ export class Dataset {
   private readonly limits: Limits;
   /** the obs index's name (not a column) */
   readonly indexName: string;
-  private varNamesP: Promise<string[]> | null = null;
-  private symbolsP = new Map<string, Promise<(string | null)[]>>();
-  private csrP: Promise<{ ptr: Values; idx: Values; data: Values }> | null = null;
+  /** reads kept for the dataset's life (the var names, symbol columns, a CSR X): once done, for every view; while
+   *  pending, only for the view that started them (an aborted view's reads are not handed to the next) */
+  private kept = new Map<string, { p: Promise<unknown>; ctx: HttpContext; ok: boolean }>();
   /** bytes and requests over the dataset's life (all views) */
   readonly totals = { bytes: 0, requests: 0 };
 
@@ -157,6 +165,20 @@ export class Dataset {
     this.indexName = indexName;
     this.totals.bytes = ctx.budget.used;
     this.totals.requests = ctx.budget.requests;
+    this.newView(ctx.signal);
+  }
+
+  private keep<T>(key: string, f: () => Promise<T>): Promise<T> {
+    const k = this.kept.get(key);
+    if (k && (k.ok || k.ctx === this.ctx)) return k.p as Promise<T>;
+    const p = f();
+    const e = { p: p as Promise<unknown>, ctx: this.ctx, ok: false };
+    this.kept.set(key, e);
+    p.then(
+      () => (e.ok = true),
+      () => this.kept.get(key) === e && this.kept.delete(key),
+    );
+    return p;
   }
 
   /** Build the summary from the metadata alone; null when the store is not AnnData. */
@@ -251,14 +273,16 @@ export class Dataset {
     return ds;
   }
 
-  /** Start a new view: the byte budget (limits.maxViewBytes) counts from here. */
+  /** Start a new view: its budget (limits.maxViewBytes, maxViewDecodedBytes, maxViewRequests) counts from here;
+   *  `signal` aborts its requests. open() starts the first. */
   newView(signal?: AbortSignal) {
-    this.ctx = { ...this.ctx, budget: new Budget(this.limits.maxViewBytes), signal };
+    const l = this.limits;
+    this.ctx = { ...this.ctx, budget: new Budget(l.maxViewBytes, l.maxViewDecodedBytes, l.maxViewRequests), signal };
   }
 
   /** Bytes and requests of the current view so far. */
   viewStats() {
-    return { bytes: this.ctx.budget.used, requests: this.ctx.budget.requests };
+    return { bytes: this.ctx.budget.used, requests: this.ctx.budget.requests, decoded: this.ctx.budget.decoded };
   }
 
   private async read(path: string, sel?: [number, number][]): Promise<Values> {
@@ -338,26 +362,16 @@ export class Dataset {
 
   /** The var index (gene IDs), read once. */
   varNames(): Promise<string[]> {
-    if (!this.varNamesP) {
-      const g = this.store.nodes.get('var');
-      const idx = g && g.kind === 'group' && typeof g.attrs._index === 'string' ? g.attrs._index : '_index';
-      if (this.summary.nVars > this.limits.maxGenes) return Promise.reject(refused('shape', `${this.summary.nVars} genes`));
-      this.varNamesP = this.strings(`var/${idx}`).then((v) => v.map((x) => x ?? ''));
-      this.varNamesP.catch(() => (this.varNamesP = null));
-    }
-    return this.varNamesP;
+    const g = this.store.nodes.get('var');
+    const idx = g && g.kind === 'group' && typeof g.attrs._index === 'string' ? g.attrs._index : '_index';
+    if (this.summary.nVars > this.limits.maxGenes) return Promise.reject(refused('shape', `${this.summary.nVars} genes`));
+    return this.keep('var', () => this.strings(`var/${idx}`).then((v) => v.map((x) => x ?? '')));
   }
 
   /** A var column of strings (symbols), null for missing values. */
   symbols(column: string): Promise<(string | null)[]> {
-    let p = this.symbolsP.get(column);
-    if (!p) {
-      if (!this.summary.symbolColumns.includes(column)) return Promise.reject(new ZarrError('missing', `no var column ${column}`));
-      p = this.strings(`var/${column}`);
-      p.catch(() => this.symbolsP.delete(column));
-      this.symbolsP.set(column, p);
-    }
-    return p;
+    if (!this.summary.symbolColumns.includes(column)) return Promise.reject(new ZarrError('missing', `no var column ${column}`));
+    return this.keep(`symbols|${column}`, () => this.strings(`var/${column}`));
   }
 
   /** Strings of a string-array, a nullable-string-array, or a categorical of strings (missing: null). */
@@ -419,14 +433,18 @@ export class Dataset {
       const ptr = (await this.read(`${g}/indptr`, [[j, j + 2]])) as Exclude<Values, string[]>;
       const a = Number(ptr[0]);
       const b = Number(ptr[1]);
-      if (!(b >= a && a >= 0)) throw new ZarrError('malformed', 'bad indptr');
+      // a column: integers, in order, within the stored values, at most one value per cell
+      const nnz = arrayAt(this.store, `${g}/data`)?.shape[0] ?? 0;
+      if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= a && b <= nnz && b - a <= nObs)) throw malformed(`bad indptr of ${g}`);
       if (b === a) return out;
       const [data, idx] = await Promise.all([this.read(`${g}/data`, [[a, b]]), this.read(`${g}/indices`, [[a, b]])]);
       const d = data as Float32Array;
       const ix = idx as Int32Array;
+      if (ix.length !== b - a || d.length !== b - a) throw malformed(`bad column of ${g}`);
       for (let k = 0; k < ix.length; k++) {
         const i = ix[k];
-        if (i >= 0 && i < nObs) out[i] = d[k];
+        if (!(Number.isInteger(i) && i >= 0 && i < nObs)) throw malformed(`a cell index out of range in ${g}`);
+        out[i] = d[k];
       }
       return out;
     }
@@ -441,16 +459,18 @@ export class Dataset {
       return out;
     }
     // CSR: all of X once (under the gene cap), then a scan per gene
-    if (!this.csrP) {
-      this.csrP = Promise.all([this.read('X/indptr'), this.read('X/indices'), this.read('X/data')]).then(([ptr, idx, data]) => ({ ptr, idx, data }));
-      this.csrP.catch(() => (this.csrP = null));
-    }
-    const { ptr, idx, data } = await this.csrP;
+    const { ptr, idx, data } = await this.keep('csr', () =>
+      Promise.all([this.read('X/indptr'), this.read('X/indices'), this.read('X/data')]).then(([ptr, idx, data]) => {
+        checkCsr(ptr as Exclude<Values, string[]>, idx as Exclude<Values, string[]>, data.length, nObs, nVars);
+        return { ptr, idx, data };
+      }),
+    );
     const p = ptr as Float64Array;
     const ix = idx as Int32Array;
     const d = data as Float32Array;
     for (let r = 0; r < nObs; r++) {
-      for (let k = p[r]; k < p[r + 1]; k++) {
+      const end = Math.min(p[r + 1], ix.length);
+      for (let k = p[r]; k < end; k++) {
         if (ix[k] === j) {
           out[r] = d[k];
           break;
@@ -458,6 +478,22 @@ export class Dataset {
       }
     }
     return out;
+  }
+}
+
+/** A CSR X as read: indptr of nRows + 1 integers from 0, in order, ending at the number of stored values (indices and
+ *  data alike); every column index within nCols. Throws malformed otherwise (a gene scan then never runs). */
+function checkCsr(ptr: Exclude<Values, string[]>, idx: Exclude<Values, string[]>, nData: number, nRows: number, nCols: number) {
+  if (ptr.length !== nRows + 1 || ptr[0] !== 0) throw malformed('bad indptr of X');
+  for (let r = 0; r < nRows; r++) {
+    const a = ptr[r];
+    const b = ptr[r + 1];
+    if (!(Number.isInteger(b) && b >= a)) throw malformed('bad indptr of X');
+  }
+  if (ptr[nRows] !== idx.length || idx.length !== nData) throw malformed('indptr of X does not match its values');
+  for (let k = 0; k < idx.length; k++) {
+    const j = idx[k];
+    if (!(Number.isInteger(j) && j >= 0 && j < nCols)) throw malformed('a gene index out of range in X');
   }
 }
 

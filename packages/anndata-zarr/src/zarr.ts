@@ -4,7 +4,7 @@
 // size); an array that fails is kept as a refused node with the reason, and is never requested.
 import { blosc, inflate, stripCrc32c, vlenUtf8, zstd } from './codecs';
 import { malformed, refused, ZarrError } from './errors';
-import { get, getTail, type HttpContext } from './http';
+import { get, getTail, type Budget, type HttpContext } from './http';
 import type { Limits } from './limits';
 
 export type DType = 'bool' | 'int8' | 'uint8' | 'int16' | 'uint16' | 'int32' | 'uint32' | 'int64' | 'uint64' | 'float32' | 'float64' | 'string';
@@ -132,7 +132,8 @@ function checkSizes(path: string, shape: number[], chunk: number[], dtype: DType
   if (prod(shape) > limits.maxArrayElements) throw new Refusal('shape', `${prod(shape)} elements`);
   if (chunk.length !== shape.length || chunk.some((c) => c < 1)) throw new Refusal('chunk', `chunk ${chunk.join('×')}`);
   const items = prod(chunk);
-  const bytes = items * (ITEMSIZE[dtype] || 1);
+  // strings: 8 bytes each at least (a reference; a fill chunk of '' costs that much too)
+  const bytes = items * (ITEMSIZE[dtype] || 8);
   if (bytes > limits.maxChunkBytes) throw new Refusal('chunk', `chunk of ${bytes} bytes in ${path}`);
 }
 
@@ -383,8 +384,19 @@ function fromBytes(b: Uint8Array, dtype: DType, n: number, little: boolean): Val
   return out;
 }
 
-/** Undo the bytes → bytes codecs (last applied first), then the array codec. */
-async function decodeChunk(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: number, limits: Limits): Promise<Values> {
+/** Undo the bytes → bytes codecs (last applied first), then the array codec. Whatever a decoder trips on in bytes
+ *  that don't hold together is malformed (not a network failure). Strings: their UTF-8 bytes go on the view's
+ *  decoded count (the 8 bytes each were counted before the request). */
+async function decodeChunk(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: number, limits: Limits, budget: Budget): Promise<Values> {
+  try {
+    return await decodeChunkBytes(raw, c, dtype, n, limits, budget);
+  } catch (e) {
+    if (e instanceof ZarrError) throw e;
+    throw malformed(`bad chunk: ${e instanceof Error ? e.name : 'error'}`);
+  }
+}
+
+async function decodeChunkBytes(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: number, limits: Limits, budget: Budget): Promise<Values> {
   const isStr = c.values.kind === 'vlen-utf8';
   const expect = isStr ? null : n * ITEMSIZE[dtype];
   let b = raw;
@@ -399,7 +411,10 @@ async function decodeChunk(raw: Uint8Array, c: ChunkCodecs, dtype: DType, n: num
     else if (codec.kind === 'zlib') b = await inflate(b, 'deflate', want, limits.maxChunkBytes);
     else b = await blosc(b, want, limits.maxChunkBytes);
   }
-  if (c.values.kind === 'vlen-utf8') return vlenUtf8(b, n, limits.maxStringBytes);
+  if (c.values.kind === 'vlen-utf8') {
+    budget.addDecoded(Math.max(0, b.length - 4 - 4 * n));
+    return vlenUtf8(b, n, limits.maxStringBytes);
+  }
   return fromBytes(b, dtype, n, c.values.little);
 }
 
@@ -439,21 +454,37 @@ async function shardIndex(s: Store, ctx: HttpContext, a: ArrayNode, url: string)
   }
 }
 
-/** A chunk of fill values. */
-function fillChunk(a: ArrayNode, n: number): Values {
-  const out = alloc(a.dtype, n);
-  if (Array.isArray(out)) out.fill(typeof a.fill === 'string' ? a.fill : '');
-  else {
-    const f = typeof a.fill === 'number' ? a.fill : a.fill ? 1 : 0;
-    if (f !== 0) (out as Float64Array).fill(f);
+/** The fill value into the part of `out` (C order over `sel`) that chunk `cc` (shape `cs`) covers: nothing is
+ *  allocated for the chunk, however large it says it is. */
+function fillPart(out: Values, a: ArrayNode, cc: number[], cs: number[], sel: [number, number][]) {
+  const f = a.fill;
+  if (f === '' || f === 0 || f === false) return; // what alloc() starts with
+  const v = typeof f === 'string' ? f : typeof f === 'number' ? f : 1;
+  const o0 = cc.map((c, d) => c * cs[d]);
+  const dst = out as unknown as (string | number)[];
+  if (cs.length === 1) {
+    const x0 = Math.max(sel[0][0], o0[0]);
+    const x1 = Math.min(sel[0][1], o0[0] + cs[0]);
+    for (let i = x0; i < x1; i++) dst[i - sel[0][0]] = v;
+    return;
   }
-  return out;
+  const w = sel[1][1] - sel[1][0];
+  const r0 = Math.max(sel[0][0], o0[0]);
+  const r1 = Math.min(sel[0][1], o0[0] + cs[0]);
+  const c0 = Math.max(sel[1][0], o0[1]);
+  const c1 = Math.min(sel[1][1], o0[1] + cs[1]);
+  for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) dst[(r - sel[0][0]) * w + c - sel[1][0]] = v;
 }
 
 /** One unit to fetch and decode: a chunk (in a shard or alone), its grid coordinates and element count. */
 interface ChunkJob {
   coords: number[];
   shape: number[];
+}
+
+/** How many (inner) chunks of shape `cs` `sel` touches. */
+function chunkCount(cs: number[], sel: [number, number][]): number {
+  return prod(sel.map(([a, b], d) => (b > a ? Math.ceil(b / cs[d]) - Math.floor(a / cs[d]) : 0)));
 }
 
 /** Coordinates of the (inner) chunks of shape `cs` that `sel` ([start, end) per dimension) touches. */
@@ -504,19 +535,27 @@ export async function readArray(s: Store, ctx: HttpContext, path: string, sel?: 
   const box: [number, number][] = sel ?? a.shape.map((n) => [0, n] as [number, number]);
   if (box.length !== a.shape.length || box.some(([x, y], d) => x < 0 || y > a.shape[d] || x > y)) throw new ZarrError('malformed', `bad selection of ${path}`);
   const n = prod(box.map(([x, y]) => y - x));
-  if (n * (ITEMSIZE[a.dtype] || 8) > s.limits.maxReadBytes) throw refused('decoded-bytes', `${n} elements of ${path}`);
-  const out = alloc(a.dtype, n);
-  if (!n) return out;
+  const item = ITEMSIZE[a.dtype] || 8;
+  if (n * item > s.limits.maxReadBytes) throw refused('decoded-bytes', `${n} elements of ${path}`);
+  if (!n) return alloc(a.dtype, 0);
   if (a.dtype === 'string' && a.shape.length !== 1) throw refused('shape', 'strings in 2D');
   const unit = a.sharding ? a.sharding.inner : a.chunks;
   const nUnit = prod(unit);
+  // before any request: each chunk the read touches is fetched and decoded whole
+  const touched = chunkCount(unit, box);
+  if (touched > s.limits.maxChunksPerRead) throw refused('chunks', `${touched} chunks of ${path} for one read`);
+  const decoded = touched * nUnit * item;
+  if (decoded > s.limits.maxReadBytes) throw refused('decoded-bytes', `${touched} chunks of ${nUnit} elements of ${path} for one read`);
+  if (!ctx.budget.fits(a.sharding ? 1 : touched)) throw refused('requests', `${touched} chunks of ${path}: over the view's requests`);
+  ctx.budget.addDecoded(decoded);
+  const out = alloc(a.dtype, n);
   const jobs: ChunkJob[] = chunksFor(unit, box).map((coords) => ({ coords, shape: unit }));
   if (!a.sharding) {
     await Promise.all(
       jobs.map(async (j) => {
         const raw = await get(ctx, chunkUrl(s, a, j.coords));
-        const vals = raw ? await decodeChunk(raw, a.codecs!, a.dtype, nUnit, s.limits) : fillChunk(a, nUnit);
-        place(out, vals, j.coords, unit, box);
+        if (!raw) return fillPart(out, a, j.coords, unit, box);
+        place(out, await decodeChunk(raw, a.codecs!, a.dtype, nUnit, s.limits, ctx.budget), j.coords, unit, box);
       }),
     );
     return out;
@@ -545,7 +584,7 @@ export async function readArray(s: Store, ctx: HttpContext, path: string, sel?: 
         return { j, off, len };
       });
       const present = located.filter((x) => x.off >= 0).sort((p, q) => p.off - q.off);
-      for (const x of located) if (x.off < 0) place(out, fillChunk(a, nUnit), x.j.coords, unit, box);
+      for (const x of located) if (x.off < 0) fillPart(out, a, x.j.coords, unit, box);
       // runs of chunks stored back to back (small gaps read through), each at most the request cap
       const runs: (typeof present)[] = [];
       for (const x of present) {
@@ -562,7 +601,7 @@ export async function readArray(s: Store, ctx: HttpContext, path: string, sel?: 
           const bytes = await get(ctx, url, { start, end: last.off + last.len - 1 });
           if (!bytes) throw malformed(`shard gone: ${url}`);
           for (const x of run) {
-            const vals = await decodeChunk(bytes.subarray(x.off - start, x.off - start + x.len), sh.codecs, a.dtype, nUnit, s.limits);
+            const vals = await decodeChunk(bytes.subarray(x.off - start, x.off - start + x.len), sh.codecs, a.dtype, nUnit, s.limits, ctx.budget);
             place(out, vals, x.j.coords, unit, box);
           }
         }),

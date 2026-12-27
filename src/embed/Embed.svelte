@@ -10,7 +10,7 @@
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, numbers, categories, findBasis, type Resolved } from './resolve';
-  import { checkSrc, openDataset, readFailure, failureOf, Arrays, type Failure, type ReadFailure } from './session';
+  import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, type Failure, type ReadFailure } from './session';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
   import { scatterModel, distData, type ScatterModel, type DistData } from './draw';
@@ -123,7 +123,8 @@
   }
   const exploreHref = $derived.by(() => {
     if (!viewerBase || phone) return '';
-    const src = params.full ?? params.src;
+    // built from an address that passed the same check as src (full, else src)
+    const src = exploreSource(params.src, params.full, BLOCKED_HOSTS);
     if (!src) return '';
     if (!shown) return `${viewerBase}#${serialize({ src })}`;
     const short = shownParams(shown, params);
@@ -140,6 +141,8 @@
   let slowT: ReturnType<typeof setTimeout> | undefined;
   async function start() {
     const my = ++gen;
+    arrays?.stop();
+    arrays = null;
     readyPosted = false;
     fail = null;
     ds = null;
@@ -176,14 +179,17 @@
   async function show(p: Params, firstDraw = false) {
     if (!arrays || !summary) return;
     const my = gen;
+    const mine = ++shows;
     const a = arrays;
+    // a view of its own: its byte budget, and the last view's requests aborted
+    a.view();
     busy = true;
     readFail = null;
     try {
       const genes = new Map<string, number | null>();
       if (summary.genes !== 'none') for (const g of genesAsked(p)) genes.set(g, await a.findGene(g));
       const r = resolve(summary, p, genes);
-      if (my !== gen) return;
+      if (my !== gen || mine !== shows) return;
       if (r.noEmbedding || r.geneCopy) {
         res = r;
         scatter = null;
@@ -193,7 +199,7 @@
         return;
       }
       const built = await build(a, r.shown, genes);
-      if (my !== gen) return;
+      if (my !== gen || mine !== shows) return;
       res = r;
       scatter = built.scatter;
       dist = built.dist;
@@ -201,7 +207,7 @@
       colorName = built.colorName;
       done(p, firstDraw);
     } catch (e) {
-      if (my !== gen) return;
+      if (my !== gen || mine !== shows) return;
       if (firstDraw && !scatter && !dist) {
         // the first draw: nothing to keep; a network failure is the reach state
         if (readFailure(e, '').kind === 'network') return failed(failureOf(e, host));
@@ -209,10 +215,12 @@
       readFail = readFailure(e, failedName);
       phase = 'ready';
     } finally {
-      if (my === gen) busy = false;
+      if (my === gen && mine === shows) busy = false;
     }
   }
   let failedName = '';
+  /** shows started: only the last one draws (an earlier one is aborted) */
+  let shows = 0;
   function done(p: Params, firstDraw: boolean) {
     phase = 'ready';
     good = p;
