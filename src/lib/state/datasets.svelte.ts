@@ -651,7 +651,9 @@ class Datasets {
       live: null,
       storedSource: c.source,
       adopting: true,
-      openedAt: Date.now(),
+      // not opened yet: its entry's day stays until a load succeeds (records.entered); a Load in progress or failed
+      // leaves its row where it was
+      openedAt: records.get(entry)?.openedAt ?? 0,
       savedAt: null,
       entry,
     };

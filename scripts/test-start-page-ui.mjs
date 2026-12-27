@@ -107,7 +107,10 @@ await runtime.boot();
   has(h, 'data-start="true"', 'the start page in the workspace frame');
   has(h, 'data-rail', 'the rail is on');
   has(h, 'data-start-page', 'Analyze shows the start page');
-  ok(/<header[^>]*>[\s\S]*?Open data[\s\S]*?Startup details/.test(h), 'the start header: Open data, Startup details');
+  const header = /<header[^>]*>[\s\S]*?<\/header>/.exec(h)?.[0] ?? '';
+  ok(header.includes('Startup details') && header.includes('Third-party notices'), 'the start header: its links');
+  ok(!text(header).includes('Open data') && !/class="label"/.test(header), 'no page name in the header');
+  ok(/<h1[^>]*>Open data<\/h1>/.test(h), 'the page title below');
   has(text(h), 'Backend', 'the start page keeps its Backend card');
   has(text(h), 'Browser runtime', 'and its Browser runtime card');
   hasnt(h, 'data-stored', 'no browser copy: no Stored in this browser');
@@ -141,14 +144,19 @@ await runtime.boot();
   await dp.refresh();
   let h = html(Picker, { header: false });
   has(h, 'data-stored', 'Stored in this browser shows');
-  ok(h.indexOf('data-stored') < h.indexOf('Data source') || !h.includes('data-examples'), 'above Example datasets');
+  const side = h.indexOf('class="side"');
+  ok(side > 0 && h.indexOf('aria-label="Selected data"', side) > side && h.indexOf('data-stored', side) > h.indexOf('aria-label="Selected data"', side), 'the right column, under Selected data');
+  ok(!h.includes('data-examples') || h.indexOf('data-examples') > h.indexOf('data-stored'), 'Example datasets back in the main column, below');
   eq(storedNames(h), ['pbmc-12k', 'lung-fibroblasts', 'bladder-atlas'], '3 rows, most recently opened first');
   has(h, '>Datasets →<', 'footer: "Datasets →"');
   const first = rowNamed('pbmc-12k');
-  has(h, `<span class="muted sc-num">${storedFacts(first.shape, first.e.copy.bytes)}</span>`, 'line 1: the muted facts (numbers: sc-num)');
+  const li0 = h.slice(h.indexOf(`data-stored-row="${first.id}"`), h.indexOf('</li>', h.indexOf(`data-stored-row="${first.id}"`)));
+  ok(/<div class="l1">\s*<span class="name"[^>]*>pbmc-12k<\/span>\s*<button[^>]*data-stored-act="load"/.test(li0), 'line 1: the name, Load on the right');
+  has(li0, `<span class="sc-num">${storedFacts(first.shape, first.e.copy.bytes)}</span> · <span class="sc-num" title="`, 'line 2: the muted facts, then the day (sc-num)');
   eq(storedFacts(first.shape, first.e.copy.bytes), `18,518 × 8,799 · 120${NB}MB`, 'the facts: "18,518 × 8,799 · 120 MB"');
   ok(/class="name"[^>]*>pbmc-12k</.test(h) && !/class="name[^"]*sc-num/.test(h), 'the name: no tabular figures');
-  has(h, `<span class="when muted sc-num"`, 'the last opened day, muted');
+  ok(/<span class="l2" data-stored-facts/.test(li0) && /data-stored-when/.test(li0), 'line 2, muted, with the day');
+  ok(/title="[A-Z][a-z]{2} \d{1,2}, \d\d:\d\d"[^>]*data-stored-when/.test(li0), 'the day\'s tooltip: the full time');
   has(text(h), dayText(first.opened), `as "Dec 24" (${dayText(first.opened)})`);
   ok(/^[A-Z][a-z]{2} \d{1,2}$/.test(dayText(first.opened)), 'month and day only');
   eq((h.match(/data-stored-act="load"/g) ?? []).length, 3, 'a Load each');
@@ -228,6 +236,47 @@ await runtime.boot();
   section('5. Unload of the last dataset: the start page, rail on');
 }
 
+// ================================================================ 5b. Load keeps the row in place until it succeeds
+{
+  const order = () => storedRows().map((r) => [r.name, r.opened]);
+  const before = order();
+  const third = storedRows()[2];
+  eq(third.name, 'bladder-atlas', 'the third row');
+  // in progress: the same order, the same day
+  void dp.load(third);
+  await until(() => datasets.rowLoad?.done > 0, 'loading');
+  eq(order(), before, 'while it loads: the order and the days unchanged');
+  eq(storedNames(html(Picker, { header: false })), before.map(([n]) => n), 'rendered: the row where it was');
+  ui.goto('datasets');
+  const storedIds = () => dp.sections.find((g) => g.id === 'stored').rows.map((r) => [r.name, r.opened]);
+  const dsBefore = storedIds();
+  eq(dsBefore.map(([n]) => n).slice(0, 3), before.slice(0, 3).map(([n]) => n), 'the Datasets page: the same order');
+  ui.goto('analyze');
+  await until(() => idle() && datasets.current, 'loaded');
+  eq([datasets.current.name, storedRows()[0]?.name === 'bladder-atlas'], ['bladder-atlas', false], 'open now: not a Stored row');
+  ok(dp.rowOf(records.get(third.id)).opened > before[0][1], 'opened: today, after the load');
+  await datasets.doUnload([datasets.current.id]);
+  await until(() => idle(), 'unloaded');
+  datasets.toStartPage();
+  eq(storedRows()[0].name, 'bladder-atlas', 'after a successful open: first');
+  // failed: nothing moves
+  const failBefore = order();
+  const dsFailBefore = storedIds();
+  const fourth = storedRows()[3];
+  mock.restoreFails = 1;
+  void dp.load(fourth);
+  await until(() => datasets.rowLoad?.done > 0 || datasets.rowError, 'loading');
+  eq(order(), failBefore, 'a failing load: nothing moves while it loads');
+  await until(() => datasets.rowError && idle(), 'failed');
+  eq(order(), failBefore, 'failed: the order and the days unchanged');
+  ui.goto('datasets');
+  eq(storedIds(), dsFailBefore, 'the Datasets page: the Stored section sorted the same, the same days');
+  ok(dp.rowOf(records.get(fourth.id)).opened === fourth.opened, 'the Datasets page: its Last opened unchanged');
+  ui.goto('analyze');
+  datasets.rowError = null;
+  section('5b. Load keeps the row in place until it succeeds');
+}
+
 // ================================================================ 6. a failed load: the error on the row, Retry
 {
   const row = rowNamed('lung-fibroblasts');
@@ -243,8 +292,10 @@ await runtime.boot();
   const li = h.slice(at, h.indexOf('</li>', at));
   has(text(li), "Can't load lung-fibroblasts · browser copy unreadable", 'on the row');
   has(li, 'role="alert"', 'as an alert');
-  has(li, 'data-stored-act="retry"', 'with Retry');
-  hasnt(li, 'data-stored-act="load"', 'in place of Load');
+  ok(/<div class="l1">\s*<span class="name"[^>]*>lung-fibroblasts<\/span>\s*<button[^>]*data-stored-act="retry"[^>]*>Retry<\/button>\s*<\/div>/.test(li), "Retry in Load's place, line 1");
+  hasnt(li, 'data-stored-act="load"', 'no Load');
+  ok(/<span class="l2 err" role="alert"[^>]*>Can't load lung-fibroblasts/.test(li.replace(/&#39;/g, "'")), 'the error on line 2');
+  hasnt(li, 'data-stored-facts', 'in place of the facts');
   void dp.load(rowNamed('lung-fibroblasts'));
   eq(datasets.rowError, null, 'Retry: the error goes');
   await until(() => idle() && datasets.current, 'Retry loads it');

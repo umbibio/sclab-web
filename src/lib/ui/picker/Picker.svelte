@@ -8,8 +8,8 @@
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
      workspace already runs Python); the host (Workspace) shows the size check over it. `header` false: the start page
      inside the workspace's frame with nothing open (docs/contracts/start-page.md): the frame has the header (StartHeader)
-     and the rail; the page scrolls in its box. "Stored in this browser" (StoredDatasets) above Example datasets, on the
-     start page only. -->
+     and the rail; the page scrolls in its box. "Stored in this browser" (StoredDatasets) in the right column under Selected
+     data, on the start page only. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -80,7 +80,7 @@
 
 <div class="page" class:inset={embedded || !header} data-start-page={!embedded || undefined}>
   {#if !embedded && header}
-    <StartHeader label="Open data" />
+    <StartHeader />
   {/if}
 
   <main>
@@ -168,10 +168,10 @@
 
       <div class="side">
         {#if !tabNa}<SelectedData />{/if}
+        {#if !embedded}<StoredDatasets />{/if}
       </div>
     </div>
 
-    {#if !embedded}<StoredDatasets />{/if}
     <ExampleDatasets />
   </main>
 </div>

@@ -188,7 +188,7 @@
                     </button>
                     {#if !g.n}<span class="sec-empty">{g.empty}</span>{/if}
                     {#if !g.n && g.id === 'open' && !dp.query.trim()}
-                      <button type="button" class="link" data-sc="link" data-dsp-open-empty onclick={() => dp.openData()}>{DS_TEXT.openBtn}</button>
+                      <button type="button" class="link sec-open" data-sc="link" data-dsp-open-empty onclick={() => dp.openData()}>{DS_TEXT.openBtn}</button>
                     {/if}
                   </span>
                 </div>
@@ -538,6 +538,10 @@
   }
   .sec-empty {
     color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  /* the Open section's "Open…" beside "No datasets open": its size */
+  .link.sec-open {
     font-size: var(--sc-fs-sm);
   }
   .row {

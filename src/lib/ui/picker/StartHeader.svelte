@@ -1,6 +1,7 @@
-<!-- The start page's header (Picker.dc.html): the logo, the page's label, then "Back to <dataset>" (an open that failed
-     after leaving one), Startup details, Third-party notices, Report a problem and Troubleshoot. Over the rail and every
-     page with nothing open (docs/contracts/start-page.md), and on the Picker alone. -->
+<!-- The start page's header (Picker.dc.html): the logo and the links only, no page name (Mockups review 2026-12-27; the
+     page's title is below): "Back to <dataset>" (an open that failed after leaving one), Startup details, Third-party
+     notices, Report a problem and Troubleshoot. Over the rail and every page with nothing open
+     (docs/contracts/start-page.md), and on the Picker alone. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -10,8 +11,6 @@
   import AppHeader from '../common/AppHeader.svelte';
   import { REPORT_TEXT } from '../../reportProblem';
   import { reportProblem } from '../../state/reportProblem.svelte';
-
-  let { label }: { label: string } = $props();
 
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
   const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
@@ -23,7 +22,7 @@
   }
 </script>
 
-<AppHeader {label}>
+<AppHeader>
   {#if backTo}
     <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
   {/if}

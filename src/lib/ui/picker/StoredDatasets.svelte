@@ -1,9 +1,10 @@
 <!-- The start page's "Stored in this browser" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
-     data"): the Datasets page's Stored entries (a browser copy), most recently opened first, up to 5, in the hairline
-     rows of Example datasets, above them. Line 1: the name and, muted, "18,518 × 8,799 · 120 MB"; on the right the last
-     opened day ("Dec 24", muted), then Load: the Datasets page's Load (datasetsPage.load), the whole row too. Loading:
-     "Loading · 40 of 120 MB" in Load's place; then Analyze. A failed load: "Can't load <name> · <detail>" with Retry.
-     Footer "All 12 datasets →" (more than 5) or "Datasets →": the Datasets page. None stored: no section. -->
+     data", review 2026-12-27): the Datasets page's Stored entries (a browser copy), most recently opened first, up to 5,
+     in the right column under Selected data. Two lines a row: the name with Load on the right; muted "18,518 × 8,799 ·
+     120 MB · Dec 26" (the day's tooltip: the full time). Load is the Datasets page's Load (datasetsPage.load), the whole
+     row too. Loading: line 2 reads "Loading · 40 of 120 MB"; then Analyze. A failed load: line 2 "Can't load <name> ·
+     <detail>", Retry in Load's place. Footer "All 12 datasets →" (more than 5) or "Datasets →": the Datasets page. None
+     stored: no section. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -49,23 +50,16 @@
         <!-- the whole row loads it; keyboard users have its button -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         <li class="row" class:off={busy || !!block} data-stored-row={row.id} aria-busy={!!ld} onclick={() => load(row)}>
-          <div class="lines">
-            <span class="l1"><span class="name" title={row.name}>{row.name}</span>{#if facts}<span class="muted sc-num">{facts}</span>{/if}</span>
-            {#if err}
-              <span class="err" role="alert">
-                <Icon name="x" size={16} style="color:var(--sc-danger);flex:0 0 auto;margin-top:2px" />
-                <span class="err-text">{err}</span>
-                <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act="retry" disabled={busy || !!block} title={block || undefined}>{T.retry}</button>
-              </span>
-            {/if}
+          <div class="l1">
+            <span class="name" title={row.name}>{row.name}</span>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block} title={block || undefined}>{err ? T.retry : T.load}</button>
           </div>
-          <span class="when muted sc-num" title={whenText(row.opened)}>{dayText(row.opened)}</span>
           {#if ld}
-            <span class="loading muted sc-num" role="status" data-stored-loading>
-              <Icon name="loader-circle" size={16} spin />{T.loading(ld.done, ld.total)}
-            </span>
-          {:else if !err}
-            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act="load" disabled={busy || !!block} title={block || undefined}>{T.load}</button>
+            <span class="l2 loading sc-num" role="status" data-stored-loading><Icon name="loader-circle" size={14} spin />{T.loading(ld.done, ld.total)}</span>
+          {:else if err}
+            <span class="l2 err" role="alert" data-stored-error>{err}</span>
+          {:else}
+            <span class="l2" data-stored-facts>{#if facts}<span class="sc-num">{facts}</span>{' · '}{/if}<span class="sc-num" title={whenText(row.opened)} data-stored-when>{dayText(row.opened)}</span></span>
           {/if}
         </li>
       {/each}
@@ -75,6 +69,7 @@
 {/if}
 
 <style>
+  /* a card of the right column, as Selected data */
   .stored {
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);
@@ -91,8 +86,8 @@
   }
   .row {
     display: flex;
-    align-items: center;
-    gap: var(--sc-s-3);
+    flex-direction: column;
+    gap: var(--sc-s-half);
     padding: var(--sc-s-2) 0;
     border-top: 1px solid var(--sc-line-soft);
     cursor: pointer;
@@ -103,18 +98,11 @@
   .row.off {
     cursor: default;
   }
-  .lines {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-half);
-  }
   .l1 {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--sc-s-2);
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sc-s-3);
     min-width: 0;
   }
   .name {
@@ -125,33 +113,19 @@
     font-weight: var(--sc-fw-semibold);
     color: var(--sc-ink);
   }
-  .muted {
+  .l2 {
+    min-width: 0;
     font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
     color: var(--sc-muted);
   }
-  .when {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-  .loading {
-    flex: 0 0 auto;
-    display: inline-flex;
+  .l2.loading {
+    display: flex;
     align-items: center;
     gap: var(--sc-s-1);
-    white-space: nowrap;
   }
-  .err {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--sc-s-2);
-    margin-top: var(--sc-s-1);
-    font-size: var(--sc-fs-sm);
+  .l2.err {
     color: var(--sc-danger);
-  }
-  .err-text {
-    flex: 1 1 auto;
-    min-width: 0;
-    line-height: var(--sc-lh-body);
   }
   .all {
     align-self: flex-start;

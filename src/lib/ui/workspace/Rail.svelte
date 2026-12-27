@@ -95,9 +95,12 @@
     text-align: center;
     cursor: pointer;
   }
+  /* needs a dataset: icon and label at 45%, no hover (tokens.css skips aria-disabled), the default cursor */
   button.off {
-    color: var(--sc-rail-faint, var(--sc-faint));
-    cursor: not-allowed;
+    cursor: default;
+  }
+  button.off > :global(*) {
+    opacity: 0.45;
   }
   /* the footer under the last item: the version, monospace 11 px muted; wraps after "-" in the 72 px rail */
   .divider {

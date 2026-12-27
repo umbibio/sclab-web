@@ -46,7 +46,6 @@
   import { runtime } from '../../state/runtime.svelte';
   import TopBar from './TopBar.svelte';
   import StartHeader from '../picker/StartHeader.svelte';
-  import { NAV_TEXT } from '../../pages';
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
   import DatasetsPage from '../datasets/DatasetsPage.svelte';
@@ -77,7 +76,7 @@
 
 <div class="root" data-start={start || undefined}>
   {#if start}
-    <StartHeader label={section === 'analyze' ? 'Open data' : NAV_TEXT[section]} />
+    <StartHeader />
   {:else}
     <TopBar />
   {/if}
