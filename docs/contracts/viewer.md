@@ -88,6 +88,18 @@ Kept: plots and Genes, selection and its modifiers, Copy link and view links, Pi
 Code, Results (read only) when the data has them. The inspector shows Plot, Select and Views (Results when present);
 Select is selection only.
 
+A `.zarr` opens with `dataset.view` (read in place, view only), in the viewer and in the full app. A gene's values
+come from the store without loading when `dataset.inspect` says `gene_columns`: sclab's `write_web_zarr` stores
+(`X/csc`, the gene-major copy of X) and its previews (sclab 0.5.0.dev101, root attribute
+`"sclab": {"preview": true, "x": "csc" | "none"}`; no layers, varm, obsp, varp or raw):
+
+- `x="csc"`: X itself is the gene-major matrix (no CSR, no `X/csc`): `gene_columns` true, gene colour, Genes and a gene
+  on an axis read it (sclab's `gene_values`), Load reads it as a column-major X;
+- `x="none"`: no X. Opens view only with obs, obsm and var (the shape from obs and var); `gene_columns` false; Layer
+  roles pending ("Set layer roles first"), with nothing to choose; a gene's values (gene colour, Genes, a gene on an
+  axis, dot plots) and Load are refused with "No expression matrix · the file has no X and no layers", the reason
+  `dataset.open` gives for such a file.
+
 Removed features are refused at the source, not only left out of the layout (`src/lib/viewer/mode.ts`):
 
 - the backend: only the read-only calls of `VIEWER_CALLS` reach Python (reading the dataset, plots, genes, columns,

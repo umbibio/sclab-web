@@ -1852,7 +1852,8 @@ export interface DatasetInfo {
   can_cap_barcodes: boolean;
   /** zarr: what X and the layers would take loaded (`dataset.load`; the summary's `load_bytes`) */
   load_bytes?: number;
-  /** zarr: the store has X/csc, so a gene's values read without loading (sclab.io.write_web_zarr) */
+  /** zarr: a gene's values read without loading: the store has X/csc (sclab.io.write_web_zarr), or X is itself
+   *  column-major (sclab dev101's x="csc" preview); false for an x="none" preview (no X) */
   gene_columns?: boolean;
   /** mtx folder: the file names it still lacks to be read ([] = readable; sclab.io.mtx_missing) */
   missing?: string[];
