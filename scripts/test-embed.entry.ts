@@ -1,0 +1,13 @@
+// Entry for scripts/test-embed.mjs (SSR build): the embed's pure modules and two components rendered to HTML.
+export { render } from 'svelte/server';
+export * from '../src/embed/params';
+export * from '../src/embed/messages';
+export * from '../src/embed/resolve';
+export * from '../src/embed/session';
+export { toPlotColor } from '../src/embed/color';
+export { EMBED_TEXT } from '../src/embed/text';
+export { default as Picker } from '../src/embed/Picker.svelte';
+export { default as Legend } from '../src/embed/Legend.svelte';
+export { default as Embed } from '../src/embed/Embed.svelte';
+export { encodeFragment } from '../src/lib/state/viewLink';
+export { DEFAULT_LIMITS } from '../packages/anndata-zarr/src/index';

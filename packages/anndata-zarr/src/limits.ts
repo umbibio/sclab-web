@@ -26,7 +26,7 @@ export interface Limits {
   /** decoded bytes a gene read may fetch from a store without a gene-major X (all of a CSR X, or a dense X's column
    *  of chunks): the gene cap; over it, genes need a gene-indexed copy */
   maxCellOrderedGeneBytes: number;
-  /** one request, headers and body (ms) */
+  /** a request's wait for its answer, and the longest pause in its body (ms) */
   timeoutMs: number;
 }
 
@@ -38,10 +38,10 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   maxRequestBytes: 64_000_000,
   maxMetadataBytes: 16_000_000,
   maxReadBytes: 256_000_000,
-  maxViewBytes: 256_000_000,
+  maxViewBytes: 64_000_000,
   maxCategories: 10_000,
   maxStringBytes: 16_384,
-  maxCellOrderedGeneBytes: 64_000_000,
+  maxCellOrderedGeneBytes: 16_000_000,
   timeoutMs: 8_000,
 });
 

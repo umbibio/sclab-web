@@ -1,0 +1,298 @@
+// The embed (SPEC.md §2; src/embed/, embed.html, vite.embed.config.ts, public-embed/_headers):
+//   1. parameters: the fragment wins over the query, enums and bounds, a view link's payload read first, the short
+//      form written back (`:`, `/`, `,` kept), the payload Explore carries;
+//   2. host messages: only {sclab: 1, type} of the four host types, every field checked, nothing else (no eval, no
+//      prototype tricks); the parent window only;
+//   3. resolving a view against a store: defaults, names the data lacks (the note), labels-only and gene-copy
+//      stores, no embedding, the stand-ins for the later plot types;
+//   4. the load checks and states (§2.6) against the local fixture server: address refusals without a request,
+//      unreachable (no CORS), timeout, HTTP 503, not Zarr, not consolidated, not AnnData, too large;
+//   5. dataset strings are text: no {@html} in the embed but its own icons; the picker and the legend rendered with
+//      HTML in names (SSR) show it escaped; the waiting state renders;
+//   6. the build: no Pyodide, no worker, no WebAssembly, no storage or cookies, no dev fixture mapping; embed.js a
+//      classic script; the CSP headers file (script-src 'self', connect-src https:, frame-ancestors *, no COOP/COEP);
+//      noindex in the page and the headers.
+//
+//   node scripts/test-embed.mjs        (fixtures: made with .venv-kernel's Python when missing)
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { corsFetch } from './cors-fetch.mjs';
+import { ensureFixtures, serveFixtures } from './zarr-fixture-server.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FIX = resolve(process.env.SCLAB_FIXTURES ?? '/tmp/claude-1001/zarr-fixtures');
+ensureFixtures(root, FIX);
+const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'test-embed-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'error',
+  publicDir: false,
+  plugins: [svelte()],
+  ssr: { noExternal: true },
+  build: { outDir: join(tmp, 'ssr'), emptyOutDir: true, minify: false, ssr: join(root, 'scripts/test-embed.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'e.js' } } },
+});
+const E = await import(pathToFileURL(join(tmp, 'ssr', 'e.js')).href);
+const T = E.EMBED_TEXT;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (v, what) => eq(!!v, true, what);
+
+// ---------------------------------------------------------------- 1. parameters
+{
+  const r = E.readParams('#src=https://a.example.org/x.zarr&color=cell_type', '?src=https://q.example.org/y.zarr&gene=CD3E&plot=violin');
+  eq(r.params.src, 'https://a.example.org/x.zarr', 'the fragment wins');
+  eq([r.params.gene, r.params.plot, r.params.color], ['CD3E', 'violin', 'cell_type'], 'the query fills what the fragment lacks');
+  eq(E.readParams('', '?src=https://q.example.org/y.zarr').params.src, 'https://q.example.org/y.zarr', 'query fallback');
+  const c = E.cleanParams({ plot: 'pie', fit: 'spline', start: 'later', frame: 'modal', dims: '2,2', title: 'x'.repeat(200), src: 'h'.repeat(3000), bogus: 1, gene: { a: 1 }, color: 'a\u0000b\u001fc' });
+  eq(c, { color: 'abc', fit: 'spline', title: 'x'.repeat(80), frame: 'modal' }, 'enums exact, bounds, unknown names and non-strings dropped, control characters out');
+  eq(E.cleanValue('dims', '3,1'), '3,1', 'dims');
+  eq(E.cleanValue('dims', '0,1'), undefined, 'dims from 1');
+  eq(E.cleanValue('genes', Array.from({ length: 20 }, (_, i) => `G${i}`).join(',')).split(',').length, 12, 'genes: 12 at most');
+  eq(E.cleanValue('genes', 'A,,A,B'), 'A,B', 'genes: no empties, no repeats');
+  eq(E.serialize({ title: 'Example atlas', src: 'https://data.example.org/atlas.zarr', color: 'a&b', genes: 'A,B' }), 'src=https://data.example.org/atlas.zarr&color=a%26b&genes=A,B&title=Example%20atlas', 'the short form: KEYS order, : / , kept');
+  // a view link's payload first, the short names over it
+  const frag = E.encodeFragment({ kind: 'plot', name: 'atlas.zarr', fp: '', plot: { data_key: 'X_pca', selected_axes_1: 'X_PCA 2', selected_axes_2: 'X_PCA 3', color: 'sample' } });
+  const v = E.readParams(`#src=https://a.example.org/x.zarr&${frag}&color=leiden`, '');
+  eq([v.params.plot, v.params.basis, v.params.dims, v.params.color], ['embedding', 'X_pca', '2,3', 'leiden'], 'payload then short names');
+  const d1 = E.encodeFragment({ kind: 'plot', name: 'a', fp: '', plot: { n_dimensions: '1D', dist: { v: 'gene:CD3E', layer: null, hist: 'hist', bins: 'auto', group: 'cell_type', gkind: 'strip', split: 'sample' } } });
+  const p1 = E.readParams(`#${d1}`, '').params;
+  eq([p1.plot, p1.gene, p1.group, p1.split], ['strip', 'CD3E', 'cell_type', 'sample'], 'a 1D payload');
+  eq(E.readParams('#src=https://a.example.org/x.zarr&v=9&view=abc', '').badLink, true, 'a newer or unreadable payload is flagged, the short names still read');
+  // the view written back, and the payload Explore carries
+  const shown = { plot: 'embedding', basis: 'X_umap', dims: [1, 2], color: 'cell_type', gene: null, genes: [], x: null, y: null, group: null, split: null, fit: 'loess', layer: null };
+  eq(E.serialize(E.shownParams(shown, { src: 'https://a.example.org/x.zarr' })), 'src=https://a.example.org/x.zarr&plot=embedding&basis=X_umap&color=cell_type', 'shown → short form');
+  const back = E.readParams(`#${E.linkFragment(shown, 'x.zarr', null)}`, '').params;
+  eq([back.plot, back.basis, back.color], ['embedding', 'X_umap', 'cell_type'], 'shown → payload → the same view');
+  const sel = { filters: { leiden: { type: 'in', values: ['1'] } }, shape: null };
+  eq(E.shownLink(shown, 'x.zarr', { kind: 'plot', name: 'x', fp: '', sel }).sel, sel, 'Explore passes a selection on unchanged');
+  eq(E.shortSays({ kind: 'plot', name: 'x', fp: '', sel }), false, 'with a selection: src + v + view');
+}
+
+// ---------------------------------------------------------------- 2. host messages
+{
+  eq(E.parseHostMessage({ sclab: 1, type: 'host', modal: true }), { type: 'host', modal: true }, 'host');
+  eq(E.parseHostMessage({ sclab: 1, type: 'frame', state: 'modal', focus: true }), { type: 'frame', state: 'modal', focus: true }, 'frame');
+  eq(E.parseHostMessage({ sclab: 1, type: 'frame', state: 'inline' }), { type: 'frame', state: 'inline', focus: false }, 'frame without focus');
+  eq(E.parseHostMessage({ sclab: 1, type: 'get' }), { type: 'get' }, 'get');
+  eq(E.parseHostMessage({ sclab: 1, type: 'set', params: { plot: 'violin', gene: 'CD3E', src: 'https://b.example.org/z.zarr', onload: 'alert(1)', plotx: 1 } }), { type: 'set', params: { src: 'https://b.example.org/z.zarr', plot: 'violin', gene: 'CD3E' } }, 'set: known names only, cleaned');
+  const bad = [
+    null,
+    'string',
+    [1],
+    { type: 'host', modal: true },
+    { sclab: '1', type: 'host', modal: true },
+    { sclab: 1, type: 'host' },
+    { sclab: 1, type: 'host', modal: 'true' },
+    { sclab: 1, type: 'frame', state: 'big' },
+    { sclab: 1, type: 'frame', state: 'modal', focus: 'yes' },
+    { sclab: 1, type: 'set', params: 'src=https://x' },
+    { sclab: 1, type: 'set', params: [1] },
+    { sclab: 1, type: 'set' },
+    { sclab: 1, type: 'eval', code: '1' },
+    { sclab: 1, type: 'ready' },
+    { sclab: 1, type: 'toString' },
+    Object.create({ sclab: 1, type: 'get' }),
+    new (class X { sclab = 1; type = 'get'; })(),
+  ];
+  for (const b of bad) eq(E.parseHostMessage(b), null, `refused: ${JSON.stringify(b)}`);
+  const polluted = JSON.parse('{"sclab":1,"type":"set","params":{"__proto__":{"src":"https://evil.example.org/"},"constructor":{"prototype":{"x":1}},"color":"a"}}');
+  const m = E.parseHostMessage(polluted);
+  eq(m.params, { color: 'a' }, 'set: __proto__ and constructor ignored');
+  eq({}.src, undefined, 'no prototype pollution');
+  // the parent only
+  const self = { parent: {} };
+  ok(E.fromParent({ source: self.parent }, self), 'from the parent');
+  ok(!E.fromParent({ source: {} }, self), 'not from another window');
+  const top = {};
+  top.parent = top;
+  ok(!E.fromParent({ source: top }, top), 'not framed: no host');
+  const src = readFileSync(join(root, 'src/embed/messages.ts'), 'utf8') + readFileSync(join(root, 'src/embed/Embed.svelte'), 'utf8');
+  ok(!/\beval\(|new Function|setTimeout\(\s*['"`]/.test(src), 'no eval, no Function, no string timers');
+}
+
+// ---------------------------------------------------------------- 3. resolving against a store; 4. load states
+const srv = await serveFixtures(FIX);
+const cf = () => corsFetch({ server: srv.url });
+const H = 'https://data.example.org';
+async function openFx(name, limits) {
+  const o = await E.openDataset(`${H}/${name}.zarr`, 'data.example.org', { blocked: [], fetch: cf(), limits });
+  if (!o.ok) throw new Error(`open ${name}: ${JSON.stringify(o.fail)}`);
+  return o.ds;
+}
+{
+  const ds = await openFx('small-csc');
+  const s = ds.summary;
+  const gm = async (p) => {
+    const m = new Map();
+    for (const g of E.genesAsked(p)) m.set(g, await ds.findGene(g));
+    return m;
+  };
+  const R = async (p) => E.resolve(s, p, await gm(p));
+  let r = await R({});
+  eq([r.shown.plot, r.shown.basis, r.shown.dims, r.shown.color, r.missing], ['embedding', 'X_umap', [1, 2], null, []], 'defaults: embedding of X_umap');
+  r = await R({ basis: 'pca', dims: '2,3', color: 'cell_type' });
+  eq([r.shown.basis, r.shown.dims, r.shown.color], ['X_pca', [2, 3], 'cell_type'], 'basis without X_, dims');
+  r = await R({ basis: 'X_tsne', color: 'nope', gene: 'NOTAGENE' });
+  eq([r.shown.basis, r.shown.color, r.shown.gene, r.missing], ['X_umap', null, null, ['NOTAGENE', 'X_tsne', 'nope']], 'names the data lacks: the fresh value, named in the note');
+  r = await R({ gene: 'SYM7', color: 'cell_type' });
+  eq([r.shown.gene, r.shown.color], ['SYM7', null], 'gene by symbol wins over color');
+  r = await R({ gene: 'DUP' });
+  eq([r.shown.gene, r.missing], [null, ['DUP']], 'a symbol that is not unique is not a gene');
+  r = await R({ plot: 'scatter' });
+  eq([r.shown.x, r.shown.y], ['total_counts', 'n_genes_by_counts'], 'scatter defaults');
+  r = await R({ plot: 'violin', gene: 'gene3', split: 'sample' });
+  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.split, r.shown.x], ['violin', 'gene3', 'cell_type', 'sample', null], 'gene violin by group, split');
+  r = await R({ plot: 'hist', gene: 'gene3', x: 'pseudotime' });
+  eq([r.shown.x, r.shown.gene], ['pseudotime', null], 'histogram: a number column');
+  r = await R({ plot: 'density', group: 'cell_type', split: 'sample' });
+  eq([r.shown.group, r.shown.split], ['cell_type', null], 'density by group, no split');
+  r = await R({ plot: 'box', gene: 'gene3' });
+  eq([r.shown.plot, r.shown.gene, r.shown.group], ['violin', 'gene3', 'cell_type'], 'box (later step): a violin of the gene');
+  r = await R({ plot: 'trend', gene: 'gene3', x: 'pseudotime' });
+  eq([r.shown.plot, r.shown.gene], ['embedding', 'gene3'], 'trend (later step): the embedding colored by the gene');
+  r = await R({ plot: 'dots', genes: 'gene1,gene2', group: 'leiden' });
+  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.genes], ['violin', 'gene1', 'leiden', ['gene1', 'gene2']], 'dots (later step): the first gene by the group');
+  r = await R({ gene: 'gene3', layer: 'counts' });
+  eq(r.missing, ['counts'], 'a layer the data lacks');
+  eq(E.plotsOf(s), ['embedding', 'scatter', 'hist', 'density', 'violin', 'strip'], 'plots of a store with genes');
+  // labels only
+  const none = (await openFx('small-none')).summary;
+  r = E.resolve(none, { gene: 'gene3', plot: 'trend' }, new Map());
+  eq([r.noGenes, r.shown.plot, r.shown.gene, r.missing], [true, 'embedding', null, []], 'labels-only: the note, the default plot');
+  // CSR over the gene cap
+  const big = (await openFx('small-plain', { maxCellOrderedGeneBytes: 1000 })).summary;
+  eq(big.genes, 'over-cap', 'CSR over the cap');
+  r = E.resolve(big, { gene: 'gene3' }, new Map([['gene3', 3]]));
+  eq([r.geneCopy, r.shown.gene], [true, null], 'over the cap: the gene-copy state');
+  // no embedding
+  const noemb = (await openFx('small-noemb')).summary;
+  r = E.resolve(noemb, {}, new Map());
+  eq(r.noEmbedding, true, 'no embedding');
+  eq(E.plotsOf(noemb).includes('embedding'), false, 'no Embedding in the menu');
+  r = E.resolve(noemb, { plot: 'hist' }, new Map());
+  eq([r.noEmbedding, r.shown.x], [false, 'total_counts'], 'a 1D plot without an embedding');
+}
+{
+  const blocked = ['blocked.example.org'];
+  const C = (src) => E.checkSrc(src, blocked);
+  eq(C(undefined), { ok: false, fail: { code: 'no-src', host: '' } }, 'no src');
+  eq(C('http://data.example.org/a.zarr').fail.code, 'not-https', 'http');
+  eq(C('not a url').fail.code, 'not-https', 'not an address');
+  for (const a of ['https://localhost/a.zarr', 'https://127.0.0.1/a.zarr', 'https://[::1]/a.zarr', 'https://10.0.0.2/a.zarr', 'https://192.168.1.5/a.zarr', 'https://169.254.169.254/latest', 'https://0x7f000001/a.zarr', 'https://nas.local/a.zarr', 'https://router.lan/a.zarr', 'https://intranet/a.zarr', 'https://x.blocked.example.org/a.zarr'])
+    eq(C(a).fail?.code, 'blocked', `blocked: ${a}`);
+  eq(C('https://data.example.org/atlas.h5ad').fail, { code: 'not-zarr', host: 'data.example.org', h5ad: true }, '.h5ad: not Zarr, no request');
+  eq(C('https://data.example.org/atlas.h5').fail, { code: 'not-zarr', host: 'data.example.org', h5ad: false }, '.h5: not Zarr');
+  eq(C('https://data.example.org:8443/a.zarr'), { ok: true, url: 'https://data.example.org:8443/a.zarr', host: 'data.example.org:8443' }, 'the host with its port');
+
+  const O = (name, fetch, limits) => E.openDataset(`${H}/${name}`, 'data.example.org', { blocked: [], fetch: fetch ?? cf(), limits });
+  eq((await O('small-csc.zarr')).ok, true, 'opens');
+  eq((await O('not-anndata.zarr')).fail, { code: 'not-anndata', host: 'data.example.org' }, 'not AnnData');
+  eq((await O('nothing-here.zarr')).fail, { code: 'not-zarr', host: 'data.example.org' }, 'not Zarr (404 on every key)');
+  eq((await O('small-csc.zarr', undefined, { maxCells: 1000 })).fail, { code: 'too-large', host: 'data.example.org', cells: 2000 }, 'too large');
+  // a v3 group without consolidated metadata
+  const nc = join(tmp, 'nc');
+  mkdirSync(join(nc, 'nocons.zarr'), { recursive: true });
+  writeFileSync(join(nc, 'nocons.zarr', 'zarr.json'), JSON.stringify({ zarr_format: 3, node_type: 'group', attributes: { 'encoding-type': 'anndata', 'encoding-version': '0.1.0' } }));
+  const srv2 = await serveFixtures(nc);
+  eq((await E.openDataset(`${H}/nocons.zarr`, 'data.example.org', { blocked: [], fetch: corsFetch({ server: srv2.url }) })).fail, { code: 'not-zarr', host: 'data.example.org', consolidated: false }, 'no consolidated metadata');
+  await srv2.close();
+  srv.set({ status: 503 });
+  eq((await O('small-csc.zarr')).fail, { code: 'http', host: 'data.example.org', status: 503 }, 'HTTP 503');
+  srv.set({ status: 0, cors: 'none' });
+  eq((await O('small-csc.zarr')).fail, { code: 'unreachable', host: 'data.example.org' }, 'no CORS: unreachable');
+  srv.set({ cors: 'all', hang: true });
+  eq((await O('small-csc.zarr', undefined, { timeoutMs: 300 })).fail, { code: 'timeout', host: 'data.example.org' }, 'timeout');
+  srv.set({ hang: false });
+  // the strings of each state
+  eq([T.cantReach('data.example.org'), T.timeout(8), T.http(503)], ["Can't reach data.example.org", 'No answer in 8\u00a0s', 'The host answered HTTP 503'], 'state strings');
+  eq(T.tooLargeWhy(2400000, 1000000), '2,400,000 cells · limit 1,000,000', 'too-large string');
+  eq(T.meta('Example atlas', 12000, 20000), 'Example atlas · 12,000 × 20,000', 'attribution meta');
+  eq(T.meta('Example atlas', 12000, null), 'Example atlas · 12,000 cells', 'attribution meta, labels only');
+  eq(E.readFailure(new Error('x'), 'gene3').kind, 'network', 'a failed fetch mid-session: Retry');
+  // a read during a view that the reader refuses (a codec, a cap): no Retry
+  const evil = await openFx('evil-codec');
+  const err = await evil.column('pseudotime').then(() => null, (e) => e);
+  eq(E.readFailure(err, 'pseudotime').kind, 'refused', 'a refused read');
+}
+
+// ---------------------------------------------------------------- 5. dataset strings are text
+{
+  for (const f of readdirSync(join(root, 'src/embed')).filter((x) => x.endsWith('.svelte'))) {
+    const s = readFileSync(join(root, 'src/embed', f), 'utf8');
+    for (const m of s.matchAll(/\{@html\s+([^}]+)\}/g)) ok(/^(I\.\w+|I\[[\w()]+\]|fullscreen \? I\.\w+ : I\.\w+)\s*$/.test(m[1].trim()) || /^I\[plotIcon\(curPlot\)\]$/.test(m[1].trim()), `${f}: {@html} only for the embed's icons (${m[1]})`);
+    ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(s), `${f}: no HTML sinks`);
+  }
+  for (const f of readdirSync(join(root, 'src/embed')).filter((x) => x.endsWith('.ts'))) ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(readFileSync(join(root, 'src/embed', f), 'utf8')), `${f}: no HTML sinks`);
+  const evil = '<img src=x onerror=alert(1)>';
+  const html = E.render(E.Picker, { props: { label: 'Color', rows: [{ kind: 'head', text: '<b>Columns</b>' }, { kind: 'opt', value: evil, label: evil, sub: '<script>alert(2)</script>' }, { kind: 'note', text: '<i>n</i>' }], search: '"><svg onload=alert(3)>', anchor: { left: 0, top: 0, bottom: 30, width: 100, frameH: 400, bottomBar: 24 }, onpick() {}, onclose() {} } }).body;
+  ok(!html.includes('<img') && !html.includes('<script') && !html.includes('<b>') && !html.includes('<i>') && !html.includes('<svg onload'), 'picker: names escaped');
+  ok(html.includes('&lt;img src=x onerror=alert(1)>'), 'picker: the name shown as text');
+  // the legend, from the malicious store's categories
+  const ds = await openFx('evil-html');
+  const cats = await ds.column('cell_type');
+  ok(cats.categories.some((c) => c.includes('<')), 'the malicious store has HTML in category names');
+  const lg = E.render(E.Legend, { props: { legend: { kind: 'cat', items: cats.categories.map((label, k) => ({ label, slot: k, count: 1 })), na: 0 } } }).body;
+  ok(!/<(img|script|svg|iframe|b|a)\b/i.test(lg.replace(/<(ul|li|i|span|div)\b/g, '')), 'legend: no element from a category name');
+  const colName = ds.summary.obs.map((c) => c.name).find((c) => c.includes('<'));
+  ok(colName, 'the malicious store has HTML in a column name');
+  const lg2 = E.render(E.Legend, { props: { legend: { kind: 'num', name: colName, min: 0, max: 1, scale: 'viridis' } } }).body;
+  ok(!lg2.includes('<i onmouseover'), 'legend: a column name escaped');
+  // the waiting state renders (SSR: no requests), with the attribution row and the badge
+  globalThis.location = { hash: '#src=https://data.example.org/small-csc.zarr&title=%3Cb%3Ex%3C/b%3E', search: '', host: 'embed.example.net' };
+  const page = E.render(E.Embed, { props: {} }).body;
+  ok(page.includes('class="attr') && page.includes('sclab'), 'the attribution row in the waiting state');
+  ok(!page.includes('<b>x</b>'), 'the title is never HTML');
+  delete globalThis.location;
+}
+await srv.close();
+
+// ---------------------------------------------------------------- 6. the build, the headers, the page
+{
+  const out = join(tmp, 'dist');
+  await build({ configFile: join(root, 'vite.embed.config.ts'), root, logLevel: 'error', build: { outDir: out, emptyOutDir: true } });
+  await build({ configFile: join(root, 'vite.embed.config.ts'), root, mode: 'host', logLevel: 'error', build: { outDir: out, emptyOutDir: false } });
+  const files = readdirSync(join(out, 'assets'));
+  const js = files.filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(out, 'assets', f), 'utf8')).join('\n');
+  eq(files.filter((f) => f.endsWith('.js')).length, 1, 'one script for the embed');
+  ok(!/pyodide|loadPyodide|new Worker\(|SharedWorker|importScripts/i.test(js), 'no Pyodide, no worker');
+  ok(!/WebAssembly/.test(js), "no WebAssembly (the CSP needs no 'wasm-unsafe-eval')");
+  ok(!/\blocalStorage\b|\bsessionStorage\b|indexedDB|document\.cookie|caches\.open/.test(js), 'no storage, no cookies');
+  ok(!js.includes('/@fixtures/') && !js.includes('data.example.org'), 'no dev fixture mapping in the build');
+  ok(!/\beval\(|new Function\(/.test(js), 'no eval in the bundle');
+  ok(!files.some((f) => f.endsWith('.wasm')), 'no wasm files');
+  const page = readFileSync(join(out, 'index.html'), 'utf8');
+  ok(/<meta name="robots" content="noindex/.test(page), 'noindex in the page');
+  ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(page), 'no inline script in the page');
+  ok(!/\sstyle="/.test(page), 'no inline style in the page');
+  const host = readFileSync(join(out, 'embed.js'), 'utf8');
+  ok(!/^\s*(import|export)\b/m.test(host), 'embed.js: a classic script');
+  ok(/postMessage\([^)]*,\s*\w+\)/.test(host) && !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(host), "embed.js: posts to the embed's origin only");
+  const headers = readFileSync(join(out, '_headers'), 'utf8');
+  const csp = /Content-Security-Policy:\s*(.+)/.exec(headers)?.[1] ?? '';
+  const dir = Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).filter((d) => d[0]).map(([k, ...v]) => [k, v.join(' ')]));
+  eq(dir['script-src'], "'self'", "script-src 'self'");
+  eq(dir['connect-src'], 'https:', 'connect-src https:');
+  eq(dir['frame-ancestors'], '*', 'frame-ancestors *');
+  eq(dir['default-src'], "'none'", "default-src 'none'");
+  ok(!/unsafe-inline|unsafe-eval/.test(dir['script-src'] + (dir['style-src'] ?? '')), 'no unsafe-inline or unsafe-eval');
+  ok(!/Cross-Origin-(Opener|Embedder)-Policy/i.test(headers), 'no COOP/COEP');
+  ok(/X-Robots-Tag:\s*noindex/.test(headers), 'X-Robots-Tag noindex');
+  ok(/Referrer-Policy:\s*no-referrer/.test(headers), 'Referrer-Policy no-referrer');
+  ok(!existsSync(join(out, 'coi-serviceworker.min.js')) && !existsSync(join(out, 'pyodide')), "none of the app's files");
+  const kb = (s) => Math.round(Buffer.byteLength(s) / 1024);
+  const { gzipSync } = await import('node:zlib');
+  console.log(`  embed bundle: ${kb(js)} KB, ${kb(gzipSync(js))} KB gzipped; embed.js ${kb(host)} KB`);
+}
+
+console.log(`test-embed: ${n} checks passed`);

@@ -1,0 +1,241 @@
+// The embed's parameters (SPEC.md §2.8): read from the fragment, the query as a fallback (the fragment wins), from a
+// host's `set` message, and from a view link's payload (`v` + `view`, read first; the short names override it).
+// Every value is checked like a URL parameter: a known name, a string, a bounded length, an enum where there is one.
+// Pure (no DOM): tested by scripts/test-embed.mjs.
+import { decodeFragment, encodeFragment, LINK_V, type ViewLinkData } from '../lib/state/viewLink';
+import type { DistSpec, PlotControls } from '../lib/state/plots.svelte';
+import { TITLE_MAX, GENES_MAX } from './config';
+
+export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'] as const;
+export type Plot = (typeof PLOTS)[number];
+/** step 1 draws these; the others are listed in the menu and drawn by a stand-in (resolve.ts) */
+export const DRAWN: readonly Plot[] = ['embedding', 'scatter', 'hist', 'density', 'violin', 'strip'];
+export const GENE_PLOTS: readonly Plot[] = ['box', 'trend', 'dots'];
+
+/** The short names, in the order the embed writes them. */
+export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
+export type Key = (typeof KEYS)[number];
+export type Params = Partial<Record<Key, string>>;
+
+/** The longest value of each kind (characters). */
+const MAX_ADDRESS = 2048;
+const MAX_NAME = 256;
+const ENUMS: Partial<Record<Key, readonly string[]>> = { plot: PLOTS, fit: ['loess', 'none', 'spline'], start: ['visible', 'now'], frame: ['inline', 'modal'] };
+
+/** One value, or undefined when it can't be one: control characters out, bounded, enums exact. */
+export function cleanValue(k: Key, raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  // eslint-disable-next-line no-control-regex
+  let v = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!v) return undefined;
+  const en = ENUMS[k];
+  if (en) return en.includes(v) ? v : undefined;
+  if (k === 'src' || k === 'full') return v.length <= MAX_ADDRESS ? v : undefined;
+  if (k === 'title') return [...v].slice(0, TITLE_MAX).join('');
+  if (k === 'dims') {
+    const m = /^(\d{1,4}),(\d{1,4})$/.exec(v);
+    return m && +m[1] >= 1 && +m[2] >= 1 && m[1] !== m[2] ? `${+m[1]},${+m[2]}` : undefined;
+  }
+  if (k === 'genes') {
+    const list = v
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s && s.length <= MAX_NAME);
+    v = [...new Set(list)].slice(0, GENES_MAX).join(',');
+    return v || undefined;
+  }
+  return v.length <= MAX_NAME ? v : undefined;
+}
+
+/** The known names of a record, each cleaned; anything else is dropped. */
+export function cleanParams(o: unknown): Params {
+  const out: Params = {};
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+  for (const k of KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
+    const v = cleanValue(k, (o as Record<string, unknown>)[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+const fromSearch = (s: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  try {
+    for (const [k, v] of new URLSearchParams(s.replace(/^[#?]/, ''))) if (!(k in out)) out[k] = v;
+  } catch {
+    /* unreadable: nothing */
+  }
+  return out;
+};
+
+export interface Read {
+  params: Params;
+  /** the view link's payload, when one was given and read (kept for Explore: its selection is passed on) */
+  link: ViewLinkData | null;
+  /** `v`/`view` given but unreadable or newer */
+  badLink: boolean;
+}
+
+/** The parameters of an address: the fragment, the query for what the fragment lacks; a view link's payload first,
+ *  then the short names over it. */
+export function readParams(hash: string, search: string): Read {
+  const f = fromSearch(hash);
+  const q = fromSearch(search);
+  const short = { ...cleanParams(q), ...cleanParams(f) };
+  const linkSrc = 'view' in f ? hash : 'view' in q ? search : '';
+  let link: ViewLinkData | null = null;
+  let badLink = false;
+  if (linkSrc) {
+    const d = decodeFragment(linkSrc.replace(/^[#?]/, ''));
+    if (d?.ok) link = d.link;
+    else badLink = true;
+  }
+  return { params: { ...(link ? fromLink(link) : {}), ...short }, link, badLink };
+}
+
+const enc = (v: string) => encodeURIComponent(v).replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%2C/gi, ',');
+
+/** The short form: `src=…&plot=…`, names in KEYS order, `:`, `/` and `,` left as they are. */
+export function serialize(p: Params): string {
+  return KEYS.filter((k) => p[k] !== undefined && p[k] !== '')
+    .map((k) => `${k}=${enc(p[k]!)}`)
+    .join('&');
+}
+
+// ---- view links (view-links.md): payload ↔ short names ----
+
+/** sclab's component name → its index from 1 ("X_UMAP 2" of X_umap → 2). */
+function compIndex(dataKey: string, axis: string | undefined): number | null {
+  if (!axis) return null;
+  const m = /^(.*) (\d+)$/.exec(axis);
+  if (!m || m[1].toUpperCase() !== dataKey.toUpperCase()) return null;
+  return +m[2];
+}
+
+/** The short names a payload says (plot kind; a Genes tab gives its gene as the value of a violin by its X). */
+export function fromLink(l: ViewLinkData): Params {
+  const p: Params = {};
+  if (l.kind === 'genes' && l.genes) {
+    p.gene = l.genes.gene;
+    if (l.genes.layer) p.layer = l.genes.layer;
+    p.plot = 'trend';
+    p.x = l.genes.x;
+    if (l.genes.split) p.group = l.genes.split;
+    const fit = l.genes.o.fit;
+    if (fit) p.fit = fit;
+    return cleanParams(p);
+  }
+  const c = l.plot ?? {};
+  const dk = c.data_key;
+  if (c.n_dimensions === '1D' && c.dist) {
+    const d = c.dist;
+    const [kind, name] = [d.v.slice(0, d.v.indexOf(':')), d.v.slice(d.v.indexOf(':') + 1)];
+    if (kind === 'gene') {
+      p.gene = name;
+      if (d.layer) p.layer = d.layer;
+    } else if (kind === 'obs') p.x = name;
+    if (d.group) {
+      p.group = d.group;
+      p.plot = d.gkind === 'strip' ? 'strip' : 'violin';
+      if (d.split) p.split = d.split;
+    } else p.plot = d.hist === 'density' ? 'density' : 'hist';
+    if (kind === 'gene' && !d.group) p.plot = 'violin';
+    return cleanParams(p);
+  }
+  if (dk === 'metadata') {
+    p.plot = 'scatter';
+    if (c.selected_axes_1) p.x = c.selected_axes_1;
+    if (c.selected_axes_2) p.y = c.selected_axes_2;
+  } else if (dk) {
+    p.plot = 'embedding';
+    p.basis = dk;
+    const a = compIndex(dk, c.selected_axes_1);
+    const b = compIndex(dk, c.selected_axes_2);
+    if (a && b && a !== b && !(a === 1 && b === 2)) p.dims = `${a},${b}`;
+  }
+  if (c.gene) {
+    p.gene = c.gene.gene;
+    if (c.gene.layer) p.layer = c.gene.layer;
+  } else if (c.color) p.color = c.color;
+  return cleanParams(p);
+}
+
+/** What the embed shows, resolved against the data (resolve.ts). */
+export interface Shown {
+  plot: Plot;
+  basis: string | null;
+  dims: [number, number];
+  color: string | null;
+  gene: string | null;
+  genes: string[];
+  x: string | null;
+  y: string | null;
+  group: string | null;
+  split: string | null;
+  fit: 'loess' | 'none';
+  layer: string | null;
+}
+
+/** The short names of a shown view (no defaults written but the plot type). */
+export function shownParams(s: Shown, base: Params): Params {
+  const p: Params = { src: base.src, full: base.full, plot: s.plot };
+  if (s.plot === 'embedding') {
+    if (s.basis) p.basis = s.basis;
+    if (s.dims[0] !== 1 || s.dims[1] !== 2) p.dims = s.dims.join(',');
+  }
+  if (s.gene) p.gene = s.gene;
+  else if (s.color && (s.plot === 'embedding' || s.plot === 'scatter')) p.color = s.color;
+  if (s.genes.length && s.plot === 'dots') p.genes = s.genes.join(',');
+  if (s.x && !(s.gene && ['violin', 'strip', 'box'].includes(s.plot))) p.x = s.x;
+  if (s.y && s.plot === 'scatter') p.y = s.y;
+  if (s.group) p.group = s.group;
+  if (s.split) p.split = s.split;
+  if (s.plot === 'trend' && s.fit !== 'loess') p.fit = s.fit;
+  if (s.layer) p.layer = s.layer;
+  if (base.title) p.title = base.title;
+  return cleanParams(p);
+}
+
+/** The view as a view link (kind plot; the incoming payload's selection passed on unchanged), for Explore and the
+ *  `view` message. Dot plots, trend and box have no link kind in v1 (SPEC §7): the first gene by the same group. */
+export function shownLink(s: Shown, name: string, from: ViewLinkData | null): ViewLinkData {
+  const c: Partial<PlotControls> = {};
+  const g = s.gene ?? (s.plot === 'dots' ? (s.genes[0] ?? null) : null);
+  if (s.plot === 'embedding' || s.plot === 'scatter') {
+    c.data_key = s.plot === 'scatter' ? 'metadata' : (s.basis ?? '');
+    if (s.plot === 'scatter') {
+      c.selected_axes_1 = s.x ?? '';
+      c.selected_axes_2 = s.y ?? '';
+    } else {
+      c.selected_axes_1 = `${c.data_key.toUpperCase()} ${s.dims[0]}`;
+      c.selected_axes_2 = `${c.data_key.toUpperCase()} ${s.dims[1]}`;
+    }
+    if (g) c.gene = { gene: g, layer: s.layer, colorscale: null };
+    else if (s.color) c.color = s.color;
+  } else {
+    const v = g && s.plot !== 'hist' && s.plot !== 'density' ? `gene:${g}` : `obs:${s.x ?? ''}`;
+    const grouped = ['violin', 'strip', 'box', 'dots', 'trend'].includes(s.plot) || (s.plot === 'density' && !!s.group);
+    const d: DistSpec = {
+      v,
+      layer: v.startsWith('gene:') ? s.layer : null,
+      hist: s.plot === 'density' ? 'density' : 'hist',
+      bins: 'auto',
+      group: grouped ? s.group : null,
+      gkind: s.plot === 'strip' ? 'strip' : 'violin',
+      scale: null,
+    };
+    if (s.split && grouped) d.split = s.split;
+    c.n_dimensions = '1D';
+    c.dist = d;
+  }
+  return { kind: 'plot', name, fp: '', plot: c, sel: from?.sel ?? null };
+}
+
+/** `v=1&view=<payload>` of a shown view. */
+export const linkFragment = (s: Shown, name: string, from: ViewLinkData | null) => encodeFragment(shownLink(s, name, from));
+
+/** Whether the short form says everything the payload would (no selection to pass on). */
+export const shortSays = (from: ViewLinkData | null) => !from?.sel;
+
+export { LINK_V };

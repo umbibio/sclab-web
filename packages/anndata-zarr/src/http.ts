@@ -37,13 +37,16 @@ export const REQUEST_INIT: Readonly<RequestInit> = Object.freeze({
   redirect: 'error',
 });
 
-function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void; timedOut: () => boolean } {
+/** The request's timer: limits.timeoutMs until the answer starts, then the same as the longest pause in its body
+ *  (a large chunk on a slow link takes as long as it takes, a stalled one fails). */
+function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void; timedOut: () => boolean; alive: () => void } {
   const ac = new AbortController();
   let late = false;
-  const t = setTimeout(() => {
+  const fire = () => {
     late = true;
     ac.abort();
-  }, ctx.timeoutMs);
+  };
+  let t = setTimeout(fire, ctx.timeoutMs);
   const outer = ctx.signal;
   const onAbort = () => ac.abort();
   if (outer) {
@@ -57,6 +60,10 @@ function withTimeout(ctx: HttpContext): { signal: AbortSignal; done: () => void;
       outer?.removeEventListener('abort', onAbort);
     },
     timedOut: () => late,
+    alive: () => {
+      clearTimeout(t);
+      t = setTimeout(fire, ctx.timeoutMs);
+    },
   };
 }
 
@@ -68,7 +75,7 @@ function failure(e: unknown, timedOut: boolean, ctx: HttpContext, url: string): 
 }
 
 /** Read a body with a cap: the announced length first, then the bytes as they arrive. */
-async function readCapped(res: Response, cap: number, ctx: HttpContext): Promise<Uint8Array> {
+async function readCapped(res: Response, cap: number, ctx: HttpContext, alive: () => void = () => {}): Promise<Uint8Array> {
   const announced = Number(res.headers.get('content-length'));
   if (Number.isFinite(announced) && announced > cap) {
     await res.body?.cancel().catch(() => {});
@@ -86,6 +93,7 @@ async function readCapped(res: Response, cap: number, ctx: HttpContext): Promise
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    alive();
     n += value.length;
     if (n > cap) {
       await reader.cancel().catch(() => {});
@@ -125,19 +133,20 @@ export async function get(ctx: HttpContext, url: string, range?: Range, cap = ct
     const init: RequestInit = { ...REQUEST_INIT, signal: t.signal };
     if (range) init.headers = { Range: rangeHeader(range) };
     const res = await ctx.fetch(url, init);
+    t.alive();
     if (res.type === 'opaqueredirect' || res.redirected) throw refused('redirect', `redirected: ${url}`);
     if (res.status === 404 || res.status === 410) {
       await res.body?.cancel().catch(() => {});
       return null;
     }
     if (res.status === 206 && range) {
-      const body = await readCapped(res, cap, ctx);
+      const body = await readCapped(res, cap, ctx, t.alive);
       if (body.length !== rangeLength(range) && !('suffix' in range && body.length < range.suffix)) throw new ZarrError('malformed', `range answered with ${body.length} bytes, asked ${rangeLength(range)}`);
       return body;
     }
     if (res.status === 200) {
       // a whole object: as asked, or a server that ignores Range (read whole within the cap, then sliced)
-      const body = await readCapped(res, range ? ctx.maxRequestBytes : cap, ctx);
+      const body = await readCapped(res, range ? ctx.maxRequestBytes : cap, ctx, t.alive);
       if (!range) return body;
       if ('suffix' in range) return body.subarray(Math.max(0, body.length - range.suffix));
       if (range.end >= body.length) throw new ZarrError('malformed', `range past the end of ${url}`);

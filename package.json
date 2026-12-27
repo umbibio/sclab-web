@@ -8,7 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:embed": "vite -c vite.embed.config.ts",
     "build": "vite build",
+    "build:embed": "vite build -c vite.embed.config.ts && vite build -c vite.embed.config.ts --mode host",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "build:genome-presets": "node scripts/genome-presets.mjs",
@@ -96,6 +98,7 @@
     "test:heap": "node scripts/test-heap-2gb.mjs",
     "test:hdf5-header": "node scripts/test-hdf5-header.mjs",
     "test:anndata-zarr": "node scripts/test-anndata-zarr.mjs",
+    "test:embed": "node scripts/test-embed.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",

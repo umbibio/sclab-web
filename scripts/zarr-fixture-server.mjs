@@ -13,7 +13,7 @@
 //              but a preflight that allows no headers (suffix ranges fail); 'none': no CORS headers
 //   ranges     true: 206 for Range requests; false: ignore Range (200 with the whole file)
 //   chunked    true: no Content-Length (chunked transfer)
-//   latencyMs  delay before each answer; bytesPerSec: throttle the body (0: off)
+//   latencyMs  delay before each answer; bytesPerSec: the bodies share one link of this speed (0: off)
 //   status     a fixed status for every GET (e.g. 503), 0: off
 //   hang       true: never answer (timeouts)
 import { execFileSync } from 'node:child_process';
@@ -40,6 +40,7 @@ export async function serveFixtures(dir, opts = {}) {
   const root = resolve(dir);
   const o = { cors: 'all', ranges: true, chunked: false, latencyMs: 0, bytesPerSec: 0, status: 0, hang: false, ...opts };
   const log = [];
+  let link = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -94,9 +95,12 @@ export async function serveFixtures(dir, opts = {}) {
     entry.bytes = n;
     const stream = createReadStream(file, { start, end, highWaterMark: 64 * 1024 });
     if (!o.bytesPerSec) return stream.pipe(res);
+    // one shared link: every connection's bytes queue on the same bandwidth
     for await (const chunk of stream) {
+      const now = Date.now();
+      link = Math.max(link, now) + (chunk.length / o.bytesPerSec) * 1000;
+      await sleep(link - now);
       res.write(chunk);
-      await sleep((chunk.length / o.bytesPerSec) * 1000);
     }
     res.end();
   });
