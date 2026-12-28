@@ -397,7 +397,7 @@ try {
       await sleep(20);
       const path = `${TEMP_DIR}/k1.h5ad`;
       f.set(path, Buffer.from(KEXPORT));
-      return { path, bytes: KEXPORT.length, name: 'pbmc.h5ad', source: 'pbmc.h5ad', max_barcodes: null, seconds: 0.1 };
+      return { path, bytes: KEXPORT.length, name: 'pbmc.h5ad', source: 'pbmc.h5ad', max_barcodes: null, source_format: 'zarr', seconds: 0.1 };
     },
     'dataset.inspect': () => K.info,
     'source.probe': (p) => (K.probes.push(p.url), { ok: K.probe, status: K.probe ? 200 : 404, bytes: null, reason: K.probe ? '' : 'HTTP 404' }),
@@ -478,7 +478,7 @@ try {
     eq(fake.chunks.map((c) => c.chunk), [1, 2, -1], 'uploaded in 8 MB chunks');
     ok(K.opened.path.startsWith(`${TEMP_DIR}/`) && K.opened.path.endsWith('.h5ad'), 'opened from the temp folder');
     ok(K.openBytes && Buffer.compare(K.openBytes, Buffer.from(EXPORT)) === 0, 'the kernel read the exported bytes');
-    eq([K.opened.name, K.opened.max_barcodes, K.opened.origin], ['pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null }], 'open: the name, no cap, the origin');
+    eq([K.opened.name, K.opened.max_barcodes, K.opened.origin], ['pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null, source_format: null }], 'open: the name, no cap, the origin');
     eq([K.dropped.includes(K.opened.path), tempFiles()], [true, []], 'temp file deleted after opening');
     eq(lastToast(), `${NAME} moved to the kernel`, 'done toast');
     eq([dataset.summary.history.length, dataset.source], [base.history.length, { kind: 'url', url: SRC }], 'History arrived · the source link kept');
@@ -498,7 +498,7 @@ try {
     eq([...w.titles], ['Moving to the browser'], 'job title');
     ok(w.lines.includes('Size check') && w.lines.some((l) => l.startsWith('Downloading from the server · ')) && w.lines.at(-1) === 'Opening in the browser', `job lines ${JSON.stringify(w.lines)}`);
     eq([br.staged.length, br.staged[0].name, Buffer.compare(br.staged[0].buf, Buffer.from(KEXPORT))], [1, 'pbmc.h5ad', 0], 'the browser staged the downloaded bytes');
-    eq([br.opened.staged.path, br.opened.max_barcodes, br.opened.origin], ['/data/pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null }], 'browser open: staged file, origin');
+    eq([br.opened.staged.path, br.opened.max_barcodes, br.opened.origin], ['/data/pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null, source_format: 'zarr' }], 'browser open: staged file, origin (its format too)');
     eq([K.dropped.at(-1), tempFiles()], [`${TEMP_DIR}/k1.h5ad`, []], 'server temp deleted');
     eq(lastToast(), `${NAME} moved to the browser`, 'done toast');
   }
