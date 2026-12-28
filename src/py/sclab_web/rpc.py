@@ -30,9 +30,9 @@ HANDLERS: dict[str, Callable[..., Any]] = {}
 
 class Live:
     """One dataset in memory: its headless sclab Session (the AnnData, History, workflow, stored selections), the
-    lazily opened Zarr store (dataset.view), its name, what the generated code reads and its barcode cap."""
+    lazily opened Zarr store (dataset.view), its name, what the generated code reads, its barcode cap and its format."""
 
-    __slots__ = ("session", "store", "name", "source", "max_barcodes")
+    __slots__ = ("session", "store", "name", "source", "max_barcodes", "source_format")
 
     def __init__(self):
         self.session = None  # sclab.session.Session
@@ -43,6 +43,9 @@ class Live:
         self.name: str | None = None
         self.source: str | None = None
         self.max_barcodes: int | None = None
+        # what ``source`` is, for the generated code's load line (sclab dev104's ``source_format``): "zarr" for a Zarr
+        # store (its name may lack .zarr: sclab then writes ``format="zarr"``), else None (by the suffix)
+        self.source_format: str | None = None
 
 
 class State:
@@ -85,6 +88,7 @@ class State:
     name = property(lambda self: self.live.name, lambda self, v: setattr(self.live, "name", v))
     source = property(lambda self: self.live.source, lambda self, v: setattr(self.live, "source", v))
     max_barcodes = property(lambda self: self.live.max_barcodes, lambda self, v: setattr(self.live, "max_barcodes", v))
+    source_format = property(lambda self: self.live.source_format, lambda self, v: setattr(self.live, "source_format", v))
 
     @property
     def adata(self):
@@ -123,6 +127,8 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
+    if S.source_format:  # sclab dev104: the load line says format= when the name doesn't
+        kw["source_format"] = S.source_format
     counts_layer = expression.DEFAULT if lazy else expression.session_counts(adata)
     if counts_layer is not expression.DEFAULT:
         kw["counts_layer"] = counts_layer
@@ -358,7 +364,7 @@ def dataset_duplicate(name: str, id: str | None = None, workflow: str | None = N
         raise ValueError("Name required")
     adata = src.session.adata.copy()  # deep: X, layers, obs, var, obsm, uns (the History) are the copy's own
     new = Live()
-    new.name, new.source, new.max_barcodes = name, src.source, src.max_barcodes
+    new.name, new.source, new.max_barcodes, new.source_format = name, src.source, src.max_barcodes, src.source_format
     prev_live, prev_active = S.live, S.active
     S.live = new  # _new_session builds on the active slot: the copy's, for the moment
     try:
@@ -758,8 +764,8 @@ def dataset_open(
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
     it: workflows live in the app, not in the data (sclab dev27+ stores none and ignores an old
     copy); None: Standard. ``origin``: a dataset moved here from the other backend as a temporary
-    .h5ad (``{"source", "max_barcodes"}``, ``dataset.origin`` there): what the generated code reads
-    and the cap it was read with stay the original's, not the temporary file's. In the browser it replaces the open
+    .h5ad (``{"source", "max_barcodes", "source_format"}``, ``dataset.origin`` there): what the generated code reads,
+    the cap it was read with and its format stay the original's, not the temporary file's. In the browser it replaces the open
     dataset; in a kernel it is added to the datasets in memory and becomes the active one, unless ``replace`` (a
     reopen of the active dataset), see _reading. ``activate`` False (kernel): the new slot is added but the active
     dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``.
@@ -772,9 +778,10 @@ def dataset_open(
     with _reading(replace, activate):
         S.name = name or path.rsplit("/", 1)[-1]
         # the generated code reads the file by its original name, not the staging path
-        S.source, S.max_barcodes = S.name, cap
+        S.source, S.max_barcodes, S.source_format = S.name, cap, _zarr_format(path, format)
         if isinstance(origin, dict):
             S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
+            S.source_format = _zarr_format("", origin.get("source_format"))
         adata = _read_dataset(path, workflow, roles, analyze, cap, format=format)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
@@ -807,7 +814,7 @@ def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | 
     cap and layer roles it was opened with, the app's ``workflow``) beside the open dataset, join the ``keep`` obs
     columns onto it by barcode (sclab_web.start_over.rejoin), add the History entry "Started over", and only then put
     it in the open dataset's place (its slot: a kernel's id stays). Anything failing or canceled before that leaves the
-    open dataset exactly as it was. The name and what the generated code reads stay the dataset's. ``format``: as
+    open dataset exactly as it was. The name and what the generated code reads (and its format) stay the dataset's. ``format``: as
     dataset.open."""
     from . import start_over
 
@@ -823,7 +830,7 @@ def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | 
     shape_before = tuple(int(x) for x in old.session.adata.shape)
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     new = Live()
-    new.name, new.source, new.max_barcodes = old.name, old.source, cap
+    new.name, new.source, new.max_barcodes, new.source_format = old.name, old.source, cap, old.source_format
     t0 = time.perf_counter()
     S.live = new  # read into a slot of its own: the open dataset stays as it is until the end
     try:
@@ -936,20 +943,25 @@ _KEEP = object()
 
 
 @method("snapshot.read")
-def snapshot_read(path: str, workflow: str | None = None, name: str | None = None, source=_KEEP, max_barcodes=_KEEP):
+def snapshot_read(path: str, workflow: str | None = None, name: str | None = None, source=_KEEP, max_barcodes=_KEEP,
+                  source_format=_KEEP):
     """Replace the open dataset with the snapshot at ``path``. ``workflow``: the one chosen in the app
-    (see dataset.open), not the one the snapshot stored. A restore point keeps the name, source and
+    (see dataset.open), not the one the snapshot stored. A restore point keeps the name, source, its format and
     barcode cap; a dataset's browser copy (the switcher) gives its own ``name``, ``source`` (what the
-    generated code reads; None for a merge) and ``max_barcodes``."""
+    generated code reads; None for a merge), ``source_format`` ("zarr" for a Zarr store, else None; a ``source`` sent
+    without it: None) and ``max_barcodes``."""
     from anndata import read_h5ad
 
-    old = (S.name, S.source, S.max_barcodes)
+    old = (S.name, S.source, S.max_barcodes, S.source_format)
     with _reading(replace=True):
-        S.name, S.source, S.max_barcodes = old
+        S.name, S.source, S.max_barcodes, S.source_format = old
         if name:
             S.name = name
         if source is not _KEEP:
             S.source = source
+            S.source_format = None if source_format is _KEEP else _zarr_format("", source_format)
+        elif source_format is not _KEEP:
+            S.source_format = _zarr_format("", source_format)
         if max_barcodes is not _KEEP:
             S.max_barcodes = max_barcodes
         # the history travels in uns["sclab"], so the session resumes it; the roles too (none and no X: view only)
@@ -976,11 +988,12 @@ def dataset_close():
 
 @method("dataset.origin")
 def dataset_origin():
-    """The open dataset's name, what the generated code reads (``source``; None for a merge) and the barcode cap it
-    was read with: carried along when the dataset moves to the other backend (``dataset.open``'s ``origin``)."""
+    """The open dataset's name, what the generated code reads (``source``; None for a merge), the barcode cap it
+    was read with and the source's format (``source_format``: "zarr" or None): carried along when the dataset moves to
+    the other backend (``dataset.open``'s ``origin``)."""
     if S.adata is None:
         raise RuntimeError("No dataset is open")
-    return {"name": S.name, "source": S.source, "max_barcodes": S.max_barcodes}
+    return {"name": S.name, "source": S.source, "max_barcodes": S.max_barcodes, "source_format": S.source_format}
 
 
 @method("dataset.rename")
@@ -1239,7 +1252,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
     prev = S.active
     with _reading(replace, activate):
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
-        S.source, S.max_barcodes = S.name, None
+        S.source, S.max_barcodes, S.source_format = S.name, None, "zarr"
         _zarr_format(path, format)  # refuses another format
         # a large store: signed once loaded
         adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr")
@@ -6510,7 +6523,7 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     _MERGE.clear()
     # browser: the open dataset was an input, freed; kernel: the inputs stay live, the merged dataset is added
     with _reading():
-        S.name, S.source, S.max_barcodes = name, None, None
+        S.name, S.source, S.max_barcodes, S.source_format = name, None, None, None
         _new_session(merged, workflow)
     print(f"Merged {len(values)} datasets: {merged.n_obs} x {merged.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()

@@ -232,13 +232,13 @@ As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/conte
 - `runtime.switchBackend` boots `to`, then `backendSwitch.request(from, to)` → `'switch' | 'cancel'` (the confirm,
   the move or the fallback run on `to` directly), then the takeover, then `backendSwitch.afterSwitch(to)` (summary,
   steps, results; or the dataset closed after Switch without it).
-- Kernel methods: `dataset.save_temp` → `{path, bytes, name, source, max_barcodes}` (gzip, `sclab-web-tmp/<uuid>.h5ad`
+- Kernel methods: `dataset.save_temp` → `{path, bytes, name, source, max_barcodes, source_format}` (gzip, `sclab-web-tmp/<uuid>.h5ad`
   under the server root, not hidden: the contents API refuses hidden paths); `dataset.drop_temp {path}`;
   `dataset.read_file {path, offset, length}` → `{size, offset, n}` + the binary buffer `data` (a file under the
   server root, at most 64 MB per call);
   `dataset.server_file {path}` and `dataset.fetch_url {url, name?}` stage for `dataset.open`; `source.probe {url,
   timeout}`. Both backends: `dataset.origin`, `dataset.open {…, origin}` (the moved file's generated code still reads
-  the original), `selection.masks`. Kernels start with `path: ''` (cwd = server root; contents paths resolve there).
+  the original, with `format="zarr"` for a Zarr store whose name lacks .zarr: `source_format`), `selection.masks`. Kernels start with `path: ''` (cwd = server root; contents paths resolve there).
 - Contents API (token in the `Authorization` header): listing `GET api/contents/<dir>?content=1`; upload `PUT` in
   8 MB base64 chunks (1, 2, …, -1; the folder made first; a failed or aborted upload deletes its partial file).
 - Download (the move to the browser, a server source in the fallback): not Jupyter's `files/` (it answers no CORS

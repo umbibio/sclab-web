@@ -30,7 +30,7 @@ import { fmtInt, fmtSize } from './clock.svelte';
 import { sizePair } from '../nb';
 import { KC_NA } from './kernelLock.svelte';
 import { KERNELS_TEXT } from './kernelsText';
-import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
+import { dataset, plainSource, sameSource, sourceFormat, sourceName } from './dataset.svelte';
 import { datasetOrg } from './organism.svelte';
 import { copyName, DS_TEXT } from '../pages';
 import { log } from './log.svelte';
@@ -687,7 +687,8 @@ class Datasets {
   /** What a browser copy's record says of `r` (storage/copies.ts). */
   private copyMeta(r: DsRecord, name = r.name): CopyMeta {
     const [n_obs, n_vars] = this.shapeOf(r);
-    return { name, n_obs, n_vars, source: r.source ? { kind: r.source.kind, label: sourceName(r.source) } : (r.storedSource ?? null) };
+    const zarr = r.source?.kind === 'url' && sourceFormat(r.source) ? { format: 'zarr' as const } : {};
+    return { name, n_obs, n_vars, source: r.source ? { kind: r.source.kind, label: sourceName(r.source), ...zarr } : (r.storedSource ?? null) };
   }
 
   private annotate(r: DsRecord, patch: { name?: string; source?: CopyMeta['source']; meta?: CopyMeta }) {
@@ -1240,13 +1241,20 @@ class Datasets {
   /** The current dataset's browser copy (just read or written: it is the data as it is) is Stop's restore point. */
   private seed(r: DsRecord) {
     if (r.copy == null || r.id !== this.currentId) return;
-    const own = { dir: COPY_DIR, name: r.name, source: this.codeSource(r), max_barcodes: r.maxBarcodes };
+    const own = { dir: COPY_DIR, name: r.name, source: this.codeSource(r), source_format: this.codeFormat(r), max_barcodes: r.maxBarcodes };
     steps.seedRestorePoint(copyId(r), dataset.summary?.history.length ?? 0, r.copy, own);
   }
 
   /** What the generated code reads for `r` (a restored copy is told). */
   private codeSource(r: DsRecord): string | null {
     return r.source ? sourceName(r.source) : (r.storedSource?.label ?? null);
+  }
+
+  /** The format of what the generated code reads for `r` ('zarr': a Zarr store, whatever its name). */
+  private codeFormat(r: DsRecord): 'zarr' | null {
+    if (r.source) return sourceFormat(r.source);
+    const s = r.storedSource;
+    return s && (s.kind === 'dir' || s.format === 'zarr') ? 'zarr' : null;
   }
 
   /** What the record keeps of the current session: shape, size, edit state, plot. */
@@ -1296,6 +1304,7 @@ class Datasets {
           workflow: workflows.ref,
           name: r.name,
           source: this.codeSource(r),
+          source_format: this.codeFormat(r),
           max_barcodes: r.maxBarcodes,
         },
         { onEvent: (e) => e.type === 'progress' && !!e.total && size > 0 && onLoad?.(Math.round((size * Math.min(e.done ?? 0, e.total)) / e.total), size) },

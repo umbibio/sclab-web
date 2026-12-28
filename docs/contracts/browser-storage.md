@@ -16,7 +16,8 @@ Remove or Delete (Unload keeps the copy): opening the first dataset of a page no
 ```
 
 - `source` is left out for a dataset without one (a merge). `kind` is `DatasetSource.kind`; `label` is its name, never a
-  full URL or a key.
+  full URL or a key; `format: "zarr"` for a URL holding a Zarr store (its name may lack `.zarr`), so the generated code
+  of the copy read back says `format="zarr"` (a `dir` is always one).
 - Written by `snapshot.save` / `snapshot.copy` (`meta`). The old record is removed before the data is replaced; a failed
   write removes the partial copy. Writing the record is best effort.
 - `snapshot.annotate` changes `name` / `source` (rename, a new source); with `meta` it writes the record of a copy that

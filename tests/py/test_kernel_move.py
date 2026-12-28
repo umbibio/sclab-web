@@ -62,7 +62,7 @@ def test_save_temp_roundtrip_keeps_history_selections_origin(root, comm):
     before = ok(comm.call("dataset.summary"))
     masks = ok(comm.call("selection.masks"))["masks"]
     assert masks[sel] == list(range(0, 80, 2)) and masks[sel2] == [1, 3, 5]
-    assert ok(comm.call("dataset.origin")) == {"name": "syn.h5ad", "source": "syn.h5ad", "max_barcodes": None}
+    assert ok(comm.call("dataset.origin")) == {"name": "syn.h5ad", "source": "syn.h5ad", "max_barcodes": None, "source_format": None}
 
     t = ok(comm.call("dataset.save_temp", timeout=120))
     assert t["path"].startswith("sclab-web-tmp/") and t["path"].endswith(".h5ad")
@@ -76,7 +76,7 @@ def test_save_temp_roundtrip_keeps_history_selections_origin(root, comm):
     assert [h["step"] for h in s["history"]] == [h["step"] for h in before["history"]]
     assert [h["params"] for h in s["history"]] == [h["params"] for h in before["history"]]
     assert ok(comm.call("selection.masks"))["masks"] == masks
-    assert ok(comm.call("dataset.origin")) == {"name": "renamed", "source": "orig.h5ad", "max_barcodes": 500}
+    assert ok(comm.call("dataset.origin")) == {"name": "renamed", "source": "orig.h5ad", "max_barcodes": 500, "source_format": None}
     assert "orig.h5ad" in ok(comm.call("session.code"))["code"]
 
     assert ok(comm.call("dataset.drop_temp", {"path": t["path"]})) == {"deleted": True}

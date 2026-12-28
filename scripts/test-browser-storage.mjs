@@ -110,6 +110,9 @@ await C.annotateRecord(dir, 'ds-a', { source: null });
 eq('source' in (await C.readRecord(dir, 'ds-a')), false, 'its source dropped');
 await C.annotateRecord(dir, 'ds-a', { source: { kind: 'url', label: 'b.h5ad' } });
 eq((await C.readRecord(dir, 'ds-a')).source, { kind: 'url', label: 'b.h5ad' }, 'its new source');
+await C.annotateRecord(dir, 'ds-a', { source: { kind: 'url', label: 'atlas-v2', format: 'zarr', extra: 1 } });
+eq((await C.readRecord(dir, 'ds-a')).source, { kind: 'url', label: 'atlas-v2', format: 'zarr' }, "a Zarr store's format kept (nothing else)");
+eq(C.makeRecord('ds-z', { ...meta, source: { kind: 'url', label: 'atlas-v2', format: 'zarr' } }, 1).source, { kind: 'url', label: 'atlas-v2', format: 'zarr' }, "a new record keeps a Zarr store's format");
 
 // unrecorded: listed by its file
 await put(dir, 'ds-old.h5ad', '123', Date.UTC(2026, 11, 1, 8, 0));

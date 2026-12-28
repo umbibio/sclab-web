@@ -11,11 +11,12 @@
 //      HTML in names (SSR) show it escaped; the waiting state renders;
 //   6. the build: no Pyodide, no worker, no WebAssembly, no storage or cookies, no dev fixture mapping; embed.js a
 //      classic script; the CSP headers file (script-src 'self', connect-src https:, frame-ancestors *, no COOP/COEP);
-//      noindex in the page and the headers.
+//      noindex in the page and the headers; embed.js run on a minimal page (no post to a Preview frame before its hello).
 //
 //   node scripts/test-embed.mjs        (fixtures: made with .venv-kernel's Python when missing)
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import vm from 'node:vm';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
@@ -395,6 +396,127 @@ async function openFx(name, limits) {
 }
 await srv.close();
 
+/** The built embed.js on a minimal page (node:vm, a DOM shim): a Preview button's new frame gets no message before it
+ *  says hello (a post to a frame still on about:blank: Chromium's "target origin ... does not match"), then `host`
+ *  and the modal state; an inline frame's Enlarge gets the modal state at once, Escape the inline state back. */
+function hostScript(code) {
+  const ORIGIN = 'https://embed.example.net';
+  class El {
+    constructor(tag) {
+      Object.assign(this, { tagName: tag.toUpperCase(), children: [], parentElement: null, style: {}, attrs: {}, inert: false, textContent: '', listeners: {} });
+    }
+    get parentNode() {
+      return this.parentElement;
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+    }
+    getAttribute(k) {
+      return k in this.attrs ? this.attrs[k] : null;
+    }
+    appendChild(c) {
+      c.remove();
+      c.parentElement = this;
+      this.children.push(c);
+      c.attached?.();
+      return c;
+    }
+    insertBefore(c, ref) {
+      c.remove();
+      c.parentElement = this;
+      this.children.splice(this.children.indexOf(ref), 0, c);
+      return c;
+    }
+    remove() {
+      const p = this.parentElement;
+      if (p) p.children.splice(p.children.indexOf(this), 1);
+      this.parentElement = null;
+    }
+    contains(o) {
+      for (let n = o; n; n = n.parentElement) if (n === this) return true;
+      return false;
+    }
+    closest(sel) {
+      const attr = /^\[([\w-]+)\]$/.exec(sel)?.[1];
+      for (let n = this; n; n = n.parentElement) if (attr && attr in n.attrs) return n;
+      return null;
+    }
+    addEventListener(t, f) {
+      (this.listeners[t] ??= []).push(f);
+    }
+    focus() {
+      page.focused = this;
+    }
+    getBoundingClientRect() {
+      return { width: 640, height: 480 };
+    }
+    all() {
+      return this.children.flatMap((c) => [c, ...c.all()]);
+    }
+  }
+  class HTMLScriptElement extends El {}
+  class HTMLIFrameElement extends El {
+    // a frame in the document has a window at once: about:blank until its page loads
+    attached() {
+      this.contentWindow ??= { at: 'about:blank', postMessage: (data, target) => page.posts.push({ frame: this, at: this.contentWindow.at, data, target }) };
+    }
+    load() {
+      this.contentWindow.at = new URL(this.src).origin;
+    }
+  }
+  const page = { posts: [], focused: null };
+  const winListeners = {};
+  const body = new El('body');
+  const docListeners = {};
+  const document = {
+    currentScript: { src: `${ORIGIN}/embed.js` },
+    body,
+    documentElement: { style: { overflow: '' } },
+    createElement: (t) => (t === 'iframe' ? new HTMLIFrameElement(t) : t === 'script' ? new HTMLScriptElement(t) : new El(t)),
+    querySelectorAll: (sel) => body.all().filter((e) => e.tagName === sel.toUpperCase()),
+    addEventListener: (t, f) => (docListeners[t] ??= []).push(f),
+  };
+  const ctx = vm.createContext({
+    document,
+    HTMLScriptElement,
+    URL,
+    innerWidth: 1280,
+    innerHeight: 900,
+    location: { href: 'https://host.example.org/page' },
+    addEventListener: (t, f) => (winListeners[t] ??= []).push(f),
+  });
+  ctx.window = ctx;
+  vm.runInContext(code, ctx);
+  const message = (frame, data) => winListeners.message.forEach((f) => f({ origin: ORIGIN, source: frame.contentWindow, data }));
+  const sent = () => page.posts.splice(0).map((p) => ({ at: p.at, ...p.data, target: p.target }));
+
+  // a Preview button
+  const button = document.createElement('button');
+  button.setAttribute('data-sclab-embed', 'src=https://data.example.org/a.zarr');
+  button.textContent = 'Preview';
+  body.appendChild(button);
+  docListeners.click.forEach((f) => f({ target: button, preventDefault() {} }));
+  const modal = body.children.find((c) => c instanceof HTMLIFrameElement);
+  ok(modal && modal.src === `${ORIGIN}/#src=https://data.example.org/a.zarr&frame=modal`, 'embed.js: a Preview button opens a modal frame');
+  eq(sent(), [], 'embed.js: nothing posted to the new frame before it loads');
+  modal.load();
+  message(modal, { sclab: 1, type: 'hello' });
+  eq(sent(), [{ at: ORIGIN, sclab: 1, type: 'host', modal: true, target: ORIGIN }, { at: ORIGIN, sclab: 1, type: 'frame', state: 'modal', focus: true, target: ORIGIN }], 'embed.js: its hello gets host and the modal state');
+  winListeners.keydown.forEach((f) => f({ key: 'Escape' }));
+  ok(!body.children.includes(modal) && page.focused === button, 'embed.js: Escape removes it, the focus back on the button');
+  eq(sent(), [], 'embed.js: nothing posted to the removed frame');
+
+  // an inline frame (loaded: it asked to enlarge)
+  const inline = document.createElement('iframe');
+  inline.src = `${ORIGIN}/#src=https://data.example.org/a.zarr`;
+  body.appendChild(inline);
+  inline.load();
+  message(inline, { sclab: 1, type: 'enlarge' });
+  eq(sent(), [{ at: ORIGIN, sclab: 1, type: 'frame', state: 'modal', focus: true, target: ORIGIN }], 'embed.js: an inline frame enlarged gets the modal state at once');
+  winListeners.keydown.forEach((f) => f({ key: 'Escape' }));
+  eq(sent(), [{ at: ORIGIN, sclab: 1, type: 'frame', state: 'inline', focus: true, target: ORIGIN }], 'embed.js: Escape: the inline state');
+}
+
 // ---------------------------------------------------------------- 6. the build, the headers, the page
 {
   const out = join(tmp, 'dist');
@@ -416,6 +538,7 @@ await srv.close();
   const host = readFileSync(join(out, 'embed.js'), 'utf8');
   ok(!/^\s*(import|export)\b/m.test(host), 'embed.js: a classic script');
   ok(/postMessage\([^)]*,\s*\w+\)/.test(host) && !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(host), "embed.js: posts to the embed's origin only");
+  hostScript(host);
   const headers = readFileSync(join(out, '_headers'), 'utf8');
   const csp = /Content-Security-Policy:\s*(.+)/.exec(headers)?.[1] ?? '';
   const dir = Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).filter((d) => d[0]).map(([k, ...v]) => [k, v.join(' ')]));

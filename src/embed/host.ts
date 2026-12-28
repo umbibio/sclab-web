@@ -94,7 +94,8 @@
     document.documentElement.style.overflow = 'hidden';
     open = { frame: f, placeholder, scrim, back, own, inert: makeInert(f, scrim), overflow, style };
     f.focus();
-    send(f, { type: 'frame', state: 'modal', focus: true });
+    // a Preview button's new frame isn't loaded yet (a post now would reach about:blank): its `hello` gets the state
+    if (!own) send(f, { type: 'frame', state: 'modal', focus: true });
   }
 
   function shrink() {

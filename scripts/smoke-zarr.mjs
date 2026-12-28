@@ -67,6 +67,8 @@ const call = async (method, params = {}) => {
 };
 // as worker.ts withBuffers: the arrays come as MEMFS files
 const buffers = () => takeBuffers(py);
+/** session.code's load line, its arguments on one line (sclab wraps long ones): `"name", format="zarr"` */
+const loadArgs = async () => /sclab\.io\.read_adata\(([^)]*)\)/.exec((await call('session.code', {})).code)?.[1].replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
 
 // ---- synthetic data: 4,000 cells x 600 genes, a counts layer, a lognorm layer with a gene-major copy, UMAP, leiden,
 // grp; DE results in uns (made up: one per cluster, one per cell identity, one pseudobulk); written as a web Zarr
@@ -224,6 +226,7 @@ const reopened = await call('dataset.open', { path, name: 'synth.zarr', workflow
 assert(reopened.lazy === false && reopened.n_obs === 4000 && reopened.layers.includes('counts'), 'reopen whole: dataset.open on the store');
 const again = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
 assert(again.lazy === true, 'reopen in view only: dataset.view again');
+assert((await loadArgs()) === '"synth.zarr"', 'session.code: a .zarr name is read without format= (sclab dev104)');
 
 // ---- inferred roles (no dialog, nothing sent): Analyze with lognorm. View only reads by the names Load gives, so X is
 // lognorm before Load too and the file's X is "X_file"; the same numbers before and after
@@ -327,6 +330,10 @@ py.FS.symlink('/data/synth.zarr', '/data/atlas-v2');
   assert(lv.lazy === true && lv.n_obs === 4000 && lv.name === 'atlas-v2', 'local folder without .zarr: view');
   const ll = await call('dataset.load', {});
   assert(ll.lazy === false && ll.n_obs === 4000, 'local folder without .zarr: load');
+  assert((await loadArgs()) === '"atlas-v2", format="zarr"', 'local folder without .zarr: the script reads it with format="zarr"');
+  assert((await call('dataset.origin', {})).source_format === 'zarr', 'local folder without .zarr: dataset.origin carries the format');
+  await call('dataset.open', { path: '/data/atlas-v2', name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
+  assert((await loadArgs()) === '"atlas-v2", format="zarr"', 'local folder without .zarr: a whole open, the same load line');
 }
 
 // ---- over HTTP (sclab's FetchStore through JSPI)
@@ -427,6 +434,7 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
       assert(ai.format === 'zarr' && ai.n_obs === 4000 && ai.load_bytes === info.load_bytes && ai.bytes === 0, `URL: ${addr.slice(host.length)} (no .zarr): inspect`);
       const av = await call('dataset.view', { path: addr, name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
       assert(av.lazy === true && av.n_obs === 4000 && av.name === 'atlas-v2', `URL: ${addr.slice(host.length)} (no .zarr): view`);
+      assert((await loadArgs()) === '"atlas-v2", format="zarr"', `URL: ${addr.slice(host.length)} (no .zarr): the script reads it with format="zarr"`);
       await call('plot.color', { gene });
       const av2 = buffers().values;
       assert(want.every((w, i) => Math.abs(w - av2[i]) < 1e-6), `URL: ${addr.slice(host.length)} (no .zarr): plot.color gene over HTTP`);
@@ -435,6 +443,7 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     assert(al.lazy === false && al.n_obs === 4000 && al.n_vars === 600, 'URL: no .zarr: load');
     const ao = await call('dataset.open', { path: `${host}/datasets/old-v2`, name: 'old-v2', workflow: 'standard', replace: true, format: 'zarr' });
     assert(ao.lazy === false && ao.n_obs === 4000 && ao.n_vars === 600, 'URL: a v2 store without .zarr: a whole open (a reopen once loaded)');
+    assert((await loadArgs()) === '"old-v2", format="zarr"', 'URL: a v2 store without .zarr: the script reads it with format="zarr"');
     const am = await call('merge.add_input', { key: 'm1', path: `${host}/datasets/atlas-v2`, format: 'zarr' });
     assert(am.n_obs === 4000 && am.n_vars === 600, 'URL: no .zarr: a merge input from its source');
     await call('merge.release', {});

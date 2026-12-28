@@ -10,7 +10,12 @@ export const COPIES_DIR = 'sclab-datasets';
 export interface CopySource {
   kind: string;
   label: string;
+  /** 'zarr': a Zarr store whose label may lack .zarr (the generated code reads it with format="zarr") */
+  format?: 'zarr';
 }
+
+/** The record's copy of a source: kind, label and a Zarr store's format. */
+const keptSource = (s: CopySource): CopySource => ({ kind: s.kind, label: s.label, ...(s.format === 'zarr' ? { format: 'zarr' } : {}) });
 
 /** What the app knows of a copy; the worker adds the rest of its record. */
 export interface CopyMeta {
@@ -61,7 +66,7 @@ const recordName = (id: string) => `${copyStem(id)}.json`;
 
 export function makeRecord(id: string, meta: CopyMeta, bytes: number, now = new Date()): CopyRecord {
   const { name, n_obs, n_vars, source } = meta;
-  return { v: 1, id, name, n_obs, n_vars, bytes, saved_at: now.toISOString(), ...(source ? { source: { kind: source.kind, label: source.label } } : {}) };
+  return { v: 1, id, name, n_obs, n_vars, bytes, saved_at: now.toISOString(), ...(source ? { source: keptSource(source) } : {}) };
 }
 
 export async function writeRecord(dir: FileSystemDirectoryHandle, record: CopyRecord): Promise<void> {
@@ -92,7 +97,7 @@ export async function annotateRecord(dir: FileSystemDirectoryHandle, id: string,
   }
   if (patch.name !== undefined) r.name = patch.name;
   if (patch.source !== undefined) {
-    if (patch.source) r.source = { kind: patch.source.kind, label: patch.source.label };
+    if (patch.source) r.source = keptSource(patch.source);
     else delete r.source;
   }
   await writeRecord(dir, r);

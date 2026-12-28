@@ -141,7 +141,7 @@ def _cleanup() -> None:
 def save_temp():
     """Write the open dataset (every result, History and stored selections: all in the AnnData) to a temp .h5ad for
     the other backend, gzip-compressed as the browser's export. A Zarr opened in view only is loaded first.
-    ``{path, bytes, name, source, max_barcodes, seconds}``: the contents path the browser downloads (dataset.read_file),
+    ``{path, bytes, name, source, max_barcodes, source_format, seconds}``: the contents path the browser downloads (dataset.read_file),
     and the dataset's origin for the other side's dataset.open."""
     import time
 
@@ -158,7 +158,7 @@ def save_temp():
             os.remove(p)
         raise
     return {"path": rel, "bytes": os.path.getsize(p), "name": S.name, "source": S.source, "max_barcodes": S.max_barcodes,
-            "seconds": round(time.perf_counter() - t0, 2)}
+            "source_format": S.source_format, "seconds": round(time.perf_counter() - t0, 2)}
 
 
 @rpc.method("dataset.drop_temp")
