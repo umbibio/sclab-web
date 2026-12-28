@@ -1,6 +1,7 @@
 // One dataset in the embed: the load checks of SPEC.md §2.6 (1 address, 2–4 the store's metadata, 5 size) as a
 // state, then the arrays a view needs (cached for the dataset's life: a field changed back costs nothing).
 import { TooMany } from './bounds';
+import type { TextPart } from './text';
 import { ByteLru, checkAddress, open, ZarrError, isNetwork, type Dataset, type Column, type Limits, type FetchLike } from '../../packages/anndata-zarr/src/index';
 
 /** The failed states, by the code `error` posts (§2.9). */
@@ -64,10 +65,14 @@ export { TooMany } from './bounds';
 
 /** Why a read during a view failed: the host stopped answering (Retry), the data is refused (a cap, a codec), or the
  *  plot is over a bound (`text`). */
-export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'limit'; name: string; text: string };
+export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'limit'; name: string; text: string; parts: TextPart[] };
 
 export function readFailure(e: unknown, name: string): ReadFailure {
-  if (e instanceof TooMany) return { kind: 'limit', name: e.column || name, text: e.text };
+  if (e instanceof TooMany) {
+    const n = e.column || name;
+    const parts = e.parts ?? [{ t: n, mono: true }, { t: ` · ${e.text}` }];
+    return { kind: 'limit', name: n, text: parts.map((p) => p.t).join(''), parts };
+  }
   return { kind: e instanceof ZarrError && !isNetwork(e) && e.code !== 'http' ? 'refused' : 'network', name };
 }
 

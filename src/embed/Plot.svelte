@@ -1,7 +1,7 @@
 <script lang="ts">
   // The plot area (SPEC.md §2.4): the canvas, the hover tooltip, zoom and pan on the scatter, the hints, Reset zoom.
   // Inline, plain scroll and one finger move the page; Ctrl/⌘ + scroll and two fingers zoom and pan. In the modal and
-  // in fullscreen (`free`) plain scroll zooms and one finger pans. Box and Trend: the app's Genes tab chart (a fixed y
+  // in fullscreen (`free`) plain scroll zooms and one finger pans. Violins by group and Trend: the app's Genes tab chart (a fixed y
   // axis, the groups fitted to the width beside it); Dot plot: the app's dot plot, cells fitted to the box (gene names
   // on top), scrolling past the least cell size.
   import { onMount } from 'svelte';
@@ -28,10 +28,12 @@
     colorName = '',
     onheight,
     ondots,
+    onnarrow,
+    splitReserve = 0,
   }: {
     scatter?: ScatterModel | null;
     dist?: DistData | null;
-    /** Box, Trend */
+    /** Violins by group, Trend */
     genes?: GenesData | null;
     /** Dot plot */
     dots?: DotsData | null;
@@ -44,6 +46,10 @@
     onheight?: (extra: number) => void;
     /** the dot plot's full dot radius (px), for the legend's sizes */
     ondots?: (rmax: number) => void;
+    /** a split chart drawn unsplit at this width (too narrow for its violins) */
+    onnarrow?: (narrow: boolean) => void;
+    /** px of the split's legend column, hidden while the chart is drawn unsplit: the split is judged as if it were there */
+    splitReserve?: number;
   } = $props();
 
   let wrap: HTMLDivElement | undefined = $state();
@@ -68,19 +74,20 @@
   let dHov = $state<{ gi: number; ci: number } | null>(null);
   let gDrawn: GenesDrawn | null = null;
   let dL: DotLayout | null = null;
-  /** the chart's size (CSS px): wider (Box) or larger (Dot plot) than the box scrolls */
+  /** the chart's size (CSS px): wider (Violins by group) or larger (Dot plot) than the box scrolls */
   let gw = $state(0);
   let gh = $state(0);
 
-  // Box, Trend: fitted to the box (no sideways scroll); the canvases' CSS size only through gw / gh (bound below)
+  // Violins by group, Trend: fitted to the box (no sideways scroll); the canvases' CSS size only through gw / gh (bound below)
   $effect(() => {
     const hv = gHov;
     if (!genes || !axCv || !gcv || !w || !h) return;
-    const r = genesPaint(axCv, gcv, genes, genesTheme(gcv), w, h, dpr, hv);
+    const r = genesPaint(axCv, gcv, genes, genesTheme(gcv), w, h, dpr, hv, w - splitReserve);
     if (!r) return;
     gw = r.cw;
     gh = r.ch;
     gDrawn = r.g;
+    onnarrow?.(r.g.narrow);
     onheight?.(0);
   });
   // Dot plot

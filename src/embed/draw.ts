@@ -1,6 +1,6 @@
 // The embed's drawing, on the app's plot code (src/lib/plot): the scatter (an embedding, or two number columns with
 // ticks), the 1D plots (histogram, density, violin, strip), and the gene plots as the app's Genes tab and dot plot draw
-// them (genesDraw.ts: Box is a gene by a category, Trend a gene along a number; dotFigure.ts: Dot plot). The data
+// them (genesDraw.ts: Violins by group is a gene by a category, Trend a gene along a number; dotFigure.ts: Dot plot). The data
 // comes in as typed arrays from the reader and the numbers from genes.ts; nothing here fetches.
 import { buildAtlas, buildGrid, drawPoints, fitView, pick, autoMarkerSize, type Atlas, type Grid, type Rect, type View } from '../lib/plot/render';
 import { encode, slotColors, factorsOf, type Encoded } from '../lib/plot/encode';
@@ -9,7 +9,8 @@ import { viewTicks } from '../lib/plot/ticks';
 import { drawTicks, TICK_MARGIN } from '../lib/plot/axes';
 import { finiteRange } from '../lib/plot/scale';
 import { distModel, drawDist, distHeight, binAt, slotAt, pointAt, type DistGeometry, type DistModel } from '../lib/plot/dist1dDraw';
-import { drawAxis, drawCat, drawNum, geometry, hitAt, tipOf, yScale, AXIS_W, type CatModel, type GenesDrawOpts, type GenesGeo, type GenesTheme, type NumModel, type YScale } from '../lib/plot/genesDraw';
+import { cutLabel } from '../lib/plot/cutLabel';
+import { drawAxis, drawCat, drawNum, fontOf, geometry, hitAt, tipOf, yScale, AXIS_W, type CatModel, type GenesDrawOpts, type GenesGeo, type GenesTheme, type NumModel, type YScale } from '../lib/plot/genesDraw';
 import { genesModel, genesTheme } from '../lib/plot/genesFigure';
 import { cellCenter, dotMatrix, dotRadius, dotTarget, dotTheme, drawDot, type DotLayout, type DotMatrix, type DotTheme } from '../lib/plot/dotFigure';
 import { fmtCell, fmtNum } from '../lib/state/cellText';
@@ -178,19 +179,28 @@ export function distHover(d: DistData, g: DistGeometry, x: number, y: number, fm
   return null;
 }
 
-// ---- gene plots: Box and Trend (the app's Genes tab) ----
+// ---- gene plots: Violins by group and Trend (the app's Genes tab) ----
 
 export interface GenesData {
   /** genes.ts's numbers, as genes.by_group / genes.trend answer them in the app */
   res: GenesByGroup | GenesTrend;
   /** the y title, "<gene> · <layer>" (the Genes tab's) */
   title: string;
-  /** the group column (Box) or the number column (Trend) */
+  /** the group column (Violins by group) or the number column (Trend) */
   xName: string;
   split: string;
   /** a count column's x on a log axis (the app's logByDefault) */
   log: boolean;
+  /** with a split: the same gene by the group alone, drawn when the split's violins would be under SPLIT_MIN_PX */
+  unsplit?: GenesByGroup;
 }
+
+/** a split violin's least width (Mockups): narrower, the chart is drawn unsplit with a note */
+export const SPLIT_MIN_PX = 12;
+/** a group label kept level when the slot leaves it this many characters (or all of a shorter one); else -45° */
+export const LEVEL_MIN_CHARS = 6;
+/** -45° group labels: cut to this many px */
+export const ROT_MAX_PX = 80;
 
 /** The Genes tab's display options as a new tab has them (violins of the expressing cells with a box over all cells;
  *  the trend's bins, points, the LOESS and its band), so Explore in viewer draws the same. */
@@ -200,14 +210,42 @@ export interface GenesDrawn {
   m: CatModel | NumModel;
   G: GenesGeo;
   Ys: YScale;
+  /** a split drawn unsplit: its violins would be under SPLIT_MIN_PX */
+  narrow: boolean;
 }
 
 /** The chart's model and geometry in a w × h box (the y axis column apart, AXIS_W wide): the groups fit the width
- *  (thinner slots, labels cut; no sideways scroll), the box's height. */
-export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number): GenesDrawn {
-  const m = genesModel(d.res, th, d.log);
-  const G = geometry(m, Math.max(120, w - AXIS_W), Math.max(200, h), true);
-  return { m, G, Ys: yScale(m, G) };
+ *  (thinner slots, labels cut; no sideways scroll), the box's height. A split whose violins would be under
+ *  SPLIT_MIN_PX is drawn unsplit (`unsplit`). With `ctx` (to measure): group labels the slots would cut under
+ *  LEVEL_MIN_CHARS characters are drawn at -45°, the label row as high as they need. `splitW`: the width the split is
+ *  judged at (the box's with the split's legend beside it: hiding that legend for an unsplit chart changes nothing). */
+export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number, ctx?: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, splitW = w): GenesDrawn {
+  const W = Math.max(120, w - AXIS_W);
+  const H = Math.max(200, h);
+  let m = genesModel(d.res, th, d.log);
+  let G = geometry(m, W, H, true);
+  let narrow = false;
+  const Gs = splitW === w ? G : geometry(m, Math.max(120, splitW - AXIS_W), H, true);
+  if (Gs.kind === 'cat' && Gs.split && Gs.slot < SPLIT_MIN_PX && d.unsplit) {
+    m = genesModel(d.unsplit, th, d.log);
+    G = geometry(m, W, H, true);
+    narrow = true;
+  }
+  if (ctx && m.kind === 'cat' && G.kind === 'cat') {
+    ctx.font = fontOf(th, 12, 600);
+    const labels = G.split ? [...new Map(m.units.map((u) => [u.gi, u.label])).values()] : m.units.map((u) => u.label);
+    const room = G.gslot - 6;
+    const short = labels.some((l) => {
+      const t = cutLabel(ctx, l, room);
+      return t !== l && t.length - 1 < Math.min(LEVEL_MIN_CHARS, l.length);
+    });
+    if (short) {
+      let wide = 0;
+      for (const l of labels) wide = Math.max(wide, ctx.measureText(cutLabel(ctx, l, ROT_MAX_PX)).width);
+      G = geometry(m, W, H, true, { h: Math.ceil(Math.min(wide, ROT_MAX_PX) * Math.SQRT1_2) + 12, rot: ROT_MAX_PX });
+    }
+  }
+  return { m, G, Ys: yScale(m, G), narrow };
 }
 
 /** Canvas-like: what genesPaint sizes and draws on. */
@@ -219,8 +257,8 @@ export interface PaintTarget {
 
 /** Size the y axis and chart canvases for a w × h box at `dpr` and draw (`hov` the unit or bin under the pointer).
  *  The canvases' CSS size is the result's (Plot.svelte binds it): the same for every hover. */
-export function genesPaint(axis: PaintTarget, chart: PaintTarget, d: GenesData, th: GenesTheme, w: number, h: number, dpr: number, hov: number): { g: GenesDrawn; cw: number; ch: number } | null {
-  const g = genesLayout(d, th, w, h);
+export function genesPaint(axis: PaintTarget, chart: PaintTarget, d: GenesData, th: GenesTheme, w: number, h: number, dpr: number, hov: number, splitW = w): { g: GenesDrawn; cw: number; ch: number } | null {
+  const g = genesLayout(d, th, w, h, chart.getContext('2d') ?? undefined, splitW);
   const ch = Math.max(200, h);
   const size = (el: PaintTarget, cw: number) => {
     el.width = Math.round(cw * dpr);
@@ -250,7 +288,7 @@ export function drawGenes(axis: CanvasRenderingContext2D, chart: CanvasRendering
 export function genesHover(d: GenesData, g: GenesDrawn, x: number, y: number): { i: number; title: string; value: string } | null {
   const i = hitAt(g.m, g.G, x, y);
   if (i < 0) return null;
-  const t = tipOf(g.m, i, d.xName, d.split, false, 'LOESS');
+  const t = tipOf(g.m, i, d.xName, g.narrow ? '' : d.split, false, 'LOESS');
   if (!t) return null;
   return { i, title: t.head, value: t.line ?? t.rows.map((r) => `${r.label} ${r.value}`).join(' · ') };
 }

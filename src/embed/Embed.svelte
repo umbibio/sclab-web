@@ -7,7 +7,7 @@
   import { DEFAULT_LIMITS } from '../../packages/anndata-zarr/src/index';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
-  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH } from './config';
+  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, LEGEND_COL_PX, LEGEND_COL_WIDE_PX } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
@@ -66,6 +66,10 @@
   let legend = $state.raw<LegendData | null>(null);
   /** the dot plot's full dot radius as drawn (the legend's sizes follow it) */
   let dotR = $state(0);
+  /** a split drawn unsplit at this width (Plot reports it on each layout) */
+  let narrowSplit = $state(false);
+  /** the legend as drawn: none for a split drawn unsplit */
+  const legendShown = $derived(genesPlot?.split && narrowSplit ? null : legend);
   let busy = $state(false);
   let readFail = $state<ReadFailure | null>(null);
   let dismissed = $state<string[]>([]);
@@ -99,7 +103,7 @@
     const geneF: Field = { k: 'gene', label: T.fields.gene, value: v(gene, ''), mono: true };
     const lay = hasLayers ? [layer] : [];
     switch (plot) {
-      case 'box':
+      case 'violins':
         return [geneF, grp, split, ...lay];
       case 'trend':
         return [geneF, { k: 'x', label: T.fields.x, value: v(s ? s.x : p.x, ''), mono: true }, { k: 'fit', label: T.fields.fit, value: (s ? s.fit : p.fit) === 'none' ? T.none : T.loess, mono: false }, ...lay];
@@ -132,6 +136,8 @@
     if (res?.missing.length) out.push(T.notIn(res.missing));
     if (res?.noGenes) out.push(T.noGenes);
     if (params.fit === 'spline' && shown?.plot === 'trend') out.push(T.spline);
+    if (genesPlot && 'fit_note' in genesPlot.res && genesPlot.res.fit_note) out.push(T.fitFew);
+    if (genesPlot?.split && narrowSplit) out.push(T.tooNarrow(genesPlot.split));
     return out.filter((n) => !dismissed.includes(n));
   });
 
@@ -341,7 +347,7 @@
       const c = await col(n);
       return c.kind === 'category' ? { codes: c.codes, categories: c.categories } : null;
     };
-    if (s.plot === 'box' || s.plot === 'trend' || s.plot === 'dots') return buildGenes(s, geneVals, col, cat);
+    if (s.plot === 'violins' || s.plot === 'trend' || s.plot === 'dots') return buildGenes(s, geneVals, col, cat);
     // 1D
     const vname = s.gene ?? s.x!;
     // the groups first, bounded whatever the columns' kind (bounds.ts), then the values
@@ -354,7 +360,7 @@
     return { scatter: null, dist: d, legend: lg, colorName: vname };
   }
 
-  /** Box, Trend, Dot plot: the group and split columns read and bounded first (bounds.ts: no gene read, nothing
+  /** Violins by group, Trend, Dot plot: the group and split columns read and bounded first (bounds.ts: no gene read, nothing
    *  computed when over), then the genes (each read through the view's budget) and genes.ts's numbers, drawn by the
    *  app's Genes tab and dot plot code. */
   async function buildGenes(
@@ -393,7 +399,9 @@
     failedName = s.group!;
     const r = byGroup(values, group, split, { gene, groupby: s.group!, split_by: s.split, layer });
     if (!r.groups.length) throw new TooMany(T.noCells);
-    const d: GenesData = { res: r, title: `${gene} · ${layer}`, xName: s.group!, split: s.split ?? '', log: false };
+    // with a split, the gene by the group alone too: drawn when the split's violins would be too narrow (draw.ts)
+    const unsplit = split ? byGroup(values, group, null, { gene, groupby: s.group!, layer }) : undefined;
+    const d: GenesData = { res: r, title: `${gene} · ${layer}`, xName: s.group!, split: s.split ?? '', log: false, unsplit };
     // Split by's values (the axis names the groups)
     const lg: LegendData | null =
       split && r.splits?.length
@@ -634,7 +642,7 @@
     const off = summary ? plotsOff(summary) : [];
     const groups: [string, Plot[]][] = [
       [T.groups.cells, ['embedding', 'scatter']],
-      [T.groups.dist, ['hist', 'density', 'violin', 'box', 'strip']],
+      [T.groups.dist, ['hist', 'density', 'violin', 'violins', 'strip']],
       [T.groups.genes, ['trend', 'dots']],
     ];
     const out: Row[] = [];
@@ -874,7 +882,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true">{@html I.options}</svg>
             </button>
           {/if}
-          {#if legend && !legendCol && tier !== 'narrow'}
+          {#if legendShown && !legendCol && tier !== 'narrow'}
             <button type="button" class="ib" title={T.legend} aria-label={T.legend} aria-expanded={legendOpen} bind:this={btnLegend} onclick={() => (legendOpen = !legendOpen)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">{@html I.legend}</svg>
             </button>
@@ -923,7 +931,7 @@
         </span>
         <button type="button" class="btn quiet" onclick={retry}>{T.retry}</button>
       {:else if readFail.kind === 'limit'}
-        <span class="t" title={T.overLimit(readFail.name, readFail.text)}><span class="mono">{readFail.name}</span> · {readFail.text}</span>
+        <span class="t" title={readFail.text}>{#each readFail.parts as p, k (k)}{#if p.mono}<span class="mono">{p.t}</span>{:else}{p.t}{/if}{/each}</span>
       {:else}
         <span class="t" title={T.cantRead(readFail.name)}>{T.cantRead(readFail.name)}</span>
       {/if}
@@ -986,9 +994,9 @@
         {#if exploreOffered}<div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>{/if}
       </div>
     {:else if scatter || dist || genesPlot || dots}
-      <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} ondots={(r) => (dotR = r)} />
-      {#if legend && (legendCol || legendOpen)}
-        <Legend {legend} {dotR} panel={!legendCol} wide={width >= 900} />
+      <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} ondots={(r) => (dotR = r)} onnarrow={(n) => (narrowSplit = n)} splitReserve={legend && legendCol && !legendShown ? (width >= 900 ? LEGEND_COL_WIDE_PX : LEGEND_COL_PX) : 0} />
+      {#if legendShown && (legendCol || legendOpen)}
+        <Legend legend={legendShown} {dotR} panel={!legendCol} wide={width >= 900} />
       {/if}
     {/if}
   </div>
@@ -1034,7 +1042,7 @@
       <Picker
         label={T.more}
         rows={[
-          ...(legend && !legendCol ? [{ kind: 'opt', value: 'legend', label: T.legend } as Row] : []),
+          ...(legendShown && !legendCol ? [{ kind: 'opt', value: 'legend', label: T.legend } as Row] : []),
           ...(canFullscreen ? [{ kind: 'opt', value: 'fullscreen', label: fullscreen ? T.exitFullscreen : T.fullscreen } as Row] : []),
           ...(exploreOffered ? [{ kind: 'opt', value: 'explore', label: T.explore } as Row] : []),
         ]}

@@ -50,14 +50,14 @@
 
 <style>
   .lg {
-    flex: 0 0 124px;
+    flex: 0 0 124px; /* config.ts LEGEND_COL_PX */
     min-width: 0;
     padding: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) var(--sc-s-half);
     overflow: auto;
     scrollbar-gutter: stable;
   }
   .lg.wide {
-    flex-basis: 164px;
+    flex-basis: 164px; /* LEGEND_COL_WIDE_PX */
   }
   .lg.panel {
     position: absolute;

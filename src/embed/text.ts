@@ -1,11 +1,19 @@
 // The embed's strings, verbatim from the build spec (sclab-web-mockups/embed-viewer/SPEC.md §4); the ones marked
 // "invented" are not in it. A number and its unit are joined by a no-break space.
 const NB = '\u00a0';
+/** the app's number formatting (clock.svelte.ts fmtInt): thousands separators */
+const fmtInt = (n: number) => n.toLocaleString('en-US');
+
+/** Words of a band, column names apart (shown in mono). */
+export interface TextPart {
+  t: string;
+  mono?: boolean;
+}
 
 export const EMBED_TEXT = {
   // control row
   plotType: 'Plot type',
-  plots: { embedding: 'Embedding', scatter: 'Scatter', hist: 'Histogram', density: 'Density', violin: 'Violin', box: 'Box', strip: 'Strip', trend: 'Trend', dots: 'Dot plot' },
+  plots: { embedding: 'Embedding', scatter: 'Scatter', hist: 'Histogram', density: 'Density', violin: 'Violin', violins: 'Violins by group', strip: 'Strip', trend: 'Trend', dots: 'Dot plot' },
   groups: { cells: 'Cells', dist: 'Distribution', genes: 'Genes' },
   fields: { color: 'Color', basis: 'Basis', x: 'X', y: 'Y', value: 'Value', gene: 'Gene', genes: 'Genes', group: 'Group by', split: 'Split by', fit: 'Fit', layer: 'Layer' },
   none: 'None',
@@ -78,10 +86,14 @@ export const EMBED_TEXT = {
   pctExpressing: '% expressing',
   /** a gene plot without cells to draw (the app's Genes tab) */
   noCells: 'No cells',
-  /** invented, as the app's Split by limit ("96 groups · 60 at most"): a plot by groups over GENE_GROUPS_MAX */
-  groupsMax: (n: number, cap: number) => `${n.toLocaleString('en-US')} groups · ${cap} at most`,
-  /** invented: the band when a plot is over a bound: the column, then why ("leiden · 120 groups · 100 at most") */
-  overLimit: (name: string, why: string) => `${name} · ${why}`,
+  /** Mockups': the limit bands, column names apart (mono) */
+  groupsMax: (col: string, n: number, cap: number): TextPart[] => [{ t: col, mono: true }, { t: ` has ${fmtInt(n)} groups · ${cap} at most` }],
+  valuesMax: (col: string, n: number, cap: number): TextPart[] => [{ t: col, mono: true }, { t: ` has ${fmtInt(n)} values · ${cap} at most` }],
+  combosMax: (col: string, split: string, n: number, cap: number): TextPart[] => [{ t: col, mono: true }, { t: ' × ' }, { t: split, mono: true }, { t: ` makes ${fmtInt(n)} groups · ${cap} at most` }],
+  /** Mockups': a split with violins under SPLIT_MIN_PX wide, drawn unsplit */
+  tooNarrow: (split: string) => `Too narrow to split by ${split} · enlarge or explore in viewer`,
+  /** Mockups': Trend with fewer than MIN_FIT cells */
+  fitFew: 'Fit needs 50 or more cells · showing bins only',
   /** invented: the plot's accessible name */
   plotLabel: (what: string) => `Plot · ${what}`,
 } as const;

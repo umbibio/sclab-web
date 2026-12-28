@@ -47,7 +47,7 @@ one gene (process RSS moved too little to read).
 | 100,000 | 5 ms | 3 ms | 5 ms | 25 ms | 3.1 MB |
 | 500,000 | 18 ms | 16 ms | 24 ms | 92 ms | 12.6 MB |
 
-## Gene plots: Box, Trend, Dot plot
+## Gene plots: Violins by group (was Box), Trend, Dot plot
 
 After the first plot, as the embed draws a gene plot (a view of its own; the group, split and x columns already read):
 the gene reads (the view's bytes and requests, time per link), then the compute in `src/embed/genes.ts` and the app's
@@ -81,6 +81,13 @@ The Trend's compute is the LOESS: 600 local lines through 30% of the cells each,
 at 1M cells would be the slowest compute in the embed; under 100 ms to 100k). Without a fit (`Fit` None) the trend at
 500k takes 100 ms, mostly the sort by x. The Box's violins are exact up to 2^20 expressing cells × grid points per
 group, binned above (sclab's rule), so a group costs at most about 1M kernel evaluations beyond its sort.
+
+Follow-up, not done: the LOESS on the main thread blocks the page about 1 s at 1M cells (a Trend with Fit LOESS; the
+frame stays still meanwhile). A worker would take it off the thread, and the CSP allows one as it is (no `worker-src`:
+`script-src 'self'` covers it). It isn't cheap enough for step 2: the embed's build is checked to hold no worker
+(test:embed, from the security review), the values and x are the view's cached arrays (copied to a worker, 8 MB at 1M),
+and a view change must cancel a fit in flight. Fewer than 50 cells: no fit, the bins with the note "Fit needs 50 or more
+cells · showing bins only".
 
 Parity with sclab (`npm run test:embed-genes`, a 30,000-cell synthetic store from `scripts/gen-genes-parity.py`, read
 through the reader): every statistic within 1e-9 relative, densities within 5e-8 of the largest (stored as float32, as

@@ -7,12 +7,12 @@ import type { DistSpec, PlotControls } from '../lib/state/plots.svelte';
 import type { GenesOpts } from '../lib/state/genes';
 import { TITLE_MAX, GENES_MAX } from './config';
 
-export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'] as const;
+export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'violins', 'strip', 'trend', 'dots'] as const;
 export type Plot = (typeof PLOTS)[number];
 /** every plot type is drawn (step 2 added the gene plots) */
 export const DRAWN: readonly Plot[] = PLOTS;
 /** plots of genes only (SPEC §2.3): not there for a labels-only copy, off for a store by cell over the gene cap */
-export const GENE_PLOTS: readonly Plot[] = ['box', 'trend', 'dots'];
+export const GENE_PLOTS: readonly Plot[] = ['violins', 'trend', 'dots'];
 
 /** The short names, in the order the embed writes them. */
 export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
@@ -30,6 +30,8 @@ export function cleanValue(k: Key, raw: unknown): string | undefined {
   // eslint-disable-next-line no-control-regex
   let v = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!v) return undefined;
+  // `plot=box`: the earlier name of Violins by group, kept working
+  if (k === 'plot' && v === 'box') v = 'violins';
   const en = ENUMS[k];
   if (en) return en.includes(v) ? v : undefined;
   if (k === 'src' || k === 'full') return v.length <= MAX_ADDRESS ? v : undefined;
@@ -115,7 +117,7 @@ function compIndex(dataKey: string, axis: string | undefined): number | null {
   return +m[2];
 }
 
-/** The short names a payload says (plot kind; a Genes tab is a Trend along its X, which resolve.ts turns into a Box
+/** The short names a payload says (plot kind; a Genes tab is a Trend along its X, which resolve.ts turns into a Violins by group
  *  by it when X is a category column). */
 export function fromLink(l: ViewLinkData): Params {
   const p: Params = {};
@@ -190,7 +192,7 @@ export function shownParams(s: Shown, base: Params): Params {
   if (s.gene) p.gene = s.gene;
   else if (s.color && (s.plot === 'embedding' || s.plot === 'scatter')) p.color = s.color;
   if (s.genes.length && s.plot === 'dots') p.genes = s.genes.join(',');
-  if (s.x && !(s.gene && ['violin', 'strip', 'box'].includes(s.plot)) && s.plot !== 'dots') p.x = s.x;
+  if (s.x && !(s.gene && ['violin', 'strip', 'violins'].includes(s.plot)) && s.plot !== 'dots') p.x = s.x;
   if (s.y && s.plot === 'scatter') p.y = s.y;
   if (s.group) p.group = s.group;
   if (s.split) p.split = s.split;
@@ -200,18 +202,18 @@ export function shownParams(s: Shown, base: Params): Params {
   return cleanParams(p);
 }
 
-/** The Genes tab's options a Box or Trend is drawn with (draw.ts GENES_OPTS: a new tab's), as a link carries them:
+/** The Genes tab's options a Violins by group or Trend is drawn with (draw.ts GENES_OPTS: a new tab's), as a link carries them:
  *  fit and period always (view-links.md: a new tab picks them by X otherwise). */
 const genesO = (fit: 'loess' | 'none'): Partial<GenesOpts> => ({ fit, period: null });
 
 /** The view as a view link (the incoming payload's selection passed on unchanged), for Explore and the `view` message.
- *  Box and Trend are the app's Genes tab (kind genes: a gene by a category, or along a number). A dot plot has no link
- *  kind in v1 (SPEC §7): the first gene by the same group, as a Box. */
+ *  Violins by group and Trend are the app's Genes tab (kind genes: a gene by a category, or along a number). A dot plot has no link
+ *  kind in v1 (SPEC §7): the first gene by the same group, as a Violins by group. */
 export function shownLink(s: Shown, name: string, from: ViewLinkData | null): ViewLinkData {
   const sel = from?.sel ?? null;
   const first = s.gene ?? (s.plot === 'dots' ? (s.genes[0] ?? null) : null);
-  if ((s.plot === 'box' || s.plot === 'dots') && first && s.group)
-    return { kind: 'genes', name, fp: '', genes: { gene: first, layer: s.layer, x: s.group, split: s.plot === 'box' ? (s.split ?? '') : '', cells: 'all', o: genesO('none') }, sel };
+  if ((s.plot === 'violins' || s.plot === 'dots') && first && s.group)
+    return { kind: 'genes', name, fp: '', genes: { gene: first, layer: s.layer, x: s.group, split: s.plot === 'violins' ? (s.split ?? '') : '', cells: 'all', o: genesO('none') }, sel };
   if (s.plot === 'trend' && first && s.x) return { kind: 'genes', name, fp: '', genes: { gene: first, layer: s.layer, x: s.x, split: '', cells: 'all', o: genesO(s.fit) }, sel };
   const c: Partial<PlotControls> = {};
   const g = first;
@@ -228,7 +230,7 @@ export function shownLink(s: Shown, name: string, from: ViewLinkData | null): Vi
     else if (s.color) c.color = s.color;
   } else {
     const v = g && s.plot !== 'hist' && s.plot !== 'density' ? `gene:${g}` : `obs:${s.x ?? ''}`;
-    const grouped = ['violin', 'strip', 'box', 'dots', 'trend'].includes(s.plot) || (s.plot === 'density' && !!s.group);
+    const grouped = ['violin', 'strip', 'violins', 'dots', 'trend'].includes(s.plot) || (s.plot === 'density' && !!s.group);
     const d: DistSpec = {
       v,
       layer: v.startsWith('gene:') ? s.layer : null,

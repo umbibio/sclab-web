@@ -56,6 +56,12 @@ const ok = (v, what) => eq(!!v, true, what);
   eq(E.readParams('', '?src=https://q.example.org/y.zarr').params.src, 'https://q.example.org/y.zarr', 'query fallback');
   const c = E.cleanParams({ plot: 'pie', fit: 'spline', start: 'later', frame: 'modal', dims: '2,2', title: 'x'.repeat(200), src: 'h'.repeat(3000), bogus: 1, gene: { a: 1 }, color: 'a\u0000b\u001fc' });
   eq(c, { color: 'abc', fit: 'spline', title: 'x'.repeat(80), frame: 'modal' }, 'enums exact, bounds, unknown names and non-strings dropped, control characters out');
+  // Violins by group: `plot=violins`, the earlier `plot=box` read as it (link, query, host message) and written back canonical
+  eq([E.cleanValue('plot', 'violins'), E.cleanValue('plot', 'box'), E.cleanValue('plot', 'Box')], ['violins', 'violins', undefined], 'plot=box: an alias of violins');
+  eq(E.readParams('#src=https://d.example.org/a.zarr&plot=box&gene=CD3E', '').params.plot, 'violins', 'plot=box in a link: Violins by group');
+  eq(E.serialize(E.readParams('#src=https://d.example.org/a.zarr&plot=box', '').params), 'src=https://d.example.org/a.zarr&plot=violins', 'written back as plot=violins');
+  eq(T.plots.violins, 'Violins by group', 'the plot type\'s name (the app\'s "Violins by <column>")');
+  eq([T.fitFew, T.tooNarrow('sample')], ['Fit needs 50 or more cells · showing bins only', 'Too narrow to split by sample · enlarge or explore in viewer'], 'the notes of step 2 (Mockups)');
   eq(E.cleanValue('dims', '3,1'), '3,1', 'dims');
   eq(E.cleanValue('dims', '0,1'), undefined, 'dims from 1');
   eq(E.cleanValue('genes', Array.from({ length: 20 }, (_, i) => `G${i}`).join(',')).split(',').length, 12, 'genes: 12 at most');
@@ -78,7 +84,7 @@ const ok = (v, what) => eq(!!v, true, what);
   eq(E.shownLink(shown, 'x.zarr', { kind: 'plot', name: 'x', fp: '', sel }).sel, sel, 'Explore passes a selection on unchanged');
   eq(E.shortSays({ kind: 'plot', name: 'x', fp: '', sel }), false, 'with a selection: src + v + view');
   // the gene plots: Explore opens the app's Genes tab (kind genes); a dot plot its first gene by the same group
-  const base = { ...shown, plot: 'box', basis: null, color: null, gene: 'CD3E', group: 'cell_type', split: 'sample', layer: 'counts' };
+  const base = { ...shown, plot: 'violins', basis: null, color: null, gene: 'CD3E', group: 'cell_type', split: 'sample', layer: 'counts' };
   const lb = E.shownLink(base, 'x.zarr', null);
   eq([lb.kind, lb.genes], ['genes', { gene: 'CD3E', layer: 'counts', x: 'cell_type', split: 'sample', cells: 'all', o: { fit: 'none', period: null } }], 'box → a Genes tab by the group, split');
   const pb = E.readParams(`#${E.encodeFragment(lb)}`, '').params;
@@ -89,7 +95,7 @@ const ok = (v, what) => eq(!!v, true, what);
   const ld = E.shownLink({ ...base, plot: 'dots', gene: null, genes: ['MS4A1', 'CD3E'], split: null }, 'x.zarr', { kind: 'plot', name: 'x', fp: '', sel });
   eq([ld.kind, ld.genes.gene, ld.genes.x, ld.genes.split, ld.sel], ['genes', 'MS4A1', 'cell_type', '', sel], 'dots → its first gene by the same group, the selection kept');
   eq(E.serialize(E.shownParams({ ...base, plot: 'dots', gene: null, genes: ['MS4A1', 'CD3E'], split: null, x: 'pseudotime' }, {})), 'plot=dots&genes=MS4A1,CD3E&group=cell_type&layer=counts', 'dots → short form: genes and group, no X');
-  eq(E.serialize(E.shownParams(base, {})), 'plot=box&gene=CD3E&group=cell_type&split=sample&layer=counts', 'box → short form');
+  eq(E.serialize(E.shownParams(base, {})), 'plot=violins&gene=CD3E&group=cell_type&split=sample&layer=counts', 'box → short form');
 }
 
 // ---------------------------------------------------------------- 2. host messages
@@ -171,24 +177,24 @@ async function openFx(name, limits) {
   r = await R({ plot: 'density', group: 'cell_type', split: 'sample' });
   eq([r.shown.group, r.shown.split], ['cell_type', null], 'density by group, no split');
   eq(E.STAND_IN, undefined, 'no stand-ins: every plot type is drawn');
-  eq(E.DRAWN, ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'], 'every plot type drawn');
+  eq(E.DRAWN, ['embedding', 'scatter', 'hist', 'density', 'violin', 'violins', 'strip', 'trend', 'dots'], 'every plot type drawn');
   const RF = async (p, fresh) => {
     const m = await gm(p);
     for (const [j, g] of fresh.entries()) if (!m.has(g)) m.set(g, j);
     return E.resolve(s, p, m, fresh);
   };
   const FRESH = ['gene0', 'gene1', 'gene2', 'gene3'];
-  r = await R({ plot: 'box', gene: 'gene3' });
-  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.split, r.shown.genes], ['box', 'gene3', 'cell_type', null, []], 'box: the gene by the first group column');
-  r = await R({ plot: 'box', gene: 'gene3', group: 'leiden', split: 'sample', layer: 'counts' });
-  eq([r.shown.plot, r.shown.group, r.shown.split, r.missing], ['box', 'leiden', 'sample', ['counts']], 'box: group, split, a layer the data lacks');
-  r = await R({ plot: 'box', gene: 'gene3', group: 'cell_type', split: 'cell_type' });
+  r = await R({ plot: 'violins', gene: 'gene3' });
+  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.split, r.shown.genes], ['violins', 'gene3', 'cell_type', null, []], 'box: the gene by the first group column');
+  r = await R({ plot: 'violins', gene: 'gene3', group: 'leiden', split: 'sample', layer: 'counts' });
+  eq([r.shown.plot, r.shown.group, r.shown.split, r.missing], ['violins', 'leiden', 'sample', ['counts']], 'box: group, split, a layer the data lacks');
+  r = await R({ plot: 'violins', gene: 'gene3', group: 'cell_type', split: 'cell_type' });
   eq(r.shown.split, null, 'box: Split by the group column is none');
-  r = await RF({ plot: 'box' }, FRESH);
-  eq([r.shown.plot, r.shown.gene], ['box', 'gene0'], 'box without a gene: the first gene');
-  r = await RF({ plot: 'box', gene: 'NOPE' }, FRESH);
-  eq([r.shown.plot, r.shown.gene, r.missing], ['box', 'gene0', ['NOPE']], 'box with an unknown gene: the first gene, the note');
-  r = await R({ plot: 'box' });
+  r = await RF({ plot: 'violins' }, FRESH);
+  eq([r.shown.plot, r.shown.gene], ['violins', 'gene0'], 'box without a gene: the first gene');
+  r = await RF({ plot: 'violins', gene: 'NOPE' }, FRESH);
+  eq([r.shown.plot, r.shown.gene, r.missing], ['violins', 'gene0', ['NOPE']], 'box with an unknown gene: the first gene, the note');
+  r = await R({ plot: 'violins' });
   eq([r.shown.plot, r.shown.basis], ['embedding', 'X_umap'], 'box with no gene at all: the embedding');
   r = await R({ plot: 'trend', gene: 'gene3', x: 'total_counts' });
   eq([r.shown.plot, r.shown.gene, r.shown.x, r.shown.fit, r.shown.group], ['trend', 'gene3', 'total_counts', 'loess', null], 'trend: gene along a number column, LOESS');
@@ -197,7 +203,7 @@ async function openFx(name, limits) {
   r = await R({ plot: 'trend', gene: 'gene3', fit: 'spline' });
   eq(r.shown.fit, 'loess', 'trend: a spline shows LOESS');
   r = await R({ plot: 'trend', gene: 'gene3', x: 'cell_type' });
-  eq([r.shown.plot, r.shown.group, r.shown.x, r.missing], ['box', 'cell_type', null, []], 'trend along a category column (a Genes tab link): a box by it');
+  eq([r.shown.plot, r.shown.group, r.shown.x, r.missing], ['violins', 'cell_type', null, []], 'trend along a category column (a Genes tab link): a box by it');
   r = await R({ plot: 'trend', gene: 'gene3', x: 'nope' });
   eq([r.shown.plot, r.shown.x, r.missing], ['trend', 'pseudotime', ['nope']], 'trend along a column the data lacks: the fresh X, the note');
   r = await R({ plot: 'dots', genes: 'gene1,gene2', group: 'leiden' });
@@ -208,14 +214,14 @@ async function openFx(name, limits) {
   eq(r.shown.genes, ['gene3'], 'dots from one gene');
   r = await RF({ plot: 'dots' }, FRESH);
   eq(r.shown.genes, FRESH, 'dots without genes: the first four');
-  r = await RF({ plot: 'box', genes: 'gene5,gene1' }, FRESH);
+  r = await RF({ plot: 'violins', genes: 'gene5,gene1' }, FRESH);
   eq([r.shown.gene, r.shown.genes], ['gene5', []], 'box from a dot plot: its first gene');
   eq(E.needsFresh(s, { plot: 'dots', genes: 'gene1' }, await gm({ genes: 'gene1' })), false, 'genes known: no fresh genes read');
   eq(E.needsFresh(s, { plot: 'trend', gene: 'NOPE' }, await gm({ gene: 'NOPE' })), true, 'no known gene: the fresh genes');
   eq(E.needsFresh(s, { plot: 'violin' }, new Map()), false, 'not a gene plot: none');
   r = await R({ gene: 'gene3', layer: 'counts' });
   eq(r.missing, ['counts'], 'a layer the data lacks');
-  eq(E.plotsOf(s), ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'], 'plots of a store with genes, in the menu order');
+  eq(E.plotsOf(s), ['embedding', 'scatter', 'hist', 'density', 'violin', 'violins', 'strip', 'trend', 'dots'], 'plots of a store with genes, in the menu order');
   eq(E.plotsOff(s), [], 'none off');
   // labels only
   const none = (await openFx('small-none')).summary;
@@ -226,10 +232,10 @@ async function openFx(name, limits) {
   eq(big.genes, 'over-cap', 'CSR over the cap');
   r = E.resolve(big, { gene: 'gene3' }, new Map([['gene3', 3]]));
   eq([r.geneCopy, r.shown.gene], [true, null], 'over the cap: the gene-copy state');
-  for (const plot of ['box', 'trend', 'dots']) eq(E.resolve(big, { plot }, new Map()).geneCopy, true, `over the cap: ${plot} is the gene-copy state`);
-  eq([E.plotsOf(big).filter((p) => ['box', 'trend', 'dots'].includes(p)), E.plotsOff(big)], [[], ['box', 'trend', 'dots']], 'over the cap: gene plots listed but off');
-  eq([E.plotsOf(none).filter((p) => ['box', 'trend', 'dots'].includes(p)), E.plotsOff(none)], [[], []], 'labels-only: no gene plots at all');
-  for (const plot of ['box', 'dots']) eq([E.resolve(none, { plot }, new Map()).shown.plot, E.resolve(none, { plot }, new Map()).noGenes], ['embedding', true], `labels-only: ${plot} is the embedding, the note`);
+  for (const plot of ['violins', 'trend', 'dots']) eq(E.resolve(big, { plot }, new Map()).geneCopy, true, `over the cap: ${plot} is the gene-copy state`);
+  eq([E.plotsOf(big).filter((p) => ['violins', 'trend', 'dots'].includes(p)), E.plotsOff(big)], [[], ['violins', 'trend', 'dots']], 'over the cap: gene plots listed but off');
+  eq([E.plotsOf(none).filter((p) => ['violins', 'trend', 'dots'].includes(p)), E.plotsOff(none)], [[], []], 'labels-only: no gene plots at all');
+  for (const plot of ['violins', 'dots']) eq([E.resolve(none, { plot }, new Map()).shown.plot, E.resolve(none, { plot }, new Map()).noGenes], ['embedding', true], `labels-only: ${plot} is the embedding, the note`);
   // no embedding
   const noemb = (await openFx('small-noemb')).summary;
   r = E.resolve(noemb, {}, new Map());

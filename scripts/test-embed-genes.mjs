@@ -311,6 +311,59 @@ for (const w of want.dots) {
     }
   }
 
+  // group labels: level while the slot keeps 6 characters (or a shorter label whole), else all at -45° cut to 80 px;
+  // never "…" alone; the same rule at every size
+  {
+    const texts = (c) => c.ops.filter((o) => o[0] === 'fillText').map((o) => o[1]);
+    const rotated = (c) => c.ops.some((o) => o[0] === 'rotate' && Math.abs(o[1] + Math.PI / 4) < 1e-9);
+    const named = (labels) => ({ codes: many.codes.map((c) => c % labels.length), categories: labels });
+    const shortL = named(['A', 'B', 'C', 'D']);
+    const longL = named(Array.from({ length: 12 }, (_, k) => `Dendritic cell type ${k}`));
+    for (const [tag, cat, w, rot] of [
+      ['4 short labels, 390 px', shortL, 390, false],
+      ['4 short labels, 1000 px', shortL, 1000, false],
+      ['12 long labels, 390 px', longL, 390, true],
+      ['12 long labels, 1000 px (6 characters and more kept)', longL, 1000, false],
+      ['40 long labels, 1000 px', named(Array.from({ length: 40 }, (_, k) => `Dendritic cell type ${k}`)), 1000, true],
+    ]) {
+      const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'g', layer: 'X' }), title: 't', xName: 'g', split: '', log: false };
+      const ax = fakeCanvas();
+      const ch = fakeCanvas();
+      const p = G.genesPaint(ax, ch, d, th, w, 400, 1, -1);
+      eq([!!p.g.G.rot, rotated(ch)], [rot, rot], `labels, ${tag}: ${rot ? '-45°' : 'level'}`);
+      ok(!texts(ch).includes('…'), `labels, ${tag}: never "…" alone`);
+      if (rot) {
+        ok(texts(ch).every((t) => t.length * 6.5 <= G.ROT_MAX_PX), `labels, ${tag}: cut to ${G.ROT_MAX_PX} px`);
+        ok(p.g.G.t0 - p.g.G.lab >= Math.min(...texts(ch).map((t) => t.length * 6.5)) * Math.SQRT1_2, `labels, ${tag}: the label row as high as they hang`);
+        const hit = G.genesHover(d, p.g, p.g.G.x0 + p.g.G.slot / 2, p.g.G.lab + 4);
+        eq(hit?.title.includes('Dendritic cell type 0'), true, `labels, ${tag}: the full name in the tooltip`);
+      } else {
+        const labs = texts(ch).filter((t) => cat.categories.some((c) => c === t || (t.endsWith('…') && c.startsWith(t.slice(0, -1)))));
+        eq(labs.length, cat.categories.length, `labels, ${tag}: every label drawn`);
+        ok(labs.every((t) => !t.endsWith('…') || t.length - 1 >= 6), `labels, ${tag}: whole, or 6 characters and more`);
+      }
+    }
+  }
+
+  // a split under 12 px a violin: drawn unsplit (the note, no split legend); checked again at each size
+  {
+    const t12 = await cats('t12');
+    const t4 = await cats('t4');
+    const res = G.byGroup(v, t12, t4, { gene: 'g_dense', groupby: 't12', split_by: 't4', layer: 'X' });
+    const unsplit = G.byGroup(v, t12, null, { gene: 'g_dense', groupby: 't12', layer: 'X' });
+    const d = { res, title: 't', xName: 't12', split: 't4', log: false, unsplit };
+    const at = (w, splitW) => G.genesPaint(fakeCanvas(), fakeCanvas(), d, th, w, 400, 1, -1, splitW).g;
+    const narrow = at(390);
+    eq([narrow.narrow, !!narrow.m.split, narrow.m.units.length], [true, false, 12], '12 × 4 at 390 px: under 12 px a violin, drawn unsplit');
+    eq(G.genesHover(d, narrow, narrow.G.x0 + narrow.G.slot / 2, 100).title.includes('t4'), false, '12 × 4 unsplit: the tooltip names no split');
+    const wide = at(1000);
+    eq([wide.narrow, !!wide.m.split, wide.G.slot >= G.SPLIT_MIN_PX], [false, true, true], '12 × 4 at 1000 px (Enlarge): split again');
+    // judged with the split's legend column beside it: hiding that legend doesn't flip it back
+    const edge = Math.ceil(G.AXIS_W + 12 * 12 * 4.7) + 1;
+    eq([at(edge).narrow, at(edge + 124, edge + 124 - 124).narrow, at(edge - 2).narrow], [false, false, true], '12 × 4 at the edge: judged at the width with the legend');
+    ok(!unsplit.groups.some((g) => g.split), 'the unsplit result has no split');
+  }
+
   // Dot plot: the cells fill the box (within 24–120 × 16–80 px), gene names on top, every row in view when it can be
   const ctx = fakeCanvas().getContext('2d');
   const dt = { show: undefined, font: 'sans', mono: 'mono', frame: '', axis: '', line: '', ink: '', ink2: '', halo: '', muted: '', bg: '' };
@@ -340,20 +393,20 @@ for (const w of want.dots) {
   const kinds = new Map(o.ds.summary.obs.map((c) => [c.name, c.kind]));
   eq(['t150', 't10k', 't12', 't9', 't6', 't4'].map((c) => kinds.get(c)), ['string', 'string', 'string', 'string', 'string', 'string'], 'the text columns: no categories in the summary');
   const over = [
-    ['box', 't150', null, 't150', '150 groups · 100 at most'],
-    ['box', 't10k', null, 't10k', '10,000 groups · 100 at most'],
-    ['box', 't12', 't9', 't9', '9 values · 8 at most'],
-    ['box', 't12', 't6', 't6', '72 groups · 60 at most'],
-    ['box', 't12', 't10k', 't10k', '10000 values · 8 at most'],
-    ['dots', 't150', null, 't150', '150 groups · 100 at most'],
-    ['dots', 't10k', null, 't10k', '10,000 groups · 100 at most'],
-    ['violin', 't150', null, 't150', '150 groups · 100 at most'],
-    ['violin', 't12', 't9', 't9', '9 values · 8 at most'],
-    ['violin', 't12', 't6', 't6', '72 groups · 60 at most'],
-    ['strip', 't10k', null, 't10k', '10,000 groups · 100 at most'],
-    ['strip', 't12', 't9', 't9', '9 values · 8 at most'],
-    ['strip', 't12', 't6', 't6', '72 groups · 60 at most'],
-    ['density', 't150', null, 't150', '150 groups · 100 at most'],
+    ['violins', 't150', null, 't150', 't150 has 150 groups · 100 at most'],
+    ['violins', 't10k', null, 't10k', 't10k has 10,000 groups · 100 at most'],
+    ['violins', 't12', 't9', 't9', 't9 has 9 values · 8 at most'],
+    ['violins', 't12', 't6', 't6', 't12 × t6 makes 72 groups · 60 at most'],
+    ['violins', 't12', 't10k', 't10k', 't10k has 10,000 values · 8 at most'],
+    ['dots', 't150', null, 't150', 't150 has 150 groups · 100 at most'],
+    ['dots', 't10k', null, 't10k', 't10k has 10,000 groups · 100 at most'],
+    ['violin', 't150', null, 't150', 't150 has 150 groups · 100 at most'],
+    ['violin', 't12', 't9', 't9', 't9 has 9 values · 8 at most'],
+    ['violin', 't12', 't6', 't6', 't12 × t6 makes 72 groups · 60 at most'],
+    ['strip', 't10k', null, 't10k', 't10k has 10,000 groups · 100 at most'],
+    ['strip', 't12', 't9', 't9', 't9 has 9 values · 8 at most'],
+    ['strip', 't12', 't6', 't6', 't12 × t6 makes 72 groups · 60 at most'],
+    ['density', 't150', null, 't150', 't150 has 150 groups · 100 at most'],
   ];
   for (const [plot, group, split, column, text] of over) {
     const tag = `${plot} by ${group}${split ? ` split ${split}` : ''}`;
@@ -366,7 +419,9 @@ for (const w of want.dots) {
       err = e;
     }
     ok(err instanceof G.TooMany, `${tag}: refused (TooMany)`);
-    eq(G.readFailure(err, group), { kind: 'limit', name: column, text }, `${tag}: the band`);
+    const rf = G.readFailure(err, group);
+    eq([rf.kind, rf.name, rf.text], ['limit', column, text], `${tag}: the band`);
+    eq(rf.parts.filter((p) => p.mono).map((p) => p.t), split && column === split && !text.startsWith(split) ? [group, split] : [column], `${tag}: the column names in mono`);
     eq(geneReads(from), 0, `${tag}: no gene read`);
   }
   // the computations refuse too (nothing allocated by groups): Box, Box + split, Dot plot
@@ -381,12 +436,12 @@ for (const w of want.dots) {
   };
   eq(refused(() => G.byGroup(v.subarray(0, 0), { codes: new Int32Array(0), categories: [] }, null, { gene: 'g', groupby: 'e', layer: 'X' })), null, 'no cells: not a bound');
   const [t150, t12, t9, t6] = await Promise.all(['t150', 't12', 't9', 't6'].map(cats));
-  eq(refused(() => G.byGroup(v, t150, null, { gene: 'g_dense', groupby: 't150', layer: 'X' })), ['t150', '150 groups · 100 at most'], 'byGroup refuses 150 text groups');
-  eq(refused(() => G.byGroup(v, t12, t9, { gene: 'g_dense', groupby: 't12', split_by: 't9', layer: 'X' })), ['t9', '9 values · 8 at most'], 'byGroup refuses 9 split values');
-  eq(refused(() => G.byGroup(v, t12, t6, { gene: 'g_dense', groupby: 't12', split_by: 't6', layer: 'X' })), ['t6', '72 groups · 60 at most'], 'byGroup refuses 72 groups x values');
-  eq(refused(() => G.groupSummary([{ name: 'g_dense', values: v }], t150, 't150', 'X')), ['t150', '150 groups · 100 at most'], 'groupSummary refuses 150 text groups');
+  eq(refused(() => G.byGroup(v, t150, null, { gene: 'g_dense', groupby: 't150', layer: 'X' })), ['t150', 't150 has 150 groups · 100 at most'], 'byGroup refuses 150 text groups');
+  eq(refused(() => G.byGroup(v, t12, t9, { gene: 'g_dense', groupby: 't12', split_by: 't9', layer: 'X' })), ['t9', 't9 has 9 values · 8 at most'], 'byGroup refuses 9 split values');
+  eq(refused(() => G.byGroup(v, t12, t6, { gene: 'g_dense', groupby: 't12', split_by: 't6', layer: 'X' })), ['t6', 't12 × t6 makes 72 groups · 60 at most'], 'byGroup refuses 72 groups x values');
+  eq(refused(() => G.groupSummary([{ name: 'g_dense', values: v }], t150, 't150', 'X')), ['t150', 't150 has 150 groups · 100 at most'], 'groupSummary refuses 150 text groups');
   // within the bounds a text column is drawn: Box, Violin and Strip split, Dot plot (sclab's numbers: the parity cases above)
-  for (const plot of ['box', 'violin', 'strip', 'dots', 'density']) {
+  for (const plot of ['violins', 'violin', 'strip', 'dots', 'density']) {
     const [g, sp] = await G.readGroups({ plot, group: 't12', split: 't4' }, catOf);
     eq([g.categories.length, sp?.categories.length ?? null], [12, plot === 'dots' || plot === 'density' ? null : 4], `${plot} by t12 split t4: read, within the bounds`);
   }
@@ -415,9 +470,9 @@ for (const w of want.dots) {
     const s = mk(true);
     const rss = process.memoryUsage().rss;
     const t0 = performance.now();
-    eq(refused(() => G.byGroup(vals, g, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['g', `${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} x ${K}: refused`);
-    eq(refused(() => G.byGroup(vals, { codes: g.codes.map((c) => c % 12), categories: g.categories }, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['s', `${Math.min(K, n1 / K)} values · 8 at most`], `1M cells, 12 x ${K}: refused (split values with cells)`);
-    eq(refused(() => G.groupSummary([{ name: 'x', values: vals }], g, 'g', 'X')), ['g', `${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} dot plot groups: refused`);
+    eq(refused(() => G.byGroup(vals, g, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['g', `g has ${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} x ${K}: refused`);
+    eq(refused(() => G.byGroup(vals, { codes: g.codes.map((c) => c % 12), categories: g.categories }, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['s', `s has ${Math.min(K, n1 / K).toLocaleString('en-US')} values · 8 at most`], `1M cells, 12 x ${K}: refused (split values with cells)`);
+    eq(refused(() => G.groupSummary([{ name: 'x', values: vals }], g, 'g', 'X')), ['g', `g has ${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} dot plot groups: refused`);
     const ms = performance.now() - t0;
     const mb = (process.memoryUsage().rss - rss) / 1e6;
     ok(ms < 1000 && mb < 100, `1M cells, ${K} x ${K}: ${ms.toFixed(0)} ms, ${mb.toFixed(0)} MB more`);

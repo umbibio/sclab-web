@@ -1,4 +1,4 @@
-// The gene plots' numbers in JavaScript (SPEC.md §2.3: Box, Trend, Dot plot), as the app gets them from Python
+// The gene plots' numbers in JavaScript (SPEC.md §2.3: Violins by group, Trend, Dot plot), as the app gets them from Python
 // (src/py/sclab_web/rpc.py genes.by_group, genes.trend, result.dotplot over sclab.tools.expression_by_group,
 // expression_trend and group_summary, sclab 0.5.0.dev102). The same statistics, ported line by line, so the app's
 // drawing code (src/lib/plot/genesDraw.ts, dotFigure.ts) takes the result unchanged and "Explore in viewer" draws the
@@ -151,7 +151,7 @@ export function kde(v: ArrayLike<number>, grid: Float64Array, h: number): Float6
   return out;
 }
 
-// ---------------------------------------------------------------- Box: genes.by_group
+// ---------------------------------------------------------------- Violins by group: genes.by_group
 
 export interface ByGroupOptions {
   gene: string;

@@ -15,7 +15,7 @@ export const HINT_MS = 1_500;
 export const GENES_MAX = 12;
 /** a fresh dot plot's genes: the store's first (the mock's 4) */
 export const DOTS_FRESH = 4;
-/** groups (categories with cells) of a plot by groups at most (Box, Dot plot, Violin, Strip, Density): 100 Box slots
+/** groups (categories with cells) of a plot by groups at most (Violins by group, Dot plot, Violin, Strip, Density): 100 Violins by group slots
  *  are 3,400 px or more wide and 100 dot plot rows 2,200 px high, both scrolled; more is refused before any compute
  *  ("<n> groups · 100 at most", the app's words for its Split by limit). With Split by the app's own limits hold:
  *  8 values, 60 groups x values. Counted on the columns as read, whatever their kind (bounds.ts). */
@@ -54,3 +54,6 @@ export function httpsOrEmpty(v: string): string {
     return '';
   }
 }
+/** the legend column's width (Legend.svelte .lg, and .lg.wide from 900 px): a split judged as if its legend were there */
+export const LEGEND_COL_PX = 124;
+export const LEGEND_COL_WIDE_PX = 164;

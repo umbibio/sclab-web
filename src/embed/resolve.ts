@@ -55,7 +55,7 @@ export const needsFresh = (s: Summary, p: Params, genes: ReadonlyMap<string, num
 
 /**
  * `p` against `s`. `genes`: each asked gene's index (null: not in the data). `fresh`: a fresh gene plot's genes, the
- * first of the store's (in `genes` too), for a Box, Trend or Dot plot that names none the data has (the unknown ones
+ * first of the store's (in `genes` too), for a Violins by group, Trend or Dot plot that names none the data has (the unknown ones
  * named in the note). Gene names stay as asked (the field shows what was asked for).
  */
 export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number | null>, fresh: readonly string[] = []): Resolved {
@@ -94,8 +94,8 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
       gene ??= geneList[0] ?? (fresh[0] != null && genes.get(fresh[0]) != null ? fresh[0] : null);
       geneList = [];
     }
-    // a Genes tab's link along a category column (or any Trend asked by one): a Box by it
-    if (plot === 'trend' && p.x !== undefined && !nums.includes(p.x) && cats.includes(p.x)) plot = 'box';
+    // a Genes tab's link along a category column (or any Trend asked by one): a Violins by group by it
+    if (plot === 'trend' && p.x !== undefined && !nums.includes(p.x) && cats.includes(p.x)) plot = 'violins';
   }
 
   // a column of the right kind, else the fresh plot's value (named when it was asked for)
@@ -149,12 +149,12 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
   } else if (plot === 'violin' || plot === 'strip') {
     if (!gene) x = col(p.x, nums, gx);
   } else if (plot === 'trend') x = col(p.x, nums, pick(nums, PREFER_T));
-  const byCat = plot === 'violin' || plot === 'strip' || plot === 'box' || plot === 'dots';
-  // a Box from a Trend asked along a category column: that column is the group
-  const groupAsked = plot === 'box' && p.plot === 'trend' && p.group === undefined ? p.x : p.group;
+  const byCat = plot === 'violin' || plot === 'strip' || plot === 'violins' || plot === 'dots';
+  // a Violins by group from a Trend asked along a category column: that column is the group
+  const groupAsked = plot === 'violins' && p.plot === 'trend' && p.group === undefined ? p.x : p.group;
   if (byCat) group = col(groupAsked, cats, pick(cats, PREFER_GROUP));
   else if (plot === 'density' && p.group) group = col(p.group, cats, null);
-  if (p.split && gene && (plot === 'violin' || plot === 'strip' || plot === 'box')) split = col(p.split, cats, null);
+  if (p.split && gene && (plot === 'violin' || plot === 'strip' || plot === 'violins')) split = col(p.split, cats, null);
   if (split && split === group) split = null;
   if ((plot === 'embedding' || plot === 'scatter') && !gene && p.color) color = col(p.color, cols, null);
   if (plot === 'hist' || plot === 'density' || ((plot === 'violin' || plot === 'strip') && !gene)) gene = null;
@@ -179,7 +179,7 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
 }
 
 /** The plot types a dataset offers (the menu, and `ready`'s `plots`), in the menu's order: embedding only with an
- *  embedding, the 1D plots with a number column (or genes), scatter with two numbers; Box and Dot plot with genes and
+ *  embedding, the 1D plots with a number column (or genes), scatter with two numbers; Violins by group and Dot plot with genes and
  *  a category column, Trend with genes and a number column. */
 export function plotsOf(s: Summary): Plot[] {
   const nums = numbers(s).length;
@@ -190,7 +190,7 @@ export function plotsOf(s: Summary): Plot[] {
   if (nums >= 2) out.push('scatter');
   if (nums) out.push('hist', 'density');
   if (nums || genes) out.push('violin');
-  if (genes && cats) out.push('box');
+  if (genes && cats) out.push('violins');
   if (nums || genes) out.push('strip');
   if (genes && nums) out.push('trend');
   if (genes && cats) out.push('dots');
@@ -201,7 +201,7 @@ export function plotsOf(s: Summary): Plot[] {
 export function plotsOff(s: Summary): Plot[] {
   if (s.genes !== 'over-cap') return [];
   const out: Plot[] = [];
-  if (categories(s).length) out.push('box');
+  if (categories(s).length) out.push('violins');
   if (numbers(s).length) out.push('trend');
   if (categories(s).length) out.push('dots');
   return out;
