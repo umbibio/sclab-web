@@ -245,6 +245,16 @@ interface Probe {
   bytes: number;
 }
 
+/** The check of a Zarr address whose consolidated metadata was found (its zarr.json here; `?open`'s check also takes
+ *  a v2 store's .zmetadata, state/urlArgs.svelte.ts). */
+export const zarrFound = (url: string): Probe => ({
+  url,
+  reach: { name: 'Reachable', st: 'ok', msg: 'Zarr consolidated metadata found' },
+  cors: { name: 'CORS', st: 'ok', msg: 'Origin allowed' },
+  size: 'Not reported · many files',
+  bytes: 0,
+});
+
 /** Delay before the automatic URL check, after the last keystroke. */
 const AUTO_CHECK_MS = 600;
 const NO_NAMES = (): Record<MtxRole, string> => ({ matrix: '', features: '', barcodes: '' });
@@ -398,12 +408,14 @@ class Picker {
         const meta = `${url.split(/[?#]/)[0].replace(/\/+$/, '')}/zarr.json`;
         const res = await fetch(meta, { cache: 'no-store' });
         const consolidated = res.ok && !!((await res.json().catch(() => null)) as { consolidated_metadata?: unknown } | null)?.consolidated_metadata;
+        if (res.ok && consolidated) {
+          this.probe = zarrFound(url);
+          return;
+        }
         this.probe = {
           url,
           reach: res.ok
-            ? consolidated
-              ? { name: 'Reachable', st: 'ok', msg: 'Zarr consolidated metadata found' }
-              : { name: 'Reachable', st: 'failed', msg: 'No consolidated metadata · write with sclab.io.write_web_zarr' }
+            ? { name: 'Reachable', st: 'failed', msg: 'No consolidated metadata · write with sclab.io.write_web_zarr' }
             : { name: 'Reachable', st: 'failed', msg: `${res.status} ${res.statusText || 'Error'} · zarr.json` },
           cors: res.ok ? { name: 'CORS', st: 'ok', msg: 'Origin allowed' } : { name: 'CORS', st: 'todo', msg: 'Not checked · no file returned' },
           size: res.ok ? 'Not reported · many files' : '',

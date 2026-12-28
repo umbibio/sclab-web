@@ -13,8 +13,13 @@
 //     only; junk: nothing; a token in ?server (or beside it) stripped from the address and in no state, storage or HTML;
 //     a whole printed line pasted in the token field: its address and token;
 //   - ?open: "Open this dataset?" (the file name in monospace, "1.2 GB" or "Size unknown", "From <host>" with the full
-//     address as its tooltip; Cancel / Open primary); refusals with Close only (not https, file type, can't reach: an
-//     HTTP error and a blocked request); Cancel puts the URL tab back; Open: the URL tab's open path and its size check;
+//     address as its tooltip; Cancel / Open primary); refusals with Close only (not https, can't reach: an HTTP error
+//     and a blocked request); Cancel puts the URL tab back; Open: the URL tab's open path and its size check;
+//   - ?open of a Zarr store (a second copy of the app, a fresh page): the dialog with nothing fetched (Cancel: still
+//     nothing); after Open one check (zarr.json, then .zmetadata) without cookies or a referrer; its refusals (not a
+//     Zarr store, a store at an address without .zarr, no consolidated metadata, an HTTP error, blocked, no answer in
+//     time); a v3 and a v2 store open in view only through the URL tab's Zarr path, from the picker and from the
+//     workspace; a #view applies once the store is open; each embed plot type's view link lands in its app view;
 //   - precedence: ?server's dialog before ?open's; ?demo drops ?open; the address cleaned once; a #view waits for the
 //     ?open dataset (no banner meanwhile) and applies once it is open; a dropped ?open lets its banner show.
 //
@@ -68,17 +73,20 @@ globalThis.document = {
   removeEventListener() {},
 };
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => {} } }, configurable: true });
-// what data.example.org answers: url → { status, text, len } or 'throw' (a blocked request)
+// what data.example.org answers: url → { status, text, len, body } or 'throw' (a blocked request)
 const answers = new Map();
 const asked = [];
+/** each request's cookies and referrer settings */
+const sent = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
   if (u.startsWith('https://data.example.org')) {
     asked.push([init?.method ?? 'GET', u]);
+    sent.push([init?.credentials, init?.referrerPolicy]);
     const a = answers.get(u) ?? { status: 404, text: 'Not Found' };
     if (a === 'throw') throw new TypeError('Failed to fetch');
-    return new Response(null, { status: a.status, statusText: a.text, headers: a.len ? { 'content-length': String(a.len) } : {} });
+    return new Response(a.body ?? null, { status: a.status, statusText: a.text, headers: a.len ? { 'content-length': String(a.len) } : {} });
   }
   if (u.endsWith('/demo/demo.json')) return new Response('Not found', { status: 404 });
   return realFetch(url, init);
@@ -358,15 +366,13 @@ await runtime.boot();
   let h = await refused('http://data.example.org/atlas.h5ad', 'Only https addresses can be opened', 'http');
   has(h, '<p class="body" data-url-arg-text="">Only https addresses can be opened</p>', 'the line');
   eq(asked, [], 'nothing fetched');
-  await refused('https://data.example.org/atlas.zarr', 'Unsupported file type · use .h5ad, 10x .h5', 'a .zarr');
-  await refused('https://data.example.org/folder/', 'Unsupported file type · use .h5ad, 10x .h5', 'a folder');
   answers.set('https://data.example.org/gone.h5ad', { status: 404, text: 'Not Found' });
   h = await refused('https://data.example.org/gone.h5ad', "Can't reach data.example.org · 404 Not Found", 'a 404');
   has(h, `<p class="body" data-url-arg-text="">Can't reach <span class="mono">data.example.org</span> · 404 Not Found</p>`, 'the host in monospace');
   eq(asked, [['HEAD', 'https://data.example.org/gone.h5ad']], 'one HEAD, as the URL tab checks');
   answers.set('https://data.example.org/blocked.h5ad', 'throw');
   await refused('https://data.example.org/blocked.h5ad', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked');
-  section('?open: refusals (https, file type, an HTTP error, blocked), Close only');
+  section('?open: refusals (https, an HTTP error, blocked), Close only');
 }
 
 // ================================================================ ?open=: the dialog, Cancel
@@ -374,7 +380,7 @@ await runtime.boot();
   answers.set('https://data.example.org/nosize.h5', { status: 200, text: 'OK' });
   goTo(`/?open=${encodeURIComponent('https://data.example.org/nosize.h5')}`);
   await urlArgs.start();
-  eq(urlArgs.ask, { kind: 'open', url: 'https://data.example.org/nosize.h5', name: 'nosize.h5', host: 'data.example.org', size: 'Size unknown' }, 'no Content-Length: "Size unknown"');
+  eq(urlArgs.ask, { kind: 'open', url: 'https://data.example.org/nosize.h5', name: 'nosize.h5', host: 'data.example.org', size: 'Size unknown', format: 'file' }, 'no Content-Length: "Size unknown"');
   has(html(UrlArgsDialog), '<span data-url-arg-size="">Size unknown</span>', 'shown');
   picker.tab = 'local';
   urlArgs.dismiss();
@@ -458,6 +464,186 @@ await runtime.boot();
   has(html(ViewLinkBanner), 'data-link-banner', 'rendered');
   viewLinks.dismiss();
   section('precedence: ?demo over ?open; a dropped ?open');
+}
+
+// ================================================================ ?open= of a Zarr store: a fresh page (a second copy of the app)
+{
+  goTo('/?backend=mock'); // the mock backend, chosen when the app loads
+  const Z = await import(`${pathToFileURL(join(out, 'ui.js')).href}?zarr`);
+  ok(Z.urlArgs !== urlArgs && Z.dataset !== dataset, 'a second copy: fresh state');
+  const zhtml = (C) =>
+    unescape(
+      Z.render(C)
+        .body.replace(/ class="svelte-[a-z0-9]+"/g, '')
+        .replace(/ svelte-[a-z0-9]+/g, ''),
+    );
+  Z.urlArgs.hosts = [];
+  await Z.runtime.boot();
+  const STORE = { status: 200, text: 'OK', body: JSON.stringify({ zarr_format: 3, node_type: 'group', attributes: { 'encoding-type': 'anndata' }, consolidated_metadata: { kind: 'inline', must_understand: false, metadata: {} } }) };
+  const V2 = { status: 200, text: 'OK', body: JSON.stringify({ zarr_consolidated_format: 1, metadata: { '.zgroup': { zarr_format: 2 }, '.zattrs': { 'encoding-type': 'anndata' } } }) };
+  /** the address with ?open, then its dialog: nothing fetched until Open */
+  const ask = async (value, frag = '') => {
+    goTo(`/?backend=mock&open=${encodeURIComponent(value)}${frag}`);
+    asked.length = 0;
+    sent.length = 0;
+    const started = Z.urlArgs.start();
+    if (frag) Z.viewLinks.start();
+    await started;
+    eq(location.search, '?backend=mock', `${value}: the address cleaned`);
+    eq([Z.urlArgs.ask?.kind, asked], ['open', []], `${value}: "Open this dataset?", nothing fetched before Open`);
+    return Z.urlArgs.ask;
+  };
+  const noCookies = (what) => {
+    ok(sent.length > 0, `${what}: checked`);
+    eq(sent.filter(([c, r]) => c !== 'omit' || r !== 'no-referrer'), [], `${what}: every check without cookies or a referrer`);
+  };
+
+  // the dialog, Cancel
+  let a = await ask('https://data.example.org/stores/lung.zarr/?sig=abc');
+  eq(a, { kind: 'open', url: 'https://data.example.org/stores/lung.zarr/', name: 'lung.zarr', host: 'data.example.org', size: 'Size unknown', format: 'zarr' }, 'a .zarr: its name, "Size unknown", the query dropped');
+  let h = zhtml(Z.UrlArgsDialog);
+  has(h, '<h2 id="sc-urlarg-title">Open this dataset?</h2>', 'the title');
+  has(h, '<span class="mono name" data-url-arg-name="">lung.zarr</span>', 'the store name in monospace');
+  has(h, '<span data-url-arg-size="">Size unknown</span>', 'Size unknown');
+  has(h, '<span data-url-arg-from="" title="https://data.example.org/stores/lung.zarr/">From <span class="mono">data.example.org</span></span>', 'From the host');
+  eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'Cancel / Open');
+  eq(Z.viewLinks.hold, true, 'a view link would wait');
+  Z.urlArgs.dismiss();
+  eq([Z.urlArgs.ask, asked, Z.viewLinks.hold, Z.picker.urlText, Z.picker.tab, Z.dataset.opening, Z.dataset.pending], [null, [], false, '', 'local', null, null], 'Cancel: nothing fetched, nothing opens, the picker as it was');
+  for (const s of [location.href, replaced.join(' ')]) hasnt(s, 'sig=abc', 'the address keeps no ?open');
+
+  a = await ask('https://data.example.org/stores/plain');
+  eq([a.name, a.format, a.size], ['plain', 'maybe-zarr', 'Size unknown'], 'another https address: asked too (maybe a Zarr store)');
+  Z.urlArgs.dismiss();
+  eq(asked, [], 'Cancel: nothing fetched');
+
+  // refusals after Open (Close only), the picker untouched
+  const refusedAfterOpen = async (value, text, what, want) => {
+    await ask(value);
+    await Z.urlArgs.open();
+    eq([Z.urlArgs.ask?.kind, Z.urlArgs.ask?.text], ['open-refused', text], `${what}: refused after Open`);
+    eq(asked, want, `${what}: what was checked`);
+    noCookies(what);
+    const h = zhtml(Z.UrlArgsDialog);
+    eq(buttons(h), [['btn-secondary', 'Close']], `${what}: Close only`);
+    eq(Z.viewLinks.hold, true, `${what}: a view link waits while it shows`);
+    Z.urlArgs.dismiss();
+    eq([Z.urlArgs.ask, Z.viewLinks.hold, Z.picker.urlText, Z.picker.tab, Z.dataset.opening, Z.dataset.pending], [null, false, '', 'local', null, null], `${what}: Close, nothing opens, the picker as it was`);
+    return h;
+  };
+  const G = (u) => ['GET', u];
+  h = await refusedAfterOpen('https://data.example.org/stores/plain', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'maybe Zarr, neither key', [G('https://data.example.org/stores/plain/zarr.json'), G('https://data.example.org/stores/plain/.zmetadata')]);
+  has(h, '<p class="body" data-url-arg-text="">Not a Zarr store · no zarr.json or .zmetadata at this address</p>', 'the line');
+  answers.set('https://data.example.org/page.zarr/zarr.json', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
+  answers.set('https://data.example.org/page.zarr/.zmetadata', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
+  await refusedAfterOpen('https://data.example.org/page.zarr', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'a .zarr answering HTML (an SPA host)', [G('https://data.example.org/page.zarr/zarr.json'), G('https://data.example.org/page.zarr/.zmetadata')]);
+  answers.set('https://data.example.org/stores/v3/zarr.json', STORE);
+  await refusedAfterOpen('https://data.example.org/stores/v3?x=1', 'Zarr store found · the app opens Zarr addresses ending in .zarr only', 'a store at an address without .zarr', [G('https://data.example.org/stores/v3/zarr.json')]);
+  answers.set('https://data.example.org/nocons.zarr/zarr.json', { status: 200, text: 'OK', body: JSON.stringify({ zarr_format: 3, node_type: 'group' }) });
+  await refusedAfterOpen('https://data.example.org/nocons.zarr', 'No consolidated metadata · write with sclab.io.write_web_zarr', 'no consolidated metadata', [G('https://data.example.org/nocons.zarr/zarr.json')]);
+  answers.set('https://data.example.org/err.zarr/zarr.json', { status: 500, text: 'Internal Server Error' });
+  h = await refusedAfterOpen('https://data.example.org/err.zarr', "Can't reach data.example.org · 500 Internal Server Error", 'an HTTP error', [G('https://data.example.org/err.zarr/zarr.json')]);
+  has(h, `<p class="body" data-url-arg-text="">Can't reach <span class="mono">data.example.org</span> · 500 Internal Server Error</p>`, 'the host in monospace');
+  answers.set('https://data.example.org/blocked.zarr/zarr.json', 'throw');
+  await refusedAfterOpen('https://data.example.org/blocked.zarr', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked', [G('https://data.example.org/blocked.zarr/zarr.json')]);
+  // no answer in time (a short timeout here; 8 s in the app)
+  {
+    const f = globalThis.fetch;
+    globalThis.fetch = (url, init) =>
+      String(url).startsWith('https://data.example.org/slow.zarr/')
+        ? new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))))
+        : f(url, init);
+    eq(await Z.checkZarr('https://data.example.org/slow.zarr', 30), { st: 'timeout' }, 'no answer in time: timeout');
+    globalThis.fetch = f;
+    eq(T.cantReach('data.example.org', T.noAnswer), "Can't reach data.example.org · No answer", 'its words');
+  }
+  // while the store is checked: the dialog stays, Open off; Cancel then: nothing opens, no refusal after
+  {
+    const f = globalThis.fetch;
+    let answer;
+    globalThis.fetch = (url, init) => (String(url).startsWith('https://data.example.org/wait.zarr/') ? new Promise((r) => (answer = () => r(new Response(STORE.body, { status: 200 })))) : f(url, init));
+    await ask('https://data.example.org/wait.zarr');
+    const opening = Z.urlArgs.open();
+    eq([Z.urlArgs.checking, Z.urlArgs.ask?.kind], [true, 'open'], 'checking: the dialog stays');
+    const btn = zhtml(Z.UrlArgsDialog).match(/<button[^>]*data-url-arg-act="open"[^>]*>/)?.[0] ?? '';
+    ok(/ disabled[ >=]/.test(btn) && btn.includes('aria-busy="true"'), `its Open off while checking: ${btn}`);
+    await Z.urlArgs.open();
+    eq(Z.urlArgs.checking, true, 'a second Open meanwhile: nothing more');
+    Z.urlArgs.dismiss();
+    answer();
+    await opening;
+    eq([Z.urlArgs.ask, Z.urlArgs.checking, Z.viewLinks.hold, Z.picker.urlText, Z.dataset.opening, Z.dataset.pending], [null, false, false, '', null, null], 'Cancel while checking: nothing opens, no dialog after');
+    eq(zhtml(Z.UrlArgsDialog).trim(), '', 'no dialog');
+    globalThis.fetch = f;
+  }
+  eq(await Z.checkZarr('https://data.example.org/stores/v3/'), { st: 'v3', consolidated: true }, 'checkZarr: a v3 store');
+  answers.set('https://data.example.org/old.zarr/.zmetadata', V2);
+  eq(await Z.checkZarr('https://data.example.org/old.zarr'), { st: 'v2' }, 'checkZarr: a v2 store with consolidated metadata');
+  answers.set('https://data.example.org/s3.zarr/zarr.json', { status: 403, text: 'Forbidden' });
+  eq(await Z.checkZarr('https://data.example.org/s3.zarr'), { st: 'none' }, "checkZarr: 403 is a missing key (anonymous S3's answer)");
+  section('?open of a Zarr store: the dialog with nothing fetched, Cancel, refusals after Open');
+
+  // a v3 store from the picker, with a #view: the URL tab's Zarr path, view only, then the link applies
+  answers.set('https://data.example.org/stores/lung.zarr/zarr.json', STORE);
+  const frag = `#${Z.encodeFragment({ kind: 'plot', name: 'lung', fp: '', plot: { color: 'leiden' } })}`;
+  await ask('https://data.example.org/stores/lung.zarr', frag);
+  eq([Z.viewLinks.pending?.name, Z.viewLinks.hold, Z.viewLinks.banner], ['lung', true, null], 'the link waits for the store: no banner');
+  await Z.urlArgs.open();
+  eq(asked, [G('https://data.example.org/stores/lung.zarr/zarr.json')], 'one check after Open, nothing downloaded (read in place)');
+  noCookies('the store');
+  eq(Z.urlArgs.ask, null, 'no dialog');
+  await until(() => Z.ui.screen === 'workspace' && !Z.dataset.pending && !Z.steps.busy, 'the store opened');
+  eq([Z.picker.tab, Z.picker.urlText], ['url', 'https://data.example.org/stores/lung.zarr'], 'through the URL tab');
+  eq(Z.dataset.source, { kind: 'url', url: 'https://data.example.org/stores/lung.zarr', name: 'lung.zarr', linked: true }, 'its source: the address, from a link');
+  eq([Z.datasets.current?.name, !!Z.dataset.lazy, Z.ui.viewOnly], ['lung', true, true], 'open in view only, named after the store');
+  Z.urlArgs.settle();
+  eq(Z.viewLinks.hold, false, 'then the link goes on');
+  await Z.viewLinks.maybeApply();
+  eq([Z.viewLinks.pending, Z.plots.active?.controls?.color], [null, 'leiden'], 'the #view applies after the Zarr store opens');
+  section('?open of a Zarr store: from the picker, view only, the #view after it');
+
+  // each embed plot type's view link (Explore's payload) on the open store
+  const base = { plot: 'embedding', basis: null, dims: [1, 2], color: null, gene: null, genes: [], x: null, y: null, group: null, split: null, fit: 'loess', layer: null };
+  const lands = async (shown, what) => {
+    const before = Z.toasts.msgs.length;
+    Z.viewLinks.read(`#${Z.embedLinkFragment({ ...base, ...shown }, 'lung', null)}`);
+    eq(Z.viewLinks.pending?.name, 'lung', `${what}: the link names the store`);
+    await Z.viewLinks.maybeApply();
+    eq(Z.viewLinks.pending, null, `${what}: applied`);
+    const t = Z.toasts.msgs[Z.toasts.msgs.length - 1];
+    eq([Z.toasts.msgs.length > before, t?.kind, t?.text], [true, 'success', 'Opened linked view'], `${what}: nothing left out`);
+    return Z.plots.active;
+  };
+  let t = await lands({ plot: 'embedding', basis: 'X_umap', color: 'leiden' }, 'embedding by a column');
+  eq([t.kind, t.controls.data_key, t.controls.selected_axes_1, t.controls.selected_axes_2, t.controls.color], ['color', 'X_umap', 'X_UMAP 1', 'X_UMAP 2', 'leiden'], 'embedding: the cell plot, its basis, axes and color');
+  t = await lands({ plot: 'embedding', basis: 'X_pca', dims: [2, 3], gene: 'CD3E' }, 'embedding by a gene');
+  eq([t.controls.data_key, t.controls.selected_axes_1, t.controls.selected_axes_2, t.controls.gene?.gene], ['X_pca', 'X_PCA 2', 'X_PCA 3', 'CD3E'], 'embedding by a gene: the gene colors it');
+  t = await lands({ plot: 'scatter', x: 'total_counts', y: 'n_genes', color: 'stage' }, 'scatter');
+  eq([t.controls.data_key, t.controls.selected_axes_1, t.controls.selected_axes_2, t.controls.color], ['metadata', 'total_counts', 'n_genes', 'stage'], 'scatter: the metadata plot');
+  t = await lands({ plot: 'hist', x: 'total_counts' }, 'histogram');
+  eq([t.controls.n_dimensions, t.controls.dist?.v, t.controls.dist?.hist, t.controls.dist?.group], ['1D', 'obs:total_counts', 'hist', null], 'histogram: the 1D plot');
+  t = await lands({ plot: 'density', x: 'total_counts', group: 'stage' }, 'density');
+  eq([t.controls.dist?.v, t.controls.dist?.hist, t.controls.dist?.group], ['obs:total_counts', 'density', 'stage'], 'density: by group');
+  t = await lands({ plot: 'violin', gene: 'CD3E', group: 'leiden', split: 'stage' }, 'violin');
+  eq([t.controls.dist?.v, t.controls.dist?.group, t.controls.dist?.split, t.controls.dist?.gkind], ['gene:CD3E', 'leiden', 'stage', 'violin'], 'violin: a gene by group, split');
+  t = await lands({ plot: 'strip', x: 'n_genes', group: 'stage' }, 'strip');
+  eq([t.controls.dist?.v, t.controls.dist?.group, t.controls.dist?.gkind], ['obs:n_genes', 'stage', 'strip'], 'strip');
+  t = await lands({ plot: 'violins', gene: 'CD3E', group: 'leiden', split: 'stage' }, 'violins by group');
+  eq([t.kind, t.gene, t.x, t.split, t.o.fit], ['genes', 'CD3E', 'leiden', 'stage', 'none'], 'violins by group: the Genes tab');
+  t = await lands({ plot: 'trend', gene: 'CD3E', x: 'total_counts', fit: 'loess' }, 'trend');
+  eq([t.kind, t.gene, t.x, t.split, t.o.fit], ['genes', 'CD3E', 'total_counts', '', 'loess'], 'trend: the Genes tab along a number');
+  t = await lands({ plot: 'dots', genes: ['MS4A1', 'CD3E'], group: 'leiden' }, 'dot plot');
+  eq([t.kind, t.gene, t.x, t.split], ['genes', 'MS4A1', 'leiden', ''], 'dot plot: no link kind (SPEC §7), its first gene by the same group');
+  section('the embed plot types: their view links land in the app (the dot plot: its first gene)');
+
+  // a v2 store from the workspace: the loader, then view only
+  answers.set('https://data.example.org/v2/old.zarr/.zmetadata', V2);
+  await ask('https://data.example.org/v2/old.zarr');
+  await Z.urlArgs.open();
+  eq(asked, [G('https://data.example.org/v2/old.zarr/zarr.json'), G('https://data.example.org/v2/old.zarr/.zmetadata')], 'a v2 store: zarr.json missing, .zmetadata found');
+  await until(() => Z.datasets.current?.name === 'old' && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the v2 store opened');
+  eq([Z.ui.screen, !!Z.dataset.lazy, Z.dataset.source?.url, Z.dataset.source?.linked], ['workspace', true, 'https://data.example.org/v2/old.zarr', true], 'from the workspace: open in view only');
+  section('?open of a Zarr store: a v2 store, from the workspace');
 }
 
 console.log(`url args UI: ${n} checks passed`);

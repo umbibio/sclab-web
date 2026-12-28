@@ -19,6 +19,7 @@
   import { logByDefault, PTS_MAX } from '../lib/state/genes';
   import type { PlotColor } from '../lib/backend';
   import { PALETTE_SIZE } from '../lib/plot/colormaps';
+  import { baseName } from '../lib/download';
   import Picker, { type Row } from './Picker.svelte';
   import Plot2 from './Plot.svelte';
   import Legend, { type LegendData } from './Legend.svelte';
@@ -143,6 +144,8 @@
 
   // ---- explore ----
   const name = $derived(storeName(params.full ?? params.src ?? ''));
+  /** a view link's dataset name (`d.n`): the app's name for it, without .zarr / .h5ad (the record's, view-links.md) */
+  const linkName = $derived(baseName(name));
   function storeName(a: string): string {
     try {
       return decodeURIComponent(new URL(a).pathname.replace(/\/+$/, '').split('/').pop() ?? '') || a;
@@ -160,7 +163,7 @@
     delete short.full;
     delete short.title;
     short.src = src;
-    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${serialize({ src })}&${linkFragment(shown, name, link)}`;
+    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${serialize({ src })}&${linkFragment(shown, linkName, link)}`;
   });
   const exploreOffered = $derived(
     !!exploreHref && (phase === 'ready' || phase === 'loading' || phase === 'waiting' || fail?.code === 'too-large' || (fail?.code === 'not-zarr' && !!fail.h5ad)),
@@ -296,7 +299,7 @@
   }
   function postView() {
     if (!shown) return;
-    post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, name, link) });
+    post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, linkName, link) });
   }
 
   type Built = { scatter: ScatterModel | null; dist: DistData | null; genes?: GenesData; dots?: DotsData; legend: LegendData | null; colorName: string };

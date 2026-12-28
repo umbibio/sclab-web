@@ -4,7 +4,8 @@
 // views.save, dataset.load with the progress hook, Cancel through the interrupt buffer), then sclab dev101's previews
 // (write_web_zarr x="csc": X column-major, loaded as CSR since dev102; x="none": no X, refused with sclab dev102's
 // reason). With URL=1 the stores are also served over HTTP from this process and opened by URL
-// (sclab's FetchStore: needs JSPI in this node).
+// (sclab's FetchStore: needs JSPI in this node), with the addresses `?open=` passes on (url-args.md): a .zarr/ with its
+// trailing slash, and a Zarr v2 store with consolidated metadata (.zmetadata).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
 //   URL=1 node scripts/smoke-zarr.mjs      # plus the same over http://127.0.0.1
@@ -329,7 +330,15 @@ if (process.env.URL === '1') {
       } else writeFileSync(join(to, name), py.FS.readFile(f));
     }
   };
-  for (const name of ['synth.zarr', 'prev_csc.zarr', 'prev_none.zarr']) {
+  // a v2 store with consolidated metadata, as anndata writes it (?open takes .zmetadata as well as zarr.json)
+  await py.runPythonAsync(`
+import zarr
+with zarr.config.set({"default_zarr_format": 2}):  # anndata 0.14 writes zarr's default format
+    src.write_zarr("/data/v2.zarr")
+assert zarr.open_group("/data/v2.zarr", mode="r").metadata.zarr_format == 2
+zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
+`);
+  for (const name of ['synth.zarr', 'prev_csc.zarr', 'prev_none.zarr', 'v2.zarr']) {
     mkdirSync(join(out, name));
     copy(`/data/${name}`, join(out, name));
   }
@@ -384,6 +393,17 @@ if (process.env.URL === '1') {
     await call('plot.color', { gene });
     const ulv = buffers().values;
     assert(want.every((w, i) => Math.abs(w - ulv[i]) < 1e-6), 'URL: csc preview, loaded: plot.color gene');
+    // ?open's addresses (url-args.md), staged as the worker stages a Zarr URL: the address itself
+    const sl = await call('dataset.inspect', { path: `${url}/` });
+    assert(sl.format === 'zarr' && sl.n_obs === 4000, 'URL: a .zarr/ address (trailing slash): inspect');
+    const sv = await call('dataset.view', { path: `${url}/`, name: 'synth.zarr', workflow: 'standard', replace: true });
+    assert(sv.lazy === true && sv.n_obs === 4000 && sv.name === 'synth.zarr', 'URL: a .zarr/ address: view');
+    const v2i = await call('dataset.inspect', { path: `${host}/v2.zarr` });
+    assert(v2i.format === 'zarr' && v2i.format_label === 'Zarr store (v2)' && v2i.n_obs === 4000 && v2i.n_vars === 600, 'URL: a v2 store (.zmetadata): inspect');
+    const v2v = await call('dataset.view', { path: `${host}/v2.zarr`, name: 'v2.zarr', workflow: 'standard', replace: true });
+    assert(v2v.lazy === true && v2v.n_obs === 4000, 'URL: a v2 store: view');
+    const v2l = await call('dataset.load', {});
+    assert(v2l.lazy === false && v2l.n_obs === 4000 && v2l.n_vars === 600, 'URL: a v2 store: load');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;
