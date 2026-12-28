@@ -3,8 +3,8 @@
 // (comma or space separated, junk entries dropped); host matching (exact, case, ports and default ports, "*." for
 // subdomains only, IPv6 bare and in brackets, an entry written as an address); ?server's kinds (local and listed:
 // filled; another https host: asked; remote http: refused; junk: ignored), its base URL (lab/tree dropped, query and a
-// token dropped, no scheme: http for this machine, https else); ?open's refusals (not https, unsupported file type) and
-// its name and host; the precedence (?demo over ?open, ?server kept, a top-level token dropped with ?server, the rest of
+// token dropped, no scheme: http for this machine, https else); ?open's refusals (not https), its kinds (a file, a
+// Zarr store from its .zarr path, maybe a Zarr store for any other https address), its address, name and host; the precedence (?demo over ?open, ?server kept, a top-level token dropped with ?server, the rest of
 // the query kept).
 //
 //   node scripts/test-url-args.mjs
@@ -97,15 +97,29 @@ for (const v of ['http://localhost:8888/?token=abc', 'https://kernel.example.org
 section('?server: kinds, base URL, the token dropped, junk');
 
 // ---------------------------------------------------------------- ?open=
-eq(parseOpenArg('https://data.example.org/atlas/atlas.h5ad'), { kind: 'ok', url: 'https://data.example.org/atlas/atlas.h5ad', name: 'atlas.h5ad', host: 'data.example.org' }, 'an https .h5ad');
-eq(parseOpenArg('https://data.example.org:8443/x/pbmc%201k.H5?dl=1'), { kind: 'ok', url: 'https://data.example.org:8443/x/pbmc%201k.H5?dl=1', name: 'pbmc 1k.H5', host: 'data.example.org:8443' }, 'a 10x .h5: the port in the host, the name decoded, the query kept');
-eq(parseOpenArg('https://sub.data.example.org/a.h5ad'), { kind: 'ok', url: 'https://sub.data.example.org/a.h5ad', name: 'a.h5ad', host: 'sub.data.example.org' }, 'the full host with subdomains');
-for (const v of ['http://data.example.org/a.h5ad', 'ftp://data.example.org/a.h5ad', 'data.example.org/a.h5ad', '', 'javascript:alert(1)', 'not a url'])
+eq(parseOpenArg('https://data.example.org/atlas/atlas.h5ad'), { kind: 'ok', url: 'https://data.example.org/atlas/atlas.h5ad', name: 'atlas.h5ad', host: 'data.example.org', format: 'file' }, 'an https .h5ad');
+eq(parseOpenArg('https://data.example.org:8443/x/pbmc%201k.H5?dl=1'), { kind: 'ok', url: 'https://data.example.org:8443/x/pbmc%201k.H5?dl=1', name: 'pbmc 1k.H5', host: 'data.example.org:8443', format: 'file' }, 'a 10x .h5: the port in the host, the name decoded, the query kept');
+eq(parseOpenArg('https://sub.data.example.org/a.h5ad'), { kind: 'ok', url: 'https://sub.data.example.org/a.h5ad', name: 'a.h5ad', host: 'sub.data.example.org', format: 'file' }, 'the full host with subdomains');
+for (const v of ['http://data.example.org/a.h5ad', 'ftp://data.example.org/a.h5ad', 'data.example.org/a.h5ad', '', 'javascript:alert(1)', 'not a url', 'http://data.example.org/a.zarr', 'http://data.example.org/store/'])
   eq(parseOpenArg(v), { kind: 'refuse', text: 'Only https addresses can be opened' }, `refused, not https: ${JSON.stringify(v)}`);
-for (const v of ['https://data.example.org/a.zarr', 'https://data.example.org/a.h5ad.gz', 'https://data.example.org/folder/', 'https://data.example.org/a.csv', 'https://data.example.org/'])
-  eq(parseOpenArg(v), { kind: 'refuse', text: 'Unsupported file type · use .h5ad, 10x .h5' }, `refused, file type: ${v}`);
+// Zarr: from the address alone when the path ends in .zarr (a trailing slash too)
+eq(parseOpenArg('https://data.example.org/atlas/atlas.zarr'), { kind: 'ok', url: 'https://data.example.org/atlas/atlas.zarr', name: 'atlas.zarr', host: 'data.example.org', format: 'zarr' }, 'an https .zarr');
+eq(parseOpenArg('https://data.example.org/atlas.zarr/'), { kind: 'ok', url: 'https://data.example.org/atlas.zarr/', name: 'atlas.zarr', host: 'data.example.org', format: 'zarr' }, 'a .zarr/ : the store, its name without the slash');
+eq(parseOpenArg('https://Data.Example.org:8443/x/My%20Atlas.ZARR?sig=abc#frag'), { kind: 'ok', url: 'https://data.example.org:8443/x/My%20Atlas.ZARR', name: 'My Atlas.ZARR', host: 'data.example.org:8443', format: 'zarr' }, 'a .zarr: case ignored, the name decoded, the query and fragment dropped (every key is read under the path)');
+// any other https address: maybe a Zarr store, not refused from the text
+for (const [v, url, name] of [
+  ['https://data.example.org/stores/atlas', 'https://data.example.org/stores/atlas', 'atlas'],
+  ['https://data.example.org/folder/', 'https://data.example.org/folder/', 'folder'],
+  ['https://data.example.org/a.h5ad.gz', 'https://data.example.org/a.h5ad.gz', 'a.h5ad.gz'],
+  ['https://data.example.org/a.csv?x=1', 'https://data.example.org/a.csv', 'a.csv'],
+  ['https://data.example.org/a.zarr.v3', 'https://data.example.org/a.zarr.v3', 'a.zarr.v3'],
+  ['https://data.example.org/', 'https://data.example.org/', 'data.example.org'],
+])
+  eq(parseOpenArg(v), { kind: 'ok', url, name, host: 'data.example.org', format: 'maybe-zarr' }, `maybe a Zarr store (checked after Open): ${v}`);
+eq('unsupported' in T, false, 'no file type is refused from the text any more');
 eq(T.cantReach('data.example.org', '404 Not Found'), "Can't reach data.example.org · 404 Not Found", "Can't reach");
-section('?open: refusals, name and host');
+eq(T.notZarr, 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'not a Zarr store (the embed\'s words)');
+section('?open: refusals, files, Zarr and maybe Zarr, name and host');
 
 // ---------------------------------------------------------------- precedence and the cleaned query
 eq(readAddressArgs(''), { open: null, server: null, rest: '' }, 'nothing');
@@ -117,6 +131,9 @@ eq(readAddressArgs('?server=http://localhost:8888/&token=abc&x=1'), { open: null
 eq(readAddressArgs('?token=abc'), { open: null, server: null, rest: '?token=abc' }, 'no ?server: a token argument is not ours');
 eq(readAddressArgs('?server=http://localhost:8888/lab?token=abc'), { open: null, server: 'http://localhost:8888/lab?token=abc', rest: '' }, 'a token inside ?server: removed from the address with it');
 eq(readAddressArgs('?open='), { open: '', server: null, rest: '' }, 'an empty ?open is read (and refused)');
+eq(readAddressArgs('?open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr&backend=mock'), { open: 'https://data.example.org/atlas.zarr', server: null, rest: '?backend=mock' }, 'a Zarr ?open read and removed');
+eq(readAddressArgs('?open=https%3A%2F%2Fdata.example.org%2Fstores%2Fatlas%3Fsig%3Dabc'), { open: 'https://data.example.org/stores/atlas?sig=abc', server: null, rest: '' }, 'a maybe-Zarr ?open: read whole (parseOpenArg drops its query)');
+eq(readAddressArgs('?demo=pbmc3k&open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr'), { open: null, server: null, rest: '?demo=pbmc3k' }, '?demo wins over a Zarr ?open too');
 eq(readAddressArgs('?demo=a&server=localhost%3A8888&open=x'), { open: null, server: 'localhost:8888', rest: '?demo=a' }, 'all three: ?demo, ?server; ?open dropped');
 section('precedence and the cleaned query');
 

@@ -12,8 +12,15 @@ export const URL_ARGS_TEXT = {
   open: 'Open',
   close: 'Close',
   onlyHttps: 'Only https addresses can be opened',
-  unsupported: 'Unsupported file type · use .h5ad, 10x .h5',
   cantReach: (host: string, detail: string) => `Can't reach ${host} · ${detail}`,
+  /** a Zarr address, after Open: neither key answered (the embed's wording, SPEC §2.6 not-zarr) */
+  notZarr: 'Not a Zarr store · no zarr.json or .zmetadata at this address',
+  /** a Zarr v3 store without consolidated metadata (the URL tab's words) */
+  noConsolidated: 'No consolidated metadata · write with sclab.io.write_web_zarr',
+  /** a Zarr store at an address whose path doesn't end in .zarr: sclab.io reads Zarr by that suffix */
+  zarrSuffix: 'Zarr store found · the app opens Zarr addresses ending in .zarr only',
+  /** a check that got no answer in time */
+  noAnswer: 'No answer',
   serverTitle: 'Connect to this server?',
   /** after the host (monospace): "<host> isn't on this site's list · it would receive your data and files" */
   notListed: " isn't on this site's list · it would receive your data and files",
@@ -125,11 +132,27 @@ export function parseServerArg(value: string, list: readonly string[]): ServerAr
 
 // ---------------------------------------------------------------- ?open=
 
+/** What an `?open` address is, from its text alone: an .h5ad or 10x .h5 file; a Zarr store (its path ends in .zarr);
+ *  or maybe a Zarr store (any other https address: decided after Open by looking for zarr.json or .zmetadata). */
+export type OpenFormat = 'file' | 'zarr' | 'maybe-zarr';
+
 export type OpenArg =
-  | { kind: 'ok'; url: string; name: string; host: string }
+  | { kind: 'ok'; url: string; name: string; host: string; format: OpenFormat }
   | { kind: 'refuse'; text: string };
 
-/** `?open=<https URL>`: an https address of a .h5ad or 10x .h5 file, else the refusal's words. */
+/** A path's last segment (trailing slashes ignored), decoded when it can be. */
+function lastSegment(path: string): string {
+  const seg = path.split('/').filter(Boolean).pop() ?? '';
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg; // kept as written
+  }
+}
+
+/** `?open=<https URL>`: an https address, else the refusal's words. An .h5ad or 10x .h5 file keeps its query (a
+ *  download link's); a Zarr store (or maybe one) is its origin and path only, every key read under it. Its name: the
+ *  path's last segment (the host for a bare host). */
 export function parseOpenArg(value: string): OpenArg {
   const v = value.trim();
   let u: URL | null = null;
@@ -139,15 +162,9 @@ export function parseOpenArg(value: string): OpenArg {
     u = null;
   }
   if (!u || u.protocol !== 'https:' || !u.hostname) return { kind: 'refuse', text: URL_ARGS_TEXT.onlyHttps };
-  if (!/\.(h5ad|h5)$/i.test(u.pathname)) return { kind: 'refuse', text: URL_ARGS_TEXT.unsupported };
-  const seg = u.pathname.split('/').filter(Boolean).pop() ?? '';
-  let name = seg;
-  try {
-    name = decodeURIComponent(seg);
-  } catch {
-    /* kept as written */
-  }
-  return { kind: 'ok', url: u.href, name, host: u.host };
+  if (/\.(h5ad|h5)$/i.test(u.pathname)) return { kind: 'ok', url: u.href, name: lastSegment(u.pathname), host: u.host, format: 'file' };
+  const format: OpenFormat = /\.zarr\/*$/i.test(u.pathname) ? 'zarr' : 'maybe-zarr';
+  return { kind: 'ok', url: `${u.origin}${u.pathname}`, name: lastSegment(u.pathname) || u.host, host: u.host, format };
 }
 
 // ---------------------------------------------------------------- reading the address
