@@ -97,3 +97,16 @@ The error's type (`FileIncomplete`) is not shown.
 
 No file type is refused from the address: any https address that isn't an `.h5ad` or `.h5` is checked as a Zarr store
 after Open.
+
+## Embed: 3D embeddings
+
+Build spec: `sclab-web-mockups/embed-viewer/SPEC.md` §2.11 and §4; the texts are `EMBED_TEXT` in `src/embed/text.ts`
+(with every other string of the embed).
+
+| Where | Text |
+| --- | --- |
+| the Dimensions switch (accessible name `Dimensions`; its row in Options) | `2D` · `3D` |
+| the icon button on the plot once the camera has moved | `Reset view` |
+| a one-finger drag across the plot, inline on touch | `Use two fingers to turn the plot` |
+| the band, no WebGL or a lost context; the off `3D`'s tooltip | `3D isn't available in this browser · showing 1 and 2` |
+| the end of the plot's accessible name | ` · 3D` |
