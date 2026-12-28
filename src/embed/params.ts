@@ -216,6 +216,14 @@ export function dimsParam(s: Shown, d: '2D' | '3D'): string | undefined {
   return want === defaultDims(s.comps).join(',') ? undefined : want;
 }
 
+/** What new params change (Embed apply): nothing (the view shown: a host echoing `view` back as `set` gets no answer,
+ *  so the two can't loop), the camera only, the source, or the view. */
+export function changeOf(next: Params, cur: Params): 'none' | 'cam' | 'src' | 'view' {
+  if (next.src !== cur.src) return 'src';
+  if (serialize(next) === serialize(cur)) return 'none';
+  return serialize({ ...next, cam: undefined }) === serialize({ ...cur, cam: undefined }) ? 'cam' : 'view';
+}
+
 /** The components drawn: the view's, or 1 and 2 when it asks for 3D where 3D can't be drawn (no WebGL, a lost context). */
 export const drawnDims = (s: Shown, can3d: boolean): [number, number] | [number, number, number] => (s.dims.length === 3 && !can3d ? [1, 2] : s.dims);
 

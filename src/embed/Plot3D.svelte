@@ -7,12 +7,14 @@
   // plot's, for the front-most cell, hidden while the plot turns. `oncam` follows the camera (the embed writes it back).
   // `intro` (read once): a 180° turn onto the starting camera as the plot first draws; any input in the embed stops it
   // where it is, the plot leaving the screen or the tab hidden ends it on the starting camera.
+  // Dots: the 2D embedding's size for the same cells (dotSize), kept on screen through a zoom, 1.2× near to 0.8× far.
+  // Under reduced motion Reset view and the keys go straight to the camera.
   import { onMount, untrack } from 'svelte';
   import Scatter3D from '../lib/ui/plot/Scatter3D.svelte';
   import type { CameraState, Gestures } from '../lib/plot/gl3d';
   import { fmtValue } from '../lib/plot/encode';
   import { toCamera, fromCamera, keyStep, INTRO_DEG, INTRO_MS, type Cam } from './cam';
-  import type { Scatter3Model } from './draw';
+  import { dotSize, type Scatter3Model } from './draw';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I } from './icons';
   import { HINT_MS } from './config';
@@ -84,6 +86,8 @@
     onOneFinger: () => showHint(T.twoFingersTurn),
     tap: true,
   };
+  /** prefers-reduced-motion: Reset view and the keys go straight to the camera (no glide) */
+  const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** home: the starting camera, its zoom on the data's framing */
   const home = (fit: CameraState): CameraState => toCamera(cam, fit.dist, fit.target);
 
@@ -197,6 +201,9 @@
     {onlost}
     {onfail}
     intro={introOpt}
+    {dotSize}
+    flatSize
+    {still}
   />
   {#if tip}
     <div class="tip" bind:offsetWidth={tipW} bind:offsetHeight={tipH} style:left={`${Math.max(4, Math.min(tip.x + 12, w - tipW - 4))}px`} style:top={`${Math.max(4, Math.min(tip.y - 36, h - tipH - 4))}px`}>

@@ -268,7 +268,7 @@ export function project(vp: Float32Array, p: Vec3, w: number, h: number, near = 
  * off-center counts as farther (up to 1.5×), so with layers of similar depth the point under the cursor wins.
  * CPU projection of every point: one pass, no allocation (~2–4 ms for 500k points).
  */
-export function pickPoint(pos: Float32Array, vp: Float32Array, w: number, h: number, qx: number, qy: number, radius: (depth: number) => number, maxRadius: number, near: number): number {
+export function pickPoint(pos: Float32Array, vp: Float32Array, w: number, h: number, qx: number, qy: number, radius: (depth: number, i: number) => number, maxRadius: number, near: number): number {
   const n = pos.length / 3;
   const [m0, m1, m3, m4, m5, m7, m8, m9, m11, m12, m13, m15] = [vp[0], vp[1], vp[3], vp[4], vp[5], vp[7], vp[8], vp[9], vp[11], vp[12], vp[13], vp[15]];
   // the pointer in NDC and the pick window around it, so most points are rejected by a compare, with no division
@@ -290,7 +290,7 @@ export function pickPoint(pos: Float32Array, vp: Float32Array, w: number, h: num
     if (ey > ty * cw || ey < -ty * cw) continue;
     const sx = ((ex / cw) * 0.5 * w);
     const sy = -((ey / cw) * 0.5 * h);
-    const r = radius(cw);
+    const r = radius(cw, i);
     const d2 = sx * sx + sy * sy;
     if (d2 > r * r) continue;
     const score = cw * (1 + (0.5 * d2) / (r * r));

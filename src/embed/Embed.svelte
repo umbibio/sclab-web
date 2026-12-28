@@ -8,7 +8,7 @@
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, LEGEND_COL_PX, LEGEND_COL_WIDE_PX } from './config';
-  import { readParams, serialize, shownParams, linkFragment, shortSays, hasDimsSwitch, dimsParam, drawnDims, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
+  import { readParams, serialize, shownParams, linkFragment, shortSays, changeOf, hasDimsSwitch, dimsParam, drawnDims, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
   import { readGroups } from './bounds';
@@ -498,9 +498,13 @@
 
   // ---- changes ----
   function apply(next: Params, write = true, outside = false) {
-    const srcChanged = next.src !== params.src;
+    const change = changeOf(next, params);
+    // the view shown already (a host echoing `view` back as `set`): no answer, so the two can't loop; a failed view
+    // is tried again
+    if (change === 'none' && phase !== 'failed') return;
+    const srcChanged = change === 'src';
+    const camOnly = change === 'cam';
     // a camera from a link or the host: the plot goes there (it becomes the start, as on load)
-    const camOnly = !srcChanged && serialize({ ...next, cam: undefined }) === serialize({ ...params, cam: undefined });
     // (not the camera the plot already shows: a host echoing the `view` message back)
     if (outside && next.cam !== params.cam && !(liveCam && next.cam === fmtCam(liveCam))) {
       startCam = parseCam(next.cam ?? '') ?? { ...CAM_DEFAULT };
@@ -509,9 +513,10 @@
       camKey++;
     }
     if (camOnly && phase === 'ready') {
+      const moved = next.cam !== params.cam;
       params = next;
       if (write) writeHash(next);
-      postView();
+      if (moved) postView();
       return;
     }
     params = next;

@@ -3,8 +3,9 @@
      an axis gizmo in the corner. Without WebGL2 a quiet message instead. `memo` keeps the camera while the tab is
      hidden (and brings a pinned view's): null while it shows the framing of the data.
      Opt-in, for the embed (SPEC §2.11; the app leaves them out): `gestures` (its wheel and touch rules), `home` (its
-     starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost`, `onfail` and `intro` (a turn onto
-     the starting camera when the points are first set). -->
+     starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost`, `onfail` (also when WebGL2 is
+     missing at mount), `intro` (a turn onto the starting camera when the points are first set), `dotSize`, `flatSize`
+     (dots keep their size on screen) and `still` (no glides). -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -39,6 +40,9 @@
     onlost,
     onfail,
     intro,
+    dotSize,
+    flatSize = false,
+    still,
   }: {
     x: Float32Array;
     y: Float32Array;
@@ -84,9 +88,20 @@
     onfail?: () => void;
     /** opt-in (the embed): a turn onto the home camera when the points are first set (gl3d turnIn), read once */
     intro?: { by: number; ms: number; done?: (finished: boolean) => void };
+    /** opt-in: the dot's diameter (CSS px) for n cells in a w × h plot, in place of autoMarkerSize × markerSize */
+    dotSize?: (n: number, w: number, h: number) => number;
+    /** opt-in: dots keep their size on screen, with a mild depth cue (gl3d flatSize) */
+    flatSize?: boolean;
+    /** opt-in: no glides (prefers-reduced-motion) */
+    still?: () => boolean;
   } = $props();
 
   const supported = typeof document === 'undefined' ? true : webgl2Available();
+  // no WebGL2 at this mount (contexts used up since the page's first check): `onfail` (the embed's 2D fallback)
+  if (!supported) {
+    const f = untrack(() => onfail);
+    if (f) queueMicrotask(f);
+  }
   /** set when the context can't be made after all (a failed shader, no contexts left) */
   let failed = $state(false);
 
@@ -169,6 +184,8 @@
         gestures: untrack(() => gestures),
         home: untrack(() => home) ? (fit) => home!(fit) : undefined,
         keepZoom: untrack(() => keepZoom),
+        flatSize: untrack(() => flatSize),
+        still: untrack(() => still) ? () => still!() : undefined,
         onlost: (lost) => onlost?.(lost),
       });
     } catch {
@@ -216,7 +233,7 @@
     }
   });
 
-  const diameter = $derived(autoMarkerSize(enc.n, Math.max(w, 1), Math.max(h, 1)) * markerSize);
+  const diameter = $derived(dotSize ? dotSize(enc.n, Math.max(w, 1), Math.max(h, 1)) : autoMarkerSize(enc.n, Math.max(w, 1), Math.max(h, 1)) * markerSize);
   $effect(() => {
     if (r && theme) r.setStyle({ size: diameter, theme, labels, cue: 0.4 });
   });
@@ -292,7 +309,7 @@
         <strong>{tip.value}</strong>
       </div>
     {/if}
-  {:else}
+  {:else if !onfail}
     <p class="none">3D needs WebGL2</p>
   {/if}
 </div>

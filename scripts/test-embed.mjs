@@ -665,6 +665,29 @@ function hostScript(code) {
   eq(E.readParams('#src=https://a.example.org/x.zarr&intro=0', '').params.intro, '0', 'intro=0 read');
   eq(E.readParams('#src=https://a.example.org/x.zarr&intro=1', '').params.intro, undefined, 'intro=1 read as the default');
   eq(E.serialize({ intro: '0', cam: '60,-15,1.5', src: 'https://a.example.org/x.zarr' }), 'src=https://a.example.org/x.zarr&cam=60,-15,1.5&intro=0', 'intro written after cam');
+  // a host echoing `view` back as `set` (Embed apply: changeOf): one answer at most, then none, so no loop
+  {
+    const s3e = { plot: 'embedding', basis: 'X_umap3d', comps: 3, dims: [1, 2, 3], color: 'cell_type', gene: null, genes: [], x: null, y: null, group: null, split: null, fit: 'loess', layer: null };
+    let cur = E.readParams('#src=https://a.example.org/x.zarr&color=cell_type&cam=60,-15,1.5', '').params;
+    const posted = [];
+    // the embed posts `view` after a draw; the host sends its params straight back as `set`, the embed applies them
+    posted.push(E.shownParams(s3e, cur));
+    for (let round = 0; round < 10 && posted.length === round + 1; round++) {
+      const echo = E.parseHostMessage({ sclab: 1, type: 'set', params: posted[round] });
+      const next = { ...cur, ...echo.params };
+      const change = E.changeOf(next, cur);
+      cur = next;
+      // 'view' and 'src' draw again (then post); 'cam' posts when the camera moved; 'none' doesn't answer
+      if (change === 'view' || change === 'src') posted.push(E.shownParams(s3e, cur));
+    }
+    ok(posted.length <= 2, `the view echoed back as set: ${posted.length} view message(s), then none (no loop)`);
+    const last = E.parseHostMessage({ sclab: 1, type: 'set', params: posted[posted.length - 1] }).params;
+    eq(E.changeOf({ ...cur, ...last }, cur), 'none', 'the posted view.params sent back as set: no change, no view message');
+    eq([E.changeOf({ ...cur, cam: '10,10,1' }, cur), E.changeOf({ ...cur, color: 'sample' }, cur), E.changeOf({ ...cur, src: 'https://b.example.org/y.zarr' }, cur)], ['cam', 'view', 'src'], 'changeOf: the camera, the view, the source');
+    const emb = readFileSync(join(root, 'src/embed/Embed.svelte'), 'utf8');
+    ok(/const change = changeOf\(next, params\);\s*(\/\/[^\n]*\n\s*)*if \(change === 'none' && phase !== 'failed'\) return;/.test(emb), 'Embed apply: no answer to the view shown (before any postView)');
+    ok(/const moved = next\.cam !== params\.cam;[\s\S]{0,120}if \(moved\) postView\(\);/.test(emb), 'Embed apply: a camera-only set posts only when the camera moved');
+  }
   eq([E.introPlays(undefined, false, false), E.introPlays('0', false, false), E.introPlays(undefined, true, false), E.introPlays(undefined, false, true)], [true, false, false, false], 'intro plays: on by default; off with intro=0, under reduced motion, in a hidden tab');
   ok(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,10,NaN', dims: '1,2,3' } }).params.cam === undefined, 'set message: a bad cam dropped');
   eq(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,100,2' } }).params, { cam: '10,88,2' }, 'set message: cam clamped');
@@ -826,6 +849,23 @@ function hostScript(code) {
     threw = true;
   }
   ok(threw, 'no context: the renderer is not made (the fallback path)');
+  // WebGL2 gone at a later mount (contexts used up, then a switch to 3D): Scatter3D calls onfail (the embed's 2D and
+  // its note), without its own "3D needs WebGL2" line; the app (no onfail) keeps the line
+  {
+    globalThis.document = { createElement: () => canvas(false) };
+    const props = { x: new Float32Array(3), y: new Float32Array(3), z: new Float32Array(3), enc: { n: 3, size: null }, viewKey: 'k', label: 'Plot' };
+    let fails = 0;
+    const withFail = E.render(E.Scatter3DView, { props: { ...props, onfail: () => fails++ } }).body;
+    await Promise.resolve();
+    ok(fails === 1 && !withFail.includes('3D needs WebGL2'), 'no WebGL2 at mount: onfail called (the embed shows 2D and the note), no WebGL2 line');
+    const appView = E.render(E.Scatter3DView, { props }).body;
+    ok(appView.includes('3D needs WebGL2'), 'the app (no onfail): the "3D needs WebGL2" line as before');
+    globalThis.document = { createElement: () => canvas(true) };
+    let fine = 0;
+    E.render(E.Scatter3DView, { props: { ...props, onfail: () => fine++ } });
+    await Promise.resolve();
+    ok(fine === 0, 'WebGL2 there: no onfail at mount');
+  }
 
   // the embed's options: home at the starting camera, the zoom kept across a resize (Enlarge, Fullscreen)
   const start = { az: 45, el: 10, zoom: 2 };
@@ -1036,6 +1076,94 @@ function hostScript(code) {
     ok(/const introOpt = untrack\(\(\) => intro\)/.test(plot3dSrc) && /onintro\?\.\(\)/.test(plot3dSrc), 'Plot3D: intro read once, taken when it mounts');
     ok(/introNow = !introSpent && !!built\.scatter3 && introPlays\(/.test(embedSrc) && /introSpent = true;/.test(embedSrc), 'Embed: the intro only with the first plot drawn, and only in 3D (not 2D to 3D, not the fallback)');
     ok(/if \(lastKey === undefined\) \{\s*const t = untrack\(\(\) => intro\);/.test(scatter3dSrc), 'Scatter3D.svelte: the turn once, when the points are first set');
+  }
+
+  // hover: the pick and the ring use each dot's drawn size (base × size bucket × depth factor, as the shader): a large
+  // gene dot is picked off its centre within its drawn radius, in the app's renderer and in the embed's
+  {
+    const theme = { bg: '#ffffff', frame: '#dddddd', axis: '#555555', ink: '#111111', ink2: '#555555', muted: '#555555', line: '#cccccc', surface: '#ffffff', point: '#888888', pointSel: '#333333', na: '#cccccc', unused: '#888888', overlay: '#111111', halo: '#ffffff', accent: '#666666', cat: ['#ff0000'], font: 'sans-serif', mono: 'monospace', fsSm: 12 };
+    const arcs = [];
+    const rec = new Proxy({}, { get: (_, k) => (k === 'arc' ? (x, y, rr) => arcs.push(rr) : k === 'measureText' ? () => ({ width: 8 }) : () => undefined), set: () => true });
+    // the dot at index 0 in the middle of the data; two others far out
+    const P = [new Float32Array([0, 10, -10]), new Float32Array([0, 10, -10]), new Float32Array([0, -10, 10])];
+    const rgba = new Uint8Array(12).fill(200);
+    for (const [name, opts] of [
+      ['the app', {}],
+      ['the embed', { flatSize: true, home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true }],
+    ]) {
+      const cv = canvas();
+      const r = new E.Scatter3D({ canvas: cv, overlay: { ...canvas(), getContext: () => rec }, ...opts });
+      r.resize(720, 480, 1);
+      r.setPoints(...P);
+      r.setStyle({ size: 12, theme, labels: ['1', '2', '3'], cue: 0.4 });
+      const at = r.screenOf(0);
+      // drawn 12 × 1.5 (the largest bucket) × 1 (the middle depth) = 18 px: radius 18 × 1.1 / 2 + 2 = 11.9; the base
+      // size alone gave 8.6, so 10.5 px off the centre missed it
+      r.setColors(rgba, new Uint8Array([7, 0, 0]), null);
+      eq(+r.drawnSize(0, r.getCamera().dist).toFixed(6), 18, `${name}: a large gene dot is drawn 18 px (12 × 1.5)`);
+      eq(r.pick(at.x + 10.5, at.y), 0, `${name}: picked 10.5 px off its centre (within its drawn radius)`);
+      eq(r.pick(at.x + 13, at.y), -1, `${name}: not picked outside it`);
+      r.setColors(rgba, new Uint8Array([0, 0, 0]), null);
+      eq(r.pick(at.x + 10.5, at.y), -1, `${name}: a zero (the least bucket) is not picked that far off`);
+      eq(r.pick(at.x + 2, at.y), 0, `${name}: a zero is picked on it`);
+      r.setColors(rgba, new Uint8Array([7, 0, 0]), null);
+      arcs.length = 0;
+      r.setHover(0);
+      flush();
+      ok(arcs.filter((a) => Math.abs(a - 11) < 1e-6).length === 2 && !arcs.includes(8), `${name}: the hover ring (halo and line) around the drawn dot: 18 / 2 + 2 = 11 px, not the base size's 8`);
+      r.destroy();
+    }
+
+    // the embed's dots keep their size on screen: a zoom moves them apart; a mild depth cue (1.2× near, 0.8× far)
+    const mk = (opts) => {
+      const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), ...opts });
+      r.resize(720, 480, 1);
+      r.setPoints(...pts(500));
+      r.setStyle({ size: 10, theme, labels: ['1', '2', '3'], cue: 0.4 });
+      return r;
+    };
+    const flat = mk({ flatSize: true });
+    const app = mk({});
+    const R = flat.radius;
+    const sizes = (r) => {
+      const d = r.getCamera().dist;
+      return [d - R, d, d + R].map((w) => +r.drawnSize(1, w).toFixed(6));
+    };
+    eq(sizes(flat), [12, 10, 8], 'embed: nearest 1.2×, middle 1×, farthest 0.8×');
+    for (const z of [0.25, 4]) {
+      flat.setCamera({ ...flat.getCamera(), dist: flat.getCamera().dist * z });
+      eq(sizes(flat), [12, 10, 8], `embed: a zoom (distance × ${z}) doesn't grow or shrink the dots`);
+    }
+    const a0 = sizes(app);
+    app.setCamera({ ...app.getCamera(), dist: app.getCamera().dist * 0.25 });
+    ok(sizes(app)[0] > a0[0], 'the app: dots still scale by distance (as before)');
+    flat.destroy();
+    app.destroy();
+    // the embed's dot: the 2D embedding's rule for the same cells and frame (Plot3D passes it to Scatter3D)
+    eq(E.dotSize(2000, 720, 480), Math.min(E.markerMax(720), Math.sqrt(120_000 / 2000) * Math.sqrt(690 * 452) / 288), 'dot size: the 2D rule (cells, the plot area, markerMax)');
+    eq([E.dotSize(1_000_000, 720, 480) < E.dotSize(2000, 720, 480), E.dotSize(10, 390, 300), E.dotSize(10, 720, 480)], [true, 3.2, 4.2], 'dot size: fewer cells, larger dots, up to markerMax by width');
+    const draw2 = readFileSync(join(root, 'src/embed/draw.ts'), 'utf8');
+    const p3 = readFileSync(join(root, 'src/embed/Plot3D.svelte'), 'utf8');
+    ok(/const d = dotSize\(m\.x\.length, w, h, rect\);/.test(draw2) && /\{dotSize\}\s*flatSize/.test(p3), 'the 2D embedding and Plot3D size dots by the same dotSize, flat in 3D');
+
+    // Reset view: the 450 ms glide; under prefers-reduced-motion straight to the start (and the key steps too)
+    let reduce = false;
+    const rr = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), home: (fit) => E.toCamera(start, fit.dist, fit.target), keepZoom: true, still: () => reduce });
+    rr.resize(720, 480, 1);
+    rr.setPoints(...pts(100));
+    flush();
+    const away = E.toCamera({ az: -60, el: 40, zoom: 3 }, rr.fitDistance());
+    rr.setCamera(away);
+    rr.reset(true);
+    ok(camOf(rr) !== '45,10,2', 'Reset view: a glide (not there at once)');
+    rr.setCamera(away);
+    reduce = true;
+    rr.reset(true);
+    eq([camOf(rr), rr.atHome], ['45,10,2', true], 'Reset view under reduced motion: straight to the start');
+    rr.setCamera(E.toCamera({ az: 0, el: 0, zoom: 1 }, rr.fitDistance()), true);
+    eq(camOf(rr), '0,0,1', 'a key step under reduced motion: straight there');
+    rr.destroy();
+    ok(/const still = \(\) => typeof matchMedia === 'function' && matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches;/.test(p3) && /\{still\}/.test(p3), 'Plot3D: reduced motion from the media query');
   }
 
   // many view changes: every buffer, array and program made is freed, the context given back, no listener left
