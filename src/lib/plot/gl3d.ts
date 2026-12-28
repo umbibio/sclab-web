@@ -29,7 +29,9 @@ import {
   project,
   radiusOf,
   sameCamera,
-  sizeScale,
+  depthScale,
+  DEPTH_NEAR,
+  DEPTH_FAR,
   viewProj,
   wheelZoom,
   zoom,
@@ -43,9 +45,6 @@ const BEHIND_PUSH = 0.03;
 const PLAIN = SIZE_FACTORS.length;
 const FACTORS = [...SIZE_FACTORS, 1];
 const EASE_MS = 450;
-/** flatSize: the depth cue's size factor, nearest to farthest */
-const FLAT_NEAR = 1.2;
-const FLAT_FAR = 0.8;
 const AXIS_COLORS = ['#E5484D', '#30A46C', '#3E63DD'];
 /** the pointer must travel this far (px) before a press is a drag */
 const DRAG_PX = 3;
@@ -57,7 +56,7 @@ layout(location=1) in vec4 a_color;
 layout(location=2) in vec2 a_aux; // size bucket, behind flag
 uniform mat4 u_vp;
 uniform vec3 u_fwd;
-uniform float u_size, u_dist, u_near, u_span, u_cue, u_maxPs, u_push, u_flat;
+uniform float u_size, u_near, u_span, u_cue, u_maxPs, u_push;
 uniform vec3 u_bg;
 uniform float u_f[${FACTORS.length}];
 out vec3 v_rgb;
@@ -67,8 +66,8 @@ void main() {
   vec4 c = u_vp * vec4(p, 1.0);
   gl_Position = c;
   float w = max(c.w, 1e-4);
-  // the depth factor (depthFactor in this file): by distance (sizeScale), or flat with a mild cue (flatSize)
-  float k = u_flat > 0.5 ? mix(${FLAT_NEAR.toFixed(2)}, ${FLAT_FAR.toFixed(2)}, clamp((w - u_near) / u_span, 0.0, 1.0)) : clamp(sqrt(u_dist / w), 0.6, 1.8);
+  // the base size, the size bucket, then the depth cue (depthScale in camera3d.ts): the same at any zoom
+  float k = mix(${DEPTH_NEAR.toFixed(2)}, ${DEPTH_FAR.toFixed(2)}, clamp((w - u_near) / u_span, 0.0, 1.0));
   float ps = clamp(u_size * u_f[int(a_aux.x + 0.5)] * k, 1.0, u_maxPs);
   gl_PointSize = ps;
   // the cue fades toward the background instead of using alpha: points stay opaque, so no sorting is needed
@@ -171,9 +170,6 @@ export interface Scatter3DOptions {
   keepZoom?: boolean;
   /** the context was lost (true) or restored (false) */
   onlost?: (lost: boolean) => void;
-  /** opt-in (the embed): dots keep their size on screen (a zoom moves them apart, they don't grow), with a mild depth
-   *  cue (nearest FLAT_NEAR×, farthest FLAT_FAR×); the app's default scales them by distance */
-  flatSize?: boolean;
   /** opt-in: no glides (prefers-reduced-motion): reset and key steps go straight to the camera */
   still?: () => boolean;
 }
@@ -290,7 +286,7 @@ export class Scatter3D {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
     this.prog = p;
     this.u = {};
-    for (const k of ['u_vp', 'u_fwd', 'u_size', 'u_dist', 'u_near', 'u_span', 'u_cue', 'u_maxPs', 'u_push', 'u_bg', 'u_f', 'u_cut', 'u_flat']) this.u[k] = gl.getUniformLocation(p, k);
+    for (const k of ['u_vp', 'u_fwd', 'u_size', 'u_near', 'u_span', 'u_cue', 'u_maxPs', 'u_push', 'u_bg', 'u_f', 'u_cut']) this.u[k] = gl.getUniformLocation(p, k);
     this.maxPs = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] || 64;
     // multisampled canvas: antialias the sprite edges with alpha-to-coverage (depth stays exact, no blending order);
     // without samples fall back to blending with a cut so the faded corners of a near sprite don't hide a far one
@@ -517,18 +513,11 @@ export class Scatter3D {
 
   // ---- picking
 
-  /** The depth factor of a point at view depth `depth`, as the vertex shader has it. */
-  private depthFactor(depth: number): number {
-    if (!this.opts.flatSize) return sizeScale(depth, this.cam.dist);
-    const t = Math.min(1, Math.max(0, (depth - (this.cam.dist - this.radius)) / Math.max(2 * this.radius, 1e-6)));
-    return FLAT_NEAR + (FLAT_FAR - FLAT_NEAR) * t;
-  }
-
   /** Drawn diameter (CSS px) of point `i` at view depth `depth`, as the vertex shader sizes it: the base size, the
    *  point's size bucket (`u_f`), the depth factor, clamped to 1 device px and the device's largest point. */
   drawnSize(i: number, depth: number): number {
     const k = Math.round(this.w * this.dpr) / this.w || 1;
-    const ps = (this.style?.size ?? 2) * k * (FACTORS[this.attr[8 * i + 4]] ?? 1) * this.depthFactor(depth);
+    const ps = (this.style?.size ?? 2) * k * (FACTORS[this.attr[8 * i + 4]] ?? 1) * depthScale(depth, this.cam.dist, this.radius);
     return Math.min(Math.max(ps, 1), this.maxPs) / k;
   }
 
@@ -540,7 +529,7 @@ export class Scatter3D {
   pick(x: number, y: number): number {
     if (!this.n) return -1;
     // the window: the largest dot drawn (the largest size bucket in use, the largest depth factor)
-    const d = (this.style?.size ?? 2) * this.maxFactor * (this.opts.flatSize ? FLAT_NEAR : 1.8);
+    const d = (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR;
     return pickPoint(this.pos, viewProj(this.cam, this.w, this.h), this.w, this.h, x, y, this.radiusAt, Math.max(3.5, (d * 1.1) / 2 + 2) + 1, nearOf(this.cam.dist));
   }
 
@@ -646,7 +635,6 @@ export class Scatter3D {
     gl.uniformMatrix4fv(u.u_vp, false, vp);
     gl.uniform3f(u.u_fwd, fwd[0], fwd[1], fwd[2]);
     gl.uniform1f(u.u_size, (st?.size ?? 2) * (W / this.w));
-    gl.uniform1f(u.u_dist, c.dist);
     gl.uniform1f(u.u_near, c.dist - this.radius);
     gl.uniform1f(u.u_span, 2 * this.radius);
     gl.uniform1f(u.u_cue, st?.cue ?? 0.4);
@@ -655,7 +643,6 @@ export class Scatter3D {
     gl.uniform3f(u.u_bg, bg[0] / 255, bg[1] / 255, bg[2] / 255);
     gl.uniform1fv(u.u_f, FACTORS);
     gl.uniform1f(u.u_cut, this.msaa ? 0 : 0.3);
-    gl.uniform1f(u.u_flat, this.opts.flatSize ? 1 : 0);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.POINTS, 0, this.n);
     gl.bindVertexArray(null);

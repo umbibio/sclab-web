@@ -4,8 +4,9 @@
      hidden (and brings a pinned view's): null while it shows the framing of the data.
      Opt-in, for the embed (SPEC §2.11; the app leaves them out): `gestures` (its wheel and touch rules), `home` (its
      starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost`, `onfail` (also when WebGL2 is
-     missing at mount), `intro` (a turn onto the starting camera when the points are first set), `dotSize`, `flatSize`
-     (dots keep their size on screen) and `still` (no glides). -->
+     missing at mount), `intro` (a turn onto the starting camera when the points are first set), `dotSize` and `still`
+     (no glides). Dots: the 2D base size for the cells and the area (autoMarkerSize × markerSize), the gene's size
+     bucket, then a mild depth cue (0.8–1.2×, camera3d depthScale); a zoom doesn't grow them. -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -41,7 +42,6 @@
     onfail,
     intro,
     dotSize,
-    flatSize = false,
     still,
   }: {
     x: Float32Array;
@@ -90,8 +90,6 @@
     intro?: { by: number; ms: number; done?: (finished: boolean) => void };
     /** opt-in: the dot's diameter (CSS px) for n cells in a w × h plot, in place of autoMarkerSize × markerSize */
     dotSize?: (n: number, w: number, h: number) => number;
-    /** opt-in: dots keep their size on screen, with a mild depth cue (gl3d flatSize) */
-    flatSize?: boolean;
     /** opt-in: no glides (prefers-reduced-motion) */
     still?: () => boolean;
   } = $props();
@@ -184,7 +182,6 @@
         gestures: untrack(() => gestures),
         home: untrack(() => home) ? (fit) => home!(fit) : undefined,
         keepZoom: untrack(() => keepZoom),
-        flatSize: untrack(() => flatSize),
         still: untrack(() => still) ? () => still!() : undefined,
         onlost: (lost) => onlost?.(lost),
       });

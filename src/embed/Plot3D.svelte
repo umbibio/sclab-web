@@ -202,7 +202,6 @@
     {onfail}
     intro={introOpt}
     {dotSize}
-    flatSize
     {still}
   />
   {#if tip}

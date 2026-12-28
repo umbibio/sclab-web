@@ -10,6 +10,7 @@
 #   small-dense                          anndata.write_zarr with a dense X
 #   small-noemb                          x="csc" without obsm
 #   small-3d                             x="csc" with a 3-component X_umap3d beside X_umap (2) and X_pca (20): 3D embeddings
+#   small-3d.h5ad                        the same data as an .h5ad file, for the app's 3D plot (opened with its file picker)
 #   evil-*                               the malicious set: copies of small-csc with edited metadata or chunks
 #     evil-huge-shape   the obs index declares 10^9 cells; evil-big-array: one column with a 10^9-element chunk
 #     evil-codec        unknown codecs (pickle) on X_umap and a column; evil-codec-v2: an object array with pickle
@@ -348,8 +349,11 @@ def small(out: str, genes: list[str]):
     write_web_zarr(a, p, x="csc", obsm_keys=[])
     write_expected(p, genes)
     p = os.path.join(out, "small-3d.zarr")
-    write_web_zarr(with_3d(a.copy(), 1), p, x="csc")
+    a3 = with_3d(a.copy(), 1)
+    write_web_zarr(a3, p, x="csc")
     write_expected(p, genes)
+    # the same data as a file, for the app (its file picker): its 3D plot beside the embed's
+    a3.write_h5ad(os.path.join(out, "small-3d.h5ad"))
     evil(out, os.path.join(out, "small-csc.zarr"))
     print("small stores:", out)
 

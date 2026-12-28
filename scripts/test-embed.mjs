@@ -1089,7 +1089,7 @@ function hostScript(code) {
     const rgba = new Uint8Array(12).fill(200);
     for (const [name, opts] of [
       ['the app', {}],
-      ['the embed', { flatSize: true, home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true }],
+      ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true }],
     ]) {
       const cv = canvas();
       const r = new E.Scatter3D({ canvas: cv, overlay: { ...canvas(), getContext: () => rec }, ...opts });
@@ -1114,7 +1114,9 @@ function hostScript(code) {
       r.destroy();
     }
 
-    // the embed's dots keep their size on screen: a zoom moves them apart; a mild depth cue (1.2× near, 0.8× far)
+    // one sizing rule for the app's 3D plot and the embed's (layouts HANDOFF "App 3D scatter: smaller points"): dots
+    // keep their size on screen (a zoom or a dolly moves them apart); a depth cue of 1.2× near to 0.8× far, clamped
+    // there; the gene's size bucket multiplies the base, then the cue
     const mk = (opts) => {
       const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), ...opts });
       r.resize(720, 480, 1);
@@ -1122,29 +1124,35 @@ function hostScript(code) {
       r.setStyle({ size: 10, theme, labels: ['1', '2', '3'], cue: 0.4 });
       return r;
     };
-    const flat = mk({ flatSize: true });
-    const app = mk({});
-    const R = flat.radius;
-    const sizes = (r) => {
-      const d = r.getCamera().dist;
-      return [d - R, d, d + R].map((w) => +r.drawnSize(1, w).toFixed(6));
-    };
-    eq(sizes(flat), [12, 10, 8], 'embed: nearest 1.2×, middle 1×, farthest 0.8×');
-    for (const z of [0.25, 4]) {
-      flat.setCamera({ ...flat.getCamera(), dist: flat.getCamera().dist * z });
-      eq(sizes(flat), [12, 10, 8], `embed: a zoom (distance × ${z}) doesn't grow or shrink the dots`);
+    for (const [name, r] of [
+      ['the app', mk({})],
+      ['the embed', mk({ home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true })],
+    ]) {
+      const R = r.radius;
+      const sizes = (i = 1) => {
+        const d = r.getCamera().dist;
+        return [d - 2 * R, d - R, d, d + R, d + 2 * R].map((w) => +r.drawnSize(i, w).toFixed(6));
+      };
+      eq(sizes(), [12, 12, 10, 8, 8], `${name}: nearest 1.2×, middle 1×, farthest 0.8×, clamped there`);
+      for (const z of [0.25, 1 / 3, 4]) {
+        r.setCamera({ ...r.getCamera(), dist: r.fitDistance() * z });
+        eq(sizes(), [12, 12, 10, 8, 8], `${name}: a zoom (distance × ${+z.toFixed(3)}) doesn't grow or shrink the dots`);
+      }
+      const bk = new Uint8Array(500);
+      bk[1] = 7;
+      r.setColors(new Uint8Array(2000).fill(200), bk, null);
+      eq(sizes(1), [18, 18, 15, 12, 12], `${name}: the gene's largest bucket (1.5×), then the depth cue`);
+      r.destroy();
     }
-    const a0 = sizes(app);
-    app.setCamera({ ...app.getCamera(), dist: app.getCamera().dist * 0.25 });
-    ok(sizes(app)[0] > a0[0], 'the app: dots still scale by distance (as before)');
-    flat.destroy();
-    app.destroy();
+    const s3dSrc = readFileSync(join(root, 'src/lib/ui/plot/Scatter3D.svelte'), 'utf8');
+    ok(/: autoMarkerSize\(enc\.n, Math\.max\(w, 1\), Math\.max\(h, 1\)\) \* markerSize\);/.test(s3dSrc), "the app's 3D base size: the 2D autoMarkerSize for the cells and the area (× the plot's marker size, as 2D)");
+    ok(!/sqrt\(u_dist/.test(readFileSync(join(root, 'src/lib/plot/gl3d.ts'), 'utf8')), 'the old distance scaling (sqrt(dist / w), 0.6–1.8) is gone from the shader');
     // the embed's dot: the 2D embedding's rule for the same cells and frame (Plot3D passes it to Scatter3D)
     eq(E.dotSize(2000, 720, 480), Math.min(E.markerMax(720), Math.sqrt(120_000 / 2000) * Math.sqrt(690 * 452) / 288), 'dot size: the 2D rule (cells, the plot area, markerMax)');
     eq([E.dotSize(1_000_000, 720, 480) < E.dotSize(2000, 720, 480), E.dotSize(10, 390, 300), E.dotSize(10, 720, 480)], [true, 3.2, 4.2], 'dot size: fewer cells, larger dots, up to markerMax by width');
     const draw2 = readFileSync(join(root, 'src/embed/draw.ts'), 'utf8');
     const p3 = readFileSync(join(root, 'src/embed/Plot3D.svelte'), 'utf8');
-    ok(/const d = dotSize\(m\.x\.length, w, h, rect\);/.test(draw2) && /\{dotSize\}\s*flatSize/.test(p3), 'the 2D embedding and Plot3D size dots by the same dotSize, flat in 3D');
+    ok(/const d = dotSize\(m\.x\.length, w, h, rect\);/.test(draw2) && /\{dotSize\}/.test(p3), 'the 2D embedding and Plot3D size dots by the same dotSize');
 
     // Reset view: the 450 ms glide; under prefers-reduced-motion straight to the start (and the key steps too)
     let reduce = false;

@@ -244,9 +244,15 @@ export const sameCamera = (a: CameraState, b: CameraState, tol = 1e-4): boolean 
 
 // ---------------------------------------------------------------------------------------------- appearance
 
-/** Perspective size of a point at view depth `w` relative to the target's: mild (square root), so near points are
- *  a bit larger and far ones a bit smaller without the cloud turning into a few huge blobs. */
-export const sizeScale = (w: number, dist: number): number => clamp(Math.sqrt(dist / Math.max(w, 1e-4)), 0.6, 1.8);
+/** the depth cue's size factors: the nearest point of the data, the farthest */
+export const DEPTH_NEAR = 1.2;
+export const DEPTH_FAR = 0.8;
+
+/** Size factor of a point at view depth `w`, the data a sphere of `radius` around the target at `dist`: 1.2× at its
+ *  near side to 0.8× at its far side, linear between. It depends on where the point sits in the data, not on the
+ *  distance, so a zoom moves points apart without growing them (as in 2D). The vertex shader in gl3d.ts has the same. */
+export const depthScale = (w: number, dist: number, radius: number): number =>
+  DEPTH_NEAR + (DEPTH_FAR - DEPTH_NEAR) * clamp((w - (dist - radius)) / Math.max(2 * radius, 1e-6), 0, 1);
 
 /** Depth cue 0 (the front of the data) to 1 (the back) of a point at view depth `w`. */
 export const depthCue = (w: number, dist: number, radius: number): number => clamp((w - (dist - radius)) / (2 * radius), 0, 1);
