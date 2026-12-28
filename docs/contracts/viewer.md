@@ -91,14 +91,20 @@ Select is selection only.
 A `.zarr` opens with `dataset.view` (read in place, view only), in the viewer and in the full app. A gene's values
 come from the store without loading when `dataset.inspect` says `gene_columns`: sclab's `write_web_zarr` stores
 (`X/csc`, the gene-major copy of X) and its previews (sclab 0.5.0.dev101, root attribute
-`"sclab": {"preview": true, "x": "csc" | "none"}`; no layers, varm, obsp, varp or raw):
+`"sclab": {"preview": true, "x": "csc" | "none"}`; no layers, varm, obsp, varp or raw, and no History or layer roles:
+`uns["sclab"]` keeps only `dataset_info` and `lineage`):
 
 - `x="csc"`: X itself is the gene-major matrix (no CSR, no `X/csc`): `gene_columns` true, gene colour, Genes and a gene
-  on an axis read it (sclab's `gene_values`), Load reads it as a column-major X;
-- `x="none"`: no X. Opens view only with obs, obsm and var (the shape from obs and var); `gene_columns` false; Layer
-  roles pending ("Set layer roles first"), with nothing to choose; a gene's values (gene colour, Genes, a gene on an
-  axis, dot plots) and Load are refused with "No expression matrix · the file has no X and no layers", the reason
-  `dataset.open` gives for such a file.
+  on an axis read it (sclab's `gene_values`); Load (and a whole `dataset.open`) gives a CSR X with int32 indices, as
+  every other store (sclab 0.5.0.dev102; the conversion holds X twice for a moment), later gene reads from that X;
+- `x="none"`: no X. Opens view only with obs, obsm and var (the shape from obs and var: sclab's `peek_sclab` on the
+  group `dataset.inspect` opened); `gene_columns` false; Layer roles pending ("Set layer roles first"), with nothing to
+  choose; a gene's values (gene colour, Genes, a gene on an axis, dot plots), Load and a whole `dataset.open` are
+  refused with sclab's reason, unchanged (`peek_sclab`'s `x["reason"]`, sclab 0.5.0.dev102): "No expression matrix ·
+  preview written without one (write_web_zarr x='none')". A file or store with no X and no layers that is not a
+  preview gets sclab's other reason, "No expression matrix · the file has no X and no layers".
+
+`gene_columns` is sclab's `x["gene_major"]` test (X is a csc_matrix, or has `X/csc`), made on X's metadata alone.
 
 Removed features are refused at the source, not only left out of the layout (`src/lib/viewer/mode.ts`):
 
