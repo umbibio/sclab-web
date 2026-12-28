@@ -310,21 +310,22 @@ export interface NumGeo {
 export type GenesGeo = CatGeo | NumGeo;
 
 /** The chart's geometry in a `W` x `H` box (the y axis column is apart): group slots 34-96 px (sub-slots 14-56 px with a
- *  0.7 sub-slot gap between groups), wider than the box: it scrolls. */
-export function geometry(m: CatModel | NumModel, W: number, H: number): GenesGeo {
+ *  0.7 sub-slot gap between groups), wider than the box: it scrolls. `fit` (the embed): no smallest slot, the groups
+ *  always fit the width (labels cut, the tooltip names them). */
+export function geometry(m: CatModel | NumModel, W: number, H: number, fit = false): GenesGeo {
   if (m.kind === 'cat') {
     const y0 = 14;
     const y1 = H - 8 - CAT_TRACK_H - LABEL_H;
     if (m.split) {
       const units = m.nG * (m.nS + SUB_GAP);
-      const sw = clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
+      const sw = fit ? Math.min(W / Math.max(1, units), MAX_SUB) : clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
       const gs = sw * (m.nS + SUB_GAP);
-      const cw = Math.max(W, Math.ceil(gs * m.nG));
+      const cw = fit ? W : Math.max(W, Math.ceil(gs * m.nG));
       return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: Math.max(0, (W - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + LABEL_H + 2, scroll: cw > W + 1 };
     }
     const n = m.units.length;
-    const slot = clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
-    const cw = Math.max(W, Math.ceil(slot * n));
+    const slot = fit ? Math.min(W / Math.max(1, n), MAX_SLOT) : clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
+    const cw = fit ? W : Math.max(W, Math.ceil(slot * n));
     return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: Math.max(0, (W - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + LABEL_H + 2, scroll: cw > W + 1 };
   }
   const py1 = H - 6 - 40 - NUM_TRACK_H - 12;
@@ -612,7 +613,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.textBaseline = 'top';
       let t = u.label;
       while (t.length > 1 && ctx.measureText(t).width > slot - 6) t = `${t.slice(0, -2)}…`;
-      ctx.fillText(t, cx, G.lab);
+      if (ctx.measureText(t).width <= slot) ctx.fillText(t, cx, G.lab); // a fitted slot too thin for "…" (the embed)
     }
     // % expressing: the value when the slot has room, then a small bar in the group color on a gray track
     const bw = Math.min(slot * 0.7, 44);
@@ -641,7 +642,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.textBaseline = 'top';
       let t = u.label;
       while (t.length > 1 && ctx.measureText(t).width > G.gslot - 6) t = `${t.slice(0, -2)}…`;
-      ctx.fillText(t, gx + G.gslot / 2, G.lab);
+      if (ctx.measureText(t).width <= G.gslot) ctx.fillText(t, gx + G.gslot / 2, G.lab);
       if (u.gi > 0) {
         ctx.strokeStyle = th.frame;
         ctx.lineWidth = 1;

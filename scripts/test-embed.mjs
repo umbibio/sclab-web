@@ -317,6 +317,11 @@ async function openFx(name, limits) {
   ok(!lg2.includes('<i onmouseover'), 'legend: a column name escaped');
   const lg3 = E.render(E.Legend, { props: { legend: { kind: 'dots', name: '<img src=x onerror=alert(4)>', min: 0, max: 2.5 } } }).body;
   ok(!/<img/i.test(lg3) && lg3.includes('% expressing') && lg3.includes('2.50'), 'dot plot legend: the layer name escaped, sizes and the mean range');
+  // its sizes are the plot's dots (radius dotR × √fraction), each with its %
+  const lg4 = E.render(E.Legend, { props: { legend: { kind: 'dots', name: 'X', min: 0, max: 1 }, dotR: 18 } }).body;
+  const px = (f) => `${2 * Math.max(0.8, 18 * Math.sqrt(f))}px`;
+  ok(['20%', '50%', '100%'].every((t) => lg4.includes(t)), 'dot plot legend: 20%, 50%, 100%');
+  ok([0.2, 0.5, 1].every((f) => lg4.includes(`width: ${px(f)}; height: ${px(f)}`)), `dot plot legend: dots as drawn (${[0.2, 0.5, 1].map(px).join(', ')})`);
   // the waiting state renders (SSR: no requests), with the attribution row and the badge
   globalThis.location = { hash: '#src=https://data.example.org/small-csc.zarr&title=%3Cb%3Ex%3C/b%3E', search: '', host: 'embed.example.net' };
   const page = E.render(E.Embed, { props: {} }).body;

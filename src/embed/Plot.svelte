@@ -2,12 +2,13 @@
   // The plot area (SPEC.md §2.4): the canvas, the hover tooltip, zoom and pan on the scatter, the hints, Reset zoom.
   // Inline, plain scroll and one finger move the page; Ctrl/⌘ + scroll and two fingers zoom and pan. In the modal and
   // in fullscreen (`free`) plain scroll zooms and one finger pans. Box and Trend: the app's Genes tab chart (a fixed y
-  // axis, the chart beside it scrolling sideways when wider); Dot plot: the app's dot plot, 22 px cells, scrolling.
+  // axis, the groups fitted to the width beside it); Dot plot: the app's dot plot, cells fitted to the box (gene names
+  // on top), scrolling past the least cell size.
   import { onMount } from 'svelte';
   import type { View } from '../lib/plot/render';
   import { fmtValue } from '../lib/plot/encode';
   import { drawScatter, scatterRect, homeView, scatterHit, zoomAt, panBy, drawDistPlot, distNeeds, distHover, readTheme, type ScatterModel, type DistData } from './draw';
-  import { AXIS_W, genesTheme, genesLayout, drawGenes, genesHover, dotsLayout, drawDots, dotsHover, type GenesData, type GenesDrawn, type DotsData } from './draw';
+  import { AXIS_W, genesTheme, genesPaint, genesHover, dotsLayout, drawDots, dotsHover, dotRadius, type GenesData, type GenesDrawn, type DotsData } from './draw';
   import type { DotLayout } from '../lib/plot/dotFigure';
   import type { DistGeometry } from '../lib/plot/dist1dDraw';
   import { EMBED_TEXT as T } from './text';
@@ -25,6 +26,7 @@
     label,
     colorName = '',
     onheight,
+    ondots,
   }: {
     scatter?: ScatterModel | null;
     dist?: DistData | null;
@@ -39,6 +41,8 @@
     colorName?: string;
     /** px the plot needs beyond its box (a 1D plot with many groups scrolls); 0 when it fits */
     onheight?: (extra: number) => void;
+    /** the dot plot's full dot radius (px), for the legend's sizes */
+    ondots?: (rmax: number) => void;
   } = $props();
 
   let wrap: HTMLDivElement | undefined = $state();
@@ -49,6 +53,8 @@
   let view = $state<View | null>(null);
   let zoomed = $state(false);
   let tip = $state<{ x: number; y: number; title: string; value: string } | null>(null);
+  let tipW = $state(0);
+  let tipH = $state(0);
   let hint = $state('');
   let hintT: ReturnType<typeof setTimeout> | undefined;
   let geo: DistGeometry | null = null;
@@ -65,34 +71,15 @@
   let gw = $state(0);
   let gh = $state(0);
 
-  function sized(el: HTMLCanvasElement, cw: number, ch: number): CanvasRenderingContext2D | null {
-    el.width = Math.round(cw * dpr);
-    el.height = Math.round(ch * dpr);
-    const ctx = el.getContext('2d');
-    if (!ctx) return null;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cw, ch);
-    return ctx;
-  }
-
-  // Box, Trend
+  // Box, Trend: fitted to the box (no sideways scroll); the canvases' CSS size only through gw / gh (bound below)
   $effect(() => {
     const hv = gHov;
     if (!genes || !axCv || !gcv || !w || !h) return;
-    const th = genesTheme(gcv);
-    // the chart's width first: a sideways scrollbar takes its height from the box (as the Genes tab measures it)
-    const g0 = genesLayout(genes, th, w, h);
-    gcv.style.width = `${g0.G.cw}px`;
-    gcv.style.height = '1px';
-    const H = Math.max(1, gsc?.clientHeight || h);
-    const g = genesLayout(genes, th, w, H);
-    gw = g.G.cw;
-    gh = H;
-    const a = sized(axCv, AXIS_W, H);
-    const c = sized(gcv, g.G.cw, H);
-    if (!a || !c) return;
-    drawGenes(a, c, genes, g, th, hv);
-    gDrawn = g;
+    const r = genesPaint(axCv, gcv, genes, genesTheme(gcv), w, h, dpr, hv);
+    if (!r) return;
+    gw = r.cw;
+    gh = r.ch;
+    gDrawn = r.g;
     onheight?.(0);
   });
   // Dot plot
@@ -108,6 +95,7 @@
     gcv.height = Math.round(L.H * dpr);
     drawDots(probe, dots, L, dpr, hv);
     dL = L;
+    ondots?.(dotRadius(L));
     // rows past the box: the frame height that shows them all (as a 1D plot's)
     onheight?.(Math.max(0, Math.ceil(L.H - (gsc?.clientHeight || h))));
   });
@@ -310,9 +298,9 @@
   ></canvas>
   {/if}
   {#if tip}
-    <div class="tip" style:left={`${Math.min(tip.x + 12, w - 160)}px`} style:top={`${Math.max(4, tip.y - 36)}px`}>
+    <div class="tip" bind:offsetWidth={tipW} bind:offsetHeight={tipH} style:left={`${Math.max(4, Math.min(tip.x + 12, w - tipW - 4))}px`} style:top={`${Math.max(4, Math.min(tip.y - 36, h - tipH - 4))}px`}>
       <span class="t">{tip.title}</span>
-      {#if tip.value}<span class="v">{tip.value}</span>{/if}
+      {#each tip.value ? tip.value.split(' · ') : [] as line, k (k)}<span class="v">{line}</span>{/each}
     </div>
   {/if}
   {#if zoomed && scatter}
@@ -369,11 +357,10 @@
     background: var(--sc-overlay);
     color: var(--sc-on-accent);
     pointer-events: none;
-    white-space: nowrap;
   }
+  /* every value readable: one line per value (" · " apart in the text), long names wrap */
   .tip span {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .tip .v {
     font-family: var(--sc-font-mono);

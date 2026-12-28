@@ -14,7 +14,10 @@
   import { fmtNum } from '../lib/state/cellText';
   import { EMBED_TEXT as T } from './text';
 
-  let { legend, panel = false, wide = false }: { legend: LegendData; panel?: boolean; wide?: boolean } = $props();
+  let { legend, panel = false, wide = false, dotR = 0 }: { legend: LegendData; panel?: boolean; wide?: boolean; dotR?: number } = $props();
+  /** the dot plot's sizes: dots as drawn (radius dotR × √fraction, 0.8 px at least; dotFigure.ts drawDot) */
+  const SIZES = [0.2, 0.5, 1];
+  const dotPx = (f: number) => 2 * Math.max(0.8, dotR * Math.sqrt(f));
 </script>
 
 <div class="lg" class:panel class:wide>
@@ -25,7 +28,14 @@
       {/each}
     </ul>
   {:else if legend.kind === 'dots'}
-    <div class="lgs"><span>{T.pctExpressing}</span><i></i><i></i><i></i></div>
+    <div class="lgs">
+      <span>{T.pctExpressing}</span>
+      {#each SIZES as f (f)}
+        <div style:height={`${Math.max(16, dotPx(1))}px`}>
+          <span class="sz" style:width={`${dotPx(1)}px`}><i style:width={`${dotPx(f)}px`} style:height={`${dotPx(f)}px`}></i></span>{Math.round(f * 100)}%
+        </div>
+      {/each}
+    </div>
     <div class="lgr">
       <span class="mono">{legend.name}</span>
       <div class="ramp"><i style:background={gradient('Oryel')}></i><span class="ends"><span>{fmtNum(legend.max)}</span><span>{fmtNum(legend.min)}</span></span></div>
@@ -87,30 +97,28 @@
   }
   .lgs {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sc-s-1);
+    flex-direction: column;
+    gap: var(--sc-s-half);
     margin-bottom: var(--sc-s-3);
   }
-  .lgs span {
-    flex: 1 0 100%;
+  /* a size and its "%": the dots centered in a column as wide as the largest */
+  .lgs div {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    color: var(--sc-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .lgs .sz {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
   }
   .lgs i {
+    flex: none;
     border-radius: var(--sc-r-full);
     background: var(--sc-gray-9);
-  }
-  /* the dot plot's sizes at 20%, 50% and 100% of its 22 px pitch (radius 0.45 × pitch × √fraction) */
-  .lgs i:nth-of-type(1) {
-    width: 9px;
-    height: 9px;
-  }
-  .lgs i:nth-of-type(2) {
-    width: 14px;
-    height: 14px;
-  }
-  .lgs i:nth-of-type(3) {
-    width: 20px;
-    height: 20px;
   }
   .lgr {
     display: flex;

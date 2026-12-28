@@ -4,7 +4,9 @@
 // .venv-kernel's Python when missing or older than the generator). The store is read as the embed reads it (the
 // reader through the local fixture server, a view's budget), then each case is computed in JS and compared:
 // statistics within 1e-9 (relative, or absolute near 0), densities within 1e-6 of the largest, the LOESS and its band
-// within 1e-7 of the y range.
+// within 1e-7 of the y range. Then the drawing on recording canvases (Box and Trend keep their size and pixels across
+// a hover; Box fits the width; the dot plot fits the box, names on top) and the groups' bounds (bounds.ts: text
+// columns over each bound refused with the band, no gene read).
 //
 //   node scripts/test-embed-genes.mjs
 import { execFileSync } from 'node:child_process';
@@ -220,6 +222,85 @@ for (const w of want.dots) {
   const ms = performance.now() - t0;
   ok(r.fit && r.fit.y.every((v) => v === null || Number.isFinite(v)), 'a LOESS over 90% tied x');
   ok(ms < 5000, `200,000 cells, 90% tied x: ${ms.toFixed(0)} ms`);
+}
+
+// ---------------------------------------------------------------- the embed's drawing (fake canvases: every call recorded)
+{
+  /** A 2D context recording each call and property set (12 px text: 6.5 px a character); same record, same pixels. */
+  const fakeCanvas = () => {
+    const ops = [];
+    const target = {
+      measureText: (t) => ({ width: [...String(t)].length * 6.5 }),
+      createLinearGradient: () => ({ addColorStop() {} }),
+    };
+    const ctx = new Proxy(target, {
+      get: (o, k) => (k in o ? o[k] : (...a) => ops.push([k, ...a])),
+      set: (o, k, v) => (ops.push([k, v]), true),
+    });
+    const cv = { width: 0, height: 0, getContext: () => ctx, ops };
+    target.canvas = cv;
+    return cv;
+  };
+  const th = { ink: '#111', axis: '#222', frame: '#333', track: '#444', point: '#555', halo: '#666', hover: '#777', cat: Array.from({ length: 20 }, (_, i) => `#${String(i).padStart(6, '0')}`), font: 'sans', mono: 'mono' };
+  const v = await gene('g_dense');
+  const box = { res: G.byGroup(v, await cats('grp'), await cats('cond'), { gene: 'g_dense', groupby: 'grp', split_by: 'cond', layer: 'X' }), title: 'g_dense · X', xName: 'grp', split: 'cond', log: false };
+  const tr = { res: G.trend(await gene('g_trend'), await num('xt'), { gene: 'g_trend', xKey: 'xt', layer: 'X', fit: 'loess' }), title: 'g_trend · X', xName: 'xt', split: '', log: false };
+  for (const [name, d] of [['Box', box], ['Trend', tr]]) {
+    for (const [w, h, dpr] of [[720, 400, 1], [390, 700, 3]]) {
+      const ax = fakeCanvas();
+      const ch = fakeCanvas();
+      const p0 = G.genesPaint(ax, ch, d, th, w, h, dpr, -1);
+      const size0 = [p0.cw, p0.ch, ax.width, ax.height, ch.width, ch.height];
+      const ops0 = JSON.stringify([ax.ops, ch.ops]);
+      const Gg = p0.g.G;
+      const hit = G.genesHover(d, p0.g, Gg.kind === 'cat' ? Gg.x0 + Gg.gslot / 2 : (Gg.x0 + Gg.x1) / 2, 100);
+      ok(hit && hit.i >= 0, `${name} ${w}×${h}: a hover hits`);
+      ax.ops.length = ch.ops.length = 0;
+      const p1 = G.genesPaint(ax, ch, d, th, w, h, dpr, hit.i);
+      eq([p1.cw, p1.ch, ax.width, ax.height, ch.width, ch.height], size0, `${name} ${w}×${h}: hovered, the canvases keep their size`);
+      ok(JSON.stringify([ax.ops, ch.ops]) !== ops0, `${name} ${w}×${h}: hovered, drawn with the hover`);
+      ax.ops.length = ch.ops.length = 0;
+      const p2 = G.genesPaint(ax, ch, d, th, w, h, dpr, -1);
+      eq([p2.cw, p2.ch, ax.width, ax.height, ch.width, ch.height], size0, `${name} ${w}×${h}: left, the same size`);
+      eq(JSON.stringify([ax.ops, ch.ops]), ops0, `${name} ${w}×${h}: left, the same pixels as before the hover`);
+      ok(p0.cw <= Math.max(120, w - G.AXIS_W) && p0.ch === Math.max(200, h), `${name} ${w}×${h}: fitted to the box (${p0.cw} × ${p0.ch})`);
+    }
+  }
+  // Plot.svelte sizes the canvases only through bound styles (an imperative style was never restored: a blank chart)
+  const plotSrc = readFileSync(join(root, 'src/embed/Plot.svelte'), 'utf8');
+  ok(!/\.style\.\w+\s*=/.test(plotSrc), 'Plot.svelte: no imperative canvas style');
+
+  // Box fits the width at any count: 100 groups, 12 x 4 split units, at a phone's 390 px (labels cut or left out)
+  const many = { codes: Int32Array.from({ length: v.length }, (_, i) => i % 100), categories: Array.from({ length: 100 }, (_, k) => `group ${k}`) };
+  for (const [tag, d] of [
+    ['100 groups', { res: G.byGroup(v, many, null, { gene: 'g_dense', groupby: 'g', layer: 'X' }), title: 't', xName: 'g', split: '', log: false }],
+    ['12 groups × 4 values', { res: G.byGroup(v, await cats('t12'), await cats('t4'), { gene: 'g_dense', groupby: 't12', split_by: 't4', layer: 'X' }), title: 't', xName: 't12', split: 't4', log: false }],
+  ]) {
+    for (const w of [390, 480, 720]) {
+      const p = G.genesPaint(fakeCanvas(), fakeCanvas(), d, th, w, 300, 1, -1);
+      eq([p.cw, p.g.G.scroll], [w - G.AXIS_W, false], `Box ${tag} at ${w} px: fitted, no sideways scroll`);
+      const lastX = p.g.G.x0 + p.g.G.gslot * ((p.g.m.split ? p.g.m.nG : p.g.m.units.length) - 0.5);
+      ok(G.genesHover(d, p.g, lastX, 100), `Box ${tag} at ${w} px: the last group is in view and has a tooltip`);
+    }
+  }
+
+  // Dot plot: the cells fill the box (within 24–120 × 16–80 px), gene names on top, every row in view when it can be
+  const ctx = fakeCanvas().getContext('2d');
+  const dt = { show: undefined, font: 'sans', mono: 'mono', frame: '', axis: '', line: '', ink: '', ink2: '', halo: '', muted: '', bg: '' };
+  const four = await Promise.all(['g_dense', 'g_sparse', 'g_trend', 'g_ties'].map(async (name) => ({ name, values: await gene(name) })));
+  const D = G.dotsData(G.groupSummary(four, await cats('t12'), 't12', 'X'));
+  for (const [w, h] of [[465, 250], [580, 410], [860, 530], [375, 760]]) {
+    const L = G.dotsLayout(ctx, D, w, h, dt);
+    const tag = `Dot plot 4 genes × 12 groups in ${w}×${h}`;
+    ok(L.top && L.gy >= 12, `${tag}: gene names above the grid`);
+    ok(L.gy + L.rows.length * L.py <= h && L.H <= h && L.W <= w, `${tag}: every row in view (rows ${L.py.toFixed(1)} px)`);
+    ok(L.px >= 24 && L.px <= 120 && L.py >= 16 && L.py <= 80, `${tag}: cells ${L.px.toFixed(0)} × ${L.py.toFixed(0)} px`);
+    ok(L.px === 120 || L.gx + 4 * L.px >= w - 8 - 1, `${tag}: the cells spread over the width`);
+    eq(G.dotRadius(L), Math.min(18, 0.45 * Math.min(L.px, L.py)), `${tag}: the legend's full dot is the plot's`);
+    const t = G.dotTarget(L, L.gx + L.px * 1.5, L.gy - 8);
+    eq(t && [t.kind, t.name], ['gene', 'g_sparse'], `${tag}: a gene name above its column`);
+  }
+  ok(G.dotsLayout(ctx, D, 860, 530, dt).px > 22, 'Dot plot at 1000 × 600: larger than the plot tab\'s 22 px cells');
 }
 
 // ---------------------------------------------------------------- the groups' bounds, whatever the column's kind

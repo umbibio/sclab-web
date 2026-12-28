@@ -64,6 +64,8 @@
   let dots = $state.raw<DotsData | null>(null);
   let colorName = $state('');
   let legend = $state.raw<LegendData | null>(null);
+  /** the dot plot's full dot radius as drawn (the legend's sizes follow it) */
+  let dotR = $state(0);
   let busy = $state(false);
   let readFail = $state<ReadFailure | null>(null);
   let dismissed = $state<string[]>([]);
@@ -984,9 +986,9 @@
         {#if exploreOffered}<div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>{/if}
       </div>
     {:else if scatter || dist || genesPlot || dots}
-      <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} />
+      <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} ondots={(r) => (dotR = r)} />
       {#if legend && (legendCol || legendOpen)}
-        <Legend {legend} panel={!legendCol} wide={width >= 900} />
+        <Legend {legend} {dotR} panel={!legendCol} wide={width >= 900} />
       {/if}
     {/if}
   </div>
