@@ -495,7 +495,8 @@
     const srcChanged = next.src !== params.src;
     // a camera from a link or the host: the plot goes there (it becomes the start, as on load)
     const camOnly = !srcChanged && serialize({ ...next, cam: undefined }) === serialize({ ...params, cam: undefined });
-    if (outside && next.cam !== params.cam) {
+    // (not the camera the plot already shows: a host echoing the `view` message back)
+    if (outside && next.cam !== params.cam && !(liveCam && next.cam === fmtCam(liveCam))) {
       startCam = parseCam(next.cam ?? '') ?? { ...CAM_DEFAULT };
       liveCam = null;
       clearTimeout(camT);
