@@ -15,6 +15,7 @@
   import { EMBED_ICONS as I } from './icons';
   import { HINT_MS } from './config';
   import { dismissOn } from './dismiss';
+  import { changesLater } from './defer';
 
   let {
     scatter = null,
@@ -78,6 +79,8 @@
   let gw = $state(0);
   let gh = $state(0);
 
+  // a split drawn unsplit, told after this frame's layout (its note changes the plot's height: not in a resize round)
+  const narrowLater = changesLater((n: boolean) => onnarrow?.(n), (f) => requestAnimationFrame(f));
   // Violins by group, Trend: fitted to the box (no sideways scroll); the canvases' CSS size only through gw / gh (bound below)
   $effect(() => {
     const hv = gHov;
@@ -87,7 +90,7 @@
     gw = r.cw;
     gh = r.ch;
     gDrawn = r.g;
-    onnarrow?.(r.g.narrow);
+    narrowLater(r.g.narrow);
     onheight?.(0);
   });
   // Dot plot

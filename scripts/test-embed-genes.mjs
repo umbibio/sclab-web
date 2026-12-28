@@ -345,6 +345,29 @@ for (const w of want.dots) {
     }
   }
 
+  // the first rotated labels get room on the left: every group's label drawn, whole or 6 characters and more, at
+  // 390 and 480 px (the screenshot's cell types; Split by too, labels per group)
+  {
+    const types = ['T cell', 'B cell', 'NK cell', 'Monocyte', 'DC', 'Platelet', 'Erythrocyte', 'Stem', 'Neutrophil', 'Mast', 'Plasma', 'Other'];
+    const ct = { codes: many.codes.map((c) => c % 12), categories: types };
+    const plain = { res: G.byGroup(v, ct, null, { gene: 'g_dense', groupby: 'cell_type', layer: 'X' }), title: 't', xName: 'cell_type', split: '', log: false };
+    const t2 = { codes: many.codes.map((c) => c % 2), categories: ['ctl', 'trt'] };
+    const split = { res: G.byGroup(v, ct, t2, { gene: 'g_dense', groupby: 'cell_type', split_by: 'cond', layer: 'X' }), title: 't', xName: 'cell_type', split: 'cond', log: false };
+    for (const [tag, d] of [['by cell_type', plain], ['by cell_type × cond', split]]) {
+      for (const w of [390, 480]) {
+        const ch = fakeCanvas();
+        const p = G.genesPaint(fakeCanvas(), ch, d, th, w, 700, 1, -1);
+        const labs = ch.ops.filter((o) => o[0] === 'fillText' && !/%$/.test(o[1])).map((o) => o[1]);
+        const ok6 = (t, l) => t === l || (t.endsWith('…') && t.length - 1 >= 6 && l.startsWith(t.slice(0, -1)));
+        ok(p.g.G.rot, `${tag} at ${w} px: labels at -45°`);
+        eq(labs.length, 12, `${tag} at ${w} px: a label for every group (${labs.join(', ')})`);
+        ok(labs.every((t, k) => ok6(t, types[k])), `${tag} at ${w} px: each whole or 6 characters and more`);
+        eq(labs[0], 'T cell', `${tag} at ${w} px: the first group's label whole`);
+        ok(p.g.G.x0 + (p.g.G.split ? p.g.G.gslot : p.g.G.slot) / 2 >= 6 * 6.5 * Math.SQRT1_2, `${tag} at ${w} px: room left of the first group`);
+      }
+    }
+  }
+
   // a split under 12 px a violin: drawn unsplit (the note, no split legend); checked again at each size
   {
     const t12 = await cats('t12');

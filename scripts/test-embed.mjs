@@ -467,6 +467,29 @@ await srv.close();
   ok(/dismissOn\(window, \(\) => wrap,/.test(plotSrc), 'Plot.svelte: its tooltip uses dismissOn with the plot area');
 }
 
+// a split drawn unsplit is told after the frame (no state change inside a ResizeObserver round), once per change
+{
+  const queue = [];
+  const got = [];
+  const tell = E.changesLater((v) => got.push(v), (f) => queue.push(f));
+  tell(true);
+  tell(true);
+  eq([got, queue.length], [[], 1], 'narrow: nothing at once, one frame asked');
+  queue.shift()();
+  eq(got, [true], 'narrow: told in the next frame');
+  tell(true);
+  eq(queue.length, 0, 'narrow: the same again asks nothing');
+  tell(false);
+  tell(true);
+  queue.shift()();
+  eq(got, [true], 'narrow: back to the told value within a frame: nothing told');
+  tell(false);
+  queue.shift()();
+  eq(got, [true, false], 'narrow: a change told once');
+  const plotSrc = readFileSync(join(root, 'src/embed/Plot.svelte'), 'utf8');
+  ok(/changesLater\(\(n: boolean\) => onnarrow\?\.\(n\), \(f\) => requestAnimationFrame\(f\)\)/.test(plotSrc) && !/onnarrow\?\.\(r\./.test(plotSrc), 'Plot.svelte: onnarrow only through changesLater and requestAnimationFrame');
+}
+
 // group labels cut to their slot: the same text as the old two-characters-at-a-time loop, and few measures for a long one
 {
   const w = (t) => [...t].reduce((a, c) => a + (c === '…' ? 7 : c === 'i' ? 2 : c === 'W' ? 9 : 5.5), 0);

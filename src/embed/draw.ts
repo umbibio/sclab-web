@@ -242,7 +242,13 @@ export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number, 
     if (short) {
       let wide = 0;
       for (const l of labels) wide = Math.max(wide, ctx.measureText(cutLabel(ctx, l, ROT_MAX_PX)).width);
-      G = geometry(m, W, H, true, { h: Math.ceil(Math.min(wide, ROT_MAX_PX) * Math.SQRT1_2) + 12, rot: ROT_MAX_PX });
+      wide = Math.min(wide, ROT_MAX_PX);
+      // room left of the groups for the first labels to hang in, whole (their cut at ROT_MAX_PX): what the longest
+      // reaches left of its slot's center, less the half slot it starts from (the slot without the room: a bound)
+      const nSlots = G.split ? m.nG : m.units.length;
+      const half = (W - wide * Math.SQRT1_2 - 4) / Math.max(1, nSlots) / 2;
+      const pad = Math.max(0, Math.ceil(wide * Math.SQRT1_2 + 4 - half));
+      G = geometry(m, W, H, true, { h: Math.ceil(wide * Math.SQRT1_2) + 12, rot: ROT_MAX_PX, pad });
     }
   }
   return { m, G, Ys: yScale(m, G), narrow };

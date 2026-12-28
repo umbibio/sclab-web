@@ -314,25 +314,27 @@ export type GenesGeo = CatGeo | NumGeo;
 
 /** The chart's geometry in a `W` x `H` box (the y axis column is apart): group slots 34-96 px (sub-slots 14-56 px with a
  *  0.7 sub-slot gap between groups), wider than the box: it scrolls. `fit` (the embed): no smallest slot, the groups
- *  always fit the width (labels cut, the tooltip names them). `lab` (the embed): the group labels' row height and
- *  their -45° cut (CatGeo.rot). */
-export function geometry(m: CatModel | NumModel, W: number, H: number, fit = false, lab?: { h: number; rot: number }): GenesGeo {
+ *  always fit the width (labels cut, the tooltip names them). `lab` (the embed): the group labels' row height, their
+ *  -45° cut (CatGeo.rot) and room kept left of the groups for the first labels (`pad`, fitted only). */
+export function geometry(m: CatModel | NumModel, W: number, H: number, fit = false, lab?: { h: number; rot: number; pad?: number }): GenesGeo {
   if (m.kind === 'cat') {
     const y0 = 14;
     const labH = lab?.h ?? LABEL_H;
     const y1 = H - 8 - CAT_TRACK_H - labH;
     const rot = lab ? { rot: lab.rot } : {};
+    const pad = fit ? Math.min(lab?.pad ?? 0, W / 2) : 0;
+    const Wg = W - pad;
     if (m.split) {
       const units = m.nG * (m.nS + SUB_GAP);
-      const sw = fit ? Math.min(W / Math.max(1, units), MAX_SUB) : clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
+      const sw = fit ? Math.min(Wg / Math.max(1, units), MAX_SUB) : clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
       const gs = sw * (m.nS + SUB_GAP);
       const cw = fit ? W : Math.max(W, Math.ceil(gs * m.nG));
-      return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: Math.max(0, (W - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
+      return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: pad + Math.max(0, (Wg - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
     }
     const n = m.units.length;
-    const slot = fit ? Math.min(W / Math.max(1, n), MAX_SLOT) : clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
+    const slot = fit ? Math.min(Wg / Math.max(1, n), MAX_SLOT) : clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
     const cw = fit ? W : Math.max(W, Math.ceil(slot * n));
-    return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: Math.max(0, (W - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
+    return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: pad + Math.max(0, (Wg - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
   }
   const py1 = H - 6 - 40 - NUM_TRACK_H - 12;
   return { kind: 'num', cw: W, x0: 12, x1: W - 20, y0: 14, y1: py1, t0: py1 + 12, t1: py1 + 12 + NUM_TRACK_H };
