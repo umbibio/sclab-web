@@ -1020,7 +1020,8 @@
     {/if}
     <span class="sp"></span>
     {#if phone}
-      <span class="meta on">{T.phoneMeta}</span>
+      <!-- nothing to open on a computer until a viewer is set (SPEC §2.5) -->
+      {#if viewerBase}<span class="meta on">{T.phoneMeta}</span>{/if}
     {:else if meta}
       <span class="meta" title={meta}>{meta}</span>
     {/if}
