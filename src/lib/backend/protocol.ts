@@ -1767,10 +1767,13 @@ export interface ServerSource {
   bytes: number | null;
 }
 
-/** Where a dataset moved between backends came from: what the generated code reads and the cap it was read with. */
+/** Where a dataset moved between backends came from: what the generated code reads, the cap it was read with and
+ *  `source_format` ('zarr': a Zarr store, whose name may lack .zarr; the generated code then reads it with
+ *  `format="zarr"`). */
 export interface DatasetOrigin {
   source: string | null;
   max_barcodes: number | null;
+  source_format?: 'zarr' | null;
 }
 
 /** One file of a 10x mtx folder, under the standard name sclab reads (`matrix.mtx.gz`, `features.tsv.gz`, `genes.tsv`,
@@ -2297,9 +2300,10 @@ export interface Methods {
   'snapshot.save': { params: { id: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
   /** Replace the open dataset with restore point `id`, with `workflow` (the one chosen in the app; see dataset.open). */
   /** A dataset's browser copy (dir "datasets") gives its own `name`, `source` (what the generated code reads; null for a
-   *  merge) and `max_barcodes`; a restore point keeps the open dataset's. */
+   *  merge), `source_format` ('zarr' for a Zarr store; a `source` without it: none) and `max_barcodes`; a restore point
+   *  keeps the open dataset's. */
   'snapshot.restore': {
-    params: { id: string; workflow?: string | null; dir?: SnapshotDir; name?: string; source?: string | null; max_barcodes?: number | null };
+    params: { id: string; workflow?: string | null; dir?: SnapshotDir; name?: string; source?: string | null; source_format?: 'zarr' | null; max_barcodes?: number | null };
     result: DatasetSummary;
   };
   /** The open dataset's name (summaries, the export file name). */

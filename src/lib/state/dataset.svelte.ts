@@ -54,6 +54,14 @@ export function sourceName(src: DatasetSource): string {
   return path.split('/').filter(Boolean).pop() ?? src.url;
 }
 
+/** What a source is when its name may not say (sclab's `source_format`, for the generated code's load line): 'zarr' for
+ *  a Zarr store (a local folder, a URL found to hold one or ending in .zarr); null for the rest (by the suffix). */
+export function sourceFormat(src: DatasetSource): 'zarr' | null {
+  if (src.kind === 'dir') return 'zarr';
+  if (src.kind === 'url') return src.format === 'zarr' || /\.zarr\/?$/i.test(src.url.split(/[?#]/)[0]) ? 'zarr' : null;
+  return null;
+}
+
 const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 
 /** The same file, folder or URL: a URL by address, a local file by name, size and date, a folder by name and the

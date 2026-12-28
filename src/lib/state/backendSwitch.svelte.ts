@@ -521,7 +521,7 @@ class BackendSwitch {
         await this.carry(run, t, from, to, summary.history);
         this.line(t, 'Opening in the kernel');
         res = await this.call(run, to, () =>
-          to.call('dataset.open', { staged: { path, name: summary.name, bytes: blob.size }, max_barcodes: null, workflow: workflows.ref, origin: { source: origin.source, max_barcodes: origin.max_barcodes } }),
+          to.call('dataset.open', { staged: { path, name: summary.name, bytes: blob.size }, max_barcodes: null, workflow: workflows.ref, origin: { source: origin.source, max_barcodes: origin.max_barcodes, source_format: origin.source_format ?? null } }),
         );
         opened = true;
       } else {
@@ -533,7 +533,7 @@ class BackendSwitch {
           const s = await this.call(run, from, () =>
             from.call('dataset.save_temp', {}, { onEvent: (e) => e.type === 'progress' && this.line(t, `Saving ${c.name}`) }),
           );
-          saved = { path: s.path, bytes: s.bytes, origin: { source: s.source, max_barcodes: s.max_barcodes } };
+          saved = { path: s.path, bytes: s.bytes, origin: { source: s.source, max_barcodes: s.max_barcodes, source_format: s.source_format ?? null } };
           temp = { path: s.path, on: k };
           this.line(t, 'Size check');
           const info = await this.call(run, from, () => from.call('dataset.inspect', { path: s.path }));

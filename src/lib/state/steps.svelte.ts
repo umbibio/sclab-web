@@ -61,6 +61,16 @@ import { MAKE_LABEL, STEP_MAKE } from './columns';
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
 
+/** A dataset's browser copy as snapshot.restore reads it: its folder, name, what the generated code reads (and its
+ *  format: 'zarr' for a Zarr store) and the barcode cap. */
+export interface CopyOwn {
+  dir: SnapshotDir;
+  name: string;
+  source: string | null;
+  source_format: 'zarr' | null;
+  max_barcodes: number | null;
+}
+
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
 
 /** Attach Metadata's params that come from its table: cleared after a successful run (clearTable) */
@@ -453,9 +463,9 @@ class Steps {
   /** History length when the latest restore point was saved (entries after it are replayed). */
   private snapAt = 0;
   private snapBytes = 0;
-  /** Where the latest restore point is: a restore point (null), or the dataset's browser copy (its folder, name and
-   *  source, for snapshot.restore) */
-  private snapOwn: { dir: SnapshotDir; name: string; source: string | null; max_barcodes: number | null } | null = null;
+  /** Where the latest restore point is: a restore point (null), or the dataset's browser copy (its folder, name,
+   *  source and its format, for snapshot.restore) */
+  private snapOwn: CopyOwn | null = null;
   /** Wall-clock seconds of the runs made here, by history index (history entries carry no duration). */
   private durations = new Map<number, number>();
   /** What the runs made here left behind, by history index: seconds and the shape after (for History & tables). */
@@ -2431,7 +2441,7 @@ class Steps {
   /** The open dataset's browser copy (datasets.svelte.ts, just read or written) as the restore point: Stop restores it
    *  and replays what ran since, instead of reopening the source (a merge has none). `at`: its history length. A restore
    *  point saved before a step stays (the copy can be rewritten under a running job; the restore point can't). */
-  seedRestorePoint(id: string, at: number, bytes: number, own: { dir: SnapshotDir; name: string; source: string | null; max_barcodes: number | null }) {
+  seedRestorePoint(id: string, at: number, bytes: number, own: CopyOwn) {
     if (this.snapId && !this.snapOwn) return;
     this.snapId = id;
     this.snapAt = at;
