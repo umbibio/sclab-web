@@ -446,7 +446,8 @@ await srv.close();
   };
   let same = true;
   const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300)];
-  for (const s of words) for (let max = 0; max <= 180; max += 3) if (E.cutLabel(ctx, s, max) !== old(s, max)) same = false;
+  // up to 600 px: the Box's split groups (genesDraw) are up to 56 × 8.7 px wide
+  for (const s of [...words, 'i'.repeat(400), 'ab'.repeat(200)]) for (let max = 0; max <= 600; max += 3) if (E.cutLabel(ctx, s, max) !== old(s, max)) same = false;
   ok(same, 'cutLabel: the same labels as the old loop');
   calls = 0;
   E.cutLabel(ctx, 'y'.repeat(16384), 60);

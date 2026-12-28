@@ -284,6 +284,33 @@ for (const w of want.dots) {
     }
   }
 
+  // labels cut in a few measures each (cutLabel), not one per character: 100 groups of 16 KB labels, the X column's
+  // name 16 KB too, at a fitted width, painted and hovered
+  {
+    const long = (k) => `${String(k).padStart(3, '0')} ${'y'.repeat(16380)}`;
+    const big = { codes: many.codes, categories: Array.from({ length: 100 }, (_, k) => long(k)) };
+    const d = { res: G.byGroup(v, big, null, { gene: 'g_dense', groupby: 'g', layer: 'X' }), title: 't', xName: long(999), split: '', log: false };
+    const sp = { res: G.byGroup(v, { codes: big.codes.map((c) => c % 12), categories: big.categories.slice(0, 12) }, await cats('t4'), { gene: 'g_dense', groupby: 'g', split_by: 't4', layer: 'X' }), title: 't', xName: long(998), split: 't4', log: false };
+    for (const [tag, dd] of [['100 groups', d], ['12 groups × 4 values', sp]]) {
+      const ax = fakeCanvas();
+      const ch = fakeCanvas();
+      let calls = 0;
+      for (const c of [ax, ch]) {
+        const ctx = c.getContext('2d');
+        const m = ctx.measureText;
+        Object.defineProperty(ctx, 'measureText', { value: (t) => (calls++, m(t)) });
+      }
+      const t0 = performance.now();
+      const p = G.genesPaint(ax, ch, dd, th, 720, 400, 1, -1);
+      G.genesPaint(ax, ch, dd, th, 720, 400, 1, 0);
+      const ms = performance.now() - t0;
+      const per = calls / 2 / (dd.res.groups.length + 1);
+      if (process.env.SHOW_MEASURES) console.log(`  ${tag}: ${calls} measures, ${per.toFixed(1)} a label, ${ms.toFixed(0)} ms`);
+      ok(calls > dd.res.groups.length && per < 40, `Box, ${tag} of 16 KB labels: ${calls} measures for two paints (${per.toFixed(1)} a label), ${ms.toFixed(0)} ms`);
+      ok(p.cw === 720 - G.AXIS_W, `Box, ${tag} of 16 KB labels: fitted`);
+    }
+  }
+
   // Dot plot: the cells fill the box (within 24–120 × 16–80 px), gene names on top, every row in view when it can be
   const ctx = fakeCanvas().getContext('2d');
   const dt = { show: undefined, font: 'sans', mono: 'mono', frame: '', axis: '', line: '', ink: '', ink2: '', halo: '', muted: '', bg: '' };

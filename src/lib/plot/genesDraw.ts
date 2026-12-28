@@ -12,6 +12,7 @@ import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
 import { textBox, type Box } from './labelBoxes';
 import { splitPlace, violinPath } from './split';
+import { cutLabel } from './cutLabel';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -457,9 +458,7 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   if (G.kind === 'cat') {
-    let t = x;
-    while (t.length > 1 && ctx.measureText(t).width > AXIS_W - 26) t = `${t.slice(0, -2)}…`;
-    ctx.fillText(t, xr, G.lab);
+    ctx.fillText(cutLabel(ctx, x, AXIS_W - 26), xr, G.lab);
     ctx.textBaseline = 'middle';
     ctx.fillText('% expressing', xr, G.t0 + 17);
   } else {
@@ -611,8 +610,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.fillStyle = th.ink;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      let t = u.label;
-      while (t.length > 1 && ctx.measureText(t).width > slot - 6) t = `${t.slice(0, -2)}…`;
+      const t = cutLabel(ctx, u.label, slot - 6);
       if (ctx.measureText(t).width <= slot) ctx.fillText(t, cx, G.lab); // a fitted slot too thin for "…" (the embed)
     }
     // % expressing: the value when the slot has room, then a small bar in the group color on a gray track
@@ -640,8 +638,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.fillStyle = th.ink;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      let t = u.label;
-      while (t.length > 1 && ctx.measureText(t).width > G.gslot - 6) t = `${t.slice(0, -2)}…`;
+      const t = cutLabel(ctx, u.label, G.gslot - 6);
       if (ctx.measureText(t).width <= G.gslot) ctx.fillText(t, gx + G.gslot / 2, G.lab);
       if (u.gi > 0) {
         ctx.strokeStyle = th.frame;
