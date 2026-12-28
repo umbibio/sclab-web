@@ -1,8 +1,8 @@
 // Data picker (Picker.dc.html): the Local file, URL and S3 sources, URL checks, and the selected dataset.
 // URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS (a .zarr:
 // a GET of its consolidated metadata, zarr.json; a folder URL: its zarr.json, a Zarr store whatever its name, else
-// each 10x mtx file probed by name). A local .zarr or 10x
-// mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
+// each 10x mtx file probed by name). A local Zarr store (a .zarr, or a folder with zarr.json) or 10x mtx folder is
+// chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
 // (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
 import type { DatasetSource, EnvInfo, MtxSourceFile, ServerSource } from '../backend';
 import {
