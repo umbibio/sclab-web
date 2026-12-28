@@ -82,3 +82,19 @@ The error's type (`FileIncomplete`) is not shown.
 | sent | `Passed to the report page · finish there` (message) · `Report page opened · finish there` (URL) |
 | not sent | `Pop-up blocked · allow pop-ups or Copy report` · `No answer from the report page · Copy report instead` · `Can't reach the report page · Copy report instead` |
 | cooldown | `Sent a moment ago · try again in a minute` |
+
+## Opening an address (`?open=`)
+
+`docs/contracts/url-args.md`; the texts are `URL_ARGS_TEXT` in `src/lib/urlArgs.ts`. Refusals have Close only.
+
+| When | Text |
+| --- | --- |
+| the dialog | `Open this dataset?` · the name · `1.2 GB` or `Size unknown` · `From <host>` |
+| not https | `Only https addresses can be opened` |
+| a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
+| no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
+| a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
+| a store at an address without .zarr | `Zarr store found · the app opens Zarr addresses ending in .zarr only` |
+
+No file type is refused from the address: any https address that isn't an `.h5ad` or `.h5` is checked as a Zarr store
+after Open.
