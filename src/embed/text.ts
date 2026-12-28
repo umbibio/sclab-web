@@ -78,9 +78,9 @@ export const EMBED_TEXT = {
   pctExpressing: '% expressing',
   /** a gene plot without cells to draw (the app's Genes tab) */
   noCells: 'No cells',
-  /** invented, as the app's Split by limit ("96 groups · 60 at most"): Box and Dot plot over GENE_GROUPS_MAX groups */
+  /** invented, as the app's Split by limit ("96 groups · 60 at most"): a plot by groups over GENE_GROUPS_MAX */
   groupsMax: (n: number, cap: number) => `${n.toLocaleString('en-US')} groups · ${cap} at most`,
-  /** invented: the band when a gene plot is over a bound: the column, then why ("leiden · 120 groups · 100 at most") */
+  /** invented: the band when a plot is over a bound: the column, then why ("leiden · 120 groups · 100 at most") */
   overLimit: (name: string, why: string) => `${name} · ${why}`,
   /** invented: the plot's accessible name */
   plotLabel: (what: string) => `Plot · ${what}`,

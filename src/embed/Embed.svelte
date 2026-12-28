@@ -7,15 +7,16 @@
   import { DEFAULT_LIMITS } from '../../packages/anndata-zarr/src/index';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
-  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, GENE_GROUPS_MAX } from './config';
+  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
+  import { readGroups } from './bounds';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
   import { scatterModel, distData, dotsData, type ScatterModel, type DistData, type GenesData, type DotsData } from './draw';
   import { byGroup, trend, groupSummary, type Cats } from './genes';
-  import { logByDefault, splitOff, tooManyGroups, PTS_MAX } from '../lib/state/genes';
+  import { logByDefault, PTS_MAX } from '../lib/state/genes';
   import type { PlotColor } from '../lib/backend';
   import { PALETTE_SIZE } from '../lib/plot/colormaps';
   import Picker, { type Row } from './Picker.svelte';
@@ -341,8 +342,9 @@
     if (s.plot === 'box' || s.plot === 'trend' || s.plot === 'dots') return buildGenes(s, geneVals, col, cat);
     // 1D
     const vname = s.gene ?? s.x!;
+    // the groups first, bounded whatever the columns' kind (bounds.ts), then the values
+    const [group, split] = await readGroups(s, cat);
     const values = s.gene ? await geneVals(s.gene) : await col(s.x!).then((c) => (c.kind === 'number' ? c.values : new Float32Array(0)));
-    const [group, split] = await Promise.all([cat(s.group), cat(s.split)]);
     const hist = s.plot === 'density' ? 'density' : 'hist';
     const d = distData(values, s.plot === 'hist' ? null : group, split, hist, s.plot === 'strip' ? 'strip' : 'violin', vname, s.group ?? '');
     // a legend only for what the axis doesn't name: the split levels, or a density's groups
@@ -350,11 +352,9 @@
     return { scatter: null, dist: d, legend: lg, colorName: vname };
   }
 
-  /** Categories of a column as the summary counts them (null: not a category column). */
-  const nCats = (n: string | null) => (n ? (summary?.obs.find((c) => c.name === n)?.categories ?? null) : null);
-
-  /** Box, Trend, Dot plot: their bounds checked first (nothing read when over), then the reads (each through the view's
-   *  budget) and genes.ts's numbers, drawn by the app's Genes tab and dot plot code. */
+  /** Box, Trend, Dot plot: the group and split columns read and bounded first (bounds.ts: no gene read, nothing
+   *  computed when over), then the genes (each read through the view's budget) and genes.ts's numbers, drawn by the
+   *  app's Genes tab and dot plot code. */
   async function buildGenes(
     s: Shown,
     geneVals: (g: string) => Promise<Float32Array>,
@@ -372,13 +372,11 @@
       const d: GenesData = { res: r, title: `${gene} · ${layer}`, xName: s.x!, split: '', log: logByDefault(s.x!) };
       return { scatter: null, dist: null, genes: d, legend: null, colorName: gene };
     }
-    // by a category column: its groups (and split values) bounded before anything is read
-    failedName = s.group!;
-    const ng = nCats(s.group) ?? 0;
-    if (ng > GENE_GROUPS_MAX) throw new TooMany(T.groupsMax(ng, GENE_GROUPS_MAX));
+    // by a category column: its groups (and split values) bounded before a gene is read
+    const [group, split] = await readGroups(s, cat);
+    if (!group) throw new Error('not a category column');
     if (s.plot === 'dots') {
-      const [group, ...vals] = await Promise.all([cat(s.group), ...s.genes.map((g) => geneVals(g))]);
-      if (!group) throw new Error('not a category column');
+      const vals = await Promise.all(s.genes.map((g) => geneVals(g)));
       const data = groupSummary(
         s.genes.map((name, i) => ({ name, values: vals[i] })),
         group,
@@ -388,15 +386,8 @@
       const dd = dotsData(data);
       return { scatter: null, dist: null, dots: dd, legend: { kind: 'dots', name: layer, min: dd.M.vmin, max: dd.M.vmax }, colorName: '' };
     }
-    if (s.split) {
-      failedName = s.split;
-      const ns = nCats(s.split);
-      const over = splitOff(ns) || tooManyGroups(ng, ns);
-      if (over) throw new TooMany(over);
-    }
     const gene = s.gene!;
-    const [values, group, split] = await Promise.all([geneVals(gene), cat(s.group), cat(s.split)]);
-    if (!group) throw new Error('not a category column');
+    const values = await geneVals(gene);
     failedName = s.group!;
     const r = byGroup(values, group, split, { gene, groupby: s.group!, split_by: s.split, layer });
     if (!r.groups.length) throw new TooMany(T.noCells);

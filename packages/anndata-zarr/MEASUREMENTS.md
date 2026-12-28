@@ -105,7 +105,7 @@ Final, confirmed by the user on 2026-12-27: the cell cap, bytes and decoded byte
 | Bytes per response (`maxRequestBytes`), per chunk (`maxChunkBytes`) | – | 64 MB each | larger than any shard run the reader asks for at 1M cells |
 | Metadata (`maxMetadataBytes`) | – | 16 MB | the consolidated metadata is 50 KB here; anndata stores with many columns stay far under it |
 | Genes of a dot plot (`GENES_MAX`, src/embed/config.ts) | 12 | 12 | the spec's; 12 genes are 36 requests and 2.6 MB at 500k cells (1.8 s on 4G) |
-| Groups of a Box or Dot plot (`GENE_GROUPS_MAX`, config.ts) | – | 100 | the compute stays small (one sort per group); 100 Box slots are 3,400 px or more wide, 100 dot plot rows 2,200 px high, both scrolled. With Split by the app's own limits: 8 values, 60 groups × values |
+| Groups of a plot by groups: Box, Dot plot, Violin, Strip, Density (`GENE_GROUPS_MAX`, config.ts) | – | 100 | the compute stays small (one sort per group); 100 Box slots are 3,400 px or more wide, 100 dot plot rows 2,200 px high, both scrolled. With Split by the app's own limits: 8 values, 60 groups × values. Counted on the columns as read (categories with cells, text columns included), before a gene is read (bounds.ts) |
 
 Not measured here: the canvas draw (the app's own scatter code, measured in the app), a browser's fetch overhead, and
 HTTP/2 on a real host (the local server is HTTP/1.1; the reader's requests are few and sequential per array, so the

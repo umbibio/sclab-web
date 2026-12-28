@@ -222,6 +222,100 @@ for (const w of want.dots) {
   ok(ms < 5000, `200,000 cells, 90% tied x: ${ms.toFixed(0)} ms`);
 }
 
+// ---------------------------------------------------------------- the groups' bounds, whatever the column's kind
+{
+  // text columns (string-array, nullable-string-array) as groups and splits: read and bounded (bounds.ts readGroups,
+  // as Embed.svelte's build) before a gene is read; over a bound: TooMany, the band's 'limit' (column · why)
+  const catOf = (c) => (c ? cats(c) : Promise.resolve(null));
+  const geneReads = (from) => srv.log.slice(from).filter((e) => /\/(X|layers)\//.test(e.path)).length;
+  ok(geneReads(0) > 0, 'gene reads are seen in the request log');
+  const kinds = new Map(o.ds.summary.obs.map((c) => [c.name, c.kind]));
+  eq(['t150', 't10k', 't12', 't9', 't6', 't4'].map((c) => kinds.get(c)), ['string', 'string', 'string', 'string', 'string', 'string'], 'the text columns: no categories in the summary');
+  const over = [
+    ['box', 't150', null, 't150', '150 groups · 100 at most'],
+    ['box', 't10k', null, 't10k', '10,000 groups · 100 at most'],
+    ['box', 't12', 't9', 't9', '9 values · 8 at most'],
+    ['box', 't12', 't6', 't6', '72 groups · 60 at most'],
+    ['box', 't12', 't10k', 't10k', '10000 values · 8 at most'],
+    ['dots', 't150', null, 't150', '150 groups · 100 at most'],
+    ['dots', 't10k', null, 't10k', '10,000 groups · 100 at most'],
+    ['violin', 't150', null, 't150', '150 groups · 100 at most'],
+    ['violin', 't12', 't9', 't9', '9 values · 8 at most'],
+    ['violin', 't12', 't6', 't6', '72 groups · 60 at most'],
+    ['strip', 't10k', null, 't10k', '10,000 groups · 100 at most'],
+    ['strip', 't12', 't9', 't9', '9 values · 8 at most'],
+    ['strip', 't12', 't6', 't6', '72 groups · 60 at most'],
+    ['density', 't150', null, 't150', '150 groups · 100 at most'],
+  ];
+  for (const [plot, group, split, column, text] of over) {
+    const tag = `${plot} by ${group}${split ? ` split ${split}` : ''}`;
+    A.view();
+    const from = srv.log.length;
+    let err = null;
+    try {
+      await G.readGroups({ plot, group, split }, catOf);
+    } catch (e) {
+      err = e;
+    }
+    ok(err instanceof G.TooMany, `${tag}: refused (TooMany)`);
+    eq(G.readFailure(err, group), { kind: 'limit', name: column, text }, `${tag}: the band`);
+    eq(geneReads(from), 0, `${tag}: no gene read`);
+  }
+  // the computations refuse too (nothing allocated by groups): Box, Box + split, Dot plot
+  const v = await gene('g_dense');
+  const refused = (f) => {
+    try {
+      f();
+      return null;
+    } catch (e) {
+      return e instanceof G.TooMany ? [e.column, e.text] : String(e);
+    }
+  };
+  eq(refused(() => G.byGroup(v.subarray(0, 0), { codes: new Int32Array(0), categories: [] }, null, { gene: 'g', groupby: 'e', layer: 'X' })), null, 'no cells: not a bound');
+  const [t150, t12, t9, t6] = await Promise.all(['t150', 't12', 't9', 't6'].map(cats));
+  eq(refused(() => G.byGroup(v, t150, null, { gene: 'g_dense', groupby: 't150', layer: 'X' })), ['t150', '150 groups · 100 at most'], 'byGroup refuses 150 text groups');
+  eq(refused(() => G.byGroup(v, t12, t9, { gene: 'g_dense', groupby: 't12', split_by: 't9', layer: 'X' })), ['t9', '9 values · 8 at most'], 'byGroup refuses 9 split values');
+  eq(refused(() => G.byGroup(v, t12, t6, { gene: 'g_dense', groupby: 't12', split_by: 't6', layer: 'X' })), ['t6', '72 groups · 60 at most'], 'byGroup refuses 72 groups x values');
+  eq(refused(() => G.groupSummary([{ name: 'g_dense', values: v }], t150, 't150', 'X')), ['t150', '150 groups · 100 at most'], 'groupSummary refuses 150 text groups');
+  // within the bounds a text column is drawn: Box, Violin and Strip split, Dot plot (sclab's numbers: the parity cases above)
+  for (const plot of ['box', 'violin', 'strip', 'dots', 'density']) {
+    const [g, sp] = await G.readGroups({ plot, group: 't12', split: 't4' }, catOf);
+    eq([g.categories.length, sp?.categories.length ?? null], [12, plot === 'dots' || plot === 'density' ? null : 4], `${plot} by t12 split t4: read, within the bounds`);
+  }
+  eq(await G.readGroups({ plot: 'hist', group: 't150', split: 't9' }, catOf), [null, null], 'Histogram: no groups read');
+  eq(await G.readGroups({ plot: 'trend', group: 't150', split: 't9' }, catOf), [null, null], 'Trend: no groups read');
+  ok(want.by_group.some((w) => w.groupby === 't12' && w.split_by === 't4') && want.dots.some((w) => w.groupby === 't12'), 'parity cases with text groups and a nullable text split');
+
+  // the bound counts categories with cells, not categories (a categorical with many unused categories is drawn)
+  const used = { codes: Int32Array.from({ length: 1000 }, (_, i) => (i % 5) * 40 - (i % 13 === 0 ? 1000 : 0)), categories: Array.from({ length: 200 }, (_, k) => `c${k}`) };
+  eq(G.usedCount(used), 5, 'categories with cells (codes out of range left out)');
+  eq(G.overBounds(used, 'u', null, ''), null, '200 categories, 5 with cells: within');
+  // Split by's values: only those with cells, in category order (one pass)
+  const m = 600;
+  const gr = { codes: Int32Array.from({ length: m }, (_, i) => i % 3), categories: ['a', 'b', 'c'] };
+  const sp = { codes: Int32Array.from({ length: m }, (_, i) => [0, 2, 4][i % 5 % 3]), categories: ['p', 'q', 'r', 's', 't'] };
+  const r = G.byGroup(Float32Array.from({ length: m }, (_, i) => i % 4), gr, sp, { gene: 'g', groupby: 'gr', split_by: 'sp', layer: 'X' });
+  eq(r.splits, ['p', 'r', 't'], "Split by's values with cells");
+
+  // the review's probes: 1,000,000 cells, K x K text groups x split values (K = 1,000 took 6 s and 1.7 GB, K = 10,000
+  // minutes): refused in one pass over the codes, nothing allocated by groups
+  const n1 = 1_000_000;
+  const vals = new Float32Array(n1).map((_, i) => (i % 7) / 3);
+  for (const K of [1000, 10000]) {
+    const mk = (spread) => ({ codes: Int32Array.from({ length: n1 }, (_, i) => (spread ? Math.floor(i / K) % K : i % K)), categories: Array.from({ length: K }, (_, k) => `c${String(k).padStart(5, '0')}`) });
+    const g = mk(false);
+    const s = mk(true);
+    const rss = process.memoryUsage().rss;
+    const t0 = performance.now();
+    eq(refused(() => G.byGroup(vals, g, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['g', `${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} x ${K}: refused`);
+    eq(refused(() => G.byGroup(vals, { codes: g.codes.map((c) => c % 12), categories: g.categories }, s, { gene: 'x', groupby: 'g', split_by: 's', layer: 'X' })), ['s', `${Math.min(K, n1 / K)} values · 8 at most`], `1M cells, 12 x ${K}: refused (split values with cells)`);
+    eq(refused(() => G.groupSummary([{ name: 'x', values: vals }], g, 'g', 'X')), ['g', `${K.toLocaleString('en-US')} groups · 100 at most`], `1M cells, ${K} dot plot groups: refused`);
+    const ms = performance.now() - t0;
+    const mb = (process.memoryUsage().rss - rss) / 1e6;
+    ok(ms < 1000 && mb < 100, `1M cells, ${K} x ${K}: ${ms.toFixed(0)} ms, ${mb.toFixed(0)} MB more`);
+  }
+}
+
 await srv.close();
 console.log(`${n} checks passed (worst: statistics ${worst.stat.toExponential(1)}, densities ${worst.dens.toExponential(1)}, LOESS ${worst.fit.toExponential(1)})`);
 

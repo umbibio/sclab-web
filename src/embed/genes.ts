@@ -8,8 +8,9 @@
 // is exact while its expressing cells x the grid are at most 2^20, else binned on at most 2^14 points and convolved
 // with a kernel of at most 2^9 + 1 points (sclab's rule), so a group costs O(2^20) at most beyond its sort. The LOESS
 // is 100 grid points + 500 cells, each a local line through ceil(0.3 n) neighbours. The callers bound the groups (and
-// splits) and the genes (config.ts). Pure, no DOM.
+// splits) and the genes (config.ts); byGroup and groupSummary check the groups again (bounds.ts). Pure, no DOM.
 import type { DotPlotData, GenesByGroup, GenesGroup, GenesTrend } from '../lib/backend';
+import { checkGroups } from './bounds';
 
 /** A category column as the reader gives it: codes (-1, or ≥ categories.length, missing) and its categories. */
 export interface Cats {
@@ -167,6 +168,8 @@ export interface ByGroupOptions {
  * all cells, no sample. Cells with a missing group (or split) are left out (`n_dropped`).
  */
 export function byGroup(values: ArrayLike<number>, group: Cats, split: Cats | null, o: ByGroupOptions): GenesByGroup {
+  // the bounds (bounds.ts) before anything is allocated by groups: the caller checks them too, before reading a gene
+  checkGroups(group, o.groupby, split, o.split_by ?? '');
   const t0 = performance.now();
   const nGrid = o.nGrid ?? 64;
   const thr = o.exprThreshold ?? 0;
@@ -280,7 +283,12 @@ export function byGroup(values: ArrayLike<number>, group: Cats, split: Cats | nu
   }
   const density = new Float32Array(groups.length * nGrid);
   dens.forEach((d, k) => density.set(d, k * nGrid));
-  const splits = split ? split.categories.filter((_, si) => groups.some((g) => g.split_cat === si)) : null;
+  let splits: string[] | null = null;
+  if (split) {
+    const seen = new Uint8Array(nSplit);
+    for (const g of groups) seen[g.split_cat!] = 1;
+    splits = split.categories.filter((_, si) => seen[si]);
+  }
   const nUsed = groups.reduce((s, g) => s + g.n, 0);
   return {
     state: 'ok',
@@ -618,6 +626,7 @@ export function trend(values: ArrayLike<number>, xcol: ArrayLike<number>, o: Tre
  * numbers), the groups with cells in category order. `genes[i]` is gene i's values over all cells.
  */
 export function groupSummary(genes: { name: string; values: ArrayLike<number> }[], group: Cats, groupby: string, layer: string): DotPlotData {
+  checkGroups(group, groupby);
   const nCat = group.categories.length;
   const nCells = new Float64Array(nCat);
   const n = group.codes.length;

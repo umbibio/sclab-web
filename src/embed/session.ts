@@ -1,5 +1,6 @@
 // One dataset in the embed: the load checks of SPEC.md §2.6 (1 address, 2–4 the store's metadata, 5 size) as a
 // state, then the arrays a view needs (cached for the dataset's life: a field changed back costs nothing).
+import { TooMany } from './bounds';
 import { ByteLru, checkAddress, open, ZarrError, isNetwork, type Dataset, type Column, type Limits, type FetchLike } from '../../packages/anndata-zarr/src/index';
 
 /** The failed states, by the code `error` posts (§2.9). */
@@ -59,20 +60,14 @@ export async function openDataset(url: string, host: string, o: { blocked: reado
   }
 }
 
-/** A gene plot over the embed's bounds (groups, split values, config.ts): refused before any compute. `text` the
- *  app's words ("120 groups · 100 at most"). */
-export class TooMany extends Error {
-  constructor(readonly text: string) {
-    super(text);
-  }
-}
+export { TooMany } from './bounds';
 
 /** Why a read during a view failed: the host stopped answering (Retry), the data is refused (a cap, a codec), or the
  *  plot is over a bound (`text`). */
 export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'limit'; name: string; text: string };
 
 export function readFailure(e: unknown, name: string): ReadFailure {
-  if (e instanceof TooMany) return { kind: 'limit', name, text: e.text };
+  if (e instanceof TooMany) return { kind: 'limit', name: e.column || name, text: e.text };
   return { kind: e instanceof ZarrError && !isNetwork(e) && e.code !== 'http' ? 'refused' : 'network', name };
 }
 

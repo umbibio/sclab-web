@@ -11,6 +11,8 @@
 # The cases reach sclab's branches: a group of 17,000+ expressing cells (the binned KDE), one value in all cells (no
 # grid step), no cell expressing, one cell, a group of one cell, empty and missing categories, Split by with missing
 # values; x with NaN, heavy ties (the LOESS window's fallback), one value, fewer than 50 cells.
+# Text columns (string-array and nullable-string-array, written after the store as anndata keeps them): t150 and
+# t10k over the groups bound, t9 over the split values bound, t12 x t6 over the groups x values bound, t12 x t4 within.
 import argparse
 import json
 import math
@@ -76,6 +78,40 @@ def make(n: int = 30000, seed: int = 7) -> ad.AnnData:
     a = ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
     a.obsm["X_umap"] = rng.normal(0, 1, (n, 2)).astype(np.float32)
     return a
+
+
+def text_columns(n: int, seed: int = 11) -> dict:
+    """Text obs columns (names sort the same in Python and JS): string-array unless nullable (NA in 2%)."""
+    rng = np.random.default_rng(seed)
+
+    def col(k: int, prefix: str, nullable: bool):
+        v = np.array([f"{prefix}{i:05d}" for i in rng.integers(0, k, n)], dtype=object)
+        v[:k] = [f"{prefix}{i:05d}" for i in range(k)]  # every value has cells
+        if not nullable:
+            return v
+        out = pd.array(v, dtype="string")
+        out[rng.random(n) < 0.02] = pd.NA
+        return out
+
+    return {
+        "t150": col(150, "t", False), "t10k": col(10000, "k", False), "t12": col(12, "g", False),
+        "t9": col(9, "s", True), "t6": col(6, "u", False), "t4": col(4, "v", True),
+    }
+
+
+def add_text(path: str, a: ad.AnnData, cols: dict):
+    """The text columns into the store's obs (not categorical: write_web_zarr would make them so) and a.obs."""
+    import zarr
+    from anndata.io import write_elem
+
+    g = zarr.open_group(path, mode="a", use_consolidated=False)
+    obs = g["obs"]
+    with ad.settings.override(allow_write_nullable_strings=True):
+        for name, v in cols.items():
+            write_elem(obs, name, v)
+            a.obs[name] = v
+    obs.attrs["column-order"] = [c for c in obs.attrs["column-order"] if c not in cols] + list(cols)
+    zarr.consolidate_metadata(path)
 
 
 def clean(v):
@@ -157,13 +193,14 @@ def main():
     p = os.path.join(out, "genes-parity.zarr")
     shutil.rmtree(p, ignore_errors=True)
     write_web_zarr(a, p, x="csc")
+    add_text(p, a, text_columns(a.n_obs))
     # sclab computes on what the store holds (float32 X)
     a.X = sp.csr_matrix(a.X, dtype=np.float32)
     exp = {"by_group": [], "trend": [], "dots": []}
     for gene, grp, split in [
         ("g_dense", "grp", None), ("g_dense", "grp", "cond"), ("g_sparse", "grp", None), ("g_zero", "grp", None),
         ("g_const", "grp", None), ("g_ties", "grp", "cond"), ("g_one", "grp", None), ("g_dense", "tiny", None),
-        ("g_neg", "grp", "cond"), ("g_one", "tiny", "cond"),
+        ("g_neg", "grp", "cond"), ("g_one", "tiny", "cond"), ("g_dense", "t12", "t4"), ("g_dense", "t9", None),
     ]:
         exp["by_group"].append(by_group(a, gene, grp, split))
     for gene, x, binning, fit in [
@@ -175,6 +212,7 @@ def main():
         exp["trend"].append(trend(a, gene, x, binning, fit))
     exp["dots"].append(dots(a, ["g_dense", "g_sparse", "g_zero", "g_const", "g_ties", "g_one", "g_neg"], "grp"))
     exp["dots"].append(dots(a, ["g_trend", "g_one"], "tiny"))
+    exp["dots"].append(dots(a, ["g_dense", "g_sparse"], "t12"))
     with open(os.path.join(out, "genes-parity.expected.json"), "w") as f:
         json.dump(clean(exp), f)
     print("genes parity store:", p)
