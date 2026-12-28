@@ -202,6 +202,19 @@ export interface Shown {
 /** A basis's default components: 1, 2, 3 (3D) for exactly three, else 1, 2 (SPEC §2.11). */
 export const defaultDims = (comps: number): [number, number] | [number, number, number] => (comps === 3 ? [1, 2, 3] : [1, 2]);
 
+/** Whether the view has the 2D | 3D switch (§2.11): an embedding of a basis with 3 or more components. */
+export const hasDimsSwitch = (s: Shown | null | undefined): boolean => !!s && s.plot === 'embedding' && s.comps >= 3;
+
+/** `dims` after the switch is set to `d`: 3D is components 1, 2, 3, 2D is 1, 2, each left out where it is the basis's
+ *  default (other components stay a link parameter: there is no control for them). */
+export function dimsParam(s: Shown, d: '2D' | '3D'): string | undefined {
+  const want = d === '3D' ? '1,2,3' : '1,2';
+  return want === defaultDims(s.comps).join(',') ? undefined : want;
+}
+
+/** The components drawn: the view's, or 1 and 2 when it asks for 3D where 3D can't be drawn (no WebGL, a lost context). */
+export const drawnDims = (s: Shown, can3d: boolean): [number, number] | [number, number, number] => (s.dims.length === 3 && !can3d ? [1, 2] : s.dims);
+
 /** The short names of a shown view (no defaults written but the plot type). */
 export function shownParams(s: Shown, base: Params): Params {
   const p: Params = { src: base.src, full: base.full, plot: s.plot };

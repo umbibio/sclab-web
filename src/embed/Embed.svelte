@@ -8,7 +8,7 @@
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, LEGEND_COL_PX, LEGEND_COL_WIDE_PX } from './config';
-  import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
+  import { readParams, serialize, shownParams, linkFragment, shortSays, hasDimsSwitch, dimsParam, drawnDims, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
   import { readGroups } from './bounds';
@@ -156,7 +156,7 @@
   const inRow = $derived(fields.slice(0, nInRow));
   /** the 2D | 3D switch (§2.11): an embedding of a basis with 3 or more components; it goes with Basis (after it in the
    *  row, or after it in Options) and is not one of the row's fields */
-  const dimsSwitch = $derived(!readFail && shown?.plot === 'embedding' && shown.comps >= 3);
+  const dimsSwitch = $derived(!readFail && hasDimsSwitch(shown));
   const shows3d = $derived(asks3d && can3d);
   const dimsField: Field = $derived({ k: 'dims', label: T.dimensions, value: shows3d ? T.dims3 : T.dims2, mono: false });
   const inOptions = $derived.by(() => {
@@ -281,7 +281,7 @@
       if (my !== gen || mine !== shows) return;
       asked = r.shown;
       // WebGL2, checked once, when a basis that can be 3D is shown (its switch says whether 3D is there)
-      if (!glChecked && r.shown.plot === 'embedding' && r.shown.comps >= 3) {
+      if (!glChecked && hasDimsSwitch(r.shown)) {
         glChecked = true;
         gl3d = webgl2Available();
       }
@@ -390,7 +390,7 @@
       if (s.plot === 'embedding') {
         failedName = s.basis!;
         // 3D asked where it can't be drawn: components 1 and 2 (the note)
-        const d2: [number, number] = s.dims.length === 3 ? [1, 2] : s.dims;
+        const d2 = drawnDims(s, false) as [number, number];
         const e = await a.embedding(s.basis!, d2);
         x = e.x;
         y = e.y;
@@ -556,11 +556,8 @@
   function setDims(d: '2D' | '3D') {
     if (!shown || (d === '3D' && !can3d) || (d === '3D') === shows3d) return;
     const p: Params = { ...params };
-    const three = shown.comps === 3;
-    if (d === '3D') {
-      if (three) delete p.dims;
-      else p.dims = '1,2,3';
-    } else if (three) p.dims = '1,2';
+    const v = dimsParam(shown, d);
+    if (v) p.dims = v;
     else delete p.dims;
     link = null;
     apply(p);

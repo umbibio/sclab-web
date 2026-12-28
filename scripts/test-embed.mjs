@@ -9,6 +9,9 @@
 //      unreachable (no CORS), timeout, HTTP 503, not Zarr, not consolidated, not AnnData, too large;
 //   5. dataset strings are text: no {@html} in the embed but its own icons; the picker and the legend rendered with
 //      HTML in names (SSR) show it escaped; the waiting state renders;
+//   3D embeddings (§2.11): dims and cam (parse, clamp, write-back), the view link's 3D, small-3d resolved, the switch,
+//      the no-WebGL fallback, the camera's math and keys, the renderer on a fake WebGL2 context (no context, lost and
+//      restored, GL objects freed across view changes, the camera kept across a resize, the embed's gestures);
 //   6. the build: no Pyodide, no worker, no WebAssembly, no storage or cookies, no dev fixture mapping; embed.js a
 //      classic script; the CSP headers file (script-src 'self', connect-src https:, frame-ancestors *, no COOP/COEP);
 //      noindex in the page and the headers; embed.js run on a minimal page (no post to a Preview frame before its hello).
@@ -631,6 +634,316 @@ function hostScript(code) {
   calls = 0;
   E.cutLabel(ctx, 'y'.repeat(16384), 60);
   ok(calls < 40, `cutLabel: a 16 KB label in ${calls} measures`);
+}
+
+// ---------------------------------------------------------------- 3D embeddings (SPEC §2.11)
+// params: dims of 2 or 3, cam parsed, clamped and written back; the payload's 3D; resolving against small-3d; the
+// switch; the components drawn without WebGL; the camera's math and keys; the renderer (a fake WebGL2 context): no
+// context, a lost and restored context, the GL objects freed across many view changes, the camera kept across Enlarge,
+// the embed's gestures (and the app's left as they were).
+{
+  // dims: two or three distinct components from 1
+  eq([E.cleanValue('dims', '1,2,3'), E.cleanValue('dims', '3,1,2'), E.cleanValue('dims', '1,2'), E.cleanValue('dims', '01,2,3')], ['1,2,3', '3,1,2', '1,2', '1,2,3'], 'dims: 2 or 3 components');
+  for (const bad of ['1,1,2', '0,1,2', '1,2,3,4', '1', '1,2,', 'a,b,c', '1,-2,3', '1.5,2,3', '99999,1,2'])
+    eq(E.cleanValue('dims', bad), undefined, `dims refused: ${bad}`);
+  // cam: three plain numbers, clamped (azimuth wrapped, elevation ±88, zoom 0.2–20), rounded as written
+  eq(E.cleanValue('cam', '30,20,1'), '30,20,1', 'cam: the default');
+  eq(E.cleanValue('cam', ' 45.25, -10.04, 2.345 '), '45.3,-10,2.35', 'cam: spaces, rounding (0.1°, 0.01)');
+  eq(E.cleanValue('cam', '400,95,100'), '40,88,20', 'cam: azimuth wrapped, elevation and zoom clamped');
+  eq(E.cleanValue('cam', '-190,-100,0.01'), '170,-88,0.2', 'cam: negative angles, the least zoom');
+  eq(E.cleanValue('cam', '180,0,1'), '-180,0,1', 'cam: azimuth in [-180, 180)');
+  for (const bad of ['NaN,20,1', '30,Infinity,1', '30,20,-Infinity', '1e3,20,1', '30,20,0', '30,20,-1', '30,20', '30,20,1,4', '0x1e,20,1', '30;20;1', `${'1'.repeat(30)},20,1`, '30,20,1'.padEnd(50, ' ') + 'x', ''])
+    eq(E.cleanValue('cam', bad), undefined, `cam refused: ${JSON.stringify(bad)}`);
+  eq(E.cleanParams({ cam: 42, dims: ['1', '2', '3'] }), {}, 'cam and dims: strings only');
+  const rp = E.readParams('#src=https://a.example.org/x.zarr&basis=umap3d&cam=60,-15,1.5', '?cam=1,2,3');
+  eq([rp.params.cam, rp.params.basis], ['60,-15,1.5', 'umap3d'], 'cam read from the fragment (wins over the query)');
+  eq(E.serialize({ cam: '60,-15,1.5', dims: '1,2,3', basis: 'X_umap3d', src: 'https://a.example.org/x.zarr' }), 'src=https://a.example.org/x.zarr&basis=X_umap3d&dims=1,2,3&cam=60,-15,1.5', 'cam written after dims, , kept');
+  ok(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,10,NaN', dims: '1,2,3' } }).params.cam === undefined, 'set message: a bad cam dropped');
+  eq(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,100,2' } }).params, { cam: '10,88,2' }, 'set message: cam clamped');
+
+  // written back: dims only off the basis's default, cam only in 3D and off the default
+  const s3 = { plot: 'embedding', basis: 'X_umap3d', dims: [1, 2, 3], comps: 3, color: 'cell_type', gene: null, genes: [], x: null, y: null, group: null, split: null, fit: 'loess', layer: null };
+  const base = { src: 'https://a.example.org/x.zarr', cam: '60,-15,1.5' };
+  eq(E.serialize(E.shownParams(s3, base)), 'src=https://a.example.org/x.zarr&plot=embedding&basis=X_umap3d&cam=60,-15,1.5&color=cell_type', '3D of a 3-component basis: no dims, the camera');
+  eq(E.shownParams(s3, { ...base, cam: '30,20,1' }).cam, undefined, 'the default camera is not written');
+  eq(E.shownParams({ ...s3, dims: [1, 2] }, base), { src: base.src, plot: 'embedding', basis: 'X_umap3d', dims: '1,2', color: 'cell_type' }, '2D of a 3-component basis: dims=1,2, no camera');
+  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2, 3] }, base).dims, '1,2,3', '3D of a longer basis: dims=1,2,3');
+  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2] }, base).dims, undefined, '2D of a longer basis: the default, not written');
+
+  // the view link's payload: the app's Dimensions and Z; the camera beside it (the payload has none: view-links.md)
+  const L = (plot) => E.readParams(`#${E.encodeFragment({ kind: 'plot', name: 'x', fp: '', plot })}`, '').params;
+  eq(L({ data_key: 'X_umap3d', n_dimensions: '3D', selected_axes_1: 'X_UMAP3D 1', selected_axes_2: 'X_UMAP3D 2', selected_axes_3: 'X_UMAP3D 3' }).dims, '1,2,3', 'payload 3D → dims=1,2,3');
+  eq(L({ data_key: 'X_pca', n_dimensions: '3D', selected_axes_1: 'X_PCA 2', selected_axes_2: 'X_PCA 3', selected_axes_3: 'X_PCA 1' }).dims, '2,3,1', 'payload 3D, other components → dims=2,3,1');
+  eq(L({ data_key: 'X_umap3d', n_dimensions: '3D' }).dims, '1,2,3', "payload 3D without axes: the first three (the app's)");
+  eq(L({ data_key: 'X_umap3d', selected_axes_1: 'X_UMAP3D 1', selected_axes_2: 'X_UMAP3D 2' }).dims, '1,2', 'a 2D payload of a 3-component basis stays 2D');
+  const l3 = E.shownLink(s3, 'x', null);
+  eq([l3.plot.n_dimensions, l3.plot.selected_axes_1, l3.plot.selected_axes_2, l3.plot.selected_axes_3], ['3D', 'X_UMAP3D 1', 'X_UMAP3D 2', 'X_UMAP3D 3'], "3D → the payload's Dimensions and Z");
+  ok(!('camera' in l3.plot) && !('cam' in l3.plot), 'no camera in the payload');
+  const back3 = E.readParams(`#src=https://a.example.org/x.zarr&cam=60,-15,1.5&${E.linkFragment(s3, 'x', null)}`, '').params;
+  eq([back3.plot, back3.basis, back3.dims, back3.cam], ['embedding', 'X_umap3d', '1,2,3', '60,-15,1.5'], 'Explore with a payload: src + cam + v + view read back as the same view and camera');
+  eq(E.shownLink({ ...s3, dims: [1, 2] }, 'x', null).plot.n_dimensions, undefined, "2D: no Dimensions in the payload (a fresh plot's)");
+}
+{
+  const srv3 = await serveFixtures(FIX);
+  const ds = (await E.openDataset(`${H}/small-3d.zarr`, 'data.example.org', { blocked: [], fetch: corsFetch({ server: srv3.url }) })).ds;
+  const s = ds.summary;
+  eq(s.embeddings.map((e) => [e.key, e.dims]), [['X_pca', 20], ['X_umap', 2], ['X_umap3d', 3]], 'small-3d: a 2D, a 3D and a 20-component basis');
+  const R = (p) => E.resolve(s, p, new Map());
+  const v = (p) => {
+    const r = R(p).shown;
+    return [r.basis, r.dims, r.comps, E.hasDimsSwitch(r)];
+  };
+  eq(v({}), ['X_umap', [1, 2], 2, false], 'default: X_umap, 2D, no switch');
+  eq(v({ basis: 'umap3d' }), ['X_umap3d', [1, 2, 3], 3, true], 'a basis of exactly 3 components opens in 3D, with the switch');
+  eq(v({ basis: 'X_umap3d', dims: '1,2' }), ['X_umap3d', [1, 2], 3, true], 'dims=1,2: 2D');
+  eq(v({ basis: 'X_umap3d', dims: '3,1,2' }), ['X_umap3d', [3, 1, 2], 3, true], 'dims=3,1,2');
+  eq(v({ basis: 'X_pca' }), ['X_pca', [1, 2], 20, true], 'a longer basis opens as 1,2, with the switch');
+  eq(v({ basis: 'X_pca', dims: '2,3,4' }), ['X_pca', [2, 3, 4], 20, true], 'other components by link');
+  eq(v({ basis: 'X_umap', dims: '1,2,3' }), ['X_umap', [1, 2], 2, false], 'dims past a 2-component basis: its default');
+  eq(v({ basis: 'X_pca', dims: '1,2,21' }), ['X_pca', [1, 2], 20, true], 'a component past the basis: the default');
+  eq(E.hasDimsSwitch(R({ plot: 'scatter' }).shown), false, 'no switch off the embedding');
+  eq(R({ basis: 'X_umap3d', cam: '10,10,2' }).missing, [], 'cam is no name the data could lack');
+  // the switch: 3D is 1,2,3, 2D is 1,2, each left out where it is the basis's default
+  const u3 = R({ basis: 'X_umap3d' }).shown;
+  const pc = R({ basis: 'X_pca' }).shown;
+  eq([E.dimsParam(u3, '3D'), E.dimsParam(u3, '2D'), E.dimsParam(pc, '3D'), E.dimsParam(pc, '2D')], [undefined, '1,2', '1,2,3', undefined], 'the switch writes dims off the default only');
+  // no WebGL or a lost context: components 1 and 2 in 2D, the note
+  eq([E.drawnDims(u3, false), E.drawnDims(u3, true), E.drawnDims(R({ basis: 'X_pca', dims: '2,3,4' }).shown, false), E.drawnDims(pc, false)], [[1, 2], [1, 2, 3], [1, 2], [1, 2]], 'no WebGL: 1 and 2 drawn');
+  eq([T.no3d, T.dims2, T.dims3, T.dimensions, T.resetView, T.twoFingersTurn, T.label3d], ["3D isn't available in this browser · showing 1 and 2", '2D', '3D', 'Dimensions', 'Reset view', 'Use two fingers to turn the plot', ' · 3D'], 'the 3D strings (SPEC §4)');
+  // three components through the reader and the view's budget
+  const a = new E.Arrays(ds);
+  a.view();
+  const e3 = await a.embedding3('X_umap3d', [1, 2, 3]);
+  ok(e3.x.length === 2000 && e3.y.length === 2000 && e3.z.length === 2000 && e3.z.some((x) => x !== 0), 'three components read');
+  const st = ds.viewStats();
+  ok(st.requests > 0 && st.bytes < E.DEFAULT_LIMITS.maxViewBytes, `in the view's budget (${st.bytes} bytes, ${st.requests} requests)`);
+  ok((await a.embedding3('X_umap3d', [1, 2, 3])) === e3, 'kept: no second read');
+  await a.embedding3('X_umap3d', [1, 2, 4]).then(
+    () => ok(false, 'component 4 of 3'),
+    (err) => ok(err.code === 'missing', 'a component past the basis: refused by the reader'),
+  );
+  const m = E.scatter3Model(e3.x, e3.y, e3.z, null, false, 'X_umap3d', [1, 2, 3]);
+  eq([m.names, m.labels, m.key], [['UMAP3D 1', 'UMAP3D 2', 'UMAP3D 3'], ['1', '2', '3'], 'X_umap3d|1,2,3'], "the 3D model: titles, the axis marker's 1 2 3");
+  await srv3.close();
+}
+{
+  // the camera's math: az/el/zoom ↔ the renderer's turntable (yaw = az − 90°), zoom on the data's framing
+  const fit = 3.2;
+  const c = E.toCamera({ az: 30, el: 20, zoom: 2 }, fit);
+  ok(Math.abs(c.yaw - (-60 * Math.PI) / 180) < 1e-9 && Math.abs(c.pitch - (20 * Math.PI) / 180) < 1e-9 && Math.abs(c.dist - 1.6) < 1e-9 && c.target.join() === '0,0,0', 'toCamera: yaw −60°, pitch 20°, half the distance');
+  eq(E.fmtCam(E.fromCamera(c, fit)), '30,20,2', 'fromCamera ∘ toCamera');
+  for (const [az, el, z] of [[-180, -88, 0.2], [179.9, 88, 20], [0, 0, 1], [-45.5, 12.3, 3.33]])
+    eq(E.fmtCam(E.fromCamera(E.toCamera({ az, el, zoom: z }, fit), fit)), E.fmtCam({ az, el, zoom: z }), `round trip ${az},${el},${z}`);
+  // keys: the arrows turn by 15° as a drag that way would, + and − zoom, 0 resets
+  const K = (k, c0 = { az: 30, el: 20, zoom: 1 }) => {
+    const r = E.keyStep(c0, k);
+    return r && r !== 'reset' ? E.fmtCam(r) : r;
+  };
+  eq([K('ArrowLeft'), K('ArrowRight'), K('ArrowUp'), K('ArrowDown')], ['45,20,1', '15,20,1', '30,5,1', '30,35,1'], 'arrows: 15° steps');
+  eq([K('+'), K('='), K('-'), K('\u2212'), K('0'), K('a'), K('Enter')], ['30,20,1.25', '30,20,1.25', '30,20,0.8', '30,20,0.8', 'reset', null, null], '+ and − zoom, 0 resets, other keys nothing');
+  eq([K('ArrowLeft', { az: 170, el: 20, zoom: 1 }), K('ArrowDown', { az: 0, el: 80, zoom: 1 }), K('+', { az: 0, el: 0, zoom: 19 })], ['-175,20,1', '0,88,1', '0,0,20'], 'keys: azimuth wraps, elevation and zoom stop at their limits');
+}
+{
+  // a fake WebGL2 context: counts what is made and freed; the canvas keeps its listeners
+  const consts = new Map();
+  const K = (name) => (consts.has(name) ? consts.get(name) : (consts.set(name, 0x9000 + consts.size), consts.get(name)));
+  const count = { create: 0, del: 0, lose: 0, upload: 0 };
+  let frames = [];
+  globalThis.requestAnimationFrame = (f) => (frames.push(f), frames.length);
+  globalThis.cancelAnimationFrame = () => {};
+  const flush = () => {
+    for (let i = 0; i < 5 && frames.length; i++) {
+      const fs = frames;
+      frames = [];
+      fs.forEach((f) => f(performance.now()));
+    }
+  };
+  const fakeGL = () =>
+    new Proxy(
+      {},
+      {
+        get(_, k) {
+          if (typeof k !== 'string') return undefined;
+          if (/^[A-Z_0-9]+$/.test(k)) return K(k);
+          if (k === 'drawingBufferWidth' || k === 'drawingBufferHeight') return 100;
+          if (/^create/.test(k)) return () => (count.create++, {});
+          if (/^delete/.test(k)) return (o) => (o && count.del++, undefined);
+          if (k === 'getShaderParameter' || k === 'getProgramParameter') return () => true;
+          if (k === 'getUniformLocation') return () => ({});
+          if (k === 'getParameter') return (p) => (p === K('ALIASED_POINT_SIZE_RANGE') ? [1, 64] : p === K('SAMPLES') ? 4 : 4096);
+          if (k === 'getExtension') return (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => count.lose++ } : null);
+          if (k === 'bufferData') return () => count.upload++;
+          return () => undefined;
+        },
+      },
+    );
+  const ctx2d = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 8 }) : () => undefined), set: () => true });
+  const canvas = (gl = true) => {
+    const ls = new Map();
+    return {
+      width: 300,
+      height: 150,
+      ls,
+      getContext: (t) => (t === '2d' ? ctx2d : gl ? fakeGL() : null),
+      addEventListener: (t, f) => ls.set(t, [...(ls.get(t) ?? []), f]),
+      removeEventListener: (t, f) => ls.set(t, (ls.get(t) ?? []).filter((x) => x !== f)),
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 720, height: 480 }),
+      fire(t, ev) {
+        (ls.get(t) ?? []).forEach((f) => f({ type: t, preventDefault() {}, ...ev }));
+      },
+    };
+  };
+  const pts = (n) => {
+    const x = new Float32Array(n);
+    const y = new Float32Array(n);
+    const z = new Float32Array(n);
+    for (let i = 0; i < n; i++) [x[i], y[i], z[i]] = [Math.sin(i), Math.cos(i * 1.3), Math.sin(i * 0.7)];
+    return [x, y, z];
+  };
+  const listeners = (cv) => [...cv.ls.values()].reduce((a, l) => a + l.length, 0);
+
+  // no WebGL: the check says so, and the renderer can't be made (Scatter3D.svelte then calls onfail: the 2D fallback)
+  globalThis.document = { createElement: () => canvas(false) };
+  eq(E.webgl2Available(), false, 'no WebGL: getContext null → not available');
+  globalThis.document = { createElement: () => canvas(true) };
+  const was = count.lose;
+  eq(E.webgl2Available(), true, 'WebGL2: available');
+  ok(count.lose === was + 1, 'the check gives its context back');
+  let threw = false;
+  try {
+    new E.Scatter3D({ canvas: canvas(false), overlay: canvas(false) });
+  } catch {
+    threw = true;
+  }
+  ok(threw, 'no context: the renderer is not made (the fallback path)');
+
+  // the embed's options: home at the starting camera, the zoom kept across a resize (Enlarge, Fullscreen)
+  const start = { az: 45, el: 10, zoom: 2 };
+  const make = () => {
+    const cv = canvas();
+    const ev = { lost: [], hover: [], one: 0 };
+    let free = false;
+    const r = new E.Scatter3D({
+      canvas: cv,
+      overlay: canvas(),
+      onlost: (l) => ev.lost.push(l),
+      onhover: (i) => ev.hover.push(i),
+      gestures: { wheel: (e) => free || e.ctrlKey || e.metaKey, touch: () => (free ? 'one' : 'two'), onOneFinger: () => ev.one++, tap: true },
+      home: (fit) => E.toCamera(start, fit.dist, fit.target),
+      keepZoom: true,
+    });
+    r.resize(720, 480, 1);
+    r.setPoints(...pts(500));
+    flush();
+    return { r, cv, ev, setFree: (f) => (free = f) };
+  };
+  const camOf = (r) => E.fmtCam(E.fromCamera(r.getCamera(), r.fitDistance()));
+  const { r, cv, ev, setFree } = make();
+  eq(camOf(r), '45,10,2', 'opens at the starting camera (home)');
+  ok(r.atHome, 'not moved yet');
+  r.setCamera(E.toCamera({ az: -100, el: 33, zoom: 3 }, r.fitDistance()));
+  for (const [w, h] of [[1200, 800], [1152, 752], [390, 844], [720, 480]]) {
+    r.resize(w, h, 2);
+    eq(camOf(r), '-100,33,3', `the camera kept across a resize to ${w} × ${h} (Enlarge, Fullscreen, Close)`);
+  }
+  r.reset(false);
+  eq([camOf(r), r.atHome], ['45,10,2', true], 'reset: back to the starting camera');
+
+  // gestures, inline: a plain wheel is the page's, Ctrl/⌘ + wheel zooms; one finger the page's (the hint), two turn
+  const yaw0 = r.getCamera().yaw;
+  const wheelEv = (extra) => ({ deltaY: 120, deltaMode: 0, ctrlKey: false, metaKey: false, prevented: false, preventDefault() { this.prevented = true; }, ...extra });
+  let we = wheelEv({});
+  cv.ls.get('wheel')[0](we);
+  ok(!we.prevented && r.atHome, 'inline: a plain wheel scrolls the page, no zoom');
+  we = wheelEv({ ctrlKey: true });
+  cv.ls.get('wheel')[0](we);
+  flush();
+  ok(we.prevented && !r.atHome, 'inline: Ctrl + wheel zooms');
+  r.reset(false);
+  const P = (t, id, x, y) => cv.fire(t, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, button: 0, shiftKey: false });
+  P('pointerdown', 1, 100, 100);
+  P('pointermove', 1, 100, 160);
+  P('pointerup', 1, 100, 160);
+  ok(ev.one === 1 && r.atHome && r.getCamera().yaw === yaw0, 'inline: one finger left to the page, "Use two fingers to turn the plot"');
+  P('pointerdown', 1, 100, 100);
+  P('pointerdown', 2, 200, 100);
+  P('pointermove', 2, 260, 100);
+  P('pointerup', 1, 100, 100);
+  P('pointerup', 2, 260, 100);
+  ok(r.getCamera().yaw !== yaw0 && !r.atHome, 'inline: two fingers turn');
+  r.reset(false);
+  // in the modal and fullscreen: a plain wheel zooms, one finger turns
+  setFree(true);
+  we = wheelEv({});
+  cv.ls.get('wheel')[0](we);
+  ok(we.prevented && !r.atHome, 'modal: a plain wheel zooms');
+  r.reset(false);
+  P('pointerdown', 3, 100, 100);
+  P('pointermove', 3, 160, 100);
+  P('pointerup', 3, 160, 100);
+  ok(r.getCamera().yaw !== yaw0 && ev.one === 1, 'modal: one finger turns');
+  r.reset(false);
+  // a click is not a move (Reset view stays hidden); a tap shows the cell under it; a press hides the tooltip
+  ev.hover.length = 0;
+  const at = r.screenOf(0);
+  cv.fire('pointerdown', { pointerId: 4, pointerType: 'mouse', clientX: at.x, clientY: at.y, button: 0, shiftKey: false });
+  cv.fire('pointerup', { pointerId: 4, pointerType: 'mouse', clientX: at.x, clientY: at.y, button: 0 });
+  ok(r.atHome, 'a click is not a move');
+  P('pointerdown', 5, at.x, at.y);
+  P('pointerup', 5, at.x, at.y);
+  ok(ev.hover.at(-1) >= 0, 'a tap shows the front-most cell under it');
+  cv.fire('pointerdown', { pointerId: 6, pointerType: 'mouse', clientX: 10, clientY: 10, button: 0, shiftKey: false });
+  ok(ev.hover.at(-1) === -1, 'the tooltip hidden when the plot is pressed to turn');
+  cv.fire('pointerup', { pointerId: 6, pointerType: 'mouse', clientX: 10, clientY: 10, button: 0 });
+
+  // a lost context: told, nothing drawn meanwhile; restored: told, everything uploaded again from the CPU copies
+  const lostEv = { prevented: false, preventDefault() { this.prevented = true; } };
+  cv.ls.get('webglcontextlost')[0](lostEv);
+  ok(lostEv.prevented && ev.lost.join() === 'true', 'context lost: preventDefault (so it can come back), onlost(true)');
+  frames = [];
+  r.setCamera(E.toCamera({ az: 0, el: 0, zoom: 1 }, r.fitDistance()));
+  ok(frames.length === 0, 'lost: no frame asked for');
+  const up = count.upload;
+  cv.ls.get('webglcontextrestored')[0]({});
+  flush();
+  ok(ev.lost.join() === 'true,false' && count.upload >= up + 2, 'restored: onlost(false), positions and colors uploaded again');
+  eq(camOf(r), '0,0,1', 'restored: the camera as it was');
+  r.destroy();
+
+  // the app's renderer (no options) as before: a resize keeps the distance, a press counts as a move
+  const appCv = canvas();
+  const app = new E.Scatter3D({ canvas: appCv, overlay: canvas() });
+  app.resize(720, 480, 1);
+  app.setPoints(...pts(100));
+  flush();
+  appCv.fire('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 5, clientY: 5, button: 0, shiftKey: false });
+  appCv.fire('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 5, clientY: 5, button: 0 });
+  ok(!app.atHome, 'the app: a press counts as a move (as before)');
+  const d0 = app.getCamera().dist;
+  app.resize(1200, 800, 1);
+  ok(Math.abs(app.getCamera().dist - d0) < 1e-9, 'the app: a resize keeps the distance (as before)');
+  const awe = wheelEv({});
+  appCv.ls.get('wheel')[0](awe);
+  ok(awe.prevented, 'the app: a plain wheel zooms (as before)');
+  app.destroy();
+
+  // many view changes: every buffer, array and program made is freed, the context given back, no listener left
+  const c0 = { ...count };
+  let left = 0;
+  for (let i = 0; i < 50; i++) {
+    const x = make();
+    x.r.setPoints(...pts(200));
+    flush();
+    x.r.destroy();
+    left += listeners(x.cv);
+  }
+  const made = count.create - c0.create;
+  const freed = count.del - c0.del;
+  ok(made > 0 && made === freed && count.lose - c0.lose === 50 && left === 0, `50 view changes: ${made} GL objects made, ${freed} freed, 50 contexts given back, ${left} listeners left`);
+  delete globalThis.document;
+  delete globalThis.requestAnimationFrame;
+  delete globalThis.cancelAnimationFrame;
 }
 
 console.log(`test-embed: ${n} checks passed`);

@@ -14,3 +14,6 @@ export { DEFAULT_LIMITS, ByteLru, SHARD_INDEX_CACHE_BYTES } from '../packages/an
 export { cutLabel } from '../src/lib/plot/dist1dDraw';
 export { dismissOn } from '../src/embed/dismiss';
 export { changesLater } from '../src/embed/defer';
+export * from '../src/embed/cam';
+export { scatter3Model } from '../src/embed/draw';
+export { Scatter3D, webgl2Available } from '../src/lib/plot/gl3d';
