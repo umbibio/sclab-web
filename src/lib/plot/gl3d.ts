@@ -727,7 +727,8 @@ export class Scatter3D {
       if (this.pointers.size < 2) {
         // one finger: left to the page; a drag across the plot says how to turn it
         const d = this.downAt.get(e.pointerId);
-        if (d && Math.hypot(p.x - d.x, p.y - d.y) > 8) this.opts.gestures?.onOneFinger?.();
+        // (not the finger left after a two-finger turn)
+        if (d && !this.moved && Math.hypot(p.x - d.x, p.y - d.y) > 8) this.opts.gestures?.onOneFinger?.();
         return;
       }
       // two fingers: their midpoint turns the plot, a pinch zooms
