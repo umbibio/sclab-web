@@ -2946,10 +2946,10 @@ export class MockBackend implements Backend {
           result = { path: `/data/${name}`, name, bytes: (src.files as { file?: File; bytes?: number }[]).reduce((s, f) => s + (f.file?.size ?? f.bytes ?? 6e6), 0) };
           break;
         }
-        if (src.kind === 'url' && /\.zarr\/?$/i.test(src.url)) {
-          // read in place
+        if (src.kind === 'url' && (src.format === 'zarr' || /\.zarr\/?$/i.test(src.url))) {
+          // read in place (a Zarr store whatever its name: format "zarr")
           const name = src.name ?? src.url.replace(/\/+$/, '').split('/').pop();
-          result = { path: src.url, name, bytes: 0 };
+          result = { path: src.url, name, bytes: 0, format: 'zarr' };
           break;
         }
         await this.work(400, src.kind === 'url' ? 'Downloading' : 'Reading file', opts);
@@ -2962,7 +2962,7 @@ export class MockBackend implements Backend {
         // name hints pick a size class: "raw"/".h5" -> raw 10x with many barcodes, "big" -> over the limit
         const name: string = p.path.replace(/\/+$/, '').split('/').pop();
         const nnz = (m: number) => Math.round(m * 1e6);
-        if (/\.zarr$/i.test(name)) {
+        if (/\.zarr$/i.test(name) || p.format === 'zarr') {
           // a Zarr opens in view only: "big" -> too large to load (1.2 M cells), else it fits (Load reads 1.8 GB)
           const big = /big/.test(name);
           const n_obs = big ? 1_200_000 : 120_000;

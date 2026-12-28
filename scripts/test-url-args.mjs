@@ -117,6 +117,7 @@ for (const [v, url, name] of [
 ])
   eq(parseOpenArg(v), { kind: 'ok', url, name, host: 'data.example.org', format: 'maybe-zarr' }, `maybe a Zarr store (checked after Open): ${v}`);
 eq('unsupported' in T, false, 'no file type is refused from the text any more');
+eq('zarrSuffix' in T, false, 'no refusal of a store at an address without .zarr (sclab reads it with format="zarr")');
 eq(T.cantReach('data.example.org', '404 Not Found'), "Can't reach data.example.org · 404 Not Found", "Can't reach");
 eq(T.notZarr, 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'not a Zarr store (the embed\'s words)');
 section('?open: refusals, files, Zarr and maybe Zarr, name and host');

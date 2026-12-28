@@ -392,6 +392,27 @@ try {
   eq(picker.parts.fmt, 'zarr', 'url: .zarr/ stays a Zarr');
   picker.urlText = 'http://127.0.0.1:1/data/dir?x=1#y';
   eq(picker.parts.fmt, 'mtx', 'url: a path without a suffix (query ignored) is a folder');
+  // a Zarr store whatever its name: the folder's zarr.json found first, then a Zarr (sclab's format="zarr")
+  const CONS = JSON.stringify({ zarr_format: 3, node_type: 'group', consolidated_metadata: { kind: 'inline', must_understand: false, metadata: {} } });
+  fake.objects.demo.set('stores/atlas-v2/zarr.json', Buffer.from(CONS));
+  fake.objects.demo.set('stores/bare-v2/zarr.json', Buffer.from('{"zarr_format":3,"node_type":"group"}'));
+  for (const url of [`${fake.origin}/demo/stores/atlas-v2`, `${fake.origin}/demo/stores/atlas-v2/`]) {
+    picker.urlText = url;
+    eq(picker.parts.fmt, 'mtx', `url: ${url.slice(-9)} is a folder until checked`);
+    await picker.checkUrl();
+    eq([picker.zarrAt, picker.parts.fmt, picker.parts.name, picker.checks[1].msg, picker.urlOk, picker.urlSize], [url, 'zarr', 'atlas-v2', 'Zarr store (v3)', true, 'Not reported · many files'], `url: ${url.slice(-9)}: a Zarr store found at the folder`);
+    eq(picker.checks.map((c) => [c.name, c.st, c.msg]).slice(2), [['Reachable', 'ok', 'Zarr consolidated metadata found'], ['CORS', 'ok', 'Origin allowed']], 'url: the Zarr checks, no 10x mtx files probed');
+    eq(picker.source, { kind: 'url', url, name: 'atlas-v2', format: 'zarr' }, 'url: its source is a Zarr store (format "zarr")');
+  }
+  picker.urlText = `${fake.origin}/demo/stores/bare-v2`;
+  await picker.checkUrl();
+  eq([picker.parts.fmt, picker.checks[2].msg, picker.urlOk, picker.source], ['zarr', 'No consolidated metadata · write with sclab.io.write_web_zarr', false, null], 'url: a store without consolidated metadata: refused as a .zarr is');
+  picker.urlText = `${fake.origin}/demo/pbmc-10k-mtx`;
+  await picker.checkUrl();
+  eq([picker.parts.fmt, picker.urlOk], ['mtx', true], 'url: no zarr.json: the 10x mtx folder as before');
+  picker.urlText = `${fake.origin}/demo/lung-subset.zarr`;
+  await picker.checkUrl();
+  eq(picker.source, null, 'url: a .zarr without consolidated metadata opens nothing');
 
   // ---------- remote 10x mtx: size check from the matrix header, download at Open (mock backend) ----------
   await runtime.boot();

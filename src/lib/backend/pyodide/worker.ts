@@ -304,6 +304,8 @@ const TYPED: Record<string, new (b: ArrayBuffer, o: number, n: number) => ArrayB
 };
 
 const isZarr = (path: string) => /\.zarr\/?$/i.test(path.split(/[?#]/)[0]);
+/** A staged Zarr store's `format` for Python (read with sclab's `format="zarr"`, whatever its name); none for the rest. */
+const fmtParam = (staged: StagedFile) => (staged.format === 'zarr' ? { format: 'zarr' as const } : {});
 const urlName = (url: string) => decodeURIComponent(new URL(url, self.location.href).pathname.replace(/\/+$/, '').split('/').pop() || 'dataset');
 
 /** Where a local .zarr folder is mounted (WORKERFS: files are read from the File objects on demand, nothing copied). */
@@ -416,13 +418,14 @@ async function stageMtx(id: number, src: Extract<DatasetSource, { kind: 'mtx' }>
 }
 
 /** dataset.stage (JS only): put the bytes in the Pyodide FS (MEMFS lives in the JS heap, not wasm). A .zarr is not
- *  copied: a folder is mounted read-only, a URL is read in place by Python (sclab's FetchStore). */
+ *  copied: a folder is mounted read-only, a URL is read in place by Python (sclab's FetchStore); a URL sent with
+ *  `format: 'zarr'` too, whatever its name, staged with its format (sclab's `format="zarr"`). */
 async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile> {
   if (src.kind === 'dir') return mountDir(src);
   if (src.kind === 'mtx') return stageMtx(id, src);
   // the backend switch downloads it first and stages the download (a 'file')
   if (src.kind === 'server') throw new Error(`${src.name} is on the Jupyter server · the kernel reads it`);
-  if (src.kind === 'url' && isZarr(src.url)) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0 };
+  if (src.kind === 'url' && (src.format === 'zarr' || isZarr(src.url))) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0, format: 'zarr' };
   let name: string;
   let bytes: Uint8Array;
   if (src.kind === 'file') {
@@ -921,7 +924,7 @@ async function mergeStage(id: number, p: { key: string; name: string; snapshot?:
   if (!p.source) throw { type: 'ValueError', message: `No source for ${p.name}` } satisfies BackendErrorInfo;
   const staged = await stageDataset(id, p.source);
   try {
-    return await call('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null });
+    return await call('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null, ...fmtParam(staged) });
   } finally {
     // a staged copy in /data (a folder mounted or a URL read in place is not a copy)
     if (staged.path.startsWith('/data/')) clearDir('/data');
@@ -1206,12 +1209,12 @@ async function route(id: number, method: string, params: any): Promise<string | 
     // one-shot: stage, then open
     const staged = await stageDataset(id, params.source);
     emit({ type: 'progress', label: 'Reading dataset' }, id);
-    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...exprParams(params) });
+    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params) });
   }
   if (method === 'dataset.open') {
     emit({ type: 'progress', label: 'Reading dataset' }, id);
     // origin: a dataset moved from the kernel (backend switch) keeps what the generated code reads
-    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}), ...exprParams(params) });
+    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}), ...fmtParam(params.staged), ...exprParams(params) });
   }
   if (method === 'dataset.start_over') {
     const out = await call(method, params);
@@ -1221,7 +1224,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
     emit({ type: 'progress', label: 'Reading metadata' }, id);
-    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...exprParams(params) });
+    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params) });
   }
   return call(method, params);
 }

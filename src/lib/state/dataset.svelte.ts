@@ -100,7 +100,7 @@ export const plainSource = (s: DatasetSource): DatasetSource =>
         ? { kind: 'mtx', name: s.name, ...(s.where ? { where: s.where } : {}), files: s.files.map((f) => ({ name: f.name, file: f.file, url: f.url, bytes: f.bytes })) }
         : s.kind === 'server'
           ? { kind: 'server', path: s.path, name: s.name, where: s.where, bytes: s.bytes }
-          : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}), ...(s.linked ? { linked: true } : {}) };
+          : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}), ...(s.linked ? { linked: true } : {}), ...(s.format ? { format: s.format } : {}) };
 
 /** A Zarr opened in view only (dataset.view): what Load reads, and whether it can (data size decides, not format). */
 export interface Lazy {
@@ -117,7 +117,9 @@ function lazyOf(info: DatasetInfo, source: DatasetSource, summary: DatasetSummar
   const rate = source.kind === 'url' ? LOAD_URL_BYTES_PER_SECOND : LOAD_LOCAL_BYTES_PER_SECOND;
   return { bytes, tooLarge: estimate(info).over_load, seconds: bytes / rate };
 }
-const plainStaged = (f: StagedFile): StagedFile => ({ path: f.path, name: f.name, bytes: f.bytes });
+const plainStaged = (f: StagedFile): StagedFile => ({ path: f.path, name: f.name, bytes: f.bytes, ...(f.format ? { format: f.format } : {}) });
+/** dataset.inspect's params for a staged file: its path, and a Zarr store's format (whatever its name). */
+export const inspectParams = (f: StagedFile) => ({ path: f.path, ...(f.format ? { format: f.format } : {}) });
 
 class Dataset {
   /** Source of the open dataset. Stop reopens it. */
@@ -200,7 +202,7 @@ class Dataset {
       );
       const stageSecs = (Date.now() - t0) / 1000;
       if (this.opening) Object.assign(this.opening, { label: 'Checking size', done: undefined, total: undefined, lastLine: '' });
-      const info = await runtime.backend.call('dataset.inspect', { path: staged.path });
+      const info = await runtime.backend.call('dataset.inspect', inspectParams(staged));
       // an mtx folder sclab can't read as one dataset (the picker names the files, so this is a bad header or a clash)
       if (info.format === 'mtx' && (info.problem || info.missing?.length)) {
         throw new Error(info.problem ?? `Missing ${info.missing!.join(', ')}`);
@@ -302,7 +304,7 @@ class Dataset {
     p.stages[0].secs = p.stageSecs;
     p.dl = null;
     p.stages.push({ label: 'Reading 10x mtx', at: t1, secs: null });
-    const info = await runtime.backend.call('dataset.inspect', { path: staged.path });
+    const info = await runtime.backend.call('dataset.inspect', inspectParams(staged));
     if (info.format === 'mtx' && (info.problem || info.missing?.length)) throw new Error(info.problem ?? `Missing ${info.missing!.join(', ')}`);
     p.staged = staged;
     p.info = info;

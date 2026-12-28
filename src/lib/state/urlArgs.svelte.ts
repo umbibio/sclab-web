@@ -88,9 +88,9 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
   }
 }
 
-/** Why a Zarr address can't open here (the refusal's words), or null: it can. Only an address ending in .zarr opens:
- *  sclab.io reads a Zarr URL by that suffix (`?open` of another address that holds a store says so). */
-function zarrRefusal(c: ZarrCheck, format: OpenFormat, host: string): { text: string; mono: boolean } | null {
+/** Why a Zarr address can't open here (the refusal's words), or null: it can, whatever its name (sclab reads it with
+ *  format="zarr"). */
+function zarrRefusal(c: ZarrCheck, host: string): { text: string; mono: boolean } | null {
   switch (c.st) {
     case 'blocked':
       return { text: T.cantReach(host, 'Blocked or no answer · server must allow this site (CORS)'), mono: true };
@@ -103,7 +103,7 @@ function zarrRefusal(c: ZarrCheck, format: OpenFormat, host: string): { text: st
     case 'v3':
       if (!c.consolidated) return { text: T.noConsolidated, mono: false };
   }
-  return format === 'zarr' ? null : { text: T.zarrSuffix, mono: false };
+  return null;
 }
 
 /** The dataset staged is a Zarr (read lazily, no size check). */
@@ -224,12 +224,13 @@ class UrlArgs {
       }
       if (this.ask !== a) return; // canceled meanwhile
       this.next();
-      const no = zarrRefusal(c, a.format, a.host);
+      const no = zarrRefusal(c, a.host);
       if (no) {
         this.queue = [{ kind: 'open-refused', text: no.text, host: a.host, mono: no.mono }, ...this.queue];
         return;
       }
       picker.urlText = a.url;
+      picker.zarrAt = a.url; // a Zarr store whatever its name: opened with format="zarr"
       picker.probe = zarrFound(a.url);
     } else this.next();
     this.before = null;

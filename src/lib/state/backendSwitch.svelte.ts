@@ -26,7 +26,7 @@ import { TEMP_DIR } from '../backend/kernel/contents';
 import { gb, memoryLimit, setMemoryLimit, WASM_LIMIT } from '../sizing';
 import { verdict, type Verdict } from '../ui/sizecheck/verdict';
 import { fmtSize } from './clock.svelte';
-import { dataset, plainSource } from './dataset.svelte';
+import { dataset, inspectParams, plainSource } from './dataset.svelte';
 import { carryFiles, checkEntryFiles, usedFiles } from './files.svelte';
 import { isUsesR, replayRest, rMethods } from './rMethods.svelte';
 import { FILES_TEXT, replayRefusal } from '../files';
@@ -639,7 +639,7 @@ class BackendSwitch {
         this.line(t, 'Size check');
         const file = new File([blob], src.name, { type: 'application/octet-stream' });
         staged = await this.call(run, to, () => to.call('dataset.stage', { source: { kind: 'file', file } }));
-        const info = await this.call(run, to, () => to.call('dataset.inspect', { path: staged!.path }));
+        const info = await this.call(run, to, () => to.call('dataset.inspect', inspectParams(staged!)));
         const v = browserVerdict(info);
         if (v.level !== 'ok') {
           steps.endDatasetJob();
@@ -662,8 +662,8 @@ class BackendSwitch {
       const lazy = !!dataset.lazy;
       let summary = await this.call(run, to, () =>
         lazy
-          ? to.call('dataset.view', { staged: { path: st.path, name: st.name, bytes: st.bytes }, workflow: workflows.ref })
-          : to.call('dataset.open', { staged: { path: st.path, name: st.name, bytes: st.bytes }, max_barcodes: dataset.maxBarcodes, workflow: workflows.ref }),
+          ? to.call('dataset.view', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, workflow: workflows.ref })
+          : to.call('dataset.open', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, max_barcodes: dataset.maxBarcodes, workflow: workflows.ref }),
       );
       opened = true;
       const ids: Record<string, string> = {};

@@ -153,19 +153,22 @@ def _sclab_counts_warnings():
             found.append(True)
 
 
-def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap: int | None = None, read=None):
+def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap: int | None = None, read=None,
+                  format: str | None = None):
     """Read ``path`` and build its Session with the layer roles (sclab_web.expression.plan): given ones applied before
     the Session; none, the recorded ones (a file saved with them); no matrix to analyze: view only, read lazily
-    (S.store: the open file). ``read``: the reader (sclab's read_adata)."""
+    (S.store: the open file). ``read``: the reader (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
+    its name (sclab dev103's ``format=``), else None (by the suffix)."""
     from sclab.io import read_adata
 
-    has_x, recorded = expression.peek(path)
+    fmt = _zarr_format(path, format)
+    has_x, recorded = expression.peek(path, fmt)
     # no dialog (nothing sent, nothing recorded): the confident roles
     plan = expression.plan(has_x, recorded, roles, analyze, facts=lambda: expression.file_roles(path))
     # the lineage record sclab makes for a raw file names it as the app shows it (a staged path's name may differ)
     file_name = S.name or None
     if plan["analyze"] is None:
-        adata, store = expression.read_lazy(path, file_name)
+        adata, store = expression.read_lazy(path, file_name, fmt)
         if why := _no_matrix(store):
             if hasattr(store, "close"):
                 store.close()
@@ -175,7 +178,8 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
         expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
         _new_session(adata, workflow, lazy=True)
         return adata
-    adata = read(path) if read is not None else read_adata(path, file_name=file_name, **({"max_barcodes": cap} if cap else {}))
+    kw = {"max_barcodes": cap} if cap else {}
+    adata = read(path) if read is not None else read_adata(path, file_name=file_name, **kw, **_format_kw(fmt))
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
@@ -611,13 +615,14 @@ def _matrix_info(name: str, node) -> dict | None:
 
 
 @method("dataset.inspect")
-def dataset_inspect(path: str):
-    """Cheap facts for the size check: shape, non-zeros per matrix, format. Reads headers only."""
+def dataset_inspect(path: str, format: str | None = None):
+    """Cheap facts for the size check: shape, non-zeros per matrix, format. Reads headers only. ``format``: "zarr" for
+    a Zarr store whatever its name (the app found one at the address), else None (by the suffix)."""
     import os
 
     import h5py
 
-    if _is_zarr(path):
+    if _zarr_format(path, format):
         return _zarr_inspect(path)
     if os.path.isdir(path):
         return _mtx_inspect(path)
@@ -747,7 +752,7 @@ def _mtx_inspect(path: str) -> dict:
 @method("dataset.open")
 def dataset_open(
     path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None,
-    replace: bool = False, activate: bool = True, roles: dict | None = None, analyze=expression.AUTO,
+    replace: bool = False, activate: bool = True, roles: dict | None = None, analyze=expression.AUTO, format: str | None = None,
 ):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
@@ -760,7 +765,7 @@ def dataset_open(
     dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``.
     ``roles`` ({matrix: "counts" | "lognorm" | "scaled" | "ignore"}) and ``analyze`` ("X", a layer, or None: view
     only): the size check's Layer roles (sclab_web.expression); not given, the recorded ones, else none (no X: view
-    only)."""
+    only). ``format``: "zarr" for a Zarr store whatever its name, as dataset.inspect."""
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
     prev = S.active
@@ -770,7 +775,7 @@ def dataset_open(
         S.source, S.max_barcodes = S.name, cap
         if isinstance(origin, dict):
             S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
-        adata = _read_dataset(path, workflow, roles, analyze, cap)
+        adata = _read_dataset(path, workflow, roles, analyze, cap, format=format)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -797,12 +802,13 @@ def start_over_columns(since: int = 0, open_obs: list | None = None):
 
 @method("dataset.start_over")
 def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | None = None, workflow: str | None = None,
-                       roles: dict | None = None, analyze=expression.AUTO):
+                       roles: dict | None = None, analyze=expression.AUTO, format: str | None = None):
     """Start over (docs/contracts/start-over.md): read the open dataset's source again (staged at ``path``, the barcode
     cap and layer roles it was opened with, the app's ``workflow``) beside the open dataset, join the ``keep`` obs
     columns onto it by barcode (sclab_web.start_over.rejoin), add the History entry "Started over", and only then put
     it in the open dataset's place (its slot: a kernel's id stays). Anything failing or canceled before that leaves the
-    open dataset exactly as it was. The name and what the generated code reads stay the dataset's."""
+    open dataset exactly as it was. The name and what the generated code reads stay the dataset's. ``format``: as
+    dataset.open."""
     from . import start_over
 
     old = S.live
@@ -821,7 +827,7 @@ def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | 
     t0 = time.perf_counter()
     S.live = new  # read into a slot of its own: the open dataset stays as it is until the end
     try:
-        adata = _read_dataset(path, workflow, roles, analyze, cap)
+        adata = _read_dataset(path, workflow, roles, analyze, cap, format=format)
         params = start_over.record(kept)
         start_over.save(params, kept)  # replayable after a restart of Python; can't write it: no start over
         back = start_over.rejoin(adata.obs, kept) if kept is not None else 0
@@ -1008,6 +1014,19 @@ _SPARSE = ("csr_matrix", "csc_matrix")
 
 def _is_zarr(path) -> bool:
     return str(path).rstrip("/").lower().endswith(".zarr")
+
+
+def _zarr_format(path, format: str | None) -> str | None:
+    """"zarr" when ``path`` is a Zarr store: ``format`` says so (the app found one at an address whatever its name) or
+    its name ends in .zarr; else None (sclab reads it by its suffix). Any other ``format`` is refused, as sclab does."""
+    if format not in (None, "zarr"):
+        raise ValueError(f"format must be None or 'zarr', not {format!r}")
+    return "zarr" if format == "zarr" or _is_zarr(path) else None
+
+
+def _format_kw(fmt: str | None) -> dict:
+    """read_adata's ``format=`` (sclab dev103) for a Zarr store, whatever its name; none for the rest (by the suffix)."""
+    return {"format": fmt} if fmt else {}
 
 
 def _lazy_store():
@@ -1208,8 +1227,9 @@ def _need_loaded():
 
 @method("dataset.view")
 def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True,
-                 roles: dict | None = None, analyze=expression.AUTO):
-    """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
+                 roles: dict | None = None, analyze=expression.AUTO, format: str | None = None):
+    """Open a Zarr store lazily (see above) at ``path``: a local folder or an http(s) URL, whatever its name (read with
+    sclab's ``format="zarr"``, dev103; ``format``: None or "zarr", both read it as one). View only
     until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``roles``, ``analyze``: as
     dataset.open, applied by dataset.load (unless it gets its own). No matrix to analyze (no X, nothing chosen or
     recorded): view only until the step Layer roles names one."""
@@ -1220,7 +1240,9 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
     with _reading(replace, activate):
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
         S.source, S.max_barcodes = S.name, None
-        adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path))  # a large store: signed once loaded
+        _zarr_format(path, format)  # refuses another format
+        # a large store: signed once loaded
+        adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr")
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
         local = not str(path).startswith(("http://", "https://"))  # a URL: a request per sampled block
         plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze,
@@ -6291,9 +6313,9 @@ def _merge_values(inputs: list) -> list[str]:
 
 
 @method("merge.add_input")
-def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
+def merge_add_input(key: str, path: str, max_barcodes: int | None = None, format: str | None = None):
     """Read a merge input staged at ``path`` (a browser copy, or the dataset's source) and keep it under ``key``
-    until merge.create or merge.release. Replaces an input of the same key."""
+    until merge.create or merge.release. Replaces an input of the same key. ``format``: as dataset.open."""
     from sclab.io import read_adata
 
     if key == _CURRENT or key in S.datasets:
@@ -6301,7 +6323,7 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
     _MERGE.pop(key, None)
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
-    adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    adata = read_adata(path, **({"max_barcodes": cap} if cap else {}), **_format_kw(_zarr_format(path, format)))
     if adata.X is None:  # a file with no X: its recorded roles (a layer as X), never a choice made here
         n = expression.note(adata)
         if n is None or n["analyze"] not in adata.layers:

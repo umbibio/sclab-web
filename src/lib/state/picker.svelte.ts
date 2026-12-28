@@ -1,6 +1,7 @@
 // Data picker (Picker.dc.html): the Local file, URL and S3 sources, URL checks, and the selected dataset.
 // URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS (a .zarr:
-// a GET of its consolidated metadata, zarr.json; a folder URL: each 10x mtx file probed by name). A local .zarr or 10x
+// a GET of its consolidated metadata, zarr.json; a folder URL: its zarr.json, a Zarr store whatever its name, else
+// each 10x mtx file probed by name). A local .zarr or 10x
 // mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
 // (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
 import type { DatasetSource, EnvInfo, MtxSourceFile, ServerSource } from '../backend';
@@ -202,15 +203,15 @@ function isFolderPath(path: string): boolean {
   return /\/$/.test(path) || !/\.[a-z0-9]+$/i.test(last);
 }
 
-/** Scheme and suffix, from the text alone. */
-function parseUrl(text: string): UrlParts {
+/** Scheme and suffix, from the text alone; `zarr`: the check found a Zarr store at this URL, whatever its name. */
+function parseUrl(text: string, zarr = false): UrlParts {
   const u = text.trim();
   const https = /^https:\/\//i.test(u);
   const http = /^http:\/\//i.test(u);
   // http:// works only when this page is itself served over http (local development)
   const httpOk = http && location.protocol === 'http:';
   const path = u.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
-  const fmt: Format | '' = formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
+  const fmt: Format | '' = zarr ? 'zarr' : formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
   const checks: Check[] = [
     {
       name: 'Scheme',
@@ -255,6 +256,19 @@ export const zarrFound = (url: string): Probe => ({
   bytes: 0,
 });
 
+/** A folder URL's zarr.json (query and fragment dropped): a Zarr v3 store there, and whether its metadata is
+ *  consolidated; null when none answered (missing, not Zarr JSON, or no answer: the 10x mtx check says why). */
+async function zarrMeta(url: string): Promise<{ consolidated: boolean } | null> {
+  try {
+    const res = await fetch(`${url.split(/[?#]/)[0].replace(/\/+$/, '')}/zarr.json`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as { zarr_format?: unknown; consolidated_metadata?: unknown } | null;
+    return json?.zarr_format === 3 ? { consolidated: !!json.consolidated_metadata } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Delay before the automatic URL check, after the last keystroke. */
 const AUTO_CHECK_MS = 600;
 const NO_NAMES = (): Record<MtxRole, string> => ({ matrix: '', features: '', barcodes: '' });
@@ -287,8 +301,11 @@ class Picker {
   s3Mtx = $state<MtxChoice | null>(null);
   /** Server files (Jupyter kernel): a file or .zarr folder on the server */
   server = $state.raw<ServerSource | null>(null);
+  /** the URL a check found a Zarr store at, whatever its name (a folder URL's zarr.json; `?open`'s check): while the
+   *  URL tab holds it, a Zarr store, opened with sclab's format="zarr" */
+  zarrAt = $state('');
 
-  readonly parts = $derived(parseUrl(this.urlText));
+  readonly parts = $derived(parseUrl(this.urlText, !!this.zarrAt && this.zarrAt === this.urlText.trim()));
 
   /** The URL and the typed file names a check belongs to. */
   private get key(): string {
@@ -388,7 +405,8 @@ class Picker {
   }
 
   /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
-   *  metadata, what opening it reads first); its size is not reported (many files). A folder: each 10x mtx file by name. */
+   *  metadata, what opening it reads first); its size is not reported (many files). A folder: its zarr.json (a Zarr
+   *  store whatever its name: from then on a Zarr, `zarrAt`), else each 10x mtx file by name. */
   async checkUrl() {
     const url = this.urlText.trim();
     clearTimeout(this.timer);
@@ -399,6 +417,14 @@ class Picker {
     const key = this.key;
     try {
       if (this.parts.fmt === 'mtx') {
+        const meta = await zarrMeta(url);
+        if (meta) {
+          this.zarrAt = url;
+          this.probe = meta.consolidated
+            ? zarrFound(url)
+            : { ...zarrFound(url), reach: { name: 'Reachable', st: 'failed', msg: 'No consolidated metadata · write with sclab.io.write_web_zarr' } };
+          return;
+        }
         const names: MtxRoles = {};
         for (const r of MTX_ROLES) names[r] = this.urlNames[r];
         this.mtxProbe = { key, result: await probeMtxUrl(url, { names }) };
@@ -593,7 +619,9 @@ class Picker {
   get source(): DatasetSource | null {
     if (this.tab === 'url') {
       if (!this.urlOk) return null;
-      if (this.parts.fmt !== 'mtx') return { kind: 'url', url: this.urlText.trim(), name: this.parts.name, ...(this.urlText.trim() === this.linkedUrl ? { linked: true } : {}) };
+      const url = this.urlText.trim();
+      if (this.parts.fmt !== 'mtx')
+        return { kind: 'url', url, name: this.parts.name, ...(url === this.linkedUrl ? { linked: true } : {}), ...(this.parts.fmt === 'zarr' ? { format: 'zarr' } : {}) };
       const res = this.urlMtx;
       if (!res || probeModel(res).blocked) return null;
       const files: MtxSourceFile[] = stagePlan(res.roles).map(({ from, to }) => ({

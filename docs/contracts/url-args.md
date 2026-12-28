@@ -35,8 +35,7 @@ Cancel drops it (nothing opens). Then:
 
 | Found | What happens |
 | --- | --- |
-| a v3 store with consolidated metadata, or a v2 store's `.zmetadata`, at a `.zarr` address | the URL tab's Zarr path: read in place, opened view only (no size check; Load checks the size), as the URL tab opens a `.zarr` URL |
-| the same at another address | refused: "Zarr store found · the address must end in .zarr for now" (sclab.io reads a Zarr URL by that suffix) |
+| a v3 store with consolidated metadata, or a v2 store's `.zmetadata`, at any address | the URL tab's Zarr path: read in place, opened view only (no size check; Load checks the size), as the URL tab opens a `.zarr` URL; an address without `.zarr` is read with sclab's `format="zarr"` (sclab 0.5.0.dev103) |
 | a v3 store without consolidated metadata | refused: "No consolidated metadata · write with sclab.io.write_web_zarr" |
 | neither key (or not Zarr JSON) | refused: "Not a Zarr store · no zarr.json or .zmetadata at this address" |
 | another HTTP status, blocked, no answer in 8 s | refused: "Can't reach <host> · <status>", "… · Blocked or no answer · server must allow this site (CORS)", "… · No answer" |

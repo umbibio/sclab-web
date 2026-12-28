@@ -929,16 +929,17 @@ def plan(has_x: bool, recorded: dict | None, roles=None, analyze=AUTO, facts=Non
     return {"roles": {}, "analyze": None, "explicit": False, "warn": True}
 
 
-def peek(path: str) -> tuple[bool, dict | None]:
-    """(the file has an X, its recorded roles) from an .h5ad's or a .zarr's headers; other formats: (True, None)."""
+def peek(path: str, format: str | None = None) -> tuple[bool, dict | None]:
+    """(the file has an X, its recorded roles) from an .h5ad's or a Zarr store's headers (``format`` "zarr": a store
+    whatever its name); other formats: (True, None)."""
     p = str(path).rstrip("/").lower()
     try:
-        if p.endswith(".h5ad"):
+        if p.endswith(".h5ad") and format is None:
             import h5py
 
             with h5py.File(path, "r") as f:
                 return "X" in f, _stored_note(f)
-        if p.endswith(".zarr"):
+        if p.endswith(".zarr") or format == "zarr":
             from sclab.io import open_zarr
 
             g = open_zarr(path)
@@ -962,18 +963,18 @@ def _stored_note(group) -> dict | None:
     return note(_A())
 
 
-def read_lazy(path: str, file_name: str | None = None):
+def read_lazy(path: str, file_name: str | None = None, format: str | None = None):
     """``path`` read with X and the layers left in it (sclab's ``read_adata(lazy=True)``: a .zarr, or a local .h5ad,
     whose file stays open until load_x closes it), and the open group (for the summary and gene values): a .zarr's
     root group (sclab.io.open_zarr), an .h5ad's h5py File (the one sclab reads from: close it to free a dataset never
     loaded). ``file_name``: the file's name for its lineage record (sclab's read_adata); a large file is not signed on
-    open (lineage.sign_lazy)."""
+    open (lineage.sign_lazy). ``format``: "zarr" for a Zarr store whatever its name (sclab dev103), else None."""
     from sclab.io import open_zarr, read_adata
 
     from .lineage import sign_lazy
 
-    adata = read_adata(path, lazy=True, file_name=file_name, sign=sign_lazy(path))
-    if str(path).rstrip("/").lower().endswith(".zarr"):
+    adata = read_adata(path, lazy=True, file_name=file_name, sign=sign_lazy(path), **({"format": format} if format else {}))
+    if format == "zarr" or str(path).rstrip("/").lower().endswith(".zarr"):
         return adata, open_zarr(path)
     return adata, _lazy_group(adata)
 

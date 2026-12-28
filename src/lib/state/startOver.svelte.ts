@@ -152,6 +152,7 @@ class StartOver {
     try {
       dataset.summary = await runtime.backend.call('dataset.start_over', {
         path: staged.path,
+        ...(staged.format ? { format: staged.format } : {}),
         keep: [...keep],
         max_barcodes: dataset.maxBarcodes,
         workflow: workflows.ref,
