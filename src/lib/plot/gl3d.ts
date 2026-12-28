@@ -134,6 +134,18 @@ export function styleOf(enc: Encoded, theme: PlotTheme): { rgba: Uint8Array; siz
 
 // ---------------------------------------------------------------------------------------------- renderer
 
+/** Input rules other than the app's (the embed, SPEC §2.11); each left out keeps the app's behavior. */
+export interface Gestures {
+  /** whether a wheel event zooms; false leaves it to the page (no preventDefault) */
+  wheel?: (e: WheelEvent) => boolean;
+  /** touch: 'one' (the app's) one finger turns, two move and zoom; 'two' one finger is left to the page
+   *  (`onOneFinger` when it drags across), two fingers turn and a pinch zooms */
+  touch?: () => 'one' | 'two';
+  onOneFinger?: () => void;
+  /** a tap of a finger shows the cell under it (onhover), as hover does for a mouse */
+  tap?: boolean;
+}
+
 export interface Scatter3DOptions {
   canvas: HTMLCanvasElement;
   /** a 2D canvas stacked on top (pointer-events: none): axis gizmo and hover ring */
@@ -145,6 +157,15 @@ export interface Scatter3DOptions {
   oncamera?: (c: CameraState, framed: boolean) => void;
   /** a frame was drawn, `dt` ms after the previous one */
   onframe?: (dt: number) => void;
+  /** opt-in (the embed): input rules other than the app's */
+  gestures?: Gestures;
+  /** opt-in: the home camera (the first data, reset, a resize while framed) from the data's framing `fit` (the default
+   *  angles, the distance that fits the data, the target at its center); left out, `fit` itself */
+  home?: (fit: CameraState) => CameraState;
+  /** opt-in: a resize keeps the zoom relative to the data's framing (the app keeps the distance) */
+  keepZoom?: boolean;
+  /** the context was lost (true) or restored (false) */
+  onlost?: (lost: boolean) => void;
 }
 
 export interface Style {
@@ -244,9 +265,14 @@ export class Scatter3D {
       return s;
     };
     const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+    const vs = sh(gl.VERTEX_SHADER, VS);
+    const fs = sh(gl.FRAGMENT_SHADER, FS);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
     gl.linkProgram(p);
+    // linked: the shaders go with the program
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
     this.prog = p;
     this.u = {};
@@ -280,6 +306,8 @@ export class Scatter3D {
     this.lost = true;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
+    this.clearHover();
+    this.opts.onlost?.(true);
   };
 
   private onRestored = () => {
@@ -287,6 +315,7 @@ export class Scatter3D {
     if (!this.initGL()) return;
     this.lost = false;
     this.resize(this.w, this.h, this.dpr);
+    this.opts.onlost?.(false);
   };
 
   // ---- data
@@ -317,7 +346,7 @@ export class Scatter3D {
     this.clearHover();
     const fit = first ? 'snap' : (o.fit ?? 'ease');
     if (fit !== 'keep') {
-      const home = homeCamera(this.radius, this.w / this.h);
+      const home = this.homeCam();
       this.go(first ? home : { ...this.cam, dist: home.dist, target: home.target }, fit === 'ease');
     }
     this.render();
@@ -365,6 +394,8 @@ export class Scatter3D {
   }
 
   resize(w: number, h: number, dpr: number) {
+    // opt-in: the distance follows the framing, so the zoom relative to it stays (the embed: Enlarge keeps the view)
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
     this.dpr = dpr || 1;
@@ -375,10 +406,30 @@ export class Scatter3D {
     if (this.ov.width !== W) this.ov.width = W;
     if (this.ov.height !== H) this.ov.height = H;
     if (this.framed && !this.anim && this.n) {
-      const home = homeCamera(this.radius, this.w / this.h);
+      const home = this.homeCam();
       this.cam = { ...this.cam, dist: home.dist, target: home.target };
+    } else if (before > 0) {
+      const k = this.fitDistance() / before;
+      this.cam = { ...this.cam, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, this.cam.dist * k)) };
+      if (this.anim) this.anim = { ...this.anim, to: { ...this.anim.to, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, this.anim.to.dist * k)) } };
     }
     this.render();
+  }
+
+  /** The distance at which the data just fits the view (zoom 1). */
+  fitDistance(): number {
+    return homeCamera(this.radius, this.w / this.h).dist;
+  }
+
+  /** The home camera: the data's framing from the default angles, or what the `home` option makes of it. */
+  private homeCam(): CameraState {
+    const fit = homeCamera(this.radius, this.w / this.h);
+    return this.opts.home ? this.opts.home(fit) : fit;
+  }
+
+  /** Whether the camera still shows the home view (the user hasn't moved it, or reset it). */
+  get atHome(): boolean {
+    return this.framed;
   }
 
   // ---- camera
@@ -404,9 +455,9 @@ export class Scatter3D {
     this.render();
   }
 
-  /** The framing of the data from the default angle. */
+  /** The framing of the data from the default angle (the `home` option's camera, when given). */
   reset(animate = true) {
-    this.go(homeCamera(this.radius, this.w / this.h), animate);
+    this.go(this.homeCam(), animate);
   }
 
   // ---- picking
@@ -620,7 +671,35 @@ export class Scatter3D {
     this.spin = 0;
   }
 
+  /** a touch pointer while one finger is left to the page (gestures.touch 'two'): where it went down */
+  private downAt = new Map<number, { x: number; y: number }>();
+
+  private twoFingerTouch(e: PointerEvent): boolean {
+    return e.pointerType === 'touch' && this.opts.gestures?.touch?.() === 'two';
+  }
+
   private onDown = (e: PointerEvent) => {
+    if (this.twoFingerTouch(e)) {
+      // one finger is the page's (it scrolls); a second makes it a turn
+      const p = this.local(e);
+      this.pointers.set(e.pointerId, p);
+      this.downAt.set(e.pointerId, p);
+      this.moved = false;
+      if (this.pointers.size < 2) return;
+      for (const id of this.pointers.keys()) {
+        try {
+          this.cv.setPointerCapture(id);
+        } catch {
+          /* a pointer the browser already took */
+        }
+      }
+      this.mode = 'orbit';
+      this.dragging = true;
+      this.pinch = this.spread();
+      this.stopAnim();
+      this.clearHover();
+      return;
+    }
     this.cv.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, this.local(e));
     // middle-drag zooms (drag up: closer), right- or Shift+drag pans (no Mod+drag zoom: the wheel and a pinch zoom)
@@ -630,7 +709,8 @@ export class Scatter3D {
     this.moved = false;
     if (this.pointers.size === 2) this.pinch = this.spread();
     this.stopAnim();
-    this.framed = false;
+    // the app counts a press as a move; with gestures (the embed) only a drag moves the camera
+    if (!this.opts.gestures) this.framed = false;
     this.clearHover();
   };
 
@@ -643,6 +723,24 @@ export class Scatter3D {
     }
     const dx = p.x - prev.x;
     const dy = p.y - prev.y;
+    if (this.twoFingerTouch(e)) {
+      if (this.pointers.size < 2) {
+        // one finger: left to the page; a drag across the plot says how to turn it
+        const d = this.downAt.get(e.pointerId);
+        if (d && Math.hypot(p.x - d.x, p.y - d.y) > 8) this.opts.gestures?.onOneFinger?.();
+        return;
+      }
+      // two fingers: their midpoint turns the plot, a pinch zooms
+      this.pointers.set(e.pointerId, p);
+      const s = this.spread();
+      if (this.pinch > 0 && s > 0) this.cam = zoom(this.cam, this.pinch / s);
+      this.pinch = s;
+      this.cam = orbit(this.cam, dx / 2, dy / 2);
+      this.moved = true;
+      this.framed = false;
+      this.render();
+      return;
+    }
     this.pointers.set(e.pointerId, p);
     if (!this.moved && Math.hypot(dx, dy) < DRAG_PX && this.pointers.size === 1) {
       // not a drag yet: keep the old position so a slow drag still adds up
@@ -650,6 +748,8 @@ export class Scatter3D {
       return;
     }
     this.moved = true;
+    // the camera moved (the app marks it on the press already)
+    this.framed = false;
     if (this.pointers.size >= 2) {
       // two fingers: pinch zooms, their midpoint's movement pans
       const s = this.spread();
@@ -663,9 +763,23 @@ export class Scatter3D {
   };
 
   private onUp = (e: PointerEvent) => {
+    const had = this.pointers.has(e.pointerId);
     this.pointers.delete(e.pointerId);
+    this.downAt.delete(e.pointerId);
     if (this.pointers.size === 1) this.pinch = 0;
     if (!this.pointers.size) this.dragging = false;
+    // opt-in: a tap of a finger (no drag, no other finger) shows the cell under it
+    if (had && e.type === 'pointerup' && e.pointerType === 'touch' && this.opts.gestures?.tap && !this.moved && !this.pointers.size) {
+      const q = this.local(e);
+      const i = this.pick(q.x, q.y);
+      const at = i >= 0 ? this.screenOf(i) : null;
+      const shown = at ? i : -1;
+      if (shown !== this.hoverI) {
+        this.hoverI = shown;
+        this.render();
+        this.opts.onhover?.(shown, at);
+      }
+    }
   };
 
   private onLeave = () => this.clearHover();
@@ -675,6 +789,8 @@ export class Scatter3D {
   private onCtx = (e: Event) => e.preventDefault();
 
   private onWheel = (e: WheelEvent) => {
+    // opt-in: a wheel the rules leave to the page scrolls it
+    if (this.opts.gestures?.wheel && !this.opts.gestures.wheel(e)) return;
     e.preventDefault();
     // the wheel, or a trackpad pinch (a wheel event with ctrlKey)
     const f = wheelZoom(e);
@@ -734,8 +850,19 @@ export class Scatter3D {
     cv.removeEventListener('dblclick', this.onDbl);
     cv.removeEventListener('contextmenu', this.onCtx);
     cv.removeEventListener('wheel', this.onWheel);
-    // browsers cap live contexts (~16): give it back now
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    // the buffers and the program freed, then the context: browsers cap live contexts (~16), give it back now
+    const gl = this.gl;
+    if (!this.lost) {
+      gl.deleteBuffer(this.posBuf);
+      gl.deleteBuffer(this.attrBuf);
+      gl.deleteVertexArray(this.vao);
+      gl.deleteProgram(this.prog);
+    }
+    this.posBuf = this.attrBuf = this.vao = null;
+    this.n = 0;
+    this.pos = new Float32Array(0);
+    this.attr = new Uint8Array(0);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }
 

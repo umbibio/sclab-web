@@ -133,8 +133,7 @@ export function colorRequest(c: PlotControls): ColorRequest | null {
   return c.color ? { column: c.color } : null;
 }
 
-/** A memo key for a zoom set before the tab's data is known (a restored view): the plot adopts it when it draws. */
-export const ZOOM_PENDING = '@pending';
+export { ZOOM_PENDING } from '../plot/zoomPending';
 
 /** A plot tab's pan and zoom (see `PlotData.zoom`); `view` is a render View, null = the whole data. */
 export class ZoomMemo {

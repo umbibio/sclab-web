@@ -1,14 +1,16 @@
 <!-- The cell scatter in 3D (WebGL2, see plot/gl3d.ts): the same encoded colors as Scatter, an orbit camera (drag turns,
      shift- or right-drag pans, middle-drag, the wheel or a pinch zooms (no Mod+drag zoom), double-click frames the data again), the hover tooltip and
      an axis gizmo in the corner. Without WebGL2 a quiet message instead. `memo` keeps the camera while the tab is
-     hidden (and brings a pinned view's): null while it shows the framing of the data. -->
+     hidden (and brings a pinned view's): null while it shows the framing of the data.
+     Opt-in, for the embed (SPEC §2.11; the app leaves them out): `gestures` (its wheel and touch rules), `home` (its
+     starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost` and `onfail`. -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import type { Encoded } from '../../plot/encode';
-  import { Scatter3D, styleOf, webgl2Available, type CameraState } from '../../plot/gl3d';
+  import { Scatter3D, styleOf, webgl2Available, type CameraState, type Gestures } from '../../plot/gl3d';
   import { autoMarkerSize } from '../../plot/render';
-  import { ZOOM_PENDING } from '../../state/plotData.svelte';
+  import { ZOOM_PENDING } from '../../plot/zoomPending';
 
   let {
     x,
@@ -29,6 +31,12 @@
     onhover,
     oncamera,
     onframe,
+    gestures,
+    home,
+    keepZoom = false,
+    touchAction,
+    onlost,
+    onfail,
   }: {
     x: Float32Array;
     y: Float32Array;
@@ -56,10 +64,22 @@
     catLabels?: { k: number; text: string; count: number; x: number; y: number; z?: number; dim?: boolean }[];
     /** the cell under the pointer, -1 when none; `at`: its position in CSS px */
     onhover?: (index: number, at: { x: number; y: number } | null) => void;
-    /** the camera moved (to save views) */
-    oncamera?: (c: CameraState) => void;
+    /** the camera moved (to save views); `home`: it shows the home view (not moved, or reset) */
+    oncamera?: (c: CameraState, home: boolean) => void;
     /** a frame was drawn, `dt` ms after the previous (a readout while spinning) */
     onframe?: (dt: number) => void;
+    /** opt-in: input rules other than the app's (gl3d Gestures) */
+    gestures?: Gestures;
+    /** opt-in: the home camera from the data's framing (gl3d `home`) */
+    home?: (fit: CameraState) => CameraState;
+    /** opt-in: a resize keeps the zoom relative to the data's framing */
+    keepZoom?: boolean;
+    /** opt-in: the canvas's touch-action (the app's: none) */
+    touchAction?: string;
+    /** opt-in: the context was lost (true) or restored (false) */
+    onlost?: (lost: boolean) => void;
+    /** opt-in: no context could be made (instead of the "3D needs WebGL2" line) */
+    onfail?: () => void;
   } = $props();
 
   const supported = typeof document === 'undefined' ? true : webgl2Available();
@@ -138,12 +158,18 @@
             memo.camKey = untrack(() => viewKey);
             memo.cam = framed ? null : c;
           }
-          oncamera?.(c);
+          oncamera?.(c, framed);
         },
         onframe: (dt) => onframe?.(dt),
+        // the opt-ins are read when used, so a prop change applies without a new renderer
+        gestures: untrack(() => gestures),
+        home: untrack(() => home) ? (fit) => home!(fit) : undefined,
+        keepZoom: untrack(() => keepZoom),
+        onlost: (lost) => onlost?.(lost),
       });
     } catch {
       failed = true;
+      untrack(() => onfail)?.();
       return;
     }
     r = g;
@@ -208,6 +234,11 @@
     return r?.getCamera() ?? null;
   }
 
+  /** The distance at which the data just fits the view (zoom 1); 0 before the renderer exists. */
+  export function fitDistance(): number {
+    return r?.fitDistance() ?? 0;
+  }
+
   /** ms of the last hover pick (the CPU projection of all points) */
   export function pickMs(): number {
     return r?.lastPickMs ?? 0;
@@ -235,7 +266,7 @@
 
 <div class="wrap" class:dim bind:this={wrap}>
   {#if supported && !failed}
-    <canvas bind:this={cv} aria-label={label} style="width:{w}px;height:{h}px"></canvas>
+    <canvas bind:this={cv} aria-label={label} style="width:{w}px;height:{h}px" style:touch-action={touchAction}></canvas>
     <canvas bind:this={ov} class="overlay" aria-hidden="true" style="width:{w}px;height:{h}px"></canvas>
     {#if tip}
       <div class="tip" role="tooltip" style={tip.style}>
