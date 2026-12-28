@@ -166,10 +166,10 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
     file_name = S.name or None
     if plan["analyze"] is None:
         adata, store = expression.read_lazy(path, file_name)
-        if not _x_and_layers(store):
+        if why := _no_matrix(store):
             if hasattr(store, "close"):
                 store.close()
-            raise ValueError(_NO_MATRIX)
+            raise ValueError(why)
         S.store = store
         choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
         expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
@@ -1003,8 +1003,6 @@ def dataset_summary():
 
 # sclab's reason for a step (or a read) that needs X loaded (sclab._io.LOAD_FIRST)
 _LOAD_FIRST = "Load the data into memory first"
-# a file (or store) with no matrix at all: an open, a load or a gene's values (sclab dev101's x="none" preview)
-_NO_MATRIX = "No expression matrix · the file has no X and no layers"
 _SPARSE = ("csr_matrix", "csc_matrix")
 
 
@@ -1020,6 +1018,27 @@ def _lazy_store():
     return S.store
 
 
+def _no_matrix(group) -> str | None:
+    """Why an open store (a .zarr's root group, an .h5ad's h5py File) has no expression matrix, no X and no layers, as
+    sclab says it (peek_sclab's ``x["reason"]``, sclab dev102): "No expression matrix · preview written without one
+    (write_web_zarr x='none')" or "No expression matrix · the file has no X and no layers", passed on unchanged. None
+    when it has one (nothing more read). The refusal of a whole open, a Load and a gene's values."""
+    if _x_and_layers(group):
+        return None
+    from sclab.io import peek_sclab
+
+    return peek_sclab(group)["x"]["reason"]  # the open group, left open (sclab dev102)
+
+
+def _lazy_no_matrix() -> str | None:
+    """:func:`_no_matrix` of the open dataset's store (S.store), asked once per session (a URL: no requests for each
+    gene refused)."""
+    s = S.session
+    if not hasattr(s, "_web_no_matrix"):
+        s._web_no_matrix = _no_matrix(S.store)
+    return s._web_no_matrix
+
+
 def _store_layers(group) -> list:
     return list(group["layers"]) if "layers" in group else []
 
@@ -1027,7 +1046,9 @@ def _store_layers(group) -> list:
 def _gene_columns(group) -> bool:
     """Whether a gene's values in X read from the store without loading: write_web_zarr's gene-major copy ``X/csc``,
     or an X that is itself column-major (sclab dev101's ``x="csc"`` preview, flagged ``{"sclab": {"preview": true,
-    "x": "csc"}}`` in the root attributes; any csc_matrix X reads the same way, as sclab's gene_values)."""
+    "x": "csc"}}`` in the root attributes; any csc_matrix X reads the same way, as sclab's gene_values). The same
+    test as peek_sclab's ``x["gene_major"]`` (sclab dev102), from X's metadata alone: a whole peek_sclab would also
+    read the store's History, lineage and dataset info (requests, for a URL) on every inspect."""
     if "X/csc" in group:
         return True
     x = group["X"] if "X" in group else None
@@ -1137,7 +1158,7 @@ def _zarr_inspect(path: str) -> dict:
         from sclab.io import peek_sclab
 
         try:
-            shape = peek_sclab(path)["shape"]
+            shape = peek_sclab(group)["shape"]  # the open group, not opened again (sclab dev102)
         except Exception as e:  # noqa: BLE001 - the shape stays unknown
             print(f"inspect: {type(e).__name__}: {e}", file=sys.stderr)
             shape = None
@@ -1232,8 +1253,8 @@ def dataset_load(workflow: str | None = None, roles: dict | None = None, analyze
         plan = expression.plan("X" in S.store, None, roles, analyze)
     else:
         plan = getattr(s, "_web_roles", None) or expression.plan("X" in S.store, expression.note(s.adata))
-    if not _x_and_layers(S.store):
-        raise ValueError(_NO_MATRIX)
+    if why := _lazy_no_matrix():
+        raise ValueError(why)
     if plan["analyze"] is None:
         if not expression.pending(s.adata):
             expression.write_pending(s.adata, plan["roles"], warn=True)
@@ -1302,8 +1323,8 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
     import numpy as np
     from sclab.io import gene_values
 
-    if not _x_and_layers(S.store):  # nothing holds the values (sclab dev101's x="none" preview): no roles would help
-        raise LookupError(_NO_MATRIX)
+    if why := _lazy_no_matrix():  # nothing holds the values (an x="none" preview): no roles would help
+        raise LookupError(why)
     if expression.pending(adata):  # view only for want of layer roles: an .h5ad has no gene-major copies
         raise LookupError(expression.SET_ROLES_FIRST)
     j = _gene_index(adata, gene)  # by position: var_names may be a promoted column, not the store's index
@@ -3741,8 +3762,8 @@ def _lazy_columns(adata, genes: list, layer: str):
     import scipy.sparse as sp
     from sclab.io import gene_values
 
-    if not _x_and_layers(S.store):  # no X and no layers (sclab dev101's x="none" preview)
-        raise RuntimeError(_NO_MATRIX)
+    if why := _lazy_no_matrix():  # no X and no layers (an x="none" preview)
+        raise RuntimeError(why)
     cols, src = [], _view_name(layer)
     for g in genes:
         try:
@@ -3821,8 +3842,8 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     cpm = str(p.get("method", "")).startswith("pseudobulk")
     cik = p.get("cell_identity_key")
     subset = identity is not None and cik in adata.obs.columns
-    if lazy and uniq and not _x_and_layers(S.store):  # no X and no layers (sclab dev101's x="none" preview)
-        raise RuntimeError(_NO_MATRIX)
+    if lazy and uniq and (why := _lazy_no_matrix()):  # no X and no layers (an x="none" preview)
+        raise RuntimeError(why)
     if lazy and cpm and uniq:
         raise RuntimeError(f"{_LOAD_FIRST} · log2-CPM reads every gene")
 

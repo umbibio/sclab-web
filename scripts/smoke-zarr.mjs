@@ -2,7 +2,8 @@
 // synthetic data only: writes a small store with sclab.io.write_web_zarr, then calls the RPC methods the worker calls,
 // the way it calls them (dataset.inspect, dataset.view, step panels, plot.* and result.dotplot through take_buffers,
 // views.save, dataset.load with the progress hook, Cancel through the interrupt buffer), then sclab dev101's previews
-// (write_web_zarr x="csc": X column-major; x="none": no X). With URL=1 the stores are also served over HTTP from this process and opened by URL
+// (write_web_zarr x="csc": X column-major, loaded as CSR since dev102; x="none": no X, refused with sclab dev102's
+// reason). With URL=1 the stores are also served over HTTP from this process and opened by URL
 // (sclab's FetchStore: needs JSPI in this node).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
@@ -265,7 +266,14 @@ await py.runPythonAsync(`
 write_web_zarr(src, "/data/prev_csc.zarr", x="csc")
 write_web_zarr(src, "/data/prev_none.zarr", x="none", obsm_keys=["X_umap"])
 `);
-const NO_MATRIX = 'No expression matrix · the file has no X and no layers';
+// sclab dev102's reason (peek_sclab's x["reason"]), passed on unchanged
+const NO_MATRIX = "No expression matrix · preview written without one (write_web_zarr x='none')";
+// the loaded X: CSR with int32 indices (sclab dev102), and its bytes as the app counts them
+const loadedX = async () => JSON.parse(await py.runPythonAsync(`
+import json, sclab_web.rpc as r
+X = r.S.adata.X
+json.dumps({"format": X.format, "indices": str(X.indices.dtype), "indptr": str(X.indptr.dtype), "bytes": r._matrix_bytes(X)})
+`));
 {
   const p = '/data/prev_csc.zarr';
   const pi = await call('dataset.inspect', { path: p });
@@ -279,8 +287,13 @@ const NO_MATRIX = 'No expression matrix · the file has no X and no layers';
   assert(buffers().y.length === 4000, 'csc preview: plot.coords gene_y');
   const pg = await call('genes.by_group', { gene, groupby: 'leiden' });
   assert(pg.layer === 'X' && pg.groups.length === 6, 'csc preview: genes.by_group');
+  const pb = (await call('dataset.bytes')).bytes;
+  assert(pb === pi.load_bytes, 'csc preview: dataset.bytes in view only is what Load reads');
   const pl = await call('dataset.load', { workflow: 'standard' });
   assert(pl.lazy === false && pl.n_obs === 4000 && pl.x_sparse, 'csc preview: load');
+  const lx = await loadedX();
+  assert(lx.format === 'csr' && lx.indices === 'int32' && lx.indptr === 'int32', `csc preview, loaded: X is CSR, int32 indices (${JSON.stringify(lx)})`);
+  assert(lx.bytes === pb + 4 * (4000 - 600), 'csc preview, loaded: X takes what Load named (indptr per cell, not per gene)');
   await call('plot.color', { gene });
   const lvals = buffers().values;
   assert(want.every((w, i) => Math.abs(w - lvals[i]) < 1e-6), 'csc preview, loaded: plot.color gene as in view only');
@@ -299,6 +312,8 @@ const NO_MATRIX = 'No expression matrix · the file has no X and no layers';
     const e = await call(m, args).then(() => null, (x) => x);
     assert(e && e.message.endsWith(NO_MATRIX), `none preview: ${m} refused (${e?.message})`);
   }
+  const ow = await call('dataset.open', { path: p, name: 'prev_none.zarr', replace: true }).then(() => null, (x) => x);
+  assert(ow && ow.message.endsWith(NO_MATRIX), `none preview: a whole open refused (${ow?.message})`);
 }
 
 // ---- over HTTP (sclab's FetchStore through JSPI)
@@ -358,6 +373,17 @@ if (process.env.URL === '1') {
     assert(ni.n_obs === 4000 && ni.n_vars === 600 && ni.matrices.length === 0, 'URL: none preview inspect');
     const nv = await call('dataset.view', { path: `${host}/prev_none.zarr`, name: 'prev_none.zarr', workflow: 'standard', replace: true });
     assert(nv.n_obs === 4000, 'URL: none preview view');
+    for (const [m, args] of [['plot.color', { gene }], ['dataset.load', {}]]) {
+      const e = await call(m, args).then(() => null, (x) => x);
+      assert(e && e.message.endsWith(NO_MATRIX), `URL: none preview: ${m} refused (${e?.message})`);
+    }
+    await call('dataset.view', { path: `${host}/prev_csc.zarr`, name: 'prev_csc.zarr', workflow: 'standard', replace: true });
+    const ucl = await call('dataset.load', {});
+    const ulx = await loadedX();
+    assert(ucl.lazy === false && ulx.format === 'csr' && ulx.indices === 'int32', 'URL: csc preview load, X is CSR');
+    await call('plot.color', { gene });
+    const ulv = buffers().values;
+    assert(want.every((w, i) => Math.abs(w - ulv[i]) < 1e-6), 'URL: csc preview, loaded: plot.color gene');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;
