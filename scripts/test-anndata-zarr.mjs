@@ -80,6 +80,33 @@ const H = 'https://data.example.org';
     'https://x.test/a.zarr',
   ])
     eq(c(bad).why, 'blocked', `refused: ${bad}`);
+  // wildcard DNS services that answer with loopback or private addresses: the names and every subdomain, always
+  for (const bad of [
+    'https://10.0.0.1.nip.io/a.zarr',
+    'https://nip.io/a.zarr',
+    'https://app-10-0-0-1.NIP.IO./a.zarr',
+    'https://192-168-1-5.sslip.io/a.zarr',
+    'https://127.0.0.1.xip.io/a.zarr',
+    'https://10.0.0.1.traefik.me/a.zarr',
+    'https://readme.localtest.me/a.zarr',
+    'https://lvh.me/a.zarr',
+    'https://a.b.lvh.me/a.zarr',
+    'https://x.localho.st/a.zarr',
+    'https://x.lacolhost.com/a.zarr',
+    'https://x.localhost.direct/a.zarr',
+    'https://x.local.gd/a.zarr',
+    'https://127.0.0.1.backname.io/a.zarr',
+    'https://make-1.2.3.4-rebind-127.0.0.1-rr.1u.ms/a.zarr',
+    'https://7f000001.c0a80001.rbndr.us/a.zarr',
+    'https://minio.storage.svc/a.zarr',
+    'https://minio.storage.svc.cluster.local/a.zarr',
+  ])
+    eq(c(bad).why, 'blocked', `wildcard DNS refused: ${bad}`);
+  eq(c('https://10.0.0.1.nip.io/a.zarr', []).why, 'blocked', 'the default blocklist holds with an empty caller list');
+  for (const good of ['https://nip.io.example.org/a.zarr', 'https://notnip.io/a.zarr', 'https://lvh.me.data.example.org/a.zarr', 'https://svc.example.org/a.zarr', 'https://example.svcs.org/a.zarr'])
+    ok(c(good).ok, `a name that only looks like one passes: ${good}`);
+  ok(R.DEFAULT_BLOCKED.includes('nip.io') && R.DEFAULT_BLOCKED.includes('svc') && Object.isFrozen(R.DEFAULT_BLOCKED), 'DEFAULT_BLOCKED exported, frozen');
+  await rejects(R.open('https://10.0.0.1.nip.io/a.zarr', { fetch: () => ok(false, 'no request for a wildcard DNS name') }), (e) => e.code === 'refused' && e.reason === 'address', 'open() refuses a wildcard DNS name itself');
   eq(c('https://user:pw@data.example.org/a.zarr').why, 'bad', 'credentials in the address refused');
   eq(c('https://data.example.org/atlas.h5ad').why, 'not-zarr', '.h5ad: not-zarr without a request');
   eq(c('https://data.example.org/atlas.h5').why, 'not-zarr', '.h5: not-zarr without a request');

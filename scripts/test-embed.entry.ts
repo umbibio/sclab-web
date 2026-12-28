@@ -12,3 +12,5 @@ export { default as Embed } from '../src/embed/Embed.svelte';
 export { encodeFragment } from '../src/lib/state/viewLink';
 export { DEFAULT_LIMITS, ByteLru, SHARD_INDEX_CACHE_BYTES } from '../packages/anndata-zarr/src/index';
 export { cutLabel } from '../src/lib/plot/dist1dDraw';
+export { dismissOn } from '../src/embed/dismiss';
+export { changesLater } from '../src/embed/defer';

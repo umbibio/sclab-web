@@ -12,6 +12,7 @@ import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
 import { textBox, type Box } from './labelBoxes';
 import { splitPlace, violinPath } from './split';
+import { cutLabel } from './cutLabel';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -296,6 +297,8 @@ export interface CatGeo {
   lab: number;
   t0: number;
   scroll: boolean;
+  /** group labels at -45°, cut to this many px at most (the embed, when the slots would cut them short); absent: level */
+  rot?: number;
 }
 export interface NumGeo {
   kind: 'num';
@@ -310,22 +313,28 @@ export interface NumGeo {
 export type GenesGeo = CatGeo | NumGeo;
 
 /** The chart's geometry in a `W` x `H` box (the y axis column is apart): group slots 34-96 px (sub-slots 14-56 px with a
- *  0.7 sub-slot gap between groups), wider than the box: it scrolls. */
-export function geometry(m: CatModel | NumModel, W: number, H: number): GenesGeo {
+ *  0.7 sub-slot gap between groups), wider than the box: it scrolls. `fit` (the embed): no smallest slot, the groups
+ *  always fit the width (labels cut, the tooltip names them). `lab` (the embed): the group labels' row height, their
+ *  -45° cut (CatGeo.rot) and room kept left of the groups for the first labels (`pad`, fitted only). */
+export function geometry(m: CatModel | NumModel, W: number, H: number, fit = false, lab?: { h: number; rot: number; pad?: number }): GenesGeo {
   if (m.kind === 'cat') {
     const y0 = 14;
-    const y1 = H - 8 - CAT_TRACK_H - LABEL_H;
+    const labH = lab?.h ?? LABEL_H;
+    const y1 = H - 8 - CAT_TRACK_H - labH;
+    const rot = lab ? { rot: lab.rot } : {};
+    const pad = fit ? Math.min(lab?.pad ?? 0, W / 2) : 0;
+    const Wg = W - pad;
     if (m.split) {
       const units = m.nG * (m.nS + SUB_GAP);
-      const sw = clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
+      const sw = fit ? Math.min(Wg / Math.max(1, units), MAX_SUB) : clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
       const gs = sw * (m.nS + SUB_GAP);
-      const cw = Math.max(W, Math.ceil(gs * m.nG));
-      return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: Math.max(0, (W - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + LABEL_H + 2, scroll: cw > W + 1 };
+      const cw = fit ? W : Math.max(W, Math.ceil(gs * m.nG));
+      return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: pad + Math.max(0, (Wg - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
     }
     const n = m.units.length;
-    const slot = clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
-    const cw = Math.max(W, Math.ceil(slot * n));
-    return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: Math.max(0, (W - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + LABEL_H + 2, scroll: cw > W + 1 };
+    const slot = fit ? Math.min(Wg / Math.max(1, n), MAX_SLOT) : clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
+    const cw = fit ? W : Math.max(W, Math.ceil(slot * n));
+    return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: pad + Math.max(0, (Wg - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
   }
   const py1 = H - 6 - 40 - NUM_TRACK_H - 12;
   return { kind: 'num', cw: W, x0: 12, x1: W - 20, y0: 14, y1: py1, t0: py1 + 12, t1: py1 + 12 + NUM_TRACK_H };
@@ -408,7 +417,7 @@ export function h01(a: number, b: number): number {
 
 // ---------------------------------------------------------------- drawing
 
-const fontOf = (th: GenesTheme, px: number, w = 400) => `${w === 400 ? '' : `${w} `}${px}px ${th.font}`;
+export const fontOf = (th: GenesTheme, px: number, w = 400) => `${w === 400 ? '' : `${w} `}${px}px ${th.font}`;
 
 /** The fixed y-axis column: ticks, the rotated title "<gene> · <layer>", the X column beside the group labels, the
  *  track's label (by a category) or its ticks (along a number). Returns the expression ticks' label boxes (the hover
@@ -456,9 +465,7 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   if (G.kind === 'cat') {
-    let t = x;
-    while (t.length > 1 && ctx.measureText(t).width > AXIS_W - 26) t = `${t.slice(0, -2)}…`;
-    ctx.fillText(t, xr, G.lab);
+    ctx.fillText(cutLabel(ctx, x, AXIS_W - 26), xr, G.lab);
     ctx.textBaseline = 'middle';
     ctx.fillText('% expressing', xr, G.t0 + 17);
   } else {
@@ -485,6 +492,27 @@ function roundBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   if (ctx.roundRect) ctx.roundRect(x, y, w, h, 2);
   else ctx.rect(x, y, w, h);
   ctx.fill();
+}
+
+/** A group's label under its slot (`w` px wide, centered at `cx`): level and cut to the slot, never "…" alone; or at
+ *  -45° (G.rot), hanging down-left from the slot's center, cut to G.rot px and to the room left of it. */
+function groupLabel(ctx: CanvasRenderingContext2D, G: CatGeo, label: string, cx: number, w: number) {
+  if (G.rot) {
+    const t = cutLabel(ctx, label, Math.min(G.rot, (cx - 2) / Math.SQRT1_2));
+    if (t === '…') return;
+    ctx.save();
+    ctx.translate(cx, G.lab + 4);
+    ctx.rotate(-Math.PI / 4);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t, 0, 0);
+    ctx.restore();
+    return;
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const t = cutLabel(ctx, label, w - 6);
+  if (t !== '…' && ctx.measureText(t).width <= w) ctx.fillText(t, cx, G.lab); // a fitted slot too thin (the embed)
 }
 
 /** Violins or strips by a category, the % expressing track; `hov` the unit under the pointer (-1: none). */
@@ -608,11 +636,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
     if (!G.split) {
       ctx.font = fontOf(th, 12, q === hov ? 600 : 400);
       ctx.fillStyle = th.ink;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      let t = u.label;
-      while (t.length > 1 && ctx.measureText(t).width > slot - 6) t = `${t.slice(0, -2)}…`;
-      ctx.fillText(t, cx, G.lab);
+      groupLabel(ctx, G, u.label, cx, slot);
     }
     // % expressing: the value when the slot has room, then a small bar in the group color on a gray track
     const bw = Math.min(slot * 0.7, 44);
@@ -637,11 +661,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       const gx = G.x0 + u.gi * G.gslot;
       ctx.font = fontOf(th, 12, u.gi === hovG ? 600 : 400);
       ctx.fillStyle = th.ink;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      let t = u.label;
-      while (t.length > 1 && ctx.measureText(t).width > G.gslot - 6) t = `${t.slice(0, -2)}…`;
-      ctx.fillText(t, gx + G.gslot / 2, G.lab);
+      groupLabel(ctx, G, u.label, gx + G.gslot / 2, G.gslot);
       if (u.gi > 0) {
         ctx.strokeStyle = th.frame;
         ctx.lineWidth = 1;

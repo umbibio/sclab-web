@@ -25,6 +25,10 @@ export const SCROLL_GROUPS = 30;
 
 export type GenesMark = 'violin' | 'strip';
 
+/** Count columns: the Genes trend's x on a log axis; the 1D plot drew them on Log before the scales (distWithScale). */
+const LOG_COLUMNS = new Set(['total_counts', 'n_genes_by_counts', 'n_genes', 'n_counts']);
+export const logByDefault = (column: string) => LOG_COLUMNS.has(column);
+
 /** The display options (the inspector's Plot tab while a Genes tab is current). */
 export interface GenesOpts {
   mark: GenesMark;

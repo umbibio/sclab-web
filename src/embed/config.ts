@@ -1,5 +1,6 @@
-// The embed's own timings and sizes (SPEC.md §2; "proposed" there), and the deploy's addresses. The reader's caps
-// (cells, bytes, the gene cap, the request timeout) are in packages/anndata-zarr/src/limits.ts.
+// The embed's own timings and sizes (SPEC.md §2; "Still loading" after 5 s confirmed by the user on 2026-12-27), and
+// the deploy's addresses. The reader's caps (cells, bytes, the gene cap, the request timeout) are in
+// packages/anndata-zarr/src/limits.ts.
 
 /** "Still loading · <host> is slow" after this long (ms) */
 export const STILL_LOADING_MS = 5_000;
@@ -10,8 +11,15 @@ export const LAZY_MARGIN_PX = 200;
 export const HELLO_WAIT_MS = 500;
 /** the zoom and two-finger hints stay this long (ms) */
 export const HINT_MS = 1_500;
-/** genes of a dot plot at most */
+/** genes of a dot plot at most (SPEC §2.3) */
 export const GENES_MAX = 12;
+/** a fresh dot plot's genes: the store's first (the mock's 4) */
+export const DOTS_FRESH = 4;
+/** groups (categories with cells) of a plot by groups at most (Violins by group, Dot plot, Violin, Strip, Density): 100 Violins by group slots
+ *  are 3,400 px or more wide and 100 dot plot rows 2,200 px high, both scrolled; more is refused before any compute
+ *  ("<n> groups · 100 at most", the app's words for its Split by limit). With Split by the app's own limits hold:
+ *  8 values, 60 groups x values. Counted on the columns as read, whatever their kind (bounds.ts). */
+export const GENE_GROUPS_MAX = 100;
 /** characters of `title` */
 export const TITLE_MAX = 80;
 /** a picker with less room than this under its field opens from the top of the frame (px) */
@@ -46,3 +54,6 @@ export function httpsOrEmpty(v: string): string {
     return '';
   }
 }
+/** the legend column's width (Legend.svelte .lg, and .lg.wide from 900 px): a split judged as if its legend were there */
+export const LEGEND_COL_PX = 124;
+export const LEGEND_COL_WIDE_PX = 164;

@@ -1,16 +1,23 @@
 <script lang="ts" module>
   export type LegendData =
     | { kind: 'cat'; items: { label: string; slot: number; count: number }[]; na: number }
-    | { kind: 'num'; name: string; min: number; max: number; scale: 'viridis' | 'Oryel' };
+    | { kind: 'num'; name: string; min: number; max: number; scale: 'viridis' | 'Oryel' }
+    /** a dot plot: dot sizes (% expressing), then the mean's Oryel ramp under the layer's name (the mock's) */
+    | { kind: 'dots'; name: string; min: number; max: number };
 </script>
 
 <script lang="ts">
-  // The legend (SPEC.md §2.2): a column beside the plot, or a panel over its top right (behind Legend). Category
+  // The legend (SPEC.md §2.2, §2.3): a column beside the plot, or a panel over its top right (behind Legend). Category
   // names and the color's name are text.
   import { gradient } from '../lib/plot/colormaps';
   import { fmtValue } from '../lib/plot/encode';
+  import { fmtNum } from '../lib/state/cellText';
+  import { EMBED_TEXT as T } from './text';
 
-  let { legend, panel = false, wide = false }: { legend: LegendData; panel?: boolean; wide?: boolean } = $props();
+  let { legend, panel = false, wide = false, dotR = 0 }: { legend: LegendData; panel?: boolean; wide?: boolean; dotR?: number } = $props();
+  /** the dot plot's sizes: dots as drawn (radius dotR × √fraction, 0.8 px at least; dotFigure.ts drawDot) */
+  const SIZES = [0.2, 0.5, 1];
+  const dotPx = (f: number) => 2 * Math.max(0.8, dotR * Math.sqrt(f));
 </script>
 
 <div class="lg" class:panel class:wide>
@@ -20,6 +27,19 @@
         <li title={it.count ? `${it.label} · ${it.count.toLocaleString('en-US')}` : it.label}><i style:background={`var(--sc-cat-${it.slot + 1})`}></i><span>{it.label}</span></li>
       {/each}
     </ul>
+  {:else if legend.kind === 'dots'}
+    <div class="lgs">
+      <span>{T.pctExpressing}</span>
+      {#each SIZES as f (f)}
+        <div style:height={`${Math.max(16, dotPx(1))}px`}>
+          <span class="sz" style:width={`${dotPx(1)}px`}><i style:width={`${dotPx(f)}px`} style:height={`${dotPx(f)}px`}></i></span>{Math.round(f * 100)}%
+        </div>
+      {/each}
+    </div>
+    <div class="lgr">
+      <span class="mono">{legend.name}</span>
+      <div class="ramp"><i style:background={gradient('Oryel')}></i><span class="ends"><span>{fmtNum(legend.max)}</span><span>{fmtNum(legend.min)}</span></span></div>
+    </div>
   {:else}
     <div class="lgr">
       <span class="mono">{legend.name}</span>
@@ -30,14 +50,14 @@
 
 <style>
   .lg {
-    flex: 0 0 124px;
+    flex: 0 0 124px; /* config.ts LEGEND_COL_PX */
     min-width: 0;
     padding: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) var(--sc-s-half);
     overflow: auto;
     scrollbar-gutter: stable;
   }
   .lg.wide {
-    flex-basis: 164px;
+    flex-basis: 164px; /* LEGEND_COL_WIDE_PX */
   }
   .lg.panel {
     position: absolute;
@@ -74,6 +94,31 @@
     width: 9px;
     height: 9px;
     border-radius: var(--sc-r-full);
+  }
+  .lgs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-half);
+    margin-bottom: var(--sc-s-3);
+  }
+  /* a size and its "%": the dots centered in a column as wide as the largest */
+  .lgs div {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    color: var(--sc-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .lgs .sz {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+  }
+  .lgs i {
+    flex: none;
+    border-radius: var(--sc-r-full);
+    background: var(--sc-gray-9);
   }
   .lgr {
     display: flex;

@@ -15,6 +15,9 @@ import { axisTicks } from './ticks';
 import type { AxisScale } from './scale';
 import { textBox, type AxisLabels } from './labelBoxes';
 import { splitCodes, splitLevelAt, splitPlace, SPLIT_SMALL_N, violinPath } from './split';
+import { cutLabel } from './cutLabel';
+
+export { cutLabel };
 
 export interface DistInput {
   /** values as plotted (the scale applied: log10 on Log), NaN missing or left out by the scale */
@@ -204,35 +207,6 @@ function titles(ctx: CanvasRenderingContext2D, t: PlotTheme, o: DistOptions, x0:
   ctx.textBaseline = 'middle';
   ctx.fillText(o.titles.y, 0, 0);
   ctx.restore();
-}
-
-/** Longest characters of `s` that fit in `max` px. The same result as cutting two characters at a time and adding '…'
- *  (the largest prefix of at most length - 2 characters, plus '…', that fits; '…' at least), found by doubling then
- *  halving, so a long label (16 KB) costs a few short measures, not one per character. Over 256 characters a label
- *  is taken as wider than `max` without measuring it: drawGroups clamps every slot to 180 px, in one row too (`slot`
- *  below), and 256 characters at the labels' font are wider than that (an 'i' is over 2 px). A caller with wider
- *  slots must raise the 256. */
-export function cutLabel(ctx: Pick<CanvasRenderingContext2D, 'measureText'>, s: string, max: number): string {
-  if (s.length <= 1) return s;
-  if (s.length <= 256 && ctx.measureText(s).width <= max) return s;
-  const top = s.length - 2;
-  const fits = (m: number) => ctx.measureText(s.slice(0, m) + '…').width <= max;
-  let good = 0;
-  let bad = top + 1;
-  for (let m = Math.min(top, 8); ; m = Math.min(top, m * 2)) {
-    if (!fits(m)) {
-      bad = m;
-      break;
-    }
-    good = m;
-    if (m === top) break;
-  }
-  while (bad - good > 1) {
-    const mid = (good + bad) >> 1;
-    if (fits(mid)) good = mid;
-    else bad = mid;
-  }
-  return s.slice(0, good) + '…';
 }
 
 /** Draw the plot in a w × h CSS px area of `ctx` (the transform is set from `scale`); returns its geometry. */

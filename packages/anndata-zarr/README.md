@@ -35,7 +35,8 @@ The preview flag is the root attributes' `sclab: {preview: true, x: "csc" | "non
 ## Formats
 
 - Zarr v3 with consolidated metadata in the root `zarr.json` (anndata, sclab); Zarr v2 with `.zmetadata`. A store
-  without consolidated metadata answers `not-consolidated` (its arrays can't be listed).
+  without consolidated metadata answers `not-consolidated` (its arrays can't be listed; the embed says "Not readable
+  here · the store has no consolidated metadata"). The fix, on the store: `zarr.consolidate_metadata(path)`.
 - Codecs (the allowlist; anything else refuses that array at open, and it is never requested): `sharding_indexed`
   (index with `crc32c`, checked), `bytes` (either endian), `vlen-utf8`, `zstd`, `gzip`, `crc32c`, `blosc` (v1 frames
   with lz4, zstd or zlib, byte shuffle; v2 stores from anndata). v2: compressors `zstd`, `gzip`, `zlib`, `blosc`;
@@ -55,7 +56,11 @@ whose preflight doesn't allow `Range` gets a `HEAD` (for the size) and a plain r
 All caps are in `src/limits.ts` (`DEFAULT_LIMITS`); [MEASUREMENTS.md](MEASUREMENTS.md) has the numbers behind them.
 
 - Addresses: https only; public host names only (no IP literal in any form, no localhost, no single-label or
-  special-use names, no credentials in the address); a blocklist.
+  special-use names, no credentials in the address); the wildcard DNS services that answer with loopback or private
+  addresses (`DEFAULT_BLOCKED`: nip.io, sslip.io, xip.io, traefik.me, localtest.me, lvh.me, localho.st, lacolhost.com,
+  localhost.direct, local.gd, backname.io, 1u.ms, rbndr.us, `.svc`; each with its subdomains); the caller's blocklist.
+  Any other name a domain owner points at a private address passes: the browser's own private-network checks are the
+  guard there.
 - Sizes checked at open: the cell count, each array's declared size, each chunk's decoded size (a string: 8 bytes at
   least), a shard index's size; arrays over a cap are refused (listed in `summary.refused`).
 - Before a read's first request: the chunks it touches (`maxChunksPerRead`), their decoded size, whole

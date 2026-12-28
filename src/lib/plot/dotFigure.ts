@@ -4,7 +4,7 @@
 // sqrt(fraction)), color = mean on Oryel (0 to the largest mean, or 0–1 per gene when scaled). Pure drawing: the
 // component owns the data, the size and the hover.
 import type { DotPlotData, ResultInfo } from '../backend';
-import { fmtNum } from '../state/resultKinds';
+import { fmtNum } from '../state/cellText';
 import { lut, stops } from './colormaps';
 
 /** Cell size of the expanded plot (px). */
@@ -97,7 +97,14 @@ export interface DotLayout {
   colLabH: number;
   bandsOn: boolean;
   mini: boolean;
+  /** column labels above the grid, rotated ones running up-right (the embed); below by default */
+  top?: boolean;
+  /** a full dot's radius (px); by default 0.45 x the smaller cell side */
+  rmax?: number;
 }
+
+/** A full dot's radius (100% expressing). */
+export const dotRadius = (L: DotLayout) => L.rmax ?? 0.45 * Math.min(L.px, L.py);
 
 /** Mini (result view): cells fit the space (within limits, the rest scrolls), no bands. Full (plot tab, History &
  *  tables): fixed 22 px cells, bands over the gene blocks; the wrapper scrolls. */
@@ -205,7 +212,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
   const ng = d.groups.length;
   const gw = L.cols.length * L.px;
   const gh = L.rows.length * L.py;
-  const rmax = 0.45 * Math.min(L.px, L.py);
+  const rmax = dotRadius(L);
   const colors = lut('Oryel');
 
   ctx.strokeStyle = C.frame;
@@ -259,9 +266,9 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     lab(L.rows[r], !L.genesOnX);
     ctx.fillText(L.genesOnX ? L.rows[r] : sh(L.rows[r]), L.gx - 6, L.gy + (r + 0.5) * L.py);
   }
-  // column labels (below), rotated when they don't fit
+  // column labels (below, or above: `top`), rotated when they don't fit
   const cstep = colStep(L);
-  const ly = L.gy + gh + 6;
+  const ly = L.top ? L.gy - 6 : L.gy + gh + 6;
   for (let c = 0; c < L.cols.length; c += cstep) {
     lab(L.cols[c], L.genesOnX);
     const x = L.gx + (c + 0.5) * L.px;
@@ -269,13 +276,13 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
       ctx.save();
       ctx.translate(x, ly);
       ctx.rotate(-Math.PI / 3);
-      ctx.textAlign = 'right';
+      ctx.textAlign = L.top ? 'left' : 'right';
       ctx.textBaseline = 'middle';
       ctx.fillText(L.genesOnX ? sh(L.cols[c]) : L.cols[c], 0, 0);
       ctx.restore();
     } else {
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
+      ctx.textBaseline = L.top ? 'bottom' : 'top';
       ctx.fillText(L.genesOnX ? sh(L.cols[c]) : L.cols[c], x, ly);
     }
   }
@@ -394,8 +401,15 @@ export function dotTarget(L: DotLayout, x: number, y: number): DotTarget | null 
   const inRows = r >= 0 && r < L.rows.length;
   if (inCols && inRows) return { kind: 'cell', gi: L.genesOnX ? c : r, ci: L.genesOnX ? r : c };
   if (inRows && x < L.gx && x >= 0) return { kind: L.genesOnX ? 'group' : 'gene', name: L.rows[r], index: r };
+  // rotated column labels above run up-right from the column: map the point back along the label
+  if (L.top && y >= 0 && y < L.gy) {
+    const dy = L.gy - 6 - y;
+    const cc = L.colRot ? Math.floor((x - dy * 0.577 - L.gx) / L.px) : c;
+    if (cc >= 0 && cc < L.cols.length) return { kind: L.genesOnX ? 'gene' : 'group', name: L.cols[cc], index: cc };
+    return null;
+  }
   // rotated column labels run down-left from the column: map the point back along the label
-  if (y > L.gy + gh && y < L.gy + gh + L.colLabH + 4) {
+  if (!L.top && y > L.gy + gh && y < L.gy + gh + L.colLabH + 4) {
     const dy = y - (L.gy + gh + 6);
     const cc = L.colRot ? Math.floor((x + dy * 0.577 - L.gx) / L.px) : c;
     if (cc >= 0 && cc < L.cols.length) return { kind: L.genesOnX ? 'gene' : 'group', name: L.cols[cc], index: cc };

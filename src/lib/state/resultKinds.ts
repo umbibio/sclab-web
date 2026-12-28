@@ -7,9 +7,10 @@ import type { IconName } from '../ui/icons';
 import { historyFile } from './files.svelte';
 import { SCTYPE_TITLE, sctypeText } from './sctype';
 import { enrichmentSummary } from './enrichment';
+import type { CellFormat } from './cellText';
 
+export type { CellFormat };
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
-export type CellFormat = 'text' | 'num' | 'int' | 'p' | 'pct';
 
 /** "3_vs_rest" -> the condition "3" and the reference "rest". */
 export interface GroupParts {
@@ -172,20 +173,5 @@ export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 
 // ---------------------------------------------------------------- cell text
 
-/** Compact numbers: 2 decimals, whole above 1,000, scientific below 0.01. */
-export function fmtNum(v: number): string {
-  if (v === 0) return '0';
-  const a = Math.abs(v);
-  if (a < 0.01) return v.toExponential(1);
-  if (a >= 1000) return Math.round(v).toLocaleString('en-US');
-  return v.toFixed(2);
-}
-
-export function fmtCell(v: string | number | null, format: CellFormat): string {
-  if (v === null) return '–';
-  if (typeof v === 'string') return v;
-  if (format === 'p') return v === 0 ? '0' : v.toExponential(1);
-  if (format === 'pct') return `${Math.round(v * 100)}%`;
-  if (format === 'int') return Math.round(v).toLocaleString('en-US');
-  return fmtNum(v);
-}
+// fmtNum and fmtCell live in cellText.ts (no app state: the embed's dot plot uses them too)
+export { fmtNum, fmtCell } from './cellText';
