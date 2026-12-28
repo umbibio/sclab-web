@@ -30,7 +30,8 @@ was.
 
 A Zarr store's check, after Open only: `GET <address>/zarr.json` (v3), and when that key is missing (404, 410, or 403,
 anonymous S3's answer) `GET <address>/.zmetadata` (v2 consolidated); `credentials: 'omit'`, `referrerPolicy:
-'no-referrer'`, not cached, 8 s per request (`ZARR_CHECK_MS`, the embed's). Then:
+'no-referrer'`, not cached, 8 s per request (`ZARR_CHECK_MS`, the embed's). The dialog stays up meanwhile with Open off;
+Cancel drops it (nothing opens). Then:
 
 | Found | What happens |
 | --- | --- |

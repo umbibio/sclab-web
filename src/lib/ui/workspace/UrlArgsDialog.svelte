@@ -1,6 +1,6 @@
 <!-- The address's `?open=` and `?server=` dialogs (state/urlArgs.svelte.ts; docs/contracts/url-args-viewer-ui.md §1a,
      §1b), one at a time. "Open this dataset?": the file name (monospace), its size, "From <host>" (the full address in
-     its tooltip); Cancel / Open. A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
+     its tooltip); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
      site's list; Cancel / Continue, both secondary on purpose. Remote http: why, Close only. Escape, the close button,
      Cancel and Close drop the argument. -->
 <script lang="ts">
@@ -42,7 +42,7 @@
         </div>
         <div class="foot">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => urlArgs.dismiss()}>{T.cancel}</button>
-          <button type="button" class="btn" data-sc="btn-primary" data-url-arg-act="open" bind:this={first} onclick={() => void urlArgs.open()}>{T.open}</button>
+          <button type="button" class="btn" data-sc="btn-primary" data-url-arg-act="open" disabled={urlArgs.checking} aria-busy={urlArgs.checking} bind:this={first} onclick={() => void urlArgs.open()}>{T.open}</button>
         </div>
       {:else if a.kind === 'server'}
         <p class="body" data-url-arg-text><span class="mono">{a.host}</span>{T.notListed}</p>

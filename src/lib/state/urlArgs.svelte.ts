@@ -212,9 +212,9 @@ class UrlArgs {
    *  store is checked first (zarr.json or .zmetadata), then takes the URL tab's Zarr path: read in place, view only. */
   async open(): Promise<void> {
     const a = this.ask;
-    if (a?.kind !== 'open') return;
-    this.next();
+    if (a?.kind !== 'open' || this.checking) return;
     if (a.format !== 'file') {
+      // the dialog stays (Open off) while the store is checked; Cancel drops it
       this.checking = true;
       let c: ZarrCheck;
       try {
@@ -222,14 +222,16 @@ class UrlArgs {
       } finally {
         this.checking = false;
       }
+      if (this.ask !== a) return; // canceled meanwhile
+      this.next();
       const no = zarrRefusal(c, a.format, a.host);
       if (no) {
-        this.queue = [...this.queue, { kind: 'open-refused', text: no.text, host: a.host, mono: no.mono }];
+        this.queue = [{ kind: 'open-refused', text: no.text, host: a.host, mono: no.mono }, ...this.queue];
         return;
       }
       picker.urlText = a.url;
       picker.probe = zarrFound(a.url);
-    }
+    } else this.next();
     this.before = null;
     picker.tab = 'url';
     picker.linkedUrl = a.url;

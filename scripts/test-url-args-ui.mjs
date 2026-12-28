@@ -557,6 +557,25 @@ await runtime.boot();
     globalThis.fetch = f;
     eq(T.cantReach('data.example.org', T.noAnswer), "Can't reach data.example.org · No answer", 'its words');
   }
+  // while the store is checked: the dialog stays, Open off; Cancel then: nothing opens, no refusal after
+  {
+    const f = globalThis.fetch;
+    let answer;
+    globalThis.fetch = (url, init) => (String(url).startsWith('https://data.example.org/wait.zarr/') ? new Promise((r) => (answer = () => r(new Response(STORE.body, { status: 200 })))) : f(url, init));
+    await ask('https://data.example.org/wait.zarr');
+    const opening = Z.urlArgs.open();
+    eq([Z.urlArgs.checking, Z.urlArgs.ask?.kind], [true, 'open'], 'checking: the dialog stays');
+    const btn = zhtml(Z.UrlArgsDialog).match(/<button[^>]*data-url-arg-act="open"[^>]*>/)?.[0] ?? '';
+    ok(/ disabled[ >=]/.test(btn) && btn.includes('aria-busy="true"'), `its Open off while checking: ${btn}`);
+    await Z.urlArgs.open();
+    eq(Z.urlArgs.checking, true, 'a second Open meanwhile: nothing more');
+    Z.urlArgs.dismiss();
+    answer();
+    await opening;
+    eq([Z.urlArgs.ask, Z.urlArgs.checking, Z.viewLinks.hold, Z.picker.urlText, Z.dataset.opening, Z.dataset.pending], [null, false, false, '', null, null], 'Cancel while checking: nothing opens, no dialog after');
+    eq(zhtml(Z.UrlArgsDialog).trim(), '', 'no dialog');
+    globalThis.fetch = f;
+  }
   eq(await Z.checkZarr('https://data.example.org/stores/v3/'), { st: 'v3', consolidated: true }, 'checkZarr: a v3 store');
   answers.set('https://data.example.org/old.zarr/.zmetadata', V2);
   eq(await Z.checkZarr('https://data.example.org/old.zarr'), { st: 'v2' }, 'checkZarr: a v2 store with consolidated metadata');
