@@ -434,6 +434,33 @@ await srv.close();
   console.log(`  embed bundle: ${kb(js)} KB, ${kb(gzipSync(js))} KB gzipped; embed.js ${kb(host)} KB`);
 }
 
+// the plot's tooltip closes on a tap outside the plot (the footer), a scroll, Escape; a tap inside keeps it
+{
+  const on = new Map();
+  const win = {
+    addEventListener: (t, f, o) => on.set(t, { f, capture: o === true }),
+    removeEventListener: (t, f) => on.get(t)?.f === f && on.delete(t),
+  };
+  const inPlot = { name: 'canvas' };
+  const plot = { contains: (n) => n === inPlot };
+  let closed = 0;
+  const off = E.dismissOn(win, () => plot, () => closed++);
+  ok(on.get('pointerdown').capture && on.get('scroll').capture, 'tooltip: pointerdown and scroll seen first (captured)');
+  on.get('pointerdown').f({ target: inPlot });
+  eq(closed, 0, 'tooltip: a tap on the plot keeps it (the plot moves it)');
+  on.get('pointerdown').f({ target: { name: 'footer' } });
+  eq(closed, 1, 'tooltip: a tap on the footer closes it');
+  on.get('scroll').f({});
+  eq(closed, 2, 'tooltip: a scroll closes it');
+  on.get('keydown').f({ key: 'a' });
+  on.get('keydown').f({ key: 'Escape' });
+  eq(closed, 3, 'tooltip: Escape closes it, other keys not');
+  off();
+  eq(on.size, 0, 'tooltip: the listeners go with the plot');
+  const plotSrc = readFileSync(join(root, 'src/embed/Plot.svelte'), 'utf8');
+  ok(/dismissOn\(window, \(\) => wrap,/.test(plotSrc), 'Plot.svelte: its tooltip uses dismissOn with the plot area');
+}
+
 // group labels cut to their slot: the same text as the old two-characters-at-a-time loop, and few measures for a long one
 {
   const w = (t) => [...t].reduce((a, c) => a + (c === '…' ? 7 : c === 'i' ? 2 : c === 'W' ? 9 : 5.5), 0);

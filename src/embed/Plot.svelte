@@ -14,6 +14,7 @@
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I } from './icons';
   import { HINT_MS } from './config';
+  import { dismissOn } from './dismiss';
 
   let {
     scatter = null,
@@ -166,7 +167,17 @@
       dpr = devicePixelRatio || 1;
     });
     if (wrap) ro.observe(wrap);
-    return () => ro.disconnect();
+    // the tooltip closes on a tap or click outside the plot, a scroll, Escape (a touch leaves no pointerleave)
+    const off = dismissOn(window, () => wrap, () => {
+      if (!tip) return;
+      tip = null;
+      gHov = -1;
+      dHov = null;
+    });
+    return () => {
+      ro.disconnect();
+      off();
+    };
   });
 
   function showHint(text: string) {
