@@ -1,7 +1,7 @@
 {
   "name": "sclab-web",
   "private": true,
-  "version": "0.1.0-dev.63",
+  "version": "0.1.0-dev.64",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
