@@ -427,6 +427,21 @@ records.load();
   records.import([lost], 'skip');
   eq(dp.rowOf(records.get(lost.id)).status, 'available', 'a URL source: available');
   const prep = dataset.prepare;
+  // a Zarr store at an address without .zarr: its record keeps format "zarr", and loading it again passes it on
+  const atlas = 'https://example.org/datasets/atlas-v2';
+  eq(U.entrySource({ kind: 'url', url: atlas, name: 'atlas-v2', linked: true, format: 'zarr' }), { kind: 'url', label: 'atlas-v2', url: atlas, format: 'zarr' }, 'a Zarr store without .zarr: its record keeps format "zarr"');
+  records.update(lost.id, { source: { kind: 'url', label: 'atlas-v2', url: atlas, format: 'zarr' } });
+  let again = null;
+  dataset.prepare = async (src) => {
+    again = src;
+    throw new Error('404');
+  };
+  await dp.load(dp.rowOf(records.get(lost.id)));
+  datasets.loaderOpen = false;
+  records.expect = null;
+  eq(again, { kind: 'url', url: atlas, name: 'atlas-v2', format: 'zarr' }, 'read again as a Zarr store (format "zarr")');
+  records.update(lost.id, { sourceMissing: undefined, source: { kind: 'url', label: 'far.h5ad', url: 'https://example.org/far.h5ad' } });
+  eq(dp.rowOf(records.get(lost.id)).status, 'available', 'back to the URL source');
   dataset.prepare = async () => {
     throw new Error('404');
   };

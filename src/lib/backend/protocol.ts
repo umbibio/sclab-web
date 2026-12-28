@@ -1745,11 +1745,12 @@ export interface PseudotimeStart {
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
  *  .zarr store), its files by path inside it ("X/zarr.json"); the host mounts it read-only, nothing is copied. A .zarr
- *  `url` is read in place, piece by piece, not downloaded. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
+ *  `url` is read in place, piece by piece, not downloaded; so is one with `format: 'zarr'`, a Zarr store whatever its
+ *  name (a check found one at the address: the URL tab's, `?open`'s), read with sclab's `format="zarr"`. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
  *  (the table browser starts there); never sent to the backend. `linked`: the URL came in a link (`?open`), so a kernel reads
  *  it without `trusted` (public addresses only). */
 export type DatasetSource =
-  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean }
+  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr' }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
   | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
@@ -1783,11 +1784,14 @@ export interface MtxSourceFile {
   bytes?: number;
 }
 
-/** A file the backend holds in its file system, ready to inspect or open. */
+/** A file the backend holds in its file system, ready to inspect or open. `format: 'zarr'`: a Zarr store whatever its
+ *  name (a URL read in place); passed on to dataset.inspect, dataset.open, dataset.view, dataset.start_over and
+ *  merge.add_input, which read it with sclab's `format="zarr"`. */
 export interface StagedFile {
   path: string;
   name: string;
   bytes: number;
+  format?: 'zarr';
 }
 
 /** A table on a kernel (`table.server_file`, `table.adopt`): `path` is the absolute path the kernel opens (the step's
@@ -1877,7 +1881,7 @@ export interface Methods {
   'env.info': { params: Record<string, never>; result: EnvInfo };
   /** Copy a source into the backend's file system (no Python). */
   'dataset.stage': { params: { source: DatasetSource }; result: StagedFile };
-  'dataset.inspect': { params: { path: string }; result: DatasetInfo };
+  'dataset.inspect': { params: { path: string; format?: 'zarr' }; result: DatasetInfo };
   /** Open a staged file, or stage + open a source in one call. */
   'dataset.open': {
     /** `workflow`: a built-in's key or TOML text: the one chosen in the app. The host always sends it, so a workflow stored
@@ -1923,10 +1927,10 @@ export interface Methods {
    *  copied; FileNotFoundError when it isn't there. */
   'dataset.server_file': { params: { path: string }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
-   *  a .zarr URL is read in place. `trusted` (here, dataset.fetch_files and source.probe): the user typed or picked the
-   *  URL in the app, so it may name a private address; without it only public addresses are read, redirects included.
-   *  Never set it for a URL that came in a link. */
-  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null; trusted?: boolean }; result: StagedFile };
+   *  a .zarr URL (or one sent with `format: 'zarr'`) is read in place. `trusted` (here, dataset.fetch_files and
+   *  source.probe): the user typed or picked the URL in the app, so it may name a private address; without it only
+   *  public addresses are read, redirects included. Never set it for a URL that came in a link. */
+  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null; trusted?: boolean; format?: 'zarr' }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a 10x mtx folder of URLs): each file downloaded into one temp folder under the name
    *  sclab reads (progress "Downloading" over all files). URLs (here and in dataset.fetch_url) may be presigned (S3 with
    *  credentials kept in this browser): an expired one fails with type 'LinkExpired' and keeps what was downloaded for
@@ -2050,7 +2054,7 @@ export interface Methods {
   /** Start over: the source staged again (`path`) read beside the open dataset with the same barcode cap and layer roles,
    *  `keep`'s obs columns joined on by barcode, the History entry "Started over"; then it takes the open dataset's place
    *  (a kernel: the same id). A failure leaves the open dataset as it was. */
-  'dataset.start_over': { params: { path: string; keep: string[]; max_barcodes?: number | null; workflow?: string | null } & ExpressionChoice; result: DatasetSummary };
+  'dataset.start_over': { params: { path: string; keep: string[]; max_barcodes?: number | null; workflow?: string | null; format?: 'zarr' } & ExpressionChoice; result: DatasetSummary };
   /** The open dataset's references for the Citations tab (sclab_web.citations). `hosted`: the Files library's hosted gene
    *  tables by file fingerprint (sha256), whose citation Data lists when Attach gene info read the file. */
   'citations.list': { params: { hosted?: Record<string, Record<string, string>> }; result: CitationList };
@@ -2337,7 +2341,7 @@ export interface Methods {
     result: { key: string; n_obs: number; n_vars: number; bytes: number };
   };
   /** Python's half of merge.stage: read the input staged at `path` (the kernel backend calls it after staging). */
-  'merge.add_input': { params: { key: string; path: string; max_barcodes?: number | null }; result: { key: string; n_obs: number; n_vars: number; bytes: number } };
+  'merge.add_input': { params: { key: string; path: string; max_barcodes?: number | null; format?: 'zarr' }; result: { key: string; n_obs: number; n_vars: number; bytes: number } };
   /** Free the merge inputs read so far, except `keep`. */
   'merge.release': { params: { keep?: string[] }; result: { released: number; kept: string[] } };
   /** What merge.create would make (sclab merge_preview): per input, the result's shape, errors and warnings.

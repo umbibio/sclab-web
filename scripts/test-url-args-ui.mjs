@@ -538,7 +538,6 @@ await runtime.boot();
   answers.set('https://data.example.org/page.zarr/.zmetadata', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
   await refusedAfterOpen('https://data.example.org/page.zarr', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'a .zarr answering HTML (an SPA host)', [G('https://data.example.org/page.zarr/zarr.json'), G('https://data.example.org/page.zarr/.zmetadata')]);
   answers.set('https://data.example.org/stores/v3/zarr.json', STORE);
-  await refusedAfterOpen('https://data.example.org/stores/v3?x=1', 'Zarr store found · the address must end in .zarr for now', 'a store at an address without .zarr', [G('https://data.example.org/stores/v3/zarr.json')]);
   answers.set('https://data.example.org/nocons.zarr/zarr.json', { status: 200, text: 'OK', body: JSON.stringify({ zarr_format: 3, node_type: 'group' }) });
   await refusedAfterOpen('https://data.example.org/nocons.zarr', 'No consolidated metadata · write with sclab.io.write_web_zarr', 'no consolidated metadata', [G('https://data.example.org/nocons.zarr/zarr.json')]);
   answers.set('https://data.example.org/err.zarr/zarr.json', { status: 500, text: 'Internal Server Error' });
@@ -594,7 +593,7 @@ await runtime.boot();
   eq(Z.urlArgs.ask, null, 'no dialog');
   await until(() => Z.ui.screen === 'workspace' && !Z.dataset.pending && !Z.steps.busy, 'the store opened');
   eq([Z.picker.tab, Z.picker.urlText], ['url', 'https://data.example.org/stores/lung.zarr'], 'through the URL tab');
-  eq(Z.dataset.source, { kind: 'url', url: 'https://data.example.org/stores/lung.zarr', name: 'lung.zarr', linked: true }, 'its source: the address, from a link');
+  eq(Z.dataset.source, { kind: 'url', url: 'https://data.example.org/stores/lung.zarr', name: 'lung.zarr', linked: true, format: 'zarr' }, 'its source: the address, from a link, a Zarr store');
   eq([Z.datasets.current?.name, !!Z.dataset.lazy, Z.ui.viewOnly], ['lung', true, true], 'open in view only, named after the store');
   Z.urlArgs.settle();
   eq(Z.viewLinks.hold, false, 'then the link goes on');
@@ -644,6 +643,24 @@ await runtime.boot();
   await until(() => Z.datasets.current?.name === 'old' && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the v2 store opened');
   eq([Z.ui.screen, !!Z.dataset.lazy, Z.dataset.source?.url, Z.dataset.source?.linked], ['workspace', true, 'https://data.example.org/v2/old.zarr', true], 'from the workspace: open in view only');
   section('?open of a Zarr store: a v2 store, from the workspace');
+
+  // a store at an address without .zarr (sclab dev103's format="zarr"): it opens, with or without a trailing slash
+  for (const [value, url, name] of [
+    ['https://data.example.org/stores/v3?x=1', 'https://data.example.org/stores/v3', 'v3'],
+    ['https://data.example.org/datasets/atlas-v2/', 'https://data.example.org/datasets/atlas-v2/', 'atlas-v2'],
+  ]) {
+    answers.set(`${url.replace(/\/$/, '')}/zarr.json`, STORE);
+    const a = await ask(value);
+    eq([a.url, a.name, a.format], [url, name, 'maybe-zarr'], `${name}: maybe a Zarr store, the query dropped`);
+    await Z.urlArgs.open();
+    eq([asked, Z.urlArgs.ask], [[G(`${url.replace(/\/$/, '')}/zarr.json`)], null], `${name}: one check after Open, no refusal`);
+    noCookies(name);
+    await until(() => Z.datasets.current?.name === name && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, `${name}: the store opened`);
+    eq([Z.picker.urlText, Z.picker.zarrAt, Z.picker.parts.fmt], [url, url, 'zarr'], `${name}: the URL tab holds a Zarr store (not a 10x mtx folder)`);
+    eq([!!Z.dataset.lazy, Z.ui.viewOnly, Z.dataset.info?.format], [true, true, 'zarr'], `${name}: open in view only`);
+    eq(Z.dataset.source, { kind: 'url', url, name, linked: true, format: 'zarr' }, `${name}: its source, read with format "zarr"`);
+  }
+  section('?open of a Zarr store at an address without .zarr: opens (format "zarr")');
 }
 
 console.log(`url args UI: ${n} checks passed`);

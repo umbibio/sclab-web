@@ -652,7 +652,7 @@ export class KernelBackend implements Backend {
     if (p.snapshot || !p.source) throw unsupported('browser storage');
     opts?.onEvent?.({ type: 'progress', label: `Reading ${p.name}` });
     const staged = await this.stage(p.source, opts);
-    return this.request('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null }, opts);
+    return this.request('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null, ...(staged.format === 'zarr' ? { format: 'zarr' } : {}) }, opts);
   }
 
   /** The running table upload's abort (cancel) */
@@ -732,8 +732,9 @@ export class KernelBackend implements Backend {
     const rpc = this.request.bind(this) as KernelRpc;
     const sign = (url: string) => signFor(this.s3Auth, url);
     if (source?.kind === 'url') {
-      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: !source.linked }, opts) as Promise<StagedFile>;
-      if (isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
+      const zarr = source.format === 'zarr' ? { format: 'zarr' as const } : {};
+      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: !source.linked, ...zarr }, opts) as Promise<StagedFile>;
+      if (zarr.format || isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
       const name = source.name ?? urlName(source.url);
       return fetchSigned(rpc, sign, { url: source.url, name, trusted: !source.linked }, opts).catch((e) => {
         throw this.clean(e);
@@ -915,12 +916,14 @@ export class KernelBackend implements Backend {
   /** The params Python's handler takes, as the Pyodide worker passes them. */
   private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
     if (method === 'dataset.open' || method === 'dataset.view') {
-      const staged = p.staged as { path: string; name: string };
+      const staged = p.staged as StagedFile;
       const replace = {
         ...(p.replace ? { replace: true } : {}),
         ...(p.activate === false ? { activate: false } : {}),
         // the layer roles (size check, reopen): only the keys sent; a null analyze (Decide later) passes
         ...(p.roles !== undefined ? { roles: p.roles } : {}),
+        // a Zarr store whatever its name: read with sclab's format="zarr"
+        ...(staged.format === 'zarr' ? { format: 'zarr' } : {}),
         ...(p.analyze !== undefined ? { analyze: p.analyze } : {}),
       };
       return method === 'dataset.open'

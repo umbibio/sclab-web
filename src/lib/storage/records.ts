@@ -12,7 +12,8 @@ export const RECORDS_FILE = 'sclab-records.json';
 export const RECORDS_FORMAT = 'sclab-records/1';
 
 /** Where an entry reads from again. `label`: shown; `path` / `where`: a server file's; `url`: a plain public URL
- *  (no query, no credentials), kept only so "source available" can load it again. */
+ *  (no query, no credentials), kept only so "source available" can load it again; `format: 'zarr'`: that URL is a Zarr
+ *  store whatever its name (read again as one). */
 export interface EntrySource {
   kind: 'file' | 'dir' | 'mtx' | 'url' | 's3' | 'server';
   label: string;
@@ -20,6 +21,7 @@ export interface EntrySource {
   where?: string;
   url?: string;
   bytes?: number | null;
+  format?: 'zarr';
 }
 
 export interface HistoryBrief {
@@ -134,7 +136,8 @@ export function entrySource(src: DatasetSource | null): EntrySource | null {
   const name = src.name || plain.split('/').filter(Boolean).pop() || 'dataset';
   if (src.s3) return { kind: 's3', label: `s3://${src.s3.bucket}/${src.s3.prefix}${name}` };
   const withQuery = plain !== src.url;
-  return { kind: 'url', label: name, ...(withQuery || /\/\/[^/]*@/.test(plain) ? {} : { url: plain }) };
+  const zarr = src.format === 'zarr' ? { format: 'zarr' as const } : {};
+  return { kind: 'url', label: name, ...(withQuery || /\/\/[^/]*@/.test(plain) ? {} : { url: plain, ...zarr }) };
 }
 
 /** A local file or folder: it can't be read again after the page closes. */
@@ -151,7 +154,7 @@ export function sourceLine(s: EntrySource | null): string {
 /** The DatasetSource an entry not in this session loads from again (a server file, a plain URL); null: none. */
 export function reloadSource(s: EntrySource | null): DatasetSource | null {
   if (s?.kind === 'server' && s.path) return { kind: 'server', path: s.path, name: s.label, where: s.where ?? '', bytes: s.bytes ?? null };
-  if (s?.kind === 'url' && s.url) return { kind: 'url', url: s.url, name: s.label };
+  if (s?.kind === 'url' && s.url) return { kind: 'url', url: s.url, name: s.label, ...(s.format === 'zarr' ? { format: 'zarr' } : {}) };
   return null;
 }
 

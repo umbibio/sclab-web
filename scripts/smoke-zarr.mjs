@@ -5,7 +5,8 @@
 // (write_web_zarr x="csc": X column-major, loaded as CSR since dev102; x="none": no X, refused with sclab dev102's
 // reason). With URL=1 the stores are also served over HTTP from this process and opened by URL
 // (sclab's FetchStore: needs JSPI in this node), with the addresses `?open=` passes on (url-args.md): a .zarr/ with its
-// trailing slash, and a Zarr v2 store with consolidated metadata (.zmetadata).
+// trailing slash, a Zarr v2 store with consolidated metadata (.zmetadata), and stores at addresses without .zarr
+// (datasets/atlas-v2, datasets/old-v2: read with sclab dev103's format="zarr", as the worker passes it).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
 //   URL=1 node scripts/smoke-zarr.mjs      # plus the same over http://127.0.0.1
@@ -317,6 +318,17 @@ json.dumps({"format": X.format, "indices": str(X.indices.dtype), "indptr": str(X
   assert(ow && ow.message.endsWith(NO_MATRIX), `none preview: a whole open refused (${ow?.message})`);
 }
 
+// ---- a local folder whose name lacks .zarr (a picked folder, mounted as /zarr/<name>): read with format="zarr"
+py.FS.symlink('/data/synth.zarr', '/data/atlas-v2');
+{
+  const li = await call('dataset.inspect', { path: '/data/atlas-v2', format: 'zarr' });
+  assert(li.format === 'zarr' && li.n_obs === 4000 && li.load_bytes === info.load_bytes, 'local folder without .zarr: inspect');
+  const lv = await call('dataset.view', { path: '/data/atlas-v2', name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
+  assert(lv.lazy === true && lv.n_obs === 4000 && lv.name === 'atlas-v2', 'local folder without .zarr: view');
+  const ll = await call('dataset.load', {});
+  assert(ll.lazy === false && ll.n_obs === 4000, 'local folder without .zarr: load');
+}
+
 // ---- over HTTP (sclab's FetchStore through JSPI)
 if (process.env.URL === '1') {
   const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-zarr-'));
@@ -341,6 +353,11 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
   for (const name of ['synth.zarr', 'prev_csc.zarr', 'prev_none.zarr', 'v2.zarr']) {
     mkdirSync(join(out, name));
     copy(`/data/${name}`, join(out, name));
+  }
+  // the same stores at addresses without .zarr
+  for (const [from, to] of [['synth.zarr', 'datasets/atlas-v2'], ['v2.zarr', 'datasets/old-v2']]) {
+    mkdirSync(join(out, to), { recursive: true });
+    copy(`/data/${from}`, join(out, to));
   }
   const server = createServer((req, res) => {
     const file = join(out, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -404,6 +421,23 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     assert(v2v.lazy === true && v2v.n_obs === 4000, 'URL: a v2 store: view');
     const v2l = await call('dataset.load', {});
     assert(v2l.lazy === false && v2l.n_obs === 4000 && v2l.n_vars === 600, 'URL: a v2 store: load');
+    // stores at addresses without .zarr (sclab dev103's format="zarr"), with and without a trailing slash
+    for (const addr of [`${host}/datasets/atlas-v2`, `${host}/datasets/atlas-v2/`]) {
+      const ai = await call('dataset.inspect', { path: addr, format: 'zarr' });
+      assert(ai.format === 'zarr' && ai.n_obs === 4000 && ai.load_bytes === info.load_bytes && ai.bytes === 0, `URL: ${addr.slice(host.length)} (no .zarr): inspect`);
+      const av = await call('dataset.view', { path: addr, name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
+      assert(av.lazy === true && av.n_obs === 4000 && av.name === 'atlas-v2', `URL: ${addr.slice(host.length)} (no .zarr): view`);
+      await call('plot.color', { gene });
+      const av2 = buffers().values;
+      assert(want.every((w, i) => Math.abs(w - av2[i]) < 1e-6), `URL: ${addr.slice(host.length)} (no .zarr): plot.color gene over HTTP`);
+    }
+    const al = await call('dataset.load', {});
+    assert(al.lazy === false && al.n_obs === 4000 && al.n_vars === 600, 'URL: no .zarr: load');
+    const ao = await call('dataset.open', { path: `${host}/datasets/old-v2`, name: 'old-v2', workflow: 'standard', replace: true, format: 'zarr' });
+    assert(ao.lazy === false && ao.n_obs === 4000 && ao.n_vars === 600, 'URL: a v2 store without .zarr: a whole open (a reopen once loaded)');
+    const am = await call('merge.add_input', { key: 'm1', path: `${host}/datasets/atlas-v2`, format: 'zarr' });
+    assert(am.n_obs === 4000 && am.n_vars === 600, 'URL: no .zarr: a merge input from its source');
+    await call('merge.release', {});
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;

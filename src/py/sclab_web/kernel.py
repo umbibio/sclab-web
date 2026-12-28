@@ -722,18 +722,19 @@ def _temp_target(key: str | None, suffix: str) -> tuple[str, str]:
 
 
 @rpc.method("dataset.fetch_url")
-def fetch_url(url: str, name: str | None = None, key: str | None = None, trusted: bool = False):
+def fetch_url(url: str, name: str | None = None, key: str | None = None, trusted: bool = False, format: str | None = None):
     """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
     dataset.open reads. ``url`` may be presigned (S3 with credentials kept in the browser): ``name`` then comes from
     the browser. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel (KeyboardInterrupt) and
     a failure delete the partial file, except LinkExpired: the browser signs the URL again and calls with the same
     ``key``, and the download continues where it stopped. ``trusted``: the user typed or picked the URL in the app
-    (_open); without it only public addresses are read, and no .zarr (its reads can't be checked)."""
+    (_open); without it only public addresses are read, and no .zarr (its reads can't be checked). ``format`` "zarr": a
+    Zarr store whatever its name (the app found one at the address), read in place as a .zarr; staged with its format."""
     name = name or _url_name(url)
-    if name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
+    if format == "zarr" or name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
         if trusted is not True:
             raise _refused(url, "a .zarr is read in place, its redirects unchecked: refused")
-        return {"path": url, "name": name, "bytes": 0}
+        return {"path": url, "name": name, "bytes": 0, "format": "zarr"}
     # a plugin's type keeps its whole suffix (".foo.gz"): sclab picks the reader by it
     found = rpc.plugin_reader(name)
     suffix = found[1] if found is not None else os.path.splitext(name)[1] or ".h5ad"
