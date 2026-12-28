@@ -121,6 +121,9 @@ the frames.
 | 1,000,000 | 720 × 480 | 86 ms | 48 ms | 520 ms | 394 ms (1,047) | 42 + 469 ms | 4.9 ms |
 | 1,000,000 | 1200 × 800, 2× | 37 ms | 42 ms | 636 ms | 401 ms (519) | 46 + 532 ms | 5.2 ms |
 
+Measured again after the shared point sizing (2D base size, depth cue 0.8–1.2×, layouts HANDOFF "App 3D scatter:
+smaller points"): the same order (1M cells at 720 × 480: first frame 462 ms, turn 361 ms median, 458 p95; 100k: 48 ms).
+
 Software WebGL costs about 0.4 µs a cell a frame whatever the frame's size (the vertices, not the pixels): 1M cells
 turn at about 2.5 frames a second there, 100k at 30. A GPU draws a million point sprites in a few ms; that was not
 measured here (no GPU on this machine). Chrome no longer falls back to SwiftShader by itself (it needs
