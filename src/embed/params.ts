@@ -16,7 +16,7 @@ export const DRAWN: readonly Plot[] = PLOTS;
 export const GENE_PLOTS: readonly Plot[] = ['violins', 'trend', 'dots'];
 
 /** The short names, in the order the embed writes them. */
-export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'cam', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
+export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'cam', 'intro', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
 export type Key = (typeof KEYS)[number];
 export type Params = Partial<Record<Key, string>>;
 
@@ -48,6 +48,10 @@ export function cleanValue(k: Key, raw: unknown): string | undefined {
     // azimuth, elevation (degrees), zoom: plain numbers, clamped into the camera's limits (cam.ts)
     const c = v.length <= 40 ? parseCam(v) : null;
     return c ? fmtCam(c) : undefined;
+  }
+  if (k === 'intro') {
+    // 0 or 1; 1 is the default and never written (only `intro=0` is kept)
+    return v === '0' ? '0' : undefined;
   }
   if (k === 'genes') {
     const list = v
@@ -224,6 +228,7 @@ export function shownParams(s: Shown, base: Params): Params {
     // the camera as it is now (the embed keeps `base.cam` current), unless it is the default
     if (s.dims.length === 3 && base.cam && base.cam !== fmtCam(CAM_DEFAULT)) p.cam = base.cam;
   }
+  if (base.intro === '0') p.intro = '0';
   if (s.gene) p.gene = s.gene;
   else if (s.color && (s.plot === 'embedding' || s.plot === 'scatter')) p.color = s.color;
   if (s.genes.length && s.plot === 'dots') p.genes = s.genes.join(',');

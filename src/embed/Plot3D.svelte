@@ -5,11 +5,13 @@
   // in fullscreen (`free`) plain scroll zooms, one finger turns, two move and zoom. Double-click or double-tap, `0` and
   // Reset view go back to the starting camera (`cam`). The arrows turn by 15°, + and − zoom. The tooltip is the 2D
   // plot's, for the front-most cell, hidden while the plot turns. `oncam` follows the camera (the embed writes it back).
+  // `intro` (read once): a 180° turn onto the starting camera as the plot first draws; any input in the embed stops it
+  // where it is, the plot leaving the screen or the tab hidden ends it on the starting camera.
   import { onMount, untrack } from 'svelte';
   import Scatter3D from '../lib/ui/plot/Scatter3D.svelte';
   import type { CameraState, Gestures } from '../lib/plot/gl3d';
   import { fmtValue } from '../lib/plot/encode';
-  import { toCamera, fromCamera, keyStep, type Cam } from './cam';
+  import { toCamera, fromCamera, keyStep, INTRO_DEG, INTRO_MS, type Cam } from './cam';
   import type { Scatter3Model } from './draw';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I } from './icons';
@@ -28,6 +30,8 @@
     oncam,
     onlost,
     onfail,
+    intro = false,
+    onintro,
   }: {
     model: Scatter3Model;
     /** the starting camera (home: reset goes back to it) */
@@ -43,6 +47,10 @@
     oncam?: (c: Cam) => void;
     onlost?: (lost: boolean) => void;
     onfail?: () => void;
+    /** play the intro turn (the embed decides: the first draw, `intro` not 0, motion allowed, the tab shown) */
+    intro?: boolean;
+    /** the intro was taken (a plot mounted again doesn't replay it) */
+    onintro?: () => void;
   } = $props();
 
   let s3: ReturnType<typeof Scatter3D> | undefined = $state();
@@ -122,11 +130,46 @@
     s3?.resetView();
   }
 
+  // ---- the intro turn (§2.11) ----
+  let introOff: (() => void) | null = null;
+  const introOpt = untrack(() => intro)
+    ? {
+        by: (INTRO_DEG * Math.PI) / 180,
+        ms: INTRO_MS,
+        done: (finished: boolean) => {
+          introOff?.();
+          introOff = null;
+          // stopped by input: the camera is off the start (Reset view shows)
+          if (!finished) moved = true;
+        },
+      }
+    : undefined;
+
   onMount(() => {
     // the tooltip closes on a tap or click outside the plot, a scroll, Escape
     const off = dismissOn(window, () => wrap, () => (tip = null));
+    if (introOpt) {
+      onintro?.();
+      // any input in the embed stops the turn (a drag, a touch, a scroll, a key, the switch, a picker)
+      const stop = () => s3?.stopTurn();
+      const end = () => s3?.finishTurn();
+      const opts = { capture: true, passive: true } as const;
+      const kinds = ['pointerdown', 'touchstart', 'wheel', 'keydown'] as const;
+      for (const k of kinds) addEventListener(k, stop, opts);
+      const vis = () => document.visibilityState === 'hidden' && end();
+      document.addEventListener('visibilitychange', vis);
+      // off the screen before it ends: the camera jumps to the end
+      const io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((es) => es.some((e) => !e.isIntersecting) && end());
+      if (io && wrap) io.observe(wrap);
+      introOff = () => {
+        for (const k of kinds) removeEventListener(k, stop, opts);
+        document.removeEventListener('visibilitychange', vis);
+        io?.disconnect();
+      };
+    }
     return () => {
       off();
+      introOff?.();
       clearTimeout(hintT);
     };
   });
@@ -153,6 +196,7 @@
     touchAction={free ? 'none' : 'pan-x pan-y'}
     {onlost}
     {onfail}
+    intro={introOpt}
   />
   {#if tip}
     <div class="tip" bind:offsetWidth={tipW} bind:offsetHeight={tipH} style:left={`${Math.max(4, Math.min(tip.x + 12, w - tipW - 4))}px`} style:top={`${Math.max(4, Math.min(tip.y - 36, h - tipH - 4))}px`}>

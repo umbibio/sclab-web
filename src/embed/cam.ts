@@ -16,6 +16,15 @@ export const ZOOM_MAX = 20;
 /** the keyboard's steps: the arrows turn by this many degrees, + and − zoom by this factor */
 export const KEY_DEG = 15;
 export const KEY_ZOOM = 1.25;
+/** the intro turn (SPEC §2.11): 180° of azimuth onto the starting camera over 3 s, ease-out */
+export const INTRO_DEG = 180;
+export const INTRO_MS = 3000;
+
+/** Whether the intro turn plays when a 3D plot first draws: on unless `intro=0`; not under reduced motion or in a
+ *  hidden tab (the no-WebGL fallback has no 3D plot to turn). */
+export function introPlays(intro: string | undefined, reducedMotion: boolean, hidden: boolean): boolean {
+  return intro !== '0' && !reducedMotion && !hidden;
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const DEG = Math.PI / 180;

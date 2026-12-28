@@ -15,7 +15,7 @@
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
   import { scatterModel, scatter3Model, distData, dotsData, type ScatterModel, type Scatter3Model, type DistData, type GenesData, type DotsData } from './draw';
-  import { parseCam, fmtCam, CAM_DEFAULT, type Cam } from './cam';
+  import { parseCam, fmtCam, introPlays, CAM_DEFAULT, type Cam } from './cam';
   import { webgl2Available } from '../lib/plot/gl3d';
   import type { Encoded } from '../lib/plot/encode';
   import { byGroup, trend, groupSummary, type Cats } from './genes';
@@ -96,6 +96,9 @@
   let camKey = $state(0);
   /** the camera as it is now (written back as `cam`, after the plot settles) */
   let liveCam: Cam | null = null;
+  /** the intro turn (§2.11): decided once, at the first plot drawn; never again (Enlarge, a field change, 2D to 3D) */
+  let introSpent = false;
+  let introNow = $state(false);
   let camT: ReturnType<typeof setTimeout> | undefined;
   /** whether 3D can be drawn now */
   const can3d = $derived(gl3d && !glLost);
@@ -300,6 +303,8 @@
       const built = await build(a, r.shown, genes);
       if (my !== gen || mine !== shows) return;
       res = r;
+      introNow = !introSpent && !!built.scatter3 && introPlays(p.intro, reducedMotion(), typeof document !== 'undefined' && document.visibilityState === 'hidden');
+      introSpent = true;
       scatter = built.scatter;
       scatter3 = built.scatter3 ?? null;
       lost2 = built.lost2 ?? null;
@@ -321,6 +326,7 @@
       if (my === gen && mine === shows) busy = false;
     }
   }
+  const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let failedName = '';
   /** shows started: only the last one draws (an earlier one is aborted) */
   let shows = 0;
@@ -1141,7 +1147,7 @@
       </div>
     {:else if scatter3}
       <!-- 3D: kept while its context is lost (it may come back), components 1 and 2 in 2D meanwhile -->
-      <Plot3D model={scatter3} cam={startCam} {camKey} {free} {mac} hidden={glLost} label={plotLabel} {colorName} oncam={onCam} onlost={onGlLost} onfail={onGlFail} />
+      <Plot3D model={scatter3} cam={startCam} {camKey} {free} {mac} hidden={glLost} label={plotLabel} {colorName} oncam={onCam} onlost={onGlLost} onfail={onGlFail} intro={introNow} onintro={() => (introNow = false)} />
       {#if glLost && lost2}
         <Plot2 scatter={lost2} {free} touch={coarse} {mac} label={plotLabel} {colorName} />
       {/if}

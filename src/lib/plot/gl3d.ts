@@ -227,6 +227,8 @@ export class Scatter3D {
   /** the camera still shows the framing of the data (the user hasn't moved it): a resize re-frames */
   private framed = true;
   private anim: { from: CameraState; to: CameraState; t0: number } | null = null;
+  /** opt-in (turnIn): a turn onto the home camera; its clock starts at the first frame with points */
+  private turn: { by: number; ms: number; t0: number | null; done?: (finished: boolean) => void } | null = null;
   private spin = 0;
   private style: Style | null = null;
   private hoverI = -1;
@@ -445,6 +447,7 @@ export class Scatter3D {
   }
 
   private go(c: CameraState, animate: boolean) {
+    this.stopTurn();
     this.framed = true;
     const to: CameraState = { ...c, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, c.dist)), target: [...c.target] as Vec3 };
     if (animate && !sameCamera(this.cam, to)) this.anim = { from: this.cam, to, t0: performance.now() };
@@ -458,6 +461,43 @@ export class Scatter3D {
   /** The framing of the data from the default angle (the `home` option's camera, when given). */
   reset(animate = true) {
     this.go(this.homeCam(), animate);
+  }
+
+  /** Opt-in (the embed's intro, SPEC §2.11): turn onto the home camera, starting `by` radians of yaw before it and easing
+   *  out over `ms` from the first frame with points. Pitch and zoom stay the home camera's, and so does the end after a
+   *  resize. Any input stops it where it is (`done(false)`); its end lands exactly on home (`done(true)`). */
+  turnIn(by: number, ms: number, done?: (finished: boolean) => void) {
+    this.anim = null;
+    this.turn = { by, ms: Math.max(1, ms), t0: null, done };
+    this.framed = true;
+    this.clearHover();
+    this.render();
+  }
+
+  /** Whether a turnIn is running. */
+  get turning(): boolean {
+    return !!this.turn;
+  }
+
+  /** Stop a turnIn where it is: the camera has left home (`done(false)`). */
+  stopTurn() {
+    const t = this.turn;
+    if (!t) return;
+    this.turn = null;
+    this.framed = false;
+    this.render();
+    t.done?.(false);
+  }
+
+  /** End a turnIn now: the camera on home (`done(true)`). */
+  finishTurn() {
+    const t = this.turn;
+    if (!t) return;
+    this.turn = null;
+    this.cam = this.homeCam();
+    this.framed = true;
+    this.render();
+    t.done?.(true);
   }
 
   // ---- picking
@@ -500,6 +540,19 @@ export class Scatter3D {
     const dt = this.last ? now - this.last : 0;
     this.last = now;
     let more = false;
+    const tw = this.turn;
+    if (tw && this.n) {
+      tw.t0 ??= now;
+      const t = Math.min(1, Math.max(0, (now - tw.t0) / tw.ms));
+      const home = this.homeCam();
+      // ease-out (cubic), onto home exactly at the end
+      this.cam = t >= 1 ? home : { ...home, yaw: home.yaw - tw.by * Math.pow(1 - t, 3) };
+      if (t >= 1) {
+        this.turn = null;
+        this.framed = true;
+        tw.done?.(true);
+      } else more = true;
+    }
     if (this.anim) {
       const t = Math.min(1, (now - this.anim.t0) / EASE_MS);
       const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -669,6 +722,7 @@ export class Scatter3D {
   private stopAnim() {
     this.anim = null;
     this.spin = 0;
+    this.stopTurn();
   }
 
   /** a touch pointer while one finger is left to the page (gestures.touch 'two'): where it went down */
@@ -820,7 +874,7 @@ export class Scatter3D {
     this.hoverFrame = requestAnimationFrame(() => {
       this.hoverFrame = 0;
       const q = this.hoverWant;
-      if (!q || this.dragging || this.anim || this.spin || this.lost || this.dead) return;
+      if (!q || this.dragging || this.anim || this.turn || this.spin || this.lost || this.dead) return;
       const t0 = performance.now();
       const i = this.pick(q.x, q.y);
       this.lastPickMs = performance.now() - t0;

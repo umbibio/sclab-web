@@ -3,7 +3,8 @@
      an axis gizmo in the corner. Without WebGL2 a quiet message instead. `memo` keeps the camera while the tab is
      hidden (and brings a pinned view's): null while it shows the framing of the data.
      Opt-in, for the embed (SPEC §2.11; the app leaves them out): `gestures` (its wheel and touch rules), `home` (its
-     starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost` and `onfail`. -->
+     starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost`, `onfail` and `intro` (a turn onto
+     the starting camera when the points are first set). -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -37,6 +38,7 @@
     touchAction,
     onlost,
     onfail,
+    intro,
   }: {
     x: Float32Array;
     y: Float32Array;
@@ -80,6 +82,8 @@
     onlost?: (lost: boolean) => void;
     /** opt-in: no context could be made (instead of the "3D needs WebGL2" line) */
     onfail?: () => void;
+    /** opt-in (the embed): a turn onto the home camera when the points are first set (gl3d turnIn), read once */
+    intro?: { by: number; ms: number; done?: (finished: boolean) => void };
   } = $props();
 
   const supported = typeof document === 'undefined' ? true : webgl2Available();
@@ -196,6 +200,10 @@
       if (m.cam && (m.camKey === key || m.camKey === ZOOM_PENDING)) r.setCamera(m.cam as CameraState);
       m.camKey = key;
     }
+    if (lastKey === undefined) {
+      const t = untrack(() => intro);
+      if (t) r.turnIn(t.by, t.ms, t.done);
+    }
     lastKey = key;
   });
 
@@ -228,6 +236,16 @@
   /** Frame the data again from the default angle (double-click does the same). */
   export function resetView() {
     r?.reset(true);
+  }
+
+  /** Stop the intro turn where it is (any input). */
+  export function stopTurn() {
+    r?.stopTurn();
+  }
+
+  /** End the intro turn on the home camera (the plot left the screen). */
+  export function finishTurn() {
+    r?.finishTurn();
   }
 
   export function camera(): CameraState | null {

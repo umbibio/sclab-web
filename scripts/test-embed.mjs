@@ -637,7 +637,7 @@ function hostScript(code) {
 }
 
 // ---------------------------------------------------------------- 3D embeddings (SPEC §2.11)
-// params: dims of 2 or 3, cam parsed, clamped and written back; the payload's 3D; resolving against small-3d; the
+// params: dims of 2 or 3, cam parsed, clamped and written back, intro 0 or 1; the payload's 3D; resolving against small-3d; the
 // switch; the components drawn without WebGL; the camera's math and keys; the renderer (a fake WebGL2 context): no
 // context, a lost and restored context, the GL objects freed across many view changes, the camera kept across Enlarge,
 // the embed's gestures (and the app's left as they were).
@@ -658,6 +658,14 @@ function hostScript(code) {
   const rp = E.readParams('#src=https://a.example.org/x.zarr&basis=umap3d&cam=60,-15,1.5', '?cam=1,2,3');
   eq([rp.params.cam, rp.params.basis], ['60,-15,1.5', 'umap3d'], 'cam read from the fragment (wins over the query)');
   eq(E.serialize({ cam: '60,-15,1.5', dims: '1,2,3', basis: 'X_umap3d', src: 'https://a.example.org/x.zarr' }), 'src=https://a.example.org/x.zarr&basis=X_umap3d&dims=1,2,3&cam=60,-15,1.5', 'cam written after dims, , kept');
+  // intro: 0 or 1; 1 is the default and never written, only intro=0
+  eq([E.cleanValue('intro', '0'), E.cleanValue('intro', '1')], ['0', undefined], 'intro: 0 kept, 1 (the default) not written');
+  for (const bad of ['2', '00', 'no', 'false', '-0', '0.0', ' 1 x'])
+    eq(E.cleanValue('intro', bad), undefined, `intro refused: ${bad}`);
+  eq(E.readParams('#src=https://a.example.org/x.zarr&intro=0', '').params.intro, '0', 'intro=0 read');
+  eq(E.readParams('#src=https://a.example.org/x.zarr&intro=1', '').params.intro, undefined, 'intro=1 read as the default');
+  eq(E.serialize({ intro: '0', cam: '60,-15,1.5', src: 'https://a.example.org/x.zarr' }), 'src=https://a.example.org/x.zarr&cam=60,-15,1.5&intro=0', 'intro written after cam');
+  eq([E.introPlays(undefined, false, false), E.introPlays('0', false, false), E.introPlays(undefined, true, false), E.introPlays(undefined, false, true)], [true, false, false, false], 'intro plays: on by default; off with intro=0, under reduced motion, in a hidden tab');
   ok(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,10,NaN', dims: '1,2,3' } }).params.cam === undefined, 'set message: a bad cam dropped');
   eq(E.parseHostMessage({ sclab: 1, type: 'set', params: { cam: '10,100,2' } }).params, { cam: '10,88,2' }, 'set message: cam clamped');
 
@@ -666,6 +674,7 @@ function hostScript(code) {
   const base = { src: 'https://a.example.org/x.zarr', cam: '60,-15,1.5' };
   eq(E.serialize(E.shownParams(s3, base)), 'src=https://a.example.org/x.zarr&plot=embedding&basis=X_umap3d&cam=60,-15,1.5&color=cell_type', '3D of a 3-component basis: no dims, the camera');
   eq(E.shownParams(s3, { ...base, cam: '30,20,1' }).cam, undefined, 'the default camera is not written');
+  eq([E.shownParams(s3, { ...base, intro: '0' }).intro, E.shownParams(s3, { ...base, intro: '1' }).intro, E.shownParams(s3, base).intro], ['0', undefined, undefined], 'intro=0 written back (Explore, the view message), never intro=1');
   eq(E.shownParams({ ...s3, dims: [1, 2] }, base), { src: base.src, plot: 'embedding', basis: 'X_umap3d', dims: '1,2', color: 'cell_type' }, '2D of a 3-component basis: dims=1,2, no camera');
   eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2, 3] }, base).dims, '1,2,3', '3D of a longer basis: dims=1,2,3');
   eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2] }, base).dims, undefined, '2D of a longer basis: the default, not written');
@@ -927,6 +936,107 @@ function hostScript(code) {
   appCv.ls.get('wheel')[0](awe);
   ok(awe.prevented, 'the app: a plain wheel zooms (as before)');
   app.destroy();
+
+  // the intro turn (§2.11), on a fake clock: 180° of azimuth onto the starting camera over 3 s, ease-out; elevation and
+  // zoom fixed; any input stops it where it is; off the screen it ends on the start; a resize keeps the end; no replay
+  {
+    const read = (f) => readFileSync(join(root, f), 'utf8');
+    const [plot3dSrc, embedSrc, scatter3dSrc] = [read('src/embed/Plot3D.svelte'), read('src/embed/Embed.svelte'), read('src/lib/ui/plot/Scatter3D.svelte')];
+    const tick = (now) => {
+      for (let i = 0; i < 5 && frames.length; i++) {
+        const fs = frames;
+        frames = [];
+        fs.forEach((f) => f(now));
+      }
+    };
+    const az = (r) => E.fromCamera(r.getCamera(), r.fitDistance()).az;
+    const turnOf = () => {
+      const x = make();
+      const ends = [];
+      x.r.turnIn(Math.PI * (E.INTRO_DEG / 180), E.INTRO_MS, (f) => ends.push(f));
+      return { ...x, ends };
+    };
+    eq([E.INTRO_DEG, E.INTRO_MS], [180, 3000], 'intro: 180° over 3 s');
+    let t = turnOf();
+    ok(t.r.turning && t.r.atHome, 'intro: turning, and no Reset view while it turns');
+    tick(10_000);
+    eq(Math.round(az(t.r)), 45 - 180, 'intro: starts 180° of azimuth before the start (its clock from the first frame)');
+    tick(10_000 + 1500);
+    eq(+az(t.r).toFixed(6), 45 - 180 * 0.125, 'intro: ease-out (half the time, 7/8 of the way)');
+    const mid = E.fromCamera(t.r.getCamera(), t.r.fitDistance());
+    eq([+mid.el.toFixed(6), +mid.zoom.toFixed(6)], [10, 2], 'intro: elevation and zoom stay');
+    tick(10_000 + 2999);
+    ok(t.r.turning && t.ends.length === 0, 'intro: still turning before 3 s');
+    tick(10_000 + 3000);
+    const home = E.toCamera(start, t.r.fitDistance(), t.r.getCamera().target);
+    ok(!t.r.turning && t.ends.join() === 'true' && t.r.atHome, 'intro: ends at 3 s (done)');
+    ok(t.r.getCamera().yaw === home.yaw && t.r.getCamera().pitch === home.pitch && t.r.getCamera().dist === home.dist, 'intro: lands exactly on cam');
+    eq(camOf(t.r), '45,10,2', 'intro: on the starting camera');
+    t.r.destroy();
+
+    // a press stops it at once; the camera stays where it was (Reset view shows), and no later frame moves it
+    t = turnOf();
+    tick(0);
+    tick(1000);
+    const at = t.r.getCamera().yaw;
+    t.cv.fire('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 5, clientY: 5, button: 0, shiftKey: false });
+    tick(1100);
+    tick(5000);
+    ok(t.ends.join() === 'false' && !t.r.turning && t.r.getCamera().yaw === at && !t.r.atHome, 'intro: a press stops it where it is');
+    t.r.destroy();
+    // a zooming wheel, two fingers, a key step (setCamera), Reset view: each stops it
+    const stops = {
+      'Ctrl + wheel': (x) => x.cv.ls.get('wheel')[0](wheelEv({ ctrlKey: true })),
+      'two fingers': (x) => {
+        x.cv.fire('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 5, clientY: 5, button: 0 });
+        x.cv.fire('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 50, clientY: 5, button: 0 });
+      },
+      'a key': (x) => x.r.setCamera(E.toCamera(E.keyStep(E.fromCamera(x.r.getCamera(), x.r.fitDistance()), 'ArrowLeft'), x.r.fitDistance(), x.r.getCamera().target), true),
+      'the switch or a picker (Plot3D: any input in the embed)': (x) => x.r.stopTurn(),
+    };
+    for (const [name, go] of Object.entries(stops)) {
+      t = turnOf();
+      tick(0);
+      tick(800);
+      go(t);
+      ok(t.ends.join() === 'false' && !t.r.turning, `intro: stopped by ${name}`);
+      t.r.destroy();
+    }
+    // Reset view: straight to the starting camera, no replay
+    t = turnOf();
+    tick(0);
+    tick(500);
+    t.r.reset(false);
+    tick(600);
+    tick(4000);
+    ok(t.ends.join() === 'false' && !t.r.turning && camOf(t.r) === '45,10,2', 'intro: Reset view goes straight to the start, no replay');
+    t.r.destroy();
+    // off the screen (or a hidden tab): it jumps to the end
+    t = turnOf();
+    tick(0);
+    tick(700);
+    t.r.finishTurn();
+    ok(t.ends.join() === 'true' && !t.r.turning && camOf(t.r) === '45,10,2' && t.r.atHome, 'intro: off the screen, the camera jumps to the end');
+    t.r.destroy();
+    // Enlarge mid-turn: it lands on the start at the new size; a resize after it doesn't replay it
+    t = turnOf();
+    tick(0);
+    tick(1000);
+    t.r.resize(1200, 800, 2);
+    tick(3000);
+    eq([camOf(t.r), t.ends.join()], ['45,10,2', 'true'], 'intro: a resize mid-turn (Enlarge) still lands on cam');
+    t.r.resize(720, 480, 1);
+    tick(3100);
+    tick(9000);
+    ok(!t.r.turning && t.ends.length === 1 && camOf(t.r) === '45,10,2', 'intro: Enlarge after it: no replay');
+    t.r.destroy();
+    // the plot's input listeners stop it: in the embed's Plot3D (any input in the frame) and in the renderer
+    ok(/\['pointerdown', 'touchstart', 'wheel', 'keydown'\]/.test(plot3dSrc) && /addEventListener\(k, stop, opts\)/.test(plot3dSrc), 'Plot3D: a pointer, a touch, a wheel or a key anywhere in the embed stops the turn');
+    ok(/visibilitychange/.test(plot3dSrc) && /IntersectionObserver\(\(es\) => es\.some\(\(e\) => !e\.isIntersecting\) && end\(\)\)/.test(plot3dSrc), 'Plot3D: a hidden tab or the plot off the screen ends it');
+    ok(/const introOpt = untrack\(\(\) => intro\)/.test(plot3dSrc) && /onintro\?\.\(\)/.test(plot3dSrc), 'Plot3D: intro read once, taken when it mounts');
+    ok(/introNow = !introSpent && !!built\.scatter3 && introPlays\(/.test(embedSrc) && /introSpent = true;/.test(embedSrc), 'Embed: the intro only with the first plot drawn, and only in 3D (not 2D to 3D, not the fallback)');
+    ok(/if \(lastKey === undefined\) \{\s*const t = untrack\(\(\) => intro\);/.test(scatter3dSrc), 'Scatter3D.svelte: the turn once, when the points are first set');
+  }
 
   // many view changes: every buffer, array and program made is freed, the context given back, no listener left
   const c0 = { ...count };
