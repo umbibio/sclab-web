@@ -1,6 +1,7 @@
-// Every cap the reader applies, in one place. The values are the "proposed" ones of the embed spec
-// (sclab-web-mockups/embed-viewer/SPEC.md §2.6, §5), measured on synthetic stores in MEASUREMENTS.md. A caller may
-// pass its own (open(url, { limits })); anything left out keeps the default.
+// Every cap the reader applies, in one place. The embed's limits (cells, bytes and decoded bytes per plot, the gene cap,
+// the zarr.json timeout, the request deadline) were confirmed by the user on 2026-12-27 (embed spec,
+// sclab-web-mockups/embed-viewer/SPEC.md §4), measured on synthetic stores in MEASUREMENTS.md. A caller may pass its own
+// (open(url, { limits })); anything left out keeps the default.
 
 export interface Limits {
   /** cells (the obs index's length): over this a store is "too large to preview" (open() still answers, flagged) */

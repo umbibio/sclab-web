@@ -1,5 +1,6 @@
-// The embed's own timings and sizes (SPEC.md §2; "proposed" there), and the deploy's addresses. The reader's caps
-// (cells, bytes, the gene cap, the request timeout) are in packages/anndata-zarr/src/limits.ts.
+// The embed's own timings and sizes (SPEC.md §2; "Still loading" after 5 s confirmed by the user on 2026-12-27), and
+// the deploy's addresses. The reader's caps (cells, bytes, the gene cap, the request timeout) are in
+// packages/anndata-zarr/src/limits.ts.
 
 /** "Still loading · <host> is slow" after this long (ms) */
 export const STILL_LOADING_MS = 5_000;

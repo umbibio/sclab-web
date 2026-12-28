@@ -1,6 +1,6 @@
-// Measurements for the embed's proposed caps and timeouts (SPEC.md §5): time to the first plot's data, bytes and
-// requests, CPU for fetching and decoding, memory, and the compute before drawing (encode, the hover grid, a 1D model),
-// on synthetic stores of 20k, 100k and 500k cells (scripts/gen-zarr-fixtures.py --sizes-only), served locally with
+// Measurements for the embed's caps and timeouts (SPEC.md §5; confirmed by the user on 2026-12-27): time to the first
+// plot's data, bytes and requests, CPU for fetching and decoding, memory, and the compute before drawing (encode, the
+// hover grid, a 1D model), on synthetic stores of 20k, 100k and 500k cells (scripts/gen-zarr-fixtures.py --sizes-only), served locally with
 // and without a throttled link. Node only: the canvas drawing itself is not measured here.
 //
 //   node scripts/measure-embed.mjs [FIXTURES_DIR] [--sizes 20000,100000,500000] [--profiles local,fast,4g,slow] [--json OUT]

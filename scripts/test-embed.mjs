@@ -191,6 +191,10 @@ async function openFx(name, limits) {
   eq(C('not a url').fail.code, 'not-https', 'not an address');
   for (const a of ['https://localhost/a.zarr', 'https://127.0.0.1/a.zarr', 'https://[::1]/a.zarr', 'https://10.0.0.2/a.zarr', 'https://192.168.1.5/a.zarr', 'https://169.254.169.254/latest', 'https://0x7f000001/a.zarr', 'https://nas.local/a.zarr', 'https://router.lan/a.zarr', 'https://intranet/a.zarr', 'https://x.blocked.example.org/a.zarr'])
     eq(C(a).fail?.code, 'blocked', `blocked: ${a}`);
+  for (const a of ['https://10.0.0.1.nip.io/a.zarr', 'https://192-168-1-5.sslip.io/a.zarr', 'https://x.xip.io/a.zarr', 'https://readme.localtest.me/a.zarr', 'https://lvh.me/a.zarr', 'https://10.0.0.1.traefik.me/a.zarr', 'https://minio.data.svc/a.zarr'])
+    eq(C(a).fail, { code: 'blocked', host: new URL(a).host }, `wildcard DNS: the blocked state, no request: ${a}`);
+  eq(E.checkSrc('https://10.0.0.1.nip.io/a.zarr', []).fail?.code, 'blocked', 'wildcard DNS blocked without a deploy list');
+  eq(E.exploreSource('https://data.example.org/a.zarr', 'https://10.0.0.1.nip.io/a.zarr', []), 'https://data.example.org/a.zarr', 'Explore never opens a wildcard DNS address');
   eq(C('https://data.example.org/atlas.h5ad').fail, { code: 'not-zarr', host: 'data.example.org', h5ad: true }, '.h5ad: not Zarr, no request');
   eq(C('https://data.example.org/atlas.h5').fail, { code: 'not-zarr', host: 'data.example.org', h5ad: false }, '.h5: not Zarr');
   eq(C('https://data.example.org:8443/a.zarr'), { ok: true, url: 'https://data.example.org:8443/a.zarr', host: 'data.example.org:8443' }, 'the host with its port');

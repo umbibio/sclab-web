@@ -1,7 +1,7 @@
 # Measurements
 
-For the embed's proposed values (SPEC.md §2.6, §5): the cell cap, the gene cap for stores by cell, the 8 s timeout,
-5 s for "Still loading". Measured 2026-12-27 in Node 26 (no browser; the canvas drawing itself is not in these numbers)
+For the embed's limits (SPEC.md §2.6, §5), confirmed by the user on 2026-12-27: the cell cap, the gene cap for stores by
+cell, the 8 s timeout, 5 s for "Still loading". Measured 2026-12-27 in Node 26 (no browser; the canvas drawing itself is not in these numbers)
 with `scripts/measure-embed.mjs`, on synthetic stores from `scripts/gen-zarr-fixtures.py --sizes-only` (2,000 genes,
 3% nonzero, 11 obs columns, X_umap and a 20-component X_pca), served by `scripts/zarr-fixture-server.mjs` on this
 machine. Rerun: `node --expose-gc scripts/measure-embed.mjs [--sizes …] [--profiles …]`.
@@ -49,7 +49,10 @@ one gene (process RSS moved too little to read).
 
 ## What the numbers set (limits.ts)
 
-| Value | Proposed in the spec | Set | Why |
+Final, confirmed by the user on 2026-12-27: the cell cap, bytes and decoded bytes per view (per plot), the gene cap,
+"Still loading" after 5 s, the 8 s timeout and the 60 s request deadline.
+
+| Value | In the spec | Set | Why |
 | --- | --- | --- | --- |
 | Cell cap (`maxCells`) | – | 1,000,000 | 500k cells: first plot under 1 s on a fast link, 3 s on 4G, 4 MB per view; 1M about twice that. Over it the embed says "Too large to preview" and offers the viewer |
 | Gene cap for stores by cell (`maxCellOrderedGeneBytes`) | – | 16 MB decoded X | 16 MB of X: about 2 s for the first gene on a fast link, 7 s on 4G (the 20k store's 9.7 MB: 1.3 s / 4.5 s). The 100k store's 48 MB took 6 s / 22 s: over the cap, "Gene plots need a gene-indexed copy" |
