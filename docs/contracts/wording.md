@@ -94,7 +94,7 @@ The error's type (`FileIncomplete`) is not shown.
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
 | a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
-| a store at an address without .zarr | `Zarr store found · the app opens Zarr addresses ending in .zarr only` |
+| a store at an address without .zarr | `Zarr store found · the address must end in .zarr for now` |
 
 No file type is refused from the address: any https address that isn't an `.h5ad` or `.h5` is checked as a Zarr store
 after Open.

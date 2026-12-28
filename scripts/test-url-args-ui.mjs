@@ -538,7 +538,7 @@ await runtime.boot();
   answers.set('https://data.example.org/page.zarr/.zmetadata', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
   await refusedAfterOpen('https://data.example.org/page.zarr', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'a .zarr answering HTML (an SPA host)', [G('https://data.example.org/page.zarr/zarr.json'), G('https://data.example.org/page.zarr/.zmetadata')]);
   answers.set('https://data.example.org/stores/v3/zarr.json', STORE);
-  await refusedAfterOpen('https://data.example.org/stores/v3?x=1', 'Zarr store found · the app opens Zarr addresses ending in .zarr only', 'a store at an address without .zarr', [G('https://data.example.org/stores/v3/zarr.json')]);
+  await refusedAfterOpen('https://data.example.org/stores/v3?x=1', 'Zarr store found · the address must end in .zarr for now', 'a store at an address without .zarr', [G('https://data.example.org/stores/v3/zarr.json')]);
   answers.set('https://data.example.org/nocons.zarr/zarr.json', { status: 200, text: 'OK', body: JSON.stringify({ zarr_format: 3, node_type: 'group' }) });
   await refusedAfterOpen('https://data.example.org/nocons.zarr', 'No consolidated metadata · write with sclab.io.write_web_zarr', 'no consolidated metadata', [G('https://data.example.org/nocons.zarr/zarr.json')]);
   answers.set('https://data.example.org/err.zarr/zarr.json', { status: 500, text: 'Internal Server Error' });

@@ -18,7 +18,7 @@ export const URL_ARGS_TEXT = {
   /** a Zarr v3 store without consolidated metadata (the URL tab's words) */
   noConsolidated: 'No consolidated metadata · write with sclab.io.write_web_zarr',
   /** a Zarr store at an address whose path doesn't end in .zarr: sclab.io reads Zarr by that suffix */
-  zarrSuffix: 'Zarr store found · the app opens Zarr addresses ending in .zarr only',
+  zarrSuffix: 'Zarr store found · the address must end in .zarr for now',
   /** a check that got no answer in time */
   noAnswer: 'No answer',
   serverTitle: 'Connect to this server?',
