@@ -13,7 +13,7 @@
   import Scatter3D from '../lib/ui/plot/Scatter3D.svelte';
   import type { CameraState, Gestures } from '../lib/plot/gl3d';
   import { fmtValue } from '../lib/plot/encode';
-  import { toCamera, fromCamera, keyStep, INTRO_DEG, INTRO_MS, type Cam } from './cam';
+  import { toCamera, fromCamera, keyStep, INTRO_DEG, INTRO_MS, CAM_DEFAULT, type Cam } from './cam';
   import { dotSize, type Scatter3Model } from './draw';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I } from './icons';
@@ -88,6 +88,9 @@
   };
   /** prefers-reduced-motion: Reset view and the keys go straight to the camera (no glide) */
   const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** zoom 1 is the data at 85% of the short side from the default view (30, 20), whatever `cam` turns to: a written
+   *  `cam` opens the same view again */
+  const fitAngles = (({ yaw, pitch }) => ({ yaw, pitch }))(toCamera(CAM_DEFAULT, 1));
   /** home: the starting camera, its zoom on the data's framing */
   const home = (fit: CameraState): CameraState => toCamera(cam, fit.dist, fit.target);
 
@@ -202,6 +205,7 @@
     {onfail}
     intro={introOpt}
     {dotSize}
+    {fitAngles}
     {still}
   />
   {#if tip}

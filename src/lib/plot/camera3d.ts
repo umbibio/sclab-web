@@ -121,6 +121,68 @@ export function homeDist(radius: number, aspect: number): number {
   return (radius * 1.08) / Math.sin(Math.atan(t));
 }
 
+/** The share of the view's short side the data fills at zoom 1, as 2D fills its plot. */
+export const FIT_FILL = 0.85;
+/** the points fitDist looks at, at most (evenly spread) */
+const FIT_SAMPLE = 5_000;
+
+/**
+ * The distance at which the data, seen from (yaw, pitch) toward the origin (the data's center), fills `fill` of the
+ * view's short side, as 2D fills its plot: the nearest distance at which the projected extent (the 0.5–99.5th
+ * percentiles, the robust bounds `normalize` keeps) on each screen axis is at most `fill` of the short side, and the
+ * data stays on screen. Perspective included; on at most FIT_SAMPLE points; it doesn't depend on the view's size
+ * (the short side always spans TAN_HALF). 0 without points.
+ */
+export function fitDist(pos: Float32Array, yaw: number, pitch: number, fill = FIT_FILL): number {
+  const n = Math.floor(pos.length / 3);
+  const { right, up, fwd } = basis({ yaw, pitch, dist: 1, target: [0, 0, 0] });
+  const step = Math.max(1, Math.ceil(n / FIT_SAMPLE));
+  const m = Math.ceil(n / step);
+  const ar = new Float64Array(m);
+  const au = new Float64Array(m);
+  const toEye = new Float64Array(m);
+  let k = 0;
+  let far = 0;
+  for (let i = 0; i < n; i += step) {
+    const x = pos[3 * i];
+    const y = pos[3 * i + 1];
+    const z = pos[3 * i + 2];
+    // not drawn (the OFF sentinel)
+    if (!(Math.abs(x) < 1e29 && Math.abs(y) < 1e29 && Math.abs(z) < 1e29)) continue;
+    ar[k] = x * right[0] + y * right[1] + z * right[2];
+    au[k] = x * up[0] + y * up[1] + z * up[2];
+    toEye[k] = -(x * fwd[0] + y * fwd[1] + z * fwd[2]);
+    // a distance that surely fits: every point within `fill` of the half view
+    far = Math.max(far, toEye[k] + Math.max(Math.abs(ar[k]), Math.abs(au[k])) / (fill * TAN_HALF));
+    k++;
+  }
+  if (!k) return 0;
+  const s = new Float64Array(k);
+  const lo = Math.floor(0.005 * (k - 1));
+  const hi = Math.ceil(0.995 * (k - 1));
+  const fits = (d: number) => {
+    for (const a of [ar, au]) {
+      for (let i = 0; i < k; i++) {
+        const depth = d - toEye[i];
+        s[i] = depth > 1e-6 ? a[i] / depth : a[i] >= 0 ? Infinity : -Infinity;
+      }
+      s.sort();
+      if (s[hi] - s[lo] > 2 * fill * TAN_HALF || Math.max(-s[lo], s[hi]) > 0.96 * TAN_HALF) return false;
+    }
+    return true;
+  };
+  let b = clamp(far, DIST_MIN, DIST_MAX);
+  if (!fits(b)) return b;
+  let a = DIST_MIN;
+  // in log distance: ~0.3% after 24 halvings
+  for (let it = 0; it < 24; it++) {
+    const mid = Math.sqrt(a * b);
+    if (fits(mid)) b = mid;
+    else a = mid;
+  }
+  return b;
+}
+
 export function homeCamera(radius: number, aspect: number): CameraState {
   return { ...HOME_ANGLES, dist: homeDist(radius, aspect), target: [0, 0, 0] };
 }

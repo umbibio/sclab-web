@@ -6,7 +6,9 @@
      starting camera), `keepZoom` (a resize keeps the zoom), `touchAction`, `onlost`, `onfail` (also when WebGL2 is
      missing at mount), `intro` (a turn onto the starting camera when the points are first set), `dotSize` and `still`
      (no glides). Dots: the 2D base size for the cells and the area (autoMarkerSize × markerSize), the gene's size
-     bucket, then a mild depth cue (0.8–1.2×, camera3d depthScale); a zoom doesn't grow them. -->
+     bucket, then a mild depth cue (0.8–1.2×, camera3d depthScale; none for NA and a gene's zeros, which keep the 2D
+     grey unfaded), at least 2.5 px; a zoom doesn't grow them. Zoom 1 frames the data at 85% of the short side
+     (camera3d fitDist; `fitAngles` opts in to other reference angles). -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -43,6 +45,7 @@
     intro,
     dotSize,
     still,
+    fitAngles,
   }: {
     x: Float32Array;
     y: Float32Array;
@@ -92,6 +95,8 @@
     dotSize?: (n: number, w: number, h: number) => number;
     /** opt-in: no glides (prefers-reduced-motion) */
     still?: () => boolean;
+    /** opt-in: the angles zoom 1 is fitted from (gl3d fitAngles) */
+    fitAngles?: { yaw: number; pitch: number };
   } = $props();
 
   const supported = typeof document === 'undefined' ? true : webgl2Available();
@@ -183,6 +188,7 @@
         home: untrack(() => home) ? (fit) => home!(fit) : undefined,
         keepZoom: untrack(() => keepZoom),
         still: untrack(() => still) ? () => still!() : undefined,
+        fitAngles: untrack(() => fitAngles),
         onlost: (lost) => onlost?.(lost),
       });
     } catch {

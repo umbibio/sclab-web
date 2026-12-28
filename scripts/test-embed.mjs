@@ -1144,6 +1144,97 @@ function hostScript(code) {
       eq(sizes(1), [18, 18, 15, 12, 12], `${name}: the gene's largest bucket (1.5×), then the depth cue`);
       r.destroy();
     }
+    // framing: at the default camera the data's projected extent is about 85% of the short side (2D fills about as
+    // much), for the app and the embed, wide and tall plots, round and clustered data; a resize keeps it
+    {
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+      const clusters = (n) => {
+        const P = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+        const c = Array.from({ length: 8 }, () => [gauss() * 6, gauss() * 6, gauss() * 4]);
+        for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) P[k][i] = c[i % 8][k] + gauss();
+        return P;
+      };
+      const extentOf = (r, n) => {
+        const xs = [];
+        const ys = [];
+        for (let i = 0; i < n; i++) {
+          const p = r.screenOf(i);
+          if (p) xs.push(p.x), ys.push(p.y);
+        }
+        const q = (a, f) => a.sort((u, v) => u - v)[Math.floor(f * (a.length - 1))];
+        return Math.max(q(xs, 0.995) - q(xs, 0.005), q(ys, 0.995) - q(ys, 0.005));
+      };
+      for (const [dname, data, n] of [
+        ['round data', pts(2000), 2000],
+        ['clustered data', clusters(2000), 2000],
+      ])
+        for (const [name, opts] of [
+          ['the app', {}],
+          ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) }],
+        ])
+          for (const [w, h] of [
+            [720, 480],
+            [390, 844],
+          ]) {
+            const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), ...opts });
+            r.resize(w, h, 1);
+            r.setPoints(...data);
+            const f = extentOf(r, n) / Math.min(w, h);
+            ok(f > 0.8 && f < 0.88, `${name}, ${dname}, ${w} × ${h}: the default camera fills ${(f * 100).toFixed(1)}% of the short side (about 85)`);
+            r.destroy();
+          }
+      // zoom 1 is the fit: cam written back and read again opens the same view; reset goes back to it
+      const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), home: (fit) => E.toCamera({ az: 120, el: -30, zoom: 1.7 }, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) });
+      r.resize(720, 480, 1);
+      r.setPoints(...clusters(2000));
+      eq(camOf(r), '120,-30,1.7', 'a cam of other angles: the zoom read against the same fit (written back as it came)');
+      r.resize(1200, 800, 2);
+      eq(camOf(r), '120,-30,1.7', 'the same after Enlarge');
+      r.setCamera(E.toCamera({ az: 0, el: 0, zoom: 3 }, r.fitDistance()));
+      r.reset(false);
+      eq(camOf(r), '120,-30,1.7', 'Reset view: back to that camera');
+      r.destroy();
+    }
+
+    // a gene's zeros (and NA): the 2D grey as it is, no depth cue and no fading; every dot at least 2.5 px
+    {
+      eq(E.MIN_DOT_PX, 2.5, 'the smallest dot: 2.5 CSS px');
+      const r = mk({});
+      r.setStyle({ size: 4, theme, labels: ['1', '2', '3'], cue: 0.4 });
+      const d = r.getCamera().dist;
+      const R = r.radius;
+      const bk = new Uint8Array(500).fill(7);
+      bk[1] = 0;
+      const behind = new Uint8Array(500);
+      behind[1] = 1;
+      behind[2] = 1;
+      bk[2] = 4;
+      r.setColors(new Uint8Array(2000).fill(200), bk, behind);
+      const at = (i) => [d - R, d, d + R].map((w) => +r.drawnSize(i, w).toFixed(6));
+      eq(at(2), [4.2, 4.2, 4.2], 'a zero (or NA) dot: no depth cue (4 × 1.05, near or far)');
+      eq(at(1), [2.5, 2.5, 2.5], 'a zero in the least bucket (4 × 0.3 = 1.2): 2.5 px, the least');
+      eq(at(3), [7.2, 6, 4.8], 'a valued dot: the depth cue (4 × 1.5, 1.2× to 0.8×)');
+      r.setStyle({ size: 1, theme, labels: ['1', '2', '3'], cue: 0.4 });
+      eq(at(3), [2.5, 2.5, 2.5], 'a small base (1 px × 1.5 × 0.8–1.2): 2.5 px after every factor');
+      // the pick and the ring use the clamped size: a 1.2 px zero is picked as the 2.5 px dot it is drawn
+      const lone = new E.Scatter3D({ canvas: canvas(), overlay: { ...canvas(), getContext: () => rec }, home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target) });
+      lone.resize(720, 480, 1);
+      lone.setPoints(...P);
+      lone.setStyle({ size: 4, theme, labels: ['1', '2', '3'], cue: 0.4 });
+      lone.setColors(rgba, new Uint8Array([0, 0, 0]), new Uint8Array([1, 0, 0]));
+      eq(+lone.drawnSize(0, lone.getCamera().dist).toFixed(6), 2.5, 'pick: the zero is drawn 2.5 px');
+      arcs.length = 0;
+      lone.setHover(0);
+      flush();
+      ok(arcs.filter((a) => Math.abs(a - (2.5 / 2 + 2)) < 1e-6).length === 2, 'the ring around the 2.5 px dot (2.5 / 2 + 2 px)');
+      lone.destroy();
+      r.destroy();
+      const gl3dSrc = readFileSync(join(root, 'src/lib/plot/gl3d.ts'), 'utf8');
+      ok(/float k = a_aux\.y > 0\.5 \? 1\.0 : mix\(/.test(gl3dSrc) && /v_rgb = mix\(a_color\.rgb, u_bg, d \* u_cue \* \(1\.0 - a_aux\.y\)\);/.test(gl3dSrc), 'shader: zeros and NA without the depth cue and without fading');
+      ok(/clamp\(u_size \* u_f\[int\(a_aux\.x \+ 0\.5\)\] \* k, u_minPs, u_maxPs\)/.test(gl3dSrc), 'shader: at least u_minPs (2.5 CSS px) after every factor');
+    }
     const s3dSrc = readFileSync(join(root, 'src/lib/ui/plot/Scatter3D.svelte'), 'utf8');
     ok(/: autoMarkerSize\(enc\.n, Math\.max\(w, 1\), Math\.max\(h, 1\)\) \* markerSize\);/.test(s3dSrc), "the app's 3D base size: the 2D autoMarkerSize for the cells and the area (× the plot's marker size, as 2D)");
     ok(!/sqrt\(u_dist/.test(readFileSync(join(root, 'src/lib/plot/gl3d.ts'), 'utf8')), 'the old distance scaling (sqrt(dist / w), 0.6–1.8) is gone from the shader');
