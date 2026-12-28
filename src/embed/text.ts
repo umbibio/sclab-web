@@ -74,6 +74,14 @@ export const EMBED_TEXT = {
   cmdZoom: '⌘ + scroll to zoom',
   twoFingers: 'Use two fingers to move the plot',
   tooSmall: `Too small for a plot · 320 × 200${NB}px at least`,
+  /** the dot plot legend's sizes (the app's) */
+  pctExpressing: '% expressing',
+  /** a gene plot without cells to draw (the app's Genes tab) */
+  noCells: 'No cells',
+  /** invented, as the app's Split by limit ("96 groups · 60 at most"): Box and Dot plot over GENE_GROUPS_MAX groups */
+  groupsMax: (n: number, cap: number) => `${n.toLocaleString('en-US')} groups · ${cap} at most`,
+  /** invented: the band when a gene plot is over a bound: the column, then why ("leiden · 120 groups · 100 at most") */
+  overLimit: (name: string, why: string) => `${name} · ${why}`,
   /** invented: the plot's accessible name */
   plotLabel: (what: string) => `Plot · ${what}`,
 } as const;

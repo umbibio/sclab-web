@@ -13,7 +13,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
-import { catColumns, dataSig, genesKey, genesName, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { catColumns, dataSig, genesKey, genesName, logByDefault, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 import { geneLabels } from './geneLabels.svelte';
 import type { SideMemory } from './plotTab';
 
@@ -260,9 +260,8 @@ export function axisIndex(dataKey: string, key: string, width: number): number {
   return i >= 0 && i < width ? i : -1;
 }
 
-/** Count columns: the Genes trend's x on a log axis; the 1D plot drew them on Log before the scales (distWithScale). */
-const LOG_COLUMNS = new Set(['total_counts', 'n_genes_by_counts', 'n_genes', 'n_counts']);
-export const logByDefault = (column: string) => LOG_COLUMNS.has(column);
+// logByDefault (count columns: the Genes trend's x on a log axis) lives in genes.ts (pure: the embed uses it too)
+export { logByDefault };
 
 /** The 1D plot's value scale: as set, else Linear (every axis starts Linear; Log is the user's pick); components are
  *  always Linear (embeddings). */

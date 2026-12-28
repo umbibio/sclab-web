@@ -59,10 +59,20 @@ export async function openDataset(url: string, host: string, o: { blocked: reado
   }
 }
 
-/** Why a read during a view failed: the host stopped answering (Retry), or the data is refused (a cap, a codec). */
-export type ReadFailure = { kind: 'network' | 'refused'; name: string };
+/** A gene plot over the embed's bounds (groups, split values, config.ts): refused before any compute. `text` the
+ *  app's words ("120 groups · 100 at most"). */
+export class TooMany extends Error {
+  constructor(readonly text: string) {
+    super(text);
+  }
+}
+
+/** Why a read during a view failed: the host stopped answering (Retry), the data is refused (a cap, a codec), or the
+ *  plot is over a bound (`text`). */
+export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'limit'; name: string; text: string };
 
 export function readFailure(e: unknown, name: string): ReadFailure {
+  if (e instanceof TooMany) return { kind: 'limit', name, text: e.text };
   return { kind: e instanceof ZarrError && !isNetwork(e) && e.code !== 'http' ? 'refused' : 'network', name };
 }
 

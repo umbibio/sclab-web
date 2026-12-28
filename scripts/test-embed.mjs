@@ -4,7 +4,7 @@
 //   2. host messages: only {sclab: 1, type} of the four host types, every field checked, nothing else (no eval, no
 //      prototype tricks); the parent window only;
 //   3. resolving a view against a store: defaults, names the data lacks (the note), labels-only and gene-copy
-//      stores, no embedding, the stand-ins for the later plot types;
+//      stores, no embedding, the gene plots (Box, Trend, Dot plot: their genes, columns and fallbacks);
 //   4. the load checks and states (§2.6) against the local fixture server: address refusals without a request,
 //      unreachable (no CORS), timeout, HTTP 503, not Zarr, not consolidated, not AnnData, too large;
 //   5. dataset strings are text: no {@html} in the embed but its own icons; the picker and the legend rendered with
@@ -77,6 +77,19 @@ const ok = (v, what) => eq(!!v, true, what);
   const sel = { filters: { leiden: { type: 'in', values: ['1'] } }, shape: null };
   eq(E.shownLink(shown, 'x.zarr', { kind: 'plot', name: 'x', fp: '', sel }).sel, sel, 'Explore passes a selection on unchanged');
   eq(E.shortSays({ kind: 'plot', name: 'x', fp: '', sel }), false, 'with a selection: src + v + view');
+  // the gene plots: Explore opens the app's Genes tab (kind genes); a dot plot its first gene by the same group
+  const base = { ...shown, plot: 'box', basis: null, color: null, gene: 'CD3E', group: 'cell_type', split: 'sample', layer: 'counts' };
+  const lb = E.shownLink(base, 'x.zarr', null);
+  eq([lb.kind, lb.genes], ['genes', { gene: 'CD3E', layer: 'counts', x: 'cell_type', split: 'sample', cells: 'all', o: { fit: 'none', period: null } }], 'box → a Genes tab by the group, split');
+  const pb = E.readParams(`#${E.encodeFragment(lb)}`, '').params;
+  eq([pb.plot, pb.gene, pb.x, pb.split, pb.layer], ['trend', 'CD3E', 'cell_type', 'sample', 'counts'], 'a Genes tab link read back (a box once resolved)');
+  const lt = E.shownLink({ ...base, plot: 'trend', group: null, split: null, x: 'pseudotime', fit: 'none', layer: null }, 'x.zarr', null);
+  eq([lt.kind, lt.genes.x, lt.genes.split, lt.genes.o], ['genes', 'pseudotime', '', { fit: 'none', period: null }], 'trend → a Genes tab along X, its fit');
+  eq(E.readParams(`#${E.encodeFragment(E.shownLink({ ...base, plot: 'trend', group: null, split: null, x: 'pseudotime', fit: 'loess' }, 'x.zarr', null))}`, '').params.fit, 'loess', 'the fit read back');
+  const ld = E.shownLink({ ...base, plot: 'dots', gene: null, genes: ['MS4A1', 'CD3E'], split: null }, 'x.zarr', { kind: 'plot', name: 'x', fp: '', sel });
+  eq([ld.kind, ld.genes.gene, ld.genes.x, ld.genes.split, ld.sel], ['genes', 'MS4A1', 'cell_type', '', sel], 'dots → its first gene by the same group, the selection kept');
+  eq(E.serialize(E.shownParams({ ...base, plot: 'dots', gene: null, genes: ['MS4A1', 'CD3E'], split: null, x: 'pseudotime' }, {})), 'plot=dots&genes=MS4A1,CD3E&group=cell_type&layer=counts', 'dots → short form: genes and group, no X');
+  eq(E.serialize(E.shownParams(base, {})), 'plot=box&gene=CD3E&group=cell_type&split=sample&layer=counts', 'box → short form');
 }
 
 // ---------------------------------------------------------------- 2. host messages
@@ -157,15 +170,53 @@ async function openFx(name, limits) {
   eq([r.shown.x, r.shown.gene], ['pseudotime', null], 'histogram: a number column');
   r = await R({ plot: 'density', group: 'cell_type', split: 'sample' });
   eq([r.shown.group, r.shown.split], ['cell_type', null], 'density by group, no split');
+  eq(E.STAND_IN, undefined, 'no stand-ins: every plot type is drawn');
+  eq(E.DRAWN, ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'], 'every plot type drawn');
+  const RF = async (p, fresh) => {
+    const m = await gm(p);
+    for (const [j, g] of fresh.entries()) if (!m.has(g)) m.set(g, j);
+    return E.resolve(s, p, m, fresh);
+  };
+  const FRESH = ['gene0', 'gene1', 'gene2', 'gene3'];
   r = await R({ plot: 'box', gene: 'gene3' });
-  eq([r.shown.plot, r.shown.gene, r.shown.group], ['violin', 'gene3', 'cell_type'], 'box (later step): a violin of the gene');
-  r = await R({ plot: 'trend', gene: 'gene3', x: 'pseudotime' });
-  eq([r.shown.plot, r.shown.gene], ['embedding', 'gene3'], 'trend (later step): the embedding colored by the gene');
+  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.split, r.shown.genes], ['box', 'gene3', 'cell_type', null, []], 'box: the gene by the first group column');
+  r = await R({ plot: 'box', gene: 'gene3', group: 'leiden', split: 'sample', layer: 'counts' });
+  eq([r.shown.plot, r.shown.group, r.shown.split, r.missing], ['box', 'leiden', 'sample', ['counts']], 'box: group, split, a layer the data lacks');
+  r = await R({ plot: 'box', gene: 'gene3', group: 'cell_type', split: 'cell_type' });
+  eq(r.shown.split, null, 'box: Split by the group column is none');
+  r = await RF({ plot: 'box' }, FRESH);
+  eq([r.shown.plot, r.shown.gene], ['box', 'gene0'], 'box without a gene: the first gene');
+  r = await RF({ plot: 'box', gene: 'NOPE' }, FRESH);
+  eq([r.shown.plot, r.shown.gene, r.missing], ['box', 'gene0', ['NOPE']], 'box with an unknown gene: the first gene, the note');
+  r = await R({ plot: 'box' });
+  eq([r.shown.plot, r.shown.basis], ['embedding', 'X_umap'], 'box with no gene at all: the embedding');
+  r = await R({ plot: 'trend', gene: 'gene3', x: 'total_counts' });
+  eq([r.shown.plot, r.shown.gene, r.shown.x, r.shown.fit, r.shown.group], ['trend', 'gene3', 'total_counts', 'loess', null], 'trend: gene along a number column, LOESS');
+  r = await R({ plot: 'trend', gene: 'gene3', fit: 'none' });
+  eq([r.shown.x, r.shown.fit], ['pseudotime', 'none'], 'trend: a pseudotime first, Fit None');
+  r = await R({ plot: 'trend', gene: 'gene3', fit: 'spline' });
+  eq(r.shown.fit, 'loess', 'trend: a spline shows LOESS');
+  r = await R({ plot: 'trend', gene: 'gene3', x: 'cell_type' });
+  eq([r.shown.plot, r.shown.group, r.shown.x, r.missing], ['box', 'cell_type', null, []], 'trend along a category column (a Genes tab link): a box by it');
+  r = await R({ plot: 'trend', gene: 'gene3', x: 'nope' });
+  eq([r.shown.plot, r.shown.x, r.missing], ['trend', 'pseudotime', ['nope']], 'trend along a column the data lacks: the fresh X, the note');
   r = await R({ plot: 'dots', genes: 'gene1,gene2', group: 'leiden' });
-  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.genes], ['violin', 'gene1', 'leiden', ['gene1', 'gene2']], 'dots (later step): the first gene by the group');
+  eq([r.shown.plot, r.shown.gene, r.shown.group, r.shown.genes], ['dots', null, 'leiden', ['gene1', 'gene2']], 'dots: the genes by the group');
+  r = await R({ plot: 'dots', genes: 'gene1,NOPE,SYM7' });
+  eq([r.shown.genes, r.shown.group, r.missing], [['gene1', 'SYM7'], 'cell_type', ['NOPE']], 'dots: unknown genes left out and named');
+  r = await R({ plot: 'dots', gene: 'gene3' });
+  eq(r.shown.genes, ['gene3'], 'dots from one gene');
+  r = await RF({ plot: 'dots' }, FRESH);
+  eq(r.shown.genes, FRESH, 'dots without genes: the first four');
+  r = await RF({ plot: 'box', genes: 'gene5,gene1' }, FRESH);
+  eq([r.shown.gene, r.shown.genes], ['gene5', []], 'box from a dot plot: its first gene');
+  eq(E.needsFresh(s, { plot: 'dots', genes: 'gene1' }, await gm({ genes: 'gene1' })), false, 'genes known: no fresh genes read');
+  eq(E.needsFresh(s, { plot: 'trend', gene: 'NOPE' }, await gm({ gene: 'NOPE' })), true, 'no known gene: the fresh genes');
+  eq(E.needsFresh(s, { plot: 'violin' }, new Map()), false, 'not a gene plot: none');
   r = await R({ gene: 'gene3', layer: 'counts' });
   eq(r.missing, ['counts'], 'a layer the data lacks');
-  eq(E.plotsOf(s), ['embedding', 'scatter', 'hist', 'density', 'violin', 'strip'], 'plots of a store with genes');
+  eq(E.plotsOf(s), ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'], 'plots of a store with genes, in the menu order');
+  eq(E.plotsOff(s), [], 'none off');
   // labels only
   const none = (await openFx('small-none')).summary;
   r = E.resolve(none, { gene: 'gene3', plot: 'trend' }, new Map());
@@ -175,6 +226,10 @@ async function openFx(name, limits) {
   eq(big.genes, 'over-cap', 'CSR over the cap');
   r = E.resolve(big, { gene: 'gene3' }, new Map([['gene3', 3]]));
   eq([r.geneCopy, r.shown.gene], [true, null], 'over the cap: the gene-copy state');
+  for (const plot of ['box', 'trend', 'dots']) eq(E.resolve(big, { plot }, new Map()).geneCopy, true, `over the cap: ${plot} is the gene-copy state`);
+  eq([E.plotsOf(big).filter((p) => ['box', 'trend', 'dots'].includes(p)), E.plotsOff(big)], [[], ['box', 'trend', 'dots']], 'over the cap: gene plots listed but off');
+  eq([E.plotsOf(none).filter((p) => ['box', 'trend', 'dots'].includes(p)), E.plotsOff(none)], [[], []], 'labels-only: no gene plots at all');
+  for (const plot of ['box', 'dots']) eq([E.resolve(none, { plot }, new Map()).shown.plot, E.resolve(none, { plot }, new Map()).noGenes], ['embedding', true], `labels-only: ${plot} is the embedding, the note`);
   // no embedding
   const noemb = (await openFx('small-noemb')).summary;
   r = E.resolve(noemb, {}, new Map());
@@ -260,6 +315,8 @@ async function openFx(name, limits) {
   ok(colName, 'the malicious store has HTML in a column name');
   const lg2 = E.render(E.Legend, { props: { legend: { kind: 'num', name: colName, min: 0, max: 1, scale: 'viridis' } } }).body;
   ok(!lg2.includes('<i onmouseover'), 'legend: a column name escaped');
+  const lg3 = E.render(E.Legend, { props: { legend: { kind: 'dots', name: '<img src=x onerror=alert(4)>', min: 0, max: 2.5 } } }).body;
+  ok(!/<img/i.test(lg3) && lg3.includes('% expressing') && lg3.includes('2.50'), 'dot plot legend: the layer name escaped, sizes and the mean range');
   // the waiting state renders (SSR: no requests), with the attribution row and the badge
   globalThis.location = { hash: '#src=https://data.example.org/small-csc.zarr&title=%3Cb%3Ex%3C/b%3E', search: '', host: 'embed.example.net' };
   const page = E.render(E.Embed, { props: {} }).body;

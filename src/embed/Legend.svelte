@@ -1,14 +1,18 @@
 <script lang="ts" module>
   export type LegendData =
     | { kind: 'cat'; items: { label: string; slot: number; count: number }[]; na: number }
-    | { kind: 'num'; name: string; min: number; max: number; scale: 'viridis' | 'Oryel' };
+    | { kind: 'num'; name: string; min: number; max: number; scale: 'viridis' | 'Oryel' }
+    /** a dot plot: dot sizes (% expressing), then the mean's Oryel ramp under the layer's name (the mock's) */
+    | { kind: 'dots'; name: string; min: number; max: number };
 </script>
 
 <script lang="ts">
-  // The legend (SPEC.md §2.2): a column beside the plot, or a panel over its top right (behind Legend). Category
+  // The legend (SPEC.md §2.2, §2.3): a column beside the plot, or a panel over its top right (behind Legend). Category
   // names and the color's name are text.
   import { gradient } from '../lib/plot/colormaps';
   import { fmtValue } from '../lib/plot/encode';
+  import { fmtNum } from '../lib/state/cellText';
+  import { EMBED_TEXT as T } from './text';
 
   let { legend, panel = false, wide = false }: { legend: LegendData; panel?: boolean; wide?: boolean } = $props();
 </script>
@@ -20,6 +24,12 @@
         <li title={it.count ? `${it.label} · ${it.count.toLocaleString('en-US')}` : it.label}><i style:background={`var(--sc-cat-${it.slot + 1})`}></i><span>{it.label}</span></li>
       {/each}
     </ul>
+  {:else if legend.kind === 'dots'}
+    <div class="lgs"><span>{T.pctExpressing}</span><i></i><i></i><i></i></div>
+    <div class="lgr">
+      <span class="mono">{legend.name}</span>
+      <div class="ramp"><i style:background={gradient('Oryel')}></i><span class="ends"><span>{fmtNum(legend.max)}</span><span>{fmtNum(legend.min)}</span></span></div>
+    </div>
   {:else}
     <div class="lgr">
       <span class="mono">{legend.name}</span>
@@ -74,6 +84,33 @@
     width: 9px;
     height: 9px;
     border-radius: var(--sc-r-full);
+  }
+  .lgs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sc-s-1);
+    margin-bottom: var(--sc-s-3);
+  }
+  .lgs span {
+    flex: 1 0 100%;
+  }
+  .lgs i {
+    border-radius: var(--sc-r-full);
+    background: var(--sc-gray-9);
+  }
+  /* the dot plot's sizes at 20%, 50% and 100% of its 22 px pitch (radius 0.45 × pitch × √fraction) */
+  .lgs i:nth-of-type(1) {
+    width: 9px;
+    height: 9px;
+  }
+  .lgs i:nth-of-type(2) {
+    width: 14px;
+    height: 14px;
+  }
+  .lgs i:nth-of-type(3) {
+    width: 20px;
+    height: 20px;
   }
   .lgr {
     display: flex;

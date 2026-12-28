@@ -101,6 +101,7 @@
     "test:anndata-zarr-guards": "node --expose-gc scripts/test-anndata-zarr-guards.mjs",
     "browser:inflate-bomb": "node scripts/test-inflate-bomb-browser.mjs",
     "test:embed": "node scripts/test-embed.mjs",
+    "test:embed-genes": "node scripts/test-embed-genes.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",

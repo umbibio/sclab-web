@@ -3,17 +3,19 @@
   // Fullscreen and Explore (§2.5); phones (§2.7); parameters (§2.8) and messages (§2.9); keyboard (§2.10).
   // Every dataset string (columns, categories, genes, hosts, the title) is rendered as text.
   import { onMount, tick } from 'svelte';
-  import type { Dataset, Summary } from '../../packages/anndata-zarr/src/index';
+  import type { Column, Dataset, Summary } from '../../packages/anndata-zarr/src/index';
   import { DEFAULT_LIMITS } from '../../packages/anndata-zarr/src/index';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
-  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES } from './config';
+  import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, GENE_GROUPS_MAX } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
-  import { resolve, genesAsked, plotsOf, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
-  import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, type Failure, type ReadFailure } from './session';
+  import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
+  import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
-  import { scatterModel, distData, type ScatterModel, type DistData } from './draw';
+  import { scatterModel, distData, dotsData, type ScatterModel, type DistData, type GenesData, type DotsData } from './draw';
+  import { byGroup, trend, groupSummary, type Cats } from './genes';
+  import { logByDefault, splitOff, tooManyGroups, PTS_MAX } from '../lib/state/genes';
   import type { PlotColor } from '../lib/backend';
   import { PALETTE_SIZE } from '../lib/plot/colormaps';
   import Picker, { type Row } from './Picker.svelte';
@@ -57,6 +59,8 @@
   let good: Params | null = null;
   let scatter = $state.raw<ScatterModel | null>(null);
   let dist = $state.raw<DistData | null>(null);
+  let genesPlot = $state.raw<GenesData | null>(null);
+  let dots = $state.raw<DotsData | null>(null);
   let colorName = $state('');
   let legend = $state.raw<LegendData | null>(null);
   let busy = $state(false);
@@ -72,7 +76,7 @@
   const free = $derived(frameState === 'modal' || fullscreen);
 
   // ---- the shown view's fields ----
-  type Field = { k: 'plot' | 'color' | 'basis' | 'x' | 'y' | 'value' | 'group' | 'split' | 'layer'; label: string; value: string; mono: boolean };
+  type Field = { k: 'plot' | 'color' | 'basis' | 'x' | 'y' | 'value' | 'gene' | 'genes' | 'group' | 'split' | 'fit' | 'layer'; label: string; value: string; mono: boolean };
   const shown: Shown | null = $derived(res?.shown ?? null);
   /** the view asked for when its read failed: the fields keep its values under the error band (§2.6) */
   let asked = $state.raw<Shown | null>(null);
@@ -88,7 +92,19 @@
     const grp: Field = { k: 'group', label: T.fields.group, value: v(s ? s.group : p.group), mono: !!(s ? s.group : p.group) };
     const val: Field = { k: 'value', label: T.fields.value, value: v(gene ?? (s ? s.x : p.x), ''), mono: true };
     const g = gene && hasLayers ? [layer] : [];
+    const split: Field = { k: 'split', label: T.fields.split, value: v(s ? s.split : p.split), mono: !!(s ? s.split : p.split) };
+    const geneF: Field = { k: 'gene', label: T.fields.gene, value: v(gene, ''), mono: true };
+    const lay = hasLayers ? [layer] : [];
     switch (plot) {
+      case 'box':
+        return [geneF, grp, split, ...lay];
+      case 'trend':
+        return [geneF, { k: 'x', label: T.fields.x, value: v(s ? s.x : p.x, ''), mono: true }, { k: 'fit', label: T.fields.fit, value: (s ? s.fit : p.fit) === 'none' ? T.none : T.loess, mono: false }, ...lay];
+      case 'dots': {
+        const list = s ? s.genes : (p.genes ?? p.gene ?? '').split(',').filter(Boolean);
+        // one gene: its name (the spec's "4 genes" is for several)
+        return [{ k: 'genes', label: T.fields.genes, value: list.length === 1 ? list[0] : list.length ? T.nGenes(list.length) : '', mono: list.length === 1 }, grp, ...lay];
+      }
       case 'scatter':
         return [{ k: 'x', label: T.fields.x, value: v(s ? s.x : p.x, ''), mono: true }, { k: 'y', label: T.fields.y, value: v(s ? s.y : p.y, ''), mono: true }, col, ...g];
       case 'hist':
@@ -97,7 +113,7 @@
         return [val, grp];
       case 'violin':
       case 'strip':
-        return [val, grp, ...(gene ? [{ k: 'split', label: T.fields.split, value: v(s ? s.split : p.split), mono: !!(s ? s.split : p.split) } as Field] : []), ...g];
+        return [val, grp, ...(gene ? [split] : []), ...g];
       default:
         // before the store is read: the basis asked for, else the one the embed takes first
         return [col, { k: 'basis', label: T.fields.basis, value: v(s ? s.basis : (p.basis ?? (summary ? defaultBasis(summary) : DEFAULT_BASIS)), ''), mono: true }, ...g];
@@ -112,7 +128,7 @@
     const out: string[] = [];
     if (res?.missing.length) out.push(T.notIn(res.missing));
     if (res?.noGenes) out.push(T.noGenes);
-    if (params.fit === 'spline' && params.plot === 'trend') out.push(T.spline);
+    if (params.fit === 'spline' && shown?.plot === 'trend') out.push(T.spline);
     return out.filter((n) => !dismissed.includes(n));
   });
 
@@ -154,8 +170,12 @@
     res = null;
     scatter = null;
     dist = null;
+    genesPlot = null;
+    dots = null;
     legend = null;
     readFail = null;
+    geneIndex = null;
+    geneIndexP = null;
     const c = checkSrc(params.src, BLOCKED_HOSTS);
     host = c.ok ? c.host : c.fail.host;
     if (!c.ok) return failed(c.fail);
@@ -193,13 +213,29 @@
     try {
       const genes = new Map<string, number | null>();
       if (summary.genes !== 'none') for (const g of genesAsked(p)) genes.set(g, await a.findGene(g));
-      const r = resolve(summary, p, genes);
+      // a gene plot without a gene the data has: the store's first genes (a fresh plot's)
+      let fresh: string[] = [];
+      if (needsFresh(summary, p, genes)) {
+        failedName = T.pickerGenes;
+        const gi = await loadGenes();
+        if (gi) {
+          const n = Math.min(DOTS_FRESH, gi.ids.length);
+          for (let j = 0; j < n; j++) {
+            const nm = nameOf(gi, j);
+            fresh.push(nm);
+            if (!genes.has(nm)) genes.set(nm, j);
+          }
+        }
+      }
+      const r = resolve(summary, p, genes, fresh);
       if (my !== gen || mine !== shows) return;
       asked = r.shown;
       if (r.noEmbedding || r.geneCopy) {
         res = r;
         scatter = null;
         dist = null;
+        genesPlot = null;
+        dots = null;
         legend = null;
         done(p, firstDraw);
         return;
@@ -209,12 +245,14 @@
       res = r;
       scatter = built.scatter;
       dist = built.dist;
+      genesPlot = built.genes ?? null;
+      dots = built.dots ?? null;
       legend = built.legend;
       colorName = built.colorName;
       done(p, firstDraw);
     } catch (e) {
       if (my !== gen || mine !== shows) return;
-      if (firstDraw && !scatter && !dist) {
+      if (firstDraw && !scatter && !dist && !genesPlot && !dots) {
         // the first draw: nothing to keep; a network failure is the reach state
         if (readFailure(e, '').kind === 'network') return failed(failureOf(e, host));
       }
@@ -252,7 +290,8 @@
     post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, name, link) });
   }
 
-  async function build(a: Arrays, s: Shown, genes: Map<string, number | null>) {
+  type Built = { scatter: ScatterModel | null; dist: DistData | null; genes?: GenesData; dots?: DotsData; legend: LegendData | null; colorName: string };
+  async function build(a: Arrays, s: Shown, genes: Map<string, number | null>): Promise<Built> {
     let color: PlotColor | null = null;
     let cname = '';
     const geneVals = async (g: string) => {
@@ -294,20 +333,80 @@
       const m = scatterModel(x, y, color, !!s.gene, xl, yl, s.plot === 'scatter');
       return { scatter: m, dist: null, legend: legendOf(m, cname), colorName: cname };
     }
-    // 1D
-    const vname = s.gene ?? s.x!;
-    const values = s.gene ? await geneVals(s.gene) : await col(s.x!).then((c) => (c.kind === 'number' ? c.values : new Float32Array(0)));
-    const cat = async (n: string | null) => {
+    const cat = async (n: string | null): Promise<Cats | null> => {
       if (!n) return null;
       const c = await col(n);
       return c.kind === 'category' ? { codes: c.codes, categories: c.categories } : null;
     };
+    if (s.plot === 'box' || s.plot === 'trend' || s.plot === 'dots') return buildGenes(s, geneVals, col, cat);
+    // 1D
+    const vname = s.gene ?? s.x!;
+    const values = s.gene ? await geneVals(s.gene) : await col(s.x!).then((c) => (c.kind === 'number' ? c.values : new Float32Array(0)));
     const [group, split] = await Promise.all([cat(s.group), cat(s.split)]);
     const hist = s.plot === 'density' ? 'density' : 'hist';
     const d = distData(values, s.plot === 'hist' ? null : group, split, hist, s.plot === 'strip' ? 'strip' : 'violin', vname, s.group ?? '');
     // a legend only for what the axis doesn't name: the split levels, or a density's groups
     const lg = group && (split || s.plot === 'density') ? { kind: 'cat' as const, items: (split ?? group).categories.map((label, k) => ({ label, slot: k % PALETTE_SIZE, count: 0 })), na: 0 } : null;
     return { scatter: null, dist: d, legend: lg, colorName: vname };
+  }
+
+  /** Categories of a column as the summary counts them (null: not a category column). */
+  const nCats = (n: string | null) => (n ? (summary?.obs.find((c) => c.name === n)?.categories ?? null) : null);
+
+  /** Box, Trend, Dot plot: their bounds checked first (nothing read when over), then the reads (each through the view's
+   *  budget) and genes.ts's numbers, drawn by the app's Genes tab and dot plot code. */
+  async function buildGenes(
+    s: Shown,
+    geneVals: (g: string) => Promise<Float32Array>,
+    col: (n: string) => Promise<Column>,
+    cat: (n: string | null) => Promise<Cats | null>,
+  ): Promise<Built> {
+    const layer = s.layer ?? 'X';
+    if (s.plot === 'trend') {
+      const gene = s.gene!;
+      const [values, xc] = await Promise.all([geneVals(gene), col(s.x!)]);
+      if (xc.kind !== 'number') throw new Error('not a number column');
+      const r = trend(values, xc.values, { gene, xKey: s.x!, layer, fit: s.fit === 'none' ? null : 'loess', nPoints: PTS_MAX });
+      failedName = s.x!;
+      if (!r.n) throw new TooMany(T.noCells);
+      const d: GenesData = { res: r, title: `${gene} · ${layer}`, xName: s.x!, split: '', log: logByDefault(s.x!) };
+      return { scatter: null, dist: null, genes: d, legend: null, colorName: gene };
+    }
+    // by a category column: its groups (and split values) bounded before anything is read
+    failedName = s.group!;
+    const ng = nCats(s.group) ?? 0;
+    if (ng > GENE_GROUPS_MAX) throw new TooMany(T.groupsMax(ng, GENE_GROUPS_MAX));
+    if (s.plot === 'dots') {
+      const [group, ...vals] = await Promise.all([cat(s.group), ...s.genes.map((g) => geneVals(g))]);
+      if (!group) throw new Error('not a category column');
+      const data = groupSummary(
+        s.genes.map((name, i) => ({ name, values: vals[i] })),
+        group,
+        s.group!,
+        layer,
+      );
+      const dd = dotsData(data);
+      return { scatter: null, dist: null, dots: dd, legend: { kind: 'dots', name: layer, min: dd.M.vmin, max: dd.M.vmax }, colorName: '' };
+    }
+    if (s.split) {
+      failedName = s.split;
+      const ns = nCats(s.split);
+      const over = splitOff(ns) || tooManyGroups(ng, ns);
+      if (over) throw new TooMany(over);
+    }
+    const gene = s.gene!;
+    const [values, group, split] = await Promise.all([geneVals(gene), cat(s.group), cat(s.split)]);
+    if (!group) throw new Error('not a category column');
+    failedName = s.group!;
+    const r = byGroup(values, group, split, { gene, groupby: s.group!, split_by: s.split, layer });
+    if (!r.groups.length) throw new TooMany(T.noCells);
+    const d: GenesData = { res: r, title: `${gene} · ${layer}`, xName: s.group!, split: s.split ?? '', log: false };
+    // Split by's values (the axis names the groups)
+    const lg: LegendData | null =
+      split && r.splits?.length
+        ? { kind: 'cat', items: r.splits.map((label) => ({ label, slot: (r.groups.find((g) => g.split === label)?.split_cat ?? 0) % PALETTE_SIZE, count: 0 })), na: 0 }
+        : null;
+    return { scatter: null, dist: null, genes: d, legend: lg, colorName: gene };
   }
 
   function legendOf(m: ScatterModel, cname: string): LegendData | null {
@@ -370,6 +469,17 @@
     } else if (k === 'basis') {
       put('basis', v);
       delete p.dims;
+    } else if (k === 'genes') {
+      // a toggle: one gene stays at least, GENES_MAX at most
+      if (!v) return;
+      const cur = curGenes();
+      const next = cur.includes(v) ? cur.filter((g) => g !== v) : cur.length < GENES_MAX ? [...cur, v] : cur;
+      if (!next.length || next.join(',') === cur.join(',')) return;
+      p.genes = next.join(',');
+      delete p.gene;
+    } else if (k === 'gene') {
+      put('gene', v);
+      delete p.genes;
     } else put(k as Key, v);
     link = null;
     apply(p);
@@ -477,22 +587,40 @@
   let open = $state<Open>(null);
   let legendOpen = $state(false);
   let query = $state('');
-  let geneIndex = $state.raw<{ ids: string[]; sym: (string | null)[] | null; count: Map<string, number> } | null>(null);
+  type GeneIndex = { ids: string[]; sym: (string | null)[] | null; count: Map<string, number> };
+  let geneIndex = $state.raw<GeneIndex | null>(null);
+  let geneIndexP: Promise<GeneIndex | null> | null = null;
 
-  async function loadGenes() {
-    if (!ds || geneIndex || summary?.genes === 'none') return;
-    const ids = await ds.varNames();
-    const col = ds.summary.symbolColumns[0];
-    const sym = col ? await ds.symbols(col) : null;
-    const count = new Map<string, number>();
-    if (sym) for (const s of sym) if (s) count.set(s, (count.get(s) ?? 0) + 1);
-    geneIndex = { ids, sym, count };
+  /** The gene names, read once per dataset (the pickers, a fresh gene plot's genes); null without genes. */
+  function loadGenes(): Promise<GeneIndex | null> {
+    if (!ds || summary?.genes === 'none' || summary?.genes === 'over-cap') return Promise.resolve(null);
+    if (geneIndex) return Promise.resolve(geneIndex);
+    const d = ds;
+    geneIndexP ??= (async () => {
+      const ids = await d.varNames();
+      const col = d.summary.symbolColumns[0];
+      const sym = col ? await d.symbols(col) : null;
+      const count = new Map<string, number>();
+      if (sym) for (const s of sym) if (s) count.set(s, (count.get(s) ?? 0) + 1);
+      const gi = { ids, sym, count };
+      if (d === ds) geneIndex = gi;
+      return gi;
+    })();
+    const p = geneIndexP;
+    // a failed read is forgotten (the picker asks again)
+    p.catch(() => geneIndexP === p && (geneIndexP = null));
+    return p;
+  }
+  /** Gene `j` as the pickers name it: its symbol when unique, else its ID. */
+  function nameOf(gi: GeneIndex, j: number): string {
+    const s = gi.sym?.[j] ?? null;
+    return s && gi.count.get(s) === 1 ? s : gi.ids[j];
   }
 
   function openPicker(k: Exclude<NonNullable<Open>['k'], 'options' | 'more'>, from: HTMLElement, viaOptions = false) {
     query = '';
     open = { k, from, viaOptions };
-    if (k === 'color' || k === 'value') void loadGenes();
+    if (k === 'color' || k === 'value' || k === 'gene' || k === 'genes') void loadGenes().catch(() => {});
   }
   function closePicker() {
     const o = open;
@@ -509,27 +637,41 @@
   function plotRows(): Row[] {
     const avail = summary ? plotsOf(summary) : DRAWN.slice();
     const cur = shown?.plot ?? params.plot ?? 'embedding';
+    // a store by cell over the gene cap: the gene plots listed, off (SPEC §2.3)
+    const off = summary ? plotsOff(summary) : [];
     const groups: [string, Plot[]][] = [
       [T.groups.cells, ['embedding', 'scatter']],
-      [T.groups.dist, ['hist', 'density', 'violin', 'strip']],
+      [T.groups.dist, ['hist', 'density', 'violin', 'box', 'strip']],
+      [T.groups.genes, ['trend', 'dots']],
     ];
     const out: Row[] = [];
     for (const [h, list] of groups) {
-      const ok = list.filter((p) => avail.includes(p));
+      const ok = list.filter((p) => avail.includes(p) || off.includes(p));
       if (!ok.length) continue;
       out.push({ kind: 'head', text: h });
-      for (const p of ok) out.push({ kind: 'opt', value: p, label: PLOT_LABEL[p], on: p === cur });
+      for (const p of ok) out.push(off.includes(p) ? { kind: 'opt', value: p, label: PLOT_LABEL[p], off: true, title: T.needsGeneCopy } : { kind: 'opt', value: p, label: PLOT_LABEL[p], on: p === cur });
     }
     return out;
   }
-  function geneRows(q: string): Row[] {
+  /** The gene rows of a picker. Color and Value: under a `Genes` heading, values `g:<name>`. Gene and Genes (`own`):
+   *  no heading, the gene's name as the value, the genes in use listed before typing (Genes: any of them can be
+   *  unpicked; at GENES_MAX the others are off). */
+  function geneRows(q: string, own: 'gene' | 'genes' | null = null): Row[] {
     if (!summary || summary.genes === 'none') return [];
-    if (summary.genes === 'over-cap') return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.genesNeedCopy }];
+    const head: Row[] = own ? [] : [{ kind: 'head', text: T.pickerGenes }];
+    if (summary.genes === 'over-cap') return [...head, { kind: 'note', text: T.genesNeedCopy }];
     const ql = q.trim().toLowerCase();
-    // before typing: how many genes the search covers
-    if (!ql) return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.typeToSearch(summary.nVars) }];
+    const inUse = own === 'genes' ? curGenes() : own === 'gene' && shown?.gene ? [shown.gene] : [];
+    const full = own === 'genes' && inUse.length >= GENES_MAX;
+    const ownRow = (name: string, label: string, sub: string | undefined, mono: boolean): Row => {
+      const on = inUse.includes(name);
+      return { kind: 'opt', value: name, label, sub, mono, on, ...(full && !on ? { off: true, title: T.genesMax(GENES_MAX) } : {}) };
+    };
+    const tail: Row[] = own === 'genes' ? [{ kind: 'note', text: T.genesMax(GENES_MAX) }] : [];
+    // before typing: the genes in use (Gene, Genes), then how many genes the search covers
+    if (!ql) return [...head, ...inUse.map((g) => ownRow(g, g, undefined, true)), { kind: 'note', text: T.typeToSearch(summary.nVars) }, ...tail];
     // the names still loading: say so (not "No match")
-    if (!geneIndex) return [{ kind: 'head', text: T.pickerGenes }, { kind: 'note', text: T.loading.replace(/\s*·$/, '') }];
+    if (!geneIndex) return [...head, { kind: 'note', text: T.loading.replace(/\s*·$/, '') }];
     const { ids, sym, count } = geneIndex;
     const hits: { rank: number; j: number }[] = [];
     for (let j = 0; j < ids.length && hits.length < 4 * PICKER_GENES; j++) {
@@ -543,10 +685,22 @@
       const id = ids[j];
       const s = sym?.[j] ?? null;
       const name = s && count.get(s) === 1 ? s : id;
+      if (own) {
+        // a gene asked by its ID shows as picked under its symbol too
+        const r = ownRow(name, s ?? id, s && s !== id ? id : undefined, !s);
+        if (r.kind === 'opt' && !r.on && name !== id && inUse.includes(id)) return { ...r, on: true, value: id, off: undefined, title: undefined };
+        return r;
+      }
       const on = shown?.gene === name || shown?.gene === id;
       return s ? { kind: 'opt', value: `g:${name}`, label: s, sub: s !== id ? id : undefined, on } : { kind: 'opt', value: `g:${id}`, label: id, mono: true, on };
     });
-    return rows.length ? [{ kind: 'head', text: T.pickerGenes }, ...rows] : [];
+    return rows.length ? [...head, ...rows, ...tail] : [];
+  }
+  /** The dot plot's genes: as asked, else as shown (a fresh plot's). */
+  function curGenes(): string[] {
+    if (params.genes) return params.genes.split(',').filter(Boolean);
+    if (shown?.plot === 'dots') return shown.genes;
+    return params.gene ? [params.gene] : [];
   }
   function rowsFor(k: Field['k'], q: string): Row[] {
     if (!summary) return [];
@@ -581,9 +735,25 @@
       }
       case 'layer':
         return ['X', ...summary.layers].map((l) => ({ kind: 'opt', value: l === 'X' ? '' : l, label: l, mono: true, on: (shown?.layer ?? 'X') === l }));
+      case 'gene':
+      case 'genes':
+        return geneRows(q, k);
+      case 'fit':
+        return [
+          { kind: 'opt', value: 'loess', label: T.loess, on: shown?.fit !== 'none' },
+          { kind: 'opt', value: 'none', label: T.none, on: shown?.fit === 'none' },
+          { kind: 'note', text: T.splineLine },
+        ];
     }
   }
-  const searchOf = (k: Field['k']) => (k === 'color' || k === 'value' ? (summary?.genes === 'none' || (k === 'value' && (shown?.plot === 'hist' || shown?.plot === 'density')) ? T.searchColumns : T.searchAll) : null);
+  const searchOf = (k: Field['k']) =>
+    k === 'gene' || k === 'genes'
+      ? T.searchGenes
+      : k === 'color' || k === 'value'
+        ? summary?.genes === 'none' || (k === 'value' && (shown?.plot === 'hist' || shown?.plot === 'density'))
+          ? T.searchColumns
+          : T.searchAll
+        : null;
   const labelOf = (k: Field['k']) => (k === 'plot' ? T.plotType : (fields.find((f) => f.k === k)?.label ?? ''));
 
   function keyOnField(e: KeyboardEvent, k: Field['k']) {
@@ -759,6 +929,8 @@
           <span>{loadParts[0]}<span class="mono">{readFail.name}</span>{loadParts[1]}</span><span class="host mono">{host}</span><span>{T.didntAnswer}</span>
         </span>
         <button type="button" class="btn quiet" onclick={retry}>{T.retry}</button>
+      {:else if readFail.kind === 'limit'}
+        <span class="t" title={T.overLimit(readFail.name, readFail.text)}><span class="mono">{readFail.name}</span> · {readFail.text}</span>
       {:else}
         <span class="t" title={T.cantRead(readFail.name)}>{T.cantRead(readFail.name)}</span>
       {/if}
@@ -820,8 +992,8 @@
         <span class="b">{T.geneCopy[1]}</span>
         {#if exploreOffered}<div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>{/if}
       </div>
-    {:else if scatter || dist}
-      <Plot2 {scatter} {dist} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} />
+    {:else if scatter || dist || genesPlot || dots}
+      <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} />
       {#if legend && (legendCol || legendOpen)}
         <Legend {legend} panel={!legendCol} wide={width >= 900} />
       {/if}
@@ -893,9 +1065,11 @@
         bind:query
         anchor={anchorOf(open.from)}
         sheet={coarse}
+        multi={k === 'genes'}
         onpick={(v) => {
           setField(k, v === '' ? null : v);
-          closePicker();
+          // Genes stays open while genes are picked (SPEC §2.3): each pick redraws, the search text stays
+          if (k !== 'genes') closePicker();
         }}
         onclose={() => closePicker()}
       />

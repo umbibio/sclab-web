@@ -4,12 +4,14 @@
 // Pure (no DOM): tested by scripts/test-embed.mjs.
 import { decodeFragment, encodeFragment, LINK_V, type ViewLinkData } from '../lib/state/viewLink';
 import type { DistSpec, PlotControls } from '../lib/state/plots.svelte';
+import type { GenesOpts } from '../lib/state/genes';
 import { TITLE_MAX, GENES_MAX } from './config';
 
 export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'box', 'strip', 'trend', 'dots'] as const;
 export type Plot = (typeof PLOTS)[number];
-/** step 1 draws these; the others are listed in the menu and drawn by a stand-in (resolve.ts) */
-export const DRAWN: readonly Plot[] = ['embedding', 'scatter', 'hist', 'density', 'violin', 'strip'];
+/** every plot type is drawn (step 2 added the gene plots) */
+export const DRAWN: readonly Plot[] = PLOTS;
+/** plots of genes only (SPEC §2.3): not there for a labels-only copy, off for a store by cell over the gene cap */
 export const GENE_PLOTS: readonly Plot[] = ['box', 'trend', 'dots'];
 
 /** The short names, in the order the embed writes them. */
@@ -113,15 +115,16 @@ function compIndex(dataKey: string, axis: string | undefined): number | null {
   return +m[2];
 }
 
-/** The short names a payload says (plot kind; a Genes tab gives its gene as the value of a violin by its X). */
+/** The short names a payload says (plot kind; a Genes tab is a Trend along its X, which resolve.ts turns into a Box
+ *  by it when X is a category column). */
 export function fromLink(l: ViewLinkData): Params {
   const p: Params = {};
   if (l.kind === 'genes' && l.genes) {
     p.gene = l.genes.gene;
     if (l.genes.layer) p.layer = l.genes.layer;
     p.plot = 'trend';
-    p.x = l.genes.x;
-    if (l.genes.split) p.group = l.genes.split;
+    if (l.genes.x) p.x = l.genes.x;
+    if (l.genes.split) p.split = l.genes.split;
     const fit = l.genes.o.fit;
     if (fit) p.fit = fit;
     return cleanParams(p);
@@ -187,7 +190,7 @@ export function shownParams(s: Shown, base: Params): Params {
   if (s.gene) p.gene = s.gene;
   else if (s.color && (s.plot === 'embedding' || s.plot === 'scatter')) p.color = s.color;
   if (s.genes.length && s.plot === 'dots') p.genes = s.genes.join(',');
-  if (s.x && !(s.gene && ['violin', 'strip', 'box'].includes(s.plot))) p.x = s.x;
+  if (s.x && !(s.gene && ['violin', 'strip', 'box'].includes(s.plot)) && s.plot !== 'dots') p.x = s.x;
   if (s.y && s.plot === 'scatter') p.y = s.y;
   if (s.group) p.group = s.group;
   if (s.split) p.split = s.split;
@@ -197,11 +200,21 @@ export function shownParams(s: Shown, base: Params): Params {
   return cleanParams(p);
 }
 
-/** The view as a view link (kind plot; the incoming payload's selection passed on unchanged), for Explore and the
- *  `view` message. Dot plots, trend and box have no link kind in v1 (SPEC §7): the first gene by the same group. */
+/** The Genes tab's options a Box or Trend is drawn with (draw.ts GENES_OPTS: a new tab's), as a link carries them:
+ *  fit and period always (view-links.md: a new tab picks them by X otherwise). */
+const genesO = (fit: 'loess' | 'none'): Partial<GenesOpts> => ({ fit, period: null });
+
+/** The view as a view link (the incoming payload's selection passed on unchanged), for Explore and the `view` message.
+ *  Box and Trend are the app's Genes tab (kind genes: a gene by a category, or along a number). A dot plot has no link
+ *  kind in v1 (SPEC §7): the first gene by the same group, as a Box. */
 export function shownLink(s: Shown, name: string, from: ViewLinkData | null): ViewLinkData {
+  const sel = from?.sel ?? null;
+  const first = s.gene ?? (s.plot === 'dots' ? (s.genes[0] ?? null) : null);
+  if ((s.plot === 'box' || s.plot === 'dots') && first && s.group)
+    return { kind: 'genes', name, fp: '', genes: { gene: first, layer: s.layer, x: s.group, split: s.plot === 'box' ? (s.split ?? '') : '', cells: 'all', o: genesO('none') }, sel };
+  if (s.plot === 'trend' && first && s.x) return { kind: 'genes', name, fp: '', genes: { gene: first, layer: s.layer, x: s.x, split: '', cells: 'all', o: genesO(s.fit) }, sel };
   const c: Partial<PlotControls> = {};
-  const g = s.gene ?? (s.plot === 'dots' ? (s.genes[0] ?? null) : null);
+  const g = first;
   if (s.plot === 'embedding' || s.plot === 'scatter') {
     c.data_key = s.plot === 'scatter' ? 'metadata' : (s.basis ?? '');
     if (s.plot === 'scatter') {
@@ -229,7 +242,7 @@ export function shownLink(s: Shown, name: string, from: ViewLinkData | null): Vi
     c.n_dimensions = '1D';
     c.dist = d;
   }
-  return { kind: 'plot', name, fp: '', plot: c, sel: from?.sel ?? null };
+  return { kind: 'plot', name, fp: '', plot: c, sel };
 }
 
 /** `v=1&view=<payload>` of a shown view. */

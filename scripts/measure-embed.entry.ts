@@ -5,3 +5,6 @@ export { buildGrid } from '../src/lib/plot/render';
 export { distModel } from '../src/lib/plot/dist1dDraw';
 export { finiteRange } from '../src/lib/plot/scale';
 export { toPlotColor, numberColor } from '../src/embed/color';
+export { byGroup, trend, groupSummary } from '../src/embed/genes';
+export { catModel, numModel } from '../src/lib/plot/genesDraw';
+export { dotMatrix } from '../src/lib/plot/dotFigure';

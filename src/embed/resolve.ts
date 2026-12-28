@@ -2,10 +2,8 @@
 // anything the data lacks (named in the note), and the states that come from the content (no embedding, gene copy).
 // Pure: tested by scripts/test-embed.mjs.
 import type { Summary } from '../../packages/anndata-zarr/src/index';
-import { DRAWN, GENE_PLOTS, type Params, type Plot, type Shown } from './params';
-
-/** Step 1 draws six plot types; a view asking for one of the others gets this stand-in (and the field values it has). */
-export const STAND_IN: Partial<Record<Plot, Plot>> = { box: 'violin', trend: 'embedding', dots: 'violin' };
+import { GENE_PLOTS, type Params, type Plot, type Shown } from './params';
+import { DOTS_FRESH } from './config';
 
 export interface Resolved {
   shown: Shown;
@@ -30,6 +28,8 @@ export function genesAsked(p: Params): string[] {
 const PREFER_X = ['total_counts', 'n_counts', 'nCount_RNA'];
 const PREFER_Y = ['n_genes_by_counts', 'n_genes', 'nFeature_RNA'];
 const PREFER_GROUP = ['cell_type', 'celltype', 'leiden', 'louvain', 'cluster', 'clusters'];
+/** a Trend's X: a pseudotime first (the mock's default), else the first number column as Scatter's X */
+const PREFER_T = ['pseudotime', 'dpt_pseudotime', 'latent_time', 'velocity_pseudotime', 'palantir_pseudotime', 'monocle_pseudotime'];
 
 export const numbers = (s: Summary) => s.obs.filter((c) => c.kind === 'number').map((c) => c.name);
 export const categories = (s: Summary) => s.obs.filter((c) => c.kind !== 'number').map((c) => c.name);
@@ -46,11 +46,19 @@ export function defaultBasis(s: Summary): string | null {
   return findBasis(s, 'X_umap') ?? s.embeddings[0]?.key ?? null;
 }
 
+/** Whether a view of `p` needs the fresh plot's genes (a gene plot that names no gene the data has, `genes` the asked
+ *  ones looked up): the caller reads the gene names for `fresh` only then. */
+export const needsFresh = (s: Summary, p: Params, genes: ReadonlyMap<string, number | null>) =>
+  (s.genes === 'gene-major' || s.genes === 'cell-ordered') &&
+  GENE_PLOTS.includes((p.plot ?? 'embedding') as Plot) &&
+  ![p.gene, ...(p.genes?.split(',') ?? [])].some((g) => !!g && genes.get(g) != null);
+
 /**
- * `p` against `s`. `genes`: each asked gene's index (null: not in the data). Plot types past step 1 are drawn by
- * their stand-in. Gene names stay as asked (the field shows what was asked for).
+ * `p` against `s`. `genes`: each asked gene's index (null: not in the data). `fresh`: a fresh gene plot's genes, the
+ * first of the store's (in `genes` too), for a Box, Trend or Dot plot that names none the data has (the unknown ones
+ * named in the note). Gene names stay as asked (the field shows what was asked for).
  */
-export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number | null>): Resolved {
+export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number | null>, fresh: readonly string[] = []): Resolved {
   const missing: string[] = [];
   const nums = numbers(s);
   const cats = categories(s);
@@ -76,10 +84,19 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
     if (GENE_PLOTS.includes(plot)) plot = 'embedding';
   }
   if (!labelsOnly && s.genes === 'over-cap' && (gene || geneList.length || GENE_PLOTS.includes(plot))) geneCopy = true;
-  if (plot === 'dots' && !gene) gene = geneList[0] ?? null;
-  if (plot === 'trend' && !gene) gene = geneList[0] ?? null;
-  const asked = plot;
-  if (!DRAWN.includes(plot)) plot = STAND_IN[plot] ?? 'embedding';
+  // a gene plot: its genes as asked, else the other gene field's, else the fresh plot's
+  if (GENE_PLOTS.includes(plot) && !geneCopy) {
+    if (plot === 'dots') {
+      if (!geneList.length && gene) geneList = [gene];
+      if (!geneList.length) geneList = fresh.slice(0, DOTS_FRESH).filter((g) => genes.get(g) != null);
+      gene = null;
+    } else {
+      gene ??= geneList[0] ?? (fresh[0] != null && genes.get(fresh[0]) != null ? fresh[0] : null);
+      geneList = [];
+    }
+    // a Genes tab's link along a category column (or any Trend asked by one): a Box by it
+    if (plot === 'trend' && p.x !== undefined && !nums.includes(p.x) && cats.includes(p.x)) plot = 'box';
+  }
 
   // a column of the right kind, else the fresh plot's value (named when it was asked for)
   const col = (v: string | undefined, list: string[], fresh: string | null): string | null => {
@@ -111,6 +128,18 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
   let split: string | null = null;
   let color: string | null = null;
   const gx = pick(nums, PREFER_X);
+  // a gene plot it can't draw (no gene, no column of the kind it needs): the fresh plot
+  if (GENE_PLOTS.includes(plot) && !geneCopy) {
+    const noGene = plot === 'dots' ? !geneList.length : !gene;
+    const noCol = plot === 'trend' ? !nums.length : !cats.length;
+    if (noGene || noCol) {
+      plot = 'embedding';
+      gene = null;
+      geneList = [];
+      basis = defaultBasis(s);
+      if (!basis) noEmbedding = true;
+    }
+  }
   if (plot === 'scatter') {
     x = col(p.x, nums, gx);
     y = col(p.y, nums, pick(nums, PREFER_Y, x));
@@ -119,17 +148,19 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
     if (p.gene) gene = null;
   } else if (plot === 'violin' || plot === 'strip') {
     if (!gene) x = col(p.x, nums, gx);
-  }
-  if (asked === 'trend' && p.x !== undefined && !nums.includes(p.x)) missing.push(p.x);
-  if (plot === 'violin' || plot === 'strip') group = col(p.group, cats, pick(cats, PREFER_GROUP));
+  } else if (plot === 'trend') x = col(p.x, nums, pick(nums, PREFER_T));
+  const byCat = plot === 'violin' || plot === 'strip' || plot === 'box' || plot === 'dots';
+  // a Box from a Trend asked along a category column: that column is the group
+  const groupAsked = plot === 'box' && p.plot === 'trend' && p.group === undefined ? p.x : p.group;
+  if (byCat) group = col(groupAsked, cats, pick(cats, PREFER_GROUP));
   else if (plot === 'density' && p.group) group = col(p.group, cats, null);
-  if (p.split && gene && (plot === 'violin' || plot === 'strip')) split = col(p.split, cats, null);
+  if (p.split && gene && (plot === 'violin' || plot === 'strip' || plot === 'box')) split = col(p.split, cats, null);
   if (split && split === group) split = null;
   if ((plot === 'embedding' || plot === 'scatter') && !gene && p.color) color = col(p.color, cols, null);
   if (plot === 'hist' || plot === 'density' || ((plot === 'violin' || plot === 'strip') && !gene)) gene = null;
 
   let layer: string | null = null;
-  if (gene && p.layer && p.layer !== 'X') {
+  if ((gene || (plot === 'dots' && geneList.length)) && p.layer && p.layer !== 'X') {
     if (s.layers.includes(p.layer)) layer = p.layer;
     else missing.push(p.layer);
   }
@@ -139,7 +170,7 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
   }
   const fit: 'loess' | 'none' = p.fit === 'none' ? 'none' : 'loess';
   return {
-    shown: { plot, basis, dims, color, gene, genes: plot === 'violin' && asked === 'dots' ? geneList : [], x, y, group, split, fit, layer },
+    shown: { plot, basis, dims, color, gene, genes: plot === 'dots' ? geneList : [], x, y, group, split, fit, layer },
     missing: [...new Set(missing)],
     noGenes,
     geneCopy,
@@ -147,15 +178,31 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
   };
 }
 
-/** The plot types a dataset offers (the menu, and `ready`'s `plots`): embedding only with an embedding, the 1D plots
- *  with a number column (or genes), scatter with two numbers. */
+/** The plot types a dataset offers (the menu, and `ready`'s `plots`), in the menu's order: embedding only with an
+ *  embedding, the 1D plots with a number column (or genes), scatter with two numbers; Box and Dot plot with genes and
+ *  a category column, Trend with genes and a number column. */
 export function plotsOf(s: Summary): Plot[] {
   const nums = numbers(s).length;
+  const cats = categories(s).length;
   const genes = s.genes === 'gene-major' || s.genes === 'cell-ordered';
   const out: Plot[] = [];
   if (s.embeddings.length) out.push('embedding');
   if (nums >= 2) out.push('scatter');
   if (nums) out.push('hist', 'density');
-  if (nums || genes) out.push('violin', 'strip');
+  if (nums || genes) out.push('violin');
+  if (genes && cats) out.push('box');
+  if (nums || genes) out.push('strip');
+  if (genes && nums) out.push('trend');
+  if (genes && cats) out.push('dots');
+  return out;
+}
+
+/** The gene plots listed but off (SPEC §2.3): a store by cell over the gene cap, with the columns they need. */
+export function plotsOff(s: Summary): Plot[] {
+  if (s.genes !== 'over-cap') return [];
+  const out: Plot[] = [];
+  if (categories(s).length) out.push('box');
+  if (numbers(s).length) out.push('trend');
+  if (categories(s).length) out.push('dots');
   return out;
 }

@@ -1,11 +1,14 @@
 <script lang="ts">
   // The plot area (SPEC.md §2.4): the canvas, the hover tooltip, zoom and pan on the scatter, the hints, Reset zoom.
   // Inline, plain scroll and one finger move the page; Ctrl/⌘ + scroll and two fingers zoom and pan. In the modal and
-  // in fullscreen (`free`) plain scroll zooms and one finger pans.
+  // in fullscreen (`free`) plain scroll zooms and one finger pans. Box and Trend: the app's Genes tab chart (a fixed y
+  // axis, the chart beside it scrolling sideways when wider); Dot plot: the app's dot plot, 22 px cells, scrolling.
   import { onMount } from 'svelte';
   import type { View } from '../lib/plot/render';
   import { fmtValue } from '../lib/plot/encode';
   import { drawScatter, scatterRect, homeView, scatterHit, zoomAt, panBy, drawDistPlot, distNeeds, distHover, readTheme, type ScatterModel, type DistData } from './draw';
+  import { AXIS_W, genesTheme, genesLayout, drawGenes, genesHover, dotsLayout, drawDots, dotsHover, type GenesData, type GenesDrawn, type DotsData } from './draw';
+  import type { DotLayout } from '../lib/plot/dotFigure';
   import type { DistGeometry } from '../lib/plot/dist1dDraw';
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I } from './icons';
@@ -14,6 +17,8 @@
   let {
     scatter = null,
     dist = null,
+    genes = null,
+    dots = null,
     free = false,
     touch = false,
     mac = false,
@@ -23,6 +28,10 @@
   }: {
     scatter?: ScatterModel | null;
     dist?: DistData | null;
+    /** Box, Trend */
+    genes?: GenesData | null;
+    /** Dot plot */
+    dots?: DotsData | null;
     free?: boolean;
     touch?: boolean;
     mac?: boolean;
@@ -44,6 +53,96 @@
   let hintT: ReturnType<typeof setTimeout> | undefined;
   let geo: DistGeometry | null = null;
   let distH = $state(0);
+  // gene plots: the y axis canvas, the chart's scroller and canvas; the unit, bin or cell under the pointer
+  let axCv: HTMLCanvasElement | undefined = $state();
+  let gsc: HTMLDivElement | undefined = $state();
+  let gcv: HTMLCanvasElement | undefined = $state();
+  let gHov = $state(-1);
+  let dHov = $state<{ gi: number; ci: number } | null>(null);
+  let gDrawn: GenesDrawn | null = null;
+  let dL: DotLayout | null = null;
+  /** the chart's size (CSS px): wider (Box) or larger (Dot plot) than the box scrolls */
+  let gw = $state(0);
+  let gh = $state(0);
+
+  function sized(el: HTMLCanvasElement, cw: number, ch: number): CanvasRenderingContext2D | null {
+    el.width = Math.round(cw * dpr);
+    el.height = Math.round(ch * dpr);
+    const ctx = el.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    return ctx;
+  }
+
+  // Box, Trend
+  $effect(() => {
+    const hv = gHov;
+    if (!genes || !axCv || !gcv || !w || !h) return;
+    const th = genesTheme(gcv);
+    // the chart's width first: a sideways scrollbar takes its height from the box (as the Genes tab measures it)
+    const g0 = genesLayout(genes, th, w, h);
+    gcv.style.width = `${g0.G.cw}px`;
+    gcv.style.height = '1px';
+    const H = Math.max(1, gsc?.clientHeight || h);
+    const g = genesLayout(genes, th, w, H);
+    gw = g.G.cw;
+    gh = H;
+    const a = sized(axCv, AXIS_W, H);
+    const c = sized(gcv, g.G.cw, H);
+    if (!a || !c) return;
+    drawGenes(a, c, genes, g, th, hv);
+    gDrawn = g;
+    onheight?.(0);
+  });
+  // Dot plot
+  $effect(() => {
+    const hv = dHov;
+    if (!dots || !gcv || !w || !h) return;
+    const probe = gcv.getContext('2d');
+    if (!probe) return;
+    const L = dotsLayout(probe, dots, gsc?.clientWidth || w, gsc?.clientHeight || h);
+    gw = L.W;
+    gh = L.H;
+    gcv.width = Math.round(L.W * dpr);
+    gcv.height = Math.round(L.H * dpr);
+    drawDots(probe, dots, L, dpr, hv);
+    dL = L;
+    // rows past the box: the frame height that shows them all (as a 1D plot's)
+    onheight?.(Math.max(0, Math.ceil(L.H - (gsc?.clientHeight || h))));
+  });
+  // a new chart: no hover left from the last one
+  $effect(() => {
+    void genes;
+    void dots;
+    gHov = -1;
+    dHov = null;
+    tip = null;
+  });
+
+  function gMove(e: PointerEvent) {
+    if (!gcv || !wrap) return;
+    const r = gcv.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const at = { x: e.clientX - wr.left, y: e.clientY - wr.top };
+    if (genes && gDrawn) {
+      const t = genesHover(genes, gDrawn, x, y);
+      gHov = t ? t.i : -1;
+      tip = t ? { ...at, title: t.title, value: t.value } : null;
+    } else if (dots && dL) {
+      const t = dotsHover(dots, dL, x, y);
+      dHov = t ? { gi: t.gi, ci: t.ci } : null;
+      tip = t ? { ...at, title: t.title, value: t.value } : null;
+    }
+  }
+  function gLeave(e: PointerEvent) {
+    if (e.pointerType === 'touch') return;
+    gHov = -1;
+    dHov = null;
+    tip = null;
+  }
 
   // a new model: the home view
   $effect(() => {
@@ -181,7 +280,20 @@
   }
 </script>
 
-<div class="pa" class:scroll={!!dist && distH > h} bind:this={wrap} role="figure" aria-label={label}>
+<div class="pa" class:scroll={!!dist && distH > h} class:gp={!!genes || !!dots} bind:this={wrap} role="figure" aria-label={label}>
+  {#if genes || dots}
+    {#if genes}<canvas class="ax" bind:this={axCv} style:width={`${AXIS_W}px`} style:height={`${gh}px`}></canvas>{/if}
+    <div class="gs" class:both={!!dots} bind:this={gsc}>
+      <canvas
+        bind:this={gcv}
+        style:width={`${gw}px`}
+        style:height={`${gh}px`}
+        onpointermove={gMove}
+        onpointerdown={(e) => e.pointerType === 'touch' && gMove(e)}
+        onpointerleave={gLeave}
+      ></canvas>
+    </div>
+  {:else}
   <canvas
     bind:this={cv}
     class:free
@@ -196,6 +308,7 @@
     onpointerleave={(e) => e.pointerType !== 'touch' && (tip = null)}
     ondblclick={reset}
   ></canvas>
+  {/if}
   {#if tip}
     <div class="tip" style:left={`${Math.min(tip.x + 12, w - 160)}px`} style:top={`${Math.max(4, tip.y - 36)}px`}>
       <span class="t">{tip.title}</span>
@@ -225,6 +338,22 @@
   canvas {
     display: block;
     touch-action: pan-x pan-y;
+  }
+  .pa.gp {
+    display: flex;
+  }
+  .ax {
+    flex: none;
+  }
+  .gs {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .gs.both {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   canvas.free {
     touch-action: none;

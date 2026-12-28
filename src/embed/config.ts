@@ -11,8 +11,14 @@ export const LAZY_MARGIN_PX = 200;
 export const HELLO_WAIT_MS = 500;
 /** the zoom and two-finger hints stay this long (ms) */
 export const HINT_MS = 1_500;
-/** genes of a dot plot at most */
+/** genes of a dot plot at most (SPEC §2.3) */
 export const GENES_MAX = 12;
+/** a fresh dot plot's genes: the store's first (the mock's 4) */
+export const DOTS_FRESH = 4;
+/** groups (categories with cells) of a Box or a Dot plot at most: 100 Box slots are 3,400 px or more wide and 100 dot
+ *  plot rows 2,200 px high, both scrolled; more is refused before any compute ("<n> groups · 100 at most", the app's
+ *  words for its Split by limit). With Split by the app's own limits hold: 8 values, 60 groups x values. */
+export const GENE_GROUPS_MAX = 100;
 /** characters of `title` */
 export const TITLE_MAX = 80;
 /** a picker with less room than this under its field opens from the top of the frame (px) */

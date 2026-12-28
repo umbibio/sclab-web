@@ -4,7 +4,7 @@
 // sqrt(fraction)), color = mean on Oryel (0 to the largest mean, or 0–1 per gene when scaled). Pure drawing: the
 // component owns the data, the size and the hover.
 import type { DotPlotData, ResultInfo } from '../backend';
-import { fmtNum } from '../state/resultKinds';
+import { fmtNum } from '../state/cellText';
 import { lut, stops } from './colormaps';
 
 /** Cell size of the expanded plot (px). */

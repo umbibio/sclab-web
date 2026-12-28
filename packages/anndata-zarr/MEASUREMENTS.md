@@ -47,6 +47,45 @@ one gene (process RSS moved too little to read).
 | 100,000 | 5 ms | 3 ms | 5 ms | 25 ms | 3.1 MB |
 | 500,000 | 18 ms | 16 ms | 24 ms | 92 ms | 12.6 MB |
 
+## Gene plots: Box, Trend, Dot plot
+
+After the first plot, as the embed draws a gene plot (a view of its own; the group, split and x columns already read):
+the gene reads (the view's bytes and requests, time per link), then the compute in `src/embed/genes.ts` and the app's
+drawing model (`catModel`, `numModel`, `dotMatrix`; from the fast link's run: the first, local, run includes the JIT's
+warm-up). Box: a gene by
+`cell_type` (12 groups); with Split by `sample` (4 values). Trend: a gene along `pseudotime`, 20 bins, the LOESS with
+its band (sclab's: 100 grid points and 500 cells, each a local line through 30% of the cells). Dot plot: 12 genes
+(the cap) by `cell_type`. Measured 2026-12-27.
+
+| Cells | Plot | Bytes, requests | Local | Fast | 4G | Slow | Compute |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 20,000 | Box | 38 KB, 6 | 15 ms | 96 ms | 270 ms | 0.8 s | 2 ms |
+| 20,000 | Box, split | 29 KB, 3 | 5 ms | 49 ms | 144 ms | 0.4 s | 3 ms |
+| 20,000 | Trend | 51 KB, 3 | 5 ms | 52 ms | 158 ms | 0.6 s | 20 ms |
+| 20,000 | Dot plot, 12 genes | 391 KB, 36 | 40 ms | 129 ms | 388 ms | 2.1 s | 3 ms |
+| 100,000 | Box | 79 KB, 6 | 6 ms | 99 ms | 293 ms | 0.9 s | 6 ms |
+| 100,000 | Box, split | 58 KB, 3 | 4 ms | 55 ms | 162 ms | 0.6 s | 6 ms |
+| 100,000 | Trend | 58 KB, 3 | 11 ms | 55 ms | 163 ms | 0.6 s | 82 ms |
+| 100,000 | Dot plot, 12 genes | 591 KB, 36 | 49 ms | 137 ms | 489 ms | 3.1 s | 9 ms |
+| 500,000 | Box | 253 KB, 6 | 19 ms | 130 ms | 410 ms | 1.8 s | 38 ms |
+| 500,000 | Box, split | 114 KB, 3 | 11 ms | 65 ms | 202 ms | 0.9 s | 35 ms |
+| 500,000 | Trend | 221 KB, 3 | 10 ms | 83 ms | 275 ms | 1.4 s | 470 ms |
+| 500,000 | Dot plot, 12 genes | 2.6 MB, 36 | 129 ms | 452 ms | 1.8 s | 12.9 s | 40 ms |
+
+A gene costs what "One gene" says (the first of a view 6 requests, the next 3: the shard indexes are kept); a dot plot
+is 12 of them. From the 20k store by cell (CSR X, under the gene cap) the first gene reads all of X (6.1 MB, 1.3 s
+fast) and every gene plot after it reads nothing (a 12-gene dot plot: 16 ms of scans). The 12 genes of a dot plot hold
+12 × 4 bytes per cell (24 MB at 500k, 48 MB at the 1M cell cap), within the 256 MB decoded per view.
+
+The Trend's compute is the LOESS: 600 local lines through 30% of the cells each, sclab's own method and numbers (2 s
+at 1M cells would be the slowest compute in the embed; under 100 ms to 100k). Without a fit (`Fit` None) the trend at
+500k takes 100 ms, mostly the sort by x. The Box's violins are exact up to 2^20 expressing cells × grid points per
+group, binned above (sclab's rule), so a group costs at most about 1M kernel evaluations beyond its sort.
+
+Parity with sclab (`npm run test:embed-genes`, a 30,000-cell synthetic store from `scripts/gen-genes-parity.py`, read
+through the reader): every statistic within 1e-9 relative, densities within 5e-8 of the largest (stored as float32, as
+the app's buffers), the LOESS and its band within 1e-11 of the y range.
+
 ## What the numbers set (limits.ts)
 
 Final, confirmed by the user on 2026-12-27: the cell cap, bytes and decoded bytes per view (per plot), the gene cap,
@@ -65,6 +104,8 @@ Final, confirmed by the user on 2026-12-27: the cell cap, bytes and decoded byte
 | Request deadline (`requestDeadlineMs`) | – | 60 s | the longest single request measured: the 20k CSR X on the slow link, 31 s. What it implies: a response at the 64 MB request cap needs about 1.1 MB/s (9 Mbit/s) to arrive in time; on a slower link the largest chunks fail with a timeout |
 | Bytes per response (`maxRequestBytes`), per chunk (`maxChunkBytes`) | – | 64 MB each | larger than any shard run the reader asks for at 1M cells |
 | Metadata (`maxMetadataBytes`) | – | 16 MB | the consolidated metadata is 50 KB here; anndata stores with many columns stay far under it |
+| Genes of a dot plot (`GENES_MAX`, src/embed/config.ts) | 12 | 12 | the spec's; 12 genes are 36 requests and 2.6 MB at 500k cells (1.8 s on 4G) |
+| Groups of a Box or Dot plot (`GENE_GROUPS_MAX`, config.ts) | – | 100 | the compute stays small (one sort per group); 100 Box slots are 3,400 px or more wide, 100 dot plot rows 2,200 px high, both scrolled. With Split by the app's own limits: 8 values, 60 groups × values |
 
 Not measured here: the canvas draw (the app's own scatter code, measured in the app), a browser's fetch overhead, and
 HTTP/2 on a real host (the local server is HTTP/1.1; the reader's requests are few and sequential per array, so the

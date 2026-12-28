@@ -1,7 +1,7 @@
 // The embed's drawing, on the app's plot code (src/lib/plot): the scatter (an embedding, or two number columns with
-// ticks) and the 1D plots (histogram, density, violin, strip). The data comes in as typed arrays from the reader;
-// nothing here fetches. Extension point for the later plot types (gene by group as box, trend, dot plot): a model
-// builder and a draw function per type, next to these two.
+// ticks), the 1D plots (histogram, density, violin, strip), and the gene plots as the app's Genes tab and dot plot draw
+// them (genesDraw.ts: Box is a gene by a category, Trend a gene along a number; dotFigure.ts: Dot plot). The data
+// comes in as typed arrays from the reader and the numbers from genes.ts; nothing here fetches.
 import { buildAtlas, buildGrid, drawPoints, fitView, pick, autoMarkerSize, type Atlas, type Grid, type Rect, type View } from '../lib/plot/render';
 import { encode, slotColors, factorsOf, type Encoded } from '../lib/plot/encode';
 import { readTheme, type PlotTheme } from '../lib/plot/colormaps';
@@ -9,8 +9,15 @@ import { viewTicks } from '../lib/plot/ticks';
 import { drawTicks, TICK_MARGIN } from '../lib/plot/axes';
 import { finiteRange } from '../lib/plot/scale';
 import { distModel, drawDist, distHeight, binAt, slotAt, pointAt, type DistGeometry, type DistModel } from '../lib/plot/dist1dDraw';
-import type { PlotColor } from '../lib/backend';
+import { drawAxis, drawCat, drawNum, geometry, hitAt, tipOf, yScale, AXIS_W, type CatModel, type GenesDrawOpts, type GenesGeo, type GenesTheme, type NumModel, type YScale } from '../lib/plot/genesDraw';
+import { genesModel, genesTheme } from '../lib/plot/genesFigure';
+import { cellCenter, dotLayout, dotMatrix, dotTarget, dotTheme, drawDot, type DotLayout, type DotMatrix } from '../lib/plot/dotFigure';
+import { fmtCell, fmtNum } from '../lib/state/cellText';
+import { OPTS_DEF } from '../lib/state/genes';
+import type { DotPlotData, GenesByGroup, GenesTrend, PlotColor } from '../lib/backend';
 import { EMBED_TEXT } from './text';
+
+export { AXIS_W, genesTheme, dotTheme, cellCenter };
 
 export { readTheme, type PlotTheme };
 
@@ -169,4 +176,80 @@ export function distHover(d: DistData, g: DistGeometry, x: number, y: number, fm
     if (s) return { title: name, value: `${s.n.toLocaleString('en-US')} cells · median ${fmt(s.q50)}` };
   }
   return null;
+}
+
+// ---- gene plots: Box and Trend (the app's Genes tab) ----
+
+export interface GenesData {
+  /** genes.ts's numbers, as genes.by_group / genes.trend answer them in the app */
+  res: GenesByGroup | GenesTrend;
+  /** the y title, "<gene> · <layer>" (the Genes tab's) */
+  title: string;
+  /** the group column (Box) or the number column (Trend) */
+  xName: string;
+  split: string;
+  /** a count column's x on a log axis (the app's logByDefault) */
+  log: boolean;
+}
+
+/** The Genes tab's display options as a new tab has them (violins of the expressing cells with a box over all cells;
+ *  the trend's bins, points, the LOESS and its band), so Explore in viewer draws the same. */
+export const GENES_OPTS: GenesDrawOpts = { ...OPTS_DEF };
+
+export interface GenesDrawn {
+  m: CatModel | NumModel;
+  G: GenesGeo;
+  Ys: YScale;
+}
+
+/** The chart's model and geometry in a w × h box (the y axis column apart, AXIS_W wide). */
+export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number): GenesDrawn {
+  const m = genesModel(d.res, th, d.log);
+  const G = geometry(m, Math.max(120, w - AXIS_W), Math.max(200, h));
+  return { m, G, Ys: yScale(m, G) };
+}
+
+/** Draw the y axis (on `axis`) and the chart (on `chart`), each a context in CSS px; `hov` the unit or bin under the
+ *  pointer (-1: none). */
+export function drawGenes(axis: CanvasRenderingContext2D, chart: CanvasRenderingContext2D, d: GenesData, g: GenesDrawn, th: GenesTheme, hov: number) {
+  drawAxis(axis, th, g.G, g.Ys, d.title, d.xName);
+  if (g.m.kind === 'cat' && g.G.kind === 'cat') drawCat(chart, th, g.m, g.G, g.Ys, GENES_OPTS, hov);
+  else if (g.m.kind === 'num' && g.G.kind === 'num') drawNum(chart, th, g.m, g.G, g.Ys, GENES_OPTS, d.xName, hov);
+}
+
+/** The unit or bin at chart (x, y) and its tooltip (the Genes tab's rows, joined by " · "). */
+export function genesHover(d: GenesData, g: GenesDrawn, x: number, y: number): { i: number; title: string; value: string } | null {
+  const i = hitAt(g.m, g.G, x, y);
+  if (i < 0) return null;
+  const t = tipOf(g.m, i, d.xName, d.split, false, 'LOESS');
+  if (!t) return null;
+  return { i, title: t.head, value: t.line ?? t.rows.map((r) => `${r.label} ${r.value}`).join(' · ') };
+}
+
+// ---- gene plots: Dot plot (the app's dot plot) ----
+
+export interface DotsData {
+  data: DotPlotData;
+  M: DotMatrix;
+}
+
+export const dotsData = (data: DotPlotData): DotsData => ({ data, M: dotMatrix(data) });
+
+/** The dot plot's layout in a w × h box (the plot tab's: 22 px cells, larger than the box scrolls). */
+export function dotsLayout(ctx: CanvasRenderingContext2D, d: DotsData, w: number, h: number): DotLayout {
+  return dotLayout(ctx, d.M, w, h, false, false, dotTheme(ctx.canvas));
+}
+
+export function drawDots(ctx: CanvasRenderingContext2D, d: DotsData, L: DotLayout, dpr: number, hover: { gi: number; ci: number } | null) {
+  drawDot(ctx, dpr, { w: L.W, h: L.H, L, M: d.M, scale: false, selGene: null, selGroups: [], hover, legend: false, theme: dotTheme(ctx.canvas) });
+}
+
+/** The cell at (x, y) and its tooltip (the dot plot's lines: group, % expressing, mean). */
+export function dotsHover(d: DotsData, L: DotLayout, x: number, y: number): { gi: number; ci: number; title: string; value: string } | null {
+  const t = dotTarget(L, x, y);
+  if (t?.kind !== 'cell') return null;
+  const { gi, ci } = t;
+  const D = d.data;
+  const k = gi * D.groups.length + ci;
+  return { gi, ci, title: D.genes[gi], value: [`${D.groupby} ${D.groups[ci]}`, `${fmtCell(D.fraction[k], 'pct')} expressing`, `${d.M.unit} ${fmtNum(D.mean[k])}`].join(' · ') };
 }
