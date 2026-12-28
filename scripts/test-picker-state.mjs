@@ -467,6 +467,10 @@ try {
   eq([picker.localMtx.name, picker.localMtx.det.status], ['s1', 'mtx'], 'local: a study folder picks the first complete mtx folder inside');
   picker.setDir(dir('pbmc.zarr', ['zarr.json', 'X/zarr.json']));
   eq([picker.localMtx, picker.dir.name, picker.source.kind], [null, 'pbmc.zarr', 'dir'], 'local: a .zarr stays a Zarr store');
+  picker.setDir(dir('atlas-v2', ['zarr.json', 'X/zarr.json', 'obs/zarr.json']));
+  eq([picker.localMtx, picker.dir.name, picker.source.kind, picker.source.name], [null, 'atlas-v2', 'dir', 'atlas-v2'], 'local: a folder holding zarr.json is a Zarr store whatever its name');
+  picker.setDir(dir('old-v2', ['.zmetadata', '.zgroup', 'X/.zarray']));
+  eq([picker.localMtx, picker.source.kind], [null, 'dir'], 'local: a v2 store (.zmetadata) too');
   picker.setDir(dir('photos', ['a.jpg', 'b.jpg']));
   eq([picker.localMtx, picker.dir.name, picker.source], [null, 'photos', null], 'local: any other folder is kept (the card says no) and gives no source');
   picker.setFile(new File(['x'], 'a.h5ad'));

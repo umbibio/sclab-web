@@ -322,7 +322,8 @@ function mountDir(src: Extract<DatasetSource, { kind: 'dir' }>): StagedFile {
   const blobs = src.files.map((f) => ({ name: `${name}/${f.path}`, data: f.file }));
   py.FS.mount(py.FS.filesystems.WORKERFS, { blobs }, ZARR_ROOT);
   zarrMounted = true;
-  return { path: `${ZARR_ROOT}/${name}`, name: src.name, bytes: src.files.reduce((s, f) => s + f.file.size, 0) };
+  // a local folder is always a Zarr store (its name may lack .zarr): read with sclab's format="zarr"
+  return { path: `${ZARR_ROOT}/${name}`, name: src.name, bytes: src.files.reduce((s, f) => s + f.file.size, 0), format: 'zarr' };
 }
 
 /** Refuse fewer bytes than an HDF5 file's header says it holds (`fileSize`: what the browser reported for a local

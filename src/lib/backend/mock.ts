@@ -2936,7 +2936,7 @@ export class MockBackend implements Backend {
         const src = p.source;
         if (src.kind === 'dir') {
           // a local .zarr folder: mounted, not copied
-          result = { path: `/zarr/${src.name}`, name: src.name, bytes: (src.files as { file: File }[]).reduce((s, f) => s + f.file.size, 0) };
+          result = { path: `/zarr/${src.name}`, name: src.name, bytes: (src.files as { file: File }[]).reduce((s, f) => s + f.file.size, 0), format: 'zarr' };
           break;
         }
         if (src.kind === 'mtx') {

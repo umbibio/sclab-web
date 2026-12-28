@@ -4,7 +4,7 @@
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
   import { gb, WASM_LIMIT } from '../../sizing';
-  import { datasetReaders, dirFromEntry, dirFromInput, fmtLong, formatOf, picker } from '../../state/picker.svelte';
+  import { datasetReaders, dirFromEntry, dirFromInput, fmtLong, formatOf, isZarrDir, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
   import GlossaryText from '../common/GlossaryText.svelte';
 
@@ -22,7 +22,8 @@
           ? { name: picker.file.name, bytes: picker.file.size }
           : null,
   );
-  const fmt = $derived(mtx ? 'mtx' : picked ? formatOf(picked.name) : '');
+  // a folder: a Zarr store by its name or its root metadata (isZarrDir)
+  const fmt = $derived(mtx ? 'mtx' : picker.dir ? (isZarrDir(picker.dir) ? 'zarr' : '') : picked ? formatOf(picked.name) : '');
   /** a file named .zarr is not a store; a folder must be one (or hold 10x mtx files) */
   const bad = $derived(
     !picked || mtx

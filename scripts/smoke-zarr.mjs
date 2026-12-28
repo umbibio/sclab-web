@@ -318,6 +318,17 @@ json.dumps({"format": X.format, "indices": str(X.indices.dtype), "indptr": str(X
   assert(ow && ow.message.endsWith(NO_MATRIX), `none preview: a whole open refused (${ow?.message})`);
 }
 
+// ---- a local folder whose name lacks .zarr (a picked folder, mounted as /zarr/<name>): read with format="zarr"
+py.FS.symlink('/data/synth.zarr', '/data/atlas-v2');
+{
+  const li = await call('dataset.inspect', { path: '/data/atlas-v2', format: 'zarr' });
+  assert(li.format === 'zarr' && li.n_obs === 4000 && li.load_bytes === info.load_bytes, 'local folder without .zarr: inspect');
+  const lv = await call('dataset.view', { path: '/data/atlas-v2', name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
+  assert(lv.lazy === true && lv.n_obs === 4000 && lv.name === 'atlas-v2', 'local folder without .zarr: view');
+  const ll = await call('dataset.load', {});
+  assert(ll.lazy === false && ll.n_obs === 4000, 'local folder without .zarr: load');
+}
+
 // ---- over HTTP (sclab's FetchStore through JSPI)
 if (process.env.URL === '1') {
   const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-zarr-'));

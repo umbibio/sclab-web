@@ -109,6 +109,11 @@ export interface PickedDir {
   bytes: number;
 }
 
+/** A picked folder is a Zarr store: named .zarr, or holding a store's root metadata (zarr.json; .zgroup or .zmetadata
+ *  for v2) whatever its name (read with sclab's format="zarr"). */
+export const isZarrDir = (d: PickedDir) =>
+  formatOf(d.name) === 'zarr' || d.files.some((f) => f.path === 'zarr.json' || f.path === '.zgroup' || f.path === '.zmetadata');
+
 /** A folder input's files (webkitRelativePath "pbmc.zarr/X/zarr.json"): the top folder and the paths inside it. */
 export function dirFromInput(list: FileList | null | undefined): PickedDir | null {
   const all = [...(list ?? [])];
@@ -529,7 +534,7 @@ class Picker {
     this.dir = null;
     this.localMtx = null;
     if (!d) return;
-    if (formatOf(d.name) !== 'zarr') {
+    if (!isZarrDir(d)) {
       const groups = detectLocalMtx(d.files.map((f) => ({ name: f.path.split('/').pop()!, webkitRelativePath: `${d.name}/${f.path}`, file: f.file })));
       const g = pickLocalGroup(groups);
       if (g) {
@@ -638,7 +643,7 @@ class Picker {
       return o ? { kind: 'url', url: o.url, name: o.name, s3: o.dir } : null;
     }
     if (this.localMtx) return this.mtxSource(this.localMtx);
-    if (this.dir) return formatOf(this.dir.name) === 'zarr' && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
+    if (this.dir) return isZarrDir(this.dir) && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
     const fmt = this.file ? formatOf(this.file.name) : '';
     return this.file && fmt && fmt !== 'zarr' && fmt !== 'mtx' ? { kind: 'file', file: this.file } : null;
   }
