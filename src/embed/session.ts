@@ -144,6 +144,10 @@ export class Arrays {
   embedding(key: string, dims: [number, number]) {
     return this.once(`e|${key}|${dims}`, () => this.ds.embedding(key, [dims[0] - 1, dims[1] - 1]));
   }
+  /** three components (3D): x, y, z */
+  embedding3(key: string, dims: [number, number, number]) {
+    return this.once(`e|${key}|${dims}`, () => this.ds.embedding(key, [dims[0] - 1, dims[1] - 1, dims[2] - 1]));
+  }
   column(name: string): Promise<Column> {
     return this.once(`c|${name}`, () => this.ds.column(name));
   }

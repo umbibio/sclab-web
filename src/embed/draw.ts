@@ -51,6 +51,40 @@ export function scatterModel(x: Float32Array, y: Float32Array, color: PlotColor 
   return { x, y, enc, rank, grid: buildGrid(x, y, xr, yr), xr, yr, xl, yl, ticks };
 }
 
+/** A 3D embedding (SPEC §2.11), drawn by the app's Scatter3D: the same encoding as the 2D scatter (the app's colors,
+ *  dot sizes by rank, the gene scale). `color` and `gene` are kept so the 2D fallback (no WebGL, a lost context) is
+ *  colored the same. */
+export interface Scatter3Model {
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  enc: Encoded;
+  color: PlotColor | null;
+  gene: boolean;
+  /** the components' titles (tooltips: "UMAP 1") */
+  names: [string, string, string];
+  /** the axis marker's labels: the components' numbers */
+  labels: [string, string, string];
+  /** the positions' identity (basis and components): a new one frames the new data */
+  key: string;
+}
+
+export function scatter3Model(x: Float32Array, y: Float32Array, z: Float32Array, color: PlotColor | null, gene: boolean, basis: string, dims: [number, number, number]): Scatter3Model {
+  const enc = encode(x.length, color, { highlight: [], colorscale: gene ? 'Oryel' : 'viridis', emphasize: true, gene, highOnTop: true });
+  const short = basis.replace(/^X_/i, '').toUpperCase();
+  return {
+    x,
+    y,
+    z,
+    enc,
+    color,
+    gene,
+    names: dims.map((d) => `${short} ${d}`) as [string, string, string],
+    labels: dims.map(String) as [string, string, string],
+    key: `${basis}|${dims.join(',')}`,
+  };
+}
+
 /** The plot rectangle inside a w × h box. */
 export function scatterRect(m: ScatterModel, w: number, h: number): Rect {
   const l = m.ticks ? TICK_MARGIN.l + 14 : 20;
