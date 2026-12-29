@@ -153,7 +153,8 @@ const localWheels = {};
  *  deps aren't all installed). */
 async function addNoDeps(key, path, depends) {
   py.FS.writeFile(`/wheels/${basename(path)}`, readFileSync(path));
-  await py.runPythonAsync(`import micropip; await micropip.install("emfs:/wheels/${basename(path)}", deps=False)`);
+  // the file name as a Python string literal: it is not ours to splice into code
+  await py.runPythonAsync(`import micropip; await micropip.install(${JSON.stringify(`emfs:/wheels/${basename(path)}`)}, deps=False)`);
   const meta = py.runPython(`import importlib.metadata as m; d = m.distribution(${JSON.stringify(key)}); [d.version, (d.read_text("top_level.txt") or "").split()]`).toJs();
   lock.packages[key] = {
     name: key,

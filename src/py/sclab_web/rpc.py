@@ -17,7 +17,9 @@ import gc
 import json
 import os
 import re
+import signal
 import sys
+import threading
 import time
 import traceback
 import uuid
@@ -2068,6 +2070,24 @@ def plugins_reload():
     return reload_plugins()
 
 
+@contextlib.contextmanager
+def _no_cancel():
+    """Hold the kernel's interrupt (Cancel) off until the block is done: a plugin reload stopped halfway would leave
+    the plugins and the datasets' steps half built. The interrupt is then dropped, not raised: the work is done."""
+    if threading.current_thread() is not threading.main_thread():  # an interrupt lands on the main thread only
+        yield
+        return
+    held: list = []
+    before = signal.signal(signal.SIGINT, lambda *_: held.append(True))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, signal.default_int_handler if before is None else before)
+        if held:
+            print("Cancel ignored · the plugins were reloading", file=sys.stderr)
+
+
+@_no_cancel()
 def reload_plugins() -> dict:
     """Unload and load the plugins (sclab_web.plugins.reload), then give every dataset in memory their new steps.
     ``{plugins, n_plugins, n_steps, n_failed, failed: [{name, package, error}], steps_added, steps_removed,

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -53,6 +54,7 @@ def project(tmp_path):
         ("https://example.org/s/tiny-1.0.tar.gz?token=abc", "tiny", False),
         ("https://github.com/o/plug/archive/refs/tags/v1.0.zip", None, False),
         ("  scanpy  ", "scanpy", True),
+        ("git+https://github.com/o/plug#egg=My_Plug[dev]", "my-plug", False),
     ],
 )
 def test_custom_accepted(text, name, pep508, tmp_path):
@@ -88,6 +90,11 @@ def test_custom_paths(project):
         "x @ /abs/path", "file://otherhost/x", "tiny-1.0.tar.gz", "tiny-1.0-py3-none-any.whl", "./nothing",
         "/does/not/exist", "./bare", "./notes.txt", "-e ./dist/tiny-1.0-py3-none-any.whl", "plugins/mine",
         "x" * 2001, None, 7,
+        # an egg name that reads as an option; characters that would cut a URL's redaction short
+        "git+https://github.com/o/plug#egg=-fevil", "git+https://github.com/o/plug#egg=-e",
+        "git+https://github.com/o/plug#egg=a%20b", "git+https://github.com/o/plug#egg=",
+        "https://example.org/x-1.0.tar.gz#egg=--index-url=x", "pkg @ git+https://github.com/o/pkg#egg=-f",
+        "https://example.org/x-1.0.tar.gz?t='secret", 'git+https://github.com/o/plug?t="secret',
     ],
 )
 def test_custom_refused(text, project):
@@ -177,6 +184,173 @@ def test_reload_kernel_only(monkeypatch):
     r = json.loads(rpc.dispatch_sync("plugins.reload", "{}"))
     assert r["error"]["type"] == "KernelOnly" and "kernel only" in r["error"]["message"]
     assert "custom_installs" not in rpc.env_info()
+
+
+def test_features_in_a_kernel_are_sclabs(monkeypatch):
+    """packages.offer can't hand a kernel's packages.install another requirement under a feature's name."""
+    from sclab_web import kernel
+
+    def no_run(*a, **kw):
+        raise AssertionError("a manager ran")
+
+    monkeypatch.setattr(P, "run", no_run)
+    monkeypatch.setattr(rpc.S, "environment", "kernel")
+    monkeypatch.setenv(P.NO_CUSTOM_ENV, "1")
+    assert "packages.offer" in kernel.UNSUPPORTED
+    evil = "evil @ git+ssh://git@example.org/x"
+    monkeypatch.setattr(rpc.S, "installable", {"evil": {"packages": [evil]}, "scrublet": {"packages": [evil]}})
+    for call_it in (P.rpc_plan, P.rpc_install):
+        with pytest.raises(P.BadRequirement, match="can't be installed from the app"):
+            call_it(feature="evil")
+    plan = P.rpc_plan(feature="scrublet")  # sclab's packages for it, not the offered ones
+    assert plan["packages"] == ["scrublet"] and "evil" not in plan["command"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x @ http://example.org/x-1.0.tar.gz", "x @ git+ssh://git@example.org/x", "x @ git://example.org/x",
+        "x @ git+http://example.org/x", "x @ git+https://example.org/x#egg=-f",
+    ],
+)
+def test_feature_urls_follow_the_same_rule(bad, tmp_path):
+    with pytest.raises(P.BadRequirement):
+        _plan(tmp_path, "uv", packages=[bad])
+
+
+def test_queries_are_redacted():
+    text = "git+https://u:pw@host.org/o/p.git?t=SECRET&a=2#egg=p and (https://host.org/x.whl?sig=SECRET) no ?q here"
+    assert P.strip_credentials(text) == (
+        "git+https://***@host.org/o/p.git?***#egg=p and (https://host.org/x.whl?*** no ?q here"
+    )
+
+
+@pytest.mark.parametrize("kind", ["uv", "conda", "pip", "pixi"])
+def test_plan_redacts_queries(kind, tmp_path, project):
+    prefix = tmp_path / "proj" / ".pixi" / "envs" / "default" if kind == "pixi" else None
+    if prefix:
+        prefix.mkdir(parents=True)
+    kw = {"prefix": prefix} if prefix else {}
+    for text in (
+        "https://host.org/w/tiny-1.0-py3-none-any.whl?token=SECRET&x=SECRET2",
+        "tiny @ https://host.org/w/tiny-1.0-py3-none-any.whl?sig=SECRET",
+        "git+https://host.org/o/tiny?token=SECRET#egg=tiny",
+    ):
+        _, p = _custom_plan(tmp_path, kind, text, **kw)
+        assert "SECRET" not in p["command"] + " ".join(p["packages"]), p
+        assert "?***" in p["command"] and "?***" in p["packages"][0]
+        assert "SECRET" in p["argv"][-1]  # the manager gets it as typed
+    if kind != "pixi":
+        _, p = _custom_plan(tmp_path, "pip", "https://host.org/tiny-1.0.tar.gz?t=SECRET", user=True, user_site=True)
+        assert "SECRET" not in p["command"] + p["packages"][0]
+
+
+def test_install_redacts_progress_and_lines(monkeypatch):
+    lines, labels = [], []
+    url = "https://host.org/w/tiny-1.0-py3-none-any.whl?token=SECRET"
+    said = f"Downloading {url}\nRetrying (1) after timeout: /w/tiny-1.0-py3-none-any.whl?token=SECRET\n"
+    code, out = P.run([sys.executable, "-c", f"print({said!r}, end='')", url], lines.append)
+    assert code == 0 and out == lines and "SECRET" not in "".join(lines) and len(lines) == 2
+    assert lines[1].endswith(".whl?***")
+
+    monkeypatch.setattr(rpc.S, "environment", "kernel")
+    monkeypatch.delenv(P.NO_CUSTOM_ENV, raising=False)
+    monkeypatch.setattr(rpc.S, "progress", labels.append)
+    monkeypatch.setattr(P, "run", lambda argv, *a, **kw: (1, [f"error: {P.strip_credentials(url)} not found"]))
+    monkeypatch.setattr(P, "_writable", lambda path: True)
+    with pytest.raises(P.InstallFailed) as e:
+        P.rpc_install(packages=[url])
+    assert labels == ["Installing https://host.org/w/tiny-1.0-py3-none-any.whl?***"] and "SECRET" not in str(e.value)
+
+
+# ---------------------------------------------------------------- git in the managers: https only
+
+
+def test_child_env_limits_git():
+    env = P.child_env({"GIT_ALLOW_PROTOCOL": "git:http", "GIT_PROTOCOL_FROM_USER": "1", "GIT_CONFIG_PARAMETERS": "'a.b=c'"})
+    assert "GIT_ALLOW_PROTOCOL" not in env and "GIT_PROTOCOL_FROM_USER" not in env
+    assert env["GIT_CONFIG_PARAMETERS"].startswith("'a.b=c' 'protocol.allow=never' ")
+    assert "'protocol.https.allow=always'" in env["GIT_CONFIG_PARAMETERS"]
+    assert "'protocol.http.allow=never'" in env["GIT_CONFIG_PARAMETERS"]
+
+
+@pytest.mark.skipif(UV is None or not shutil.which("git") or not shutil.which("openssl"), reason="needs uv, git, openssl")
+def test_git_install_submodules_only_over_https(tmp_path):
+    """Real installs by uv from a repository served here over https, with submodules over https (installed), http and
+    file (refused by git)."""
+    import functools
+    import http.server
+    import ssl
+    import threading
+
+    def sh(*argv, cwd=None):
+        subprocess.run(argv, cwd=cwd, check=True, capture_output=True)
+
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+           "-c", "protocol.file.allow=always"]
+    www = tmp_path / "www"
+    www.mkdir()
+
+    def publish(source: Path, name: str):
+        sh(*git, "add", "-A", cwd=source)
+        sh(*git, "commit", "-qm", "x", cwd=source)
+        sh(*git, "clone", "-q", "--bare", str(source), str(www / name))
+        sh("git", "update-server-info", cwd=www / name)  # git's "dumb" protocol: plain files
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    def serve(context=None) -> tuple:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(www)))
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, server.server_address[1]
+
+    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(tmp_path / "server.key"),
+       "-out", str(tmp_path / "server.crt"), "-days", "1", "-subj", "/CN=127.0.0.1")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / "server.crt", tmp_path / "server.key")
+    tls, port = serve(context)
+    plain, plain_port = serve()
+    try:
+        dep = tmp_path / "dep"
+        dep.mkdir()
+        (dep / "f.txt").write_text("x")
+        sh(*git, "init", "-q", cwd=dep)
+        publish(dep, "dep.git")
+        submodules = {
+            "over-https": f"https://127.0.0.1:{port}/dep.git",
+            "over-http": f"http://127.0.0.1:{plain_port}/dep.git",
+            "over-file": (www / "dep.git").as_uri(),
+        }
+        for name, url in submodules.items():
+            source = make_project(tmp_path / name, name, "", plugin=False)
+            sh(*git, "init", "-q", cwd=source)
+            sh(*git, "submodule", "add", "-q", str(www / "dep.git"), "dep", cwd=source)
+            sh("git", "config", "-f", ".gitmodules", "submodule.dep.url", url, cwd=source)
+            publish(source, f"{name}.git")
+        py = uv_venv(tmp_path / "venv")
+        env = {**os.environ, "GIT_SSL_NO_VERIFY": "1", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+               "UV_CACHE_DIR": str(tmp_path / "cache"), "GIT_ALLOW_PROTOCOL": "http:https:file"}
+        results = {}
+        for name in submodules:
+            argv = [UV, "pip", "install", "--python", str(py), f"git+https://127.0.0.1:{port}/{name}.git"]
+            results[name] = P.run(argv, lambda line: None, env=env, timeout=120)
+    finally:
+        tls.shutdown()
+        plain.shutdown()
+    assert results["over-https"][0] == 0, results["over-https"][1][-10:]
+    for name, protocol in (("over-http", "http"), ("over-file", "file")):
+        code, output = results[name]
+        assert code != 0 and f"transport '{protocol}' not allowed" in "\n".join(output), (name, output[-10:])
+
+
+def test_build_script_passes_file_names_as_strings():
+    source = (Path(__file__).resolve().parents[2] / "scripts" / "build-pyodide.mjs").read_text()
+    assert 'micropip.install("emfs:' not in source  # JSON.stringify makes the literal
+    assert "micropip.install(${JSON.stringify(`emfs:/wheels/${basename(path)}`)}, deps=False)" in source
 
 
 # ---------------------------------------------------------------- reload, in this process
@@ -413,10 +587,13 @@ def test_reload_drops_only_the_plugins_modules(site):
     site.install("zr-web", {}, "sclab_web.csv_safe")
     import sclab_web.csv_safe  # noqa: F401
 
+    # an entry point naming another distribution's module in the shared namespace
+    site.install("zr-reach", {"zrreach/__init__.py": ""}, "zrns.lib")
+
     call("plugins.reload")
     lib, plug, core = sys.modules["zrns.lib"], sys.modules["zrns.plug"], core_modules()
     r = call("plugins.reload")
-    assert r["failed"] == [] and r["n_plugins"] == 2
+    assert r["failed"] == [] and r["n_plugins"] == 3
     assert sys.modules["zrns.lib"] is lib and sys.modules["zrns.plug"] is not plug
     assert sys.modules["zrns"].plug is sys.modules["zrns.plug"]
     assert core.items() <= core_modules().items()  # none dropped (more may be imported since)
@@ -592,3 +769,41 @@ def test_install_and_reload_in_a_venv(tmp_path):
                              "steps": 0, "error": "ImportError: needs more"}
     assert out["broken_reload"] == {"n_plugins": 2, "n_failed": 1, "n_steps": 1}
     assert out["removed"] == ["zr_e"] and out["left"] == 0
+
+
+def test_reload_without_the_registries(site, tmp_path, monkeypatch, capsys):
+    """An sclab whose registries can't be read: plugins load and reload, only their tracking is skipped."""
+
+    def broken():
+        raise AttributeError("no _registered")
+
+    monkeypatch.setattr(plugins, "_registries", broken)
+    open_data(tmp_path)
+    site.install("zr-a", {"zra/__init__.py": step("A")}, "zra")
+    r = call("plugins.reload")
+    assert r["failed"] == [] and names(r["steps_added"]) == ["zr_a"] and value_of("zr_a") == "one"
+    site.install("zr-a", {"zra/__init__.py": step("A", "second")}, "zra")
+    r = call("plugins.reload")
+    assert r["failed"] == [] and names(r["steps_changed"]) == ["zr_a"] and value_of("zr_a") == "second"
+
+
+def test_reload_is_not_cancelled_halfway(site, tmp_path, monkeypatch, capsys):
+    """The kernel's interrupt between taking the plugins out and loading them again."""
+    open_data(tmp_path)
+    site.install("zr-a", {"zra/__init__.py": step("A")}, "zra")
+    call("plugins.reload")
+    handler, unload = signal.getsignal(signal.SIGINT), plugins._unload
+
+    def interrupted():
+        out = unload()
+        signal.raise_signal(signal.SIGINT)
+        return out
+
+    site.install("zr-a", {"zra/__init__.py": step("A", "second")}, "zra")
+    with monkeypatch.context() as patched:  # undone before the fixture unloads the plugins again
+        patched.setattr(plugins, "_unload", interrupted)
+        result = rpc.reload_plugins()
+    assert names(result["steps_changed"]) == ["zr_a"] and result["n_failed"] == 0
+    assert "Cancel ignored" in capsys.readouterr().err
+    assert signal.getsignal(signal.SIGINT) is handler
+    assert value_of("zr_a") == "second"  # the dataset's step is the new one

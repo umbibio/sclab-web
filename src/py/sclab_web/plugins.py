@@ -281,11 +281,15 @@ def _prefixes(ep, providers: dict) -> set[str]:
             out.add(root)
             continue
         out.update(m for m in shipped if m != root and _under(m, {root}))
-        if root == entry_root:
-            parts = ep.module.split(".")
-            names = (".".join(parts[: i + 1]) for i in range(len(parts)))
-            # a namespace: down to its first package with a file; another distribution's package: the module alone
-            out.add(next((n for n in names if getattr(sys.modules.get(n), "__file__", None)), ep.module) if namespace else ep.module)
+        # the entry point's module there: only the plugin's own (or a distribution that lists no files)
+        listed = bool(dist is not None and dist.files)
+        if root == entry_root and (not listed or ep.module in shipped):
+            top_package = ep.module
+            if namespace:  # down to its first package with a file
+                parts = ep.module.split(".")
+                names = (".".join(parts[: i + 1]) for i in range(len(parts)))
+                top_package = next((n for n in names if getattr(sys.modules.get(n), "__file__", None)), ep.module)
+            out.add(top_package if not listed or top_package in shipped else ep.module)
     return {p for p in out if not _protected(p)}
 
 
@@ -323,11 +327,23 @@ def _digest(record: dict) -> str:
     return h.hexdigest()
 
 
-def _record(ep, providers: dict, before: dict) -> dict:
-    """What loading ``ep`` added: its modules, and what it registered (``before``: the registries' copies)."""
+def _snapshot() -> dict | None:
+    """Copies of the registries, or None when this sclab's can't be read: the plugins load all the same, and a reload
+    then leaves their other registrations in place."""
+    try:
+        return {kind: dict(registry) for kind, registry in _registries().items()}
+    except Exception as e:  # noqa: BLE001 - sclab's internals changed
+        print(f"Plugin reload: registrations not tracked · {_first_line(e)}", file=sys.stderr)
+        return None
+
+
+def _record(ep, providers: dict, before: dict | None) -> dict:
+    """What loading ``ep`` added: its modules, and what it registered (``before``: the registries' copies, see
+    :func:`_snapshot`)."""
+    after = _snapshot() if before is not None else None
     registered = [
         (kind, key, before[kind].get(key, _MISSING), value)
-        for kind, registry in _registries().items()
+        for kind, registry in (after or {}).items()
         for key, value in registry.items()
         if before[kind].get(key, _MISSING) != value
     ]
@@ -348,7 +364,7 @@ def _load_one(ep, providers: dict) -> dict:
            "editable": dist is not None and _editable_dir(dist) is not None}
     label = package or ep.name
     ids = {id(s) for s in _registered()}
-    before = {kind: dict(registry) for kind, registry in _registries().items()}
+    before = _snapshot()
     new: list = []
     try:
         obj = ep.load()
@@ -443,6 +459,25 @@ def info() -> list[dict]:
     ]
 
 
+def _unregister_others(record: dict) -> None:
+    """Take a plugin's registrations besides its steps out of sclab (its readers, workflows, …)."""
+    try:
+        for kind, k, previous, value in reversed(record["registered"]):
+            registry = _registries()[kind]
+            if k in registry and registry[k] == value:
+                if previous is _MISSING:  # always, for a copy: sclab refuses to replace those
+                    _delete(kind, k)
+                else:
+                    registry[k] = previous
+        for kind, registry in _registries().items():
+            for k, value in list(registry.items()):
+                owner = _owner(kind, value)
+                if owner and not _protected(owner) and _under(owner, record["prefixes"]):
+                    _delete(kind, k)
+    except Exception as e:  # noqa: BLE001 - sclab's internals changed: the reload goes on
+        print(f"Plugin reload: registrations not taken out · {_first_line(e)}", file=sys.stderr)
+
+
 def _unload() -> tuple[list, list[str]]:
     """Take every plugin out: its steps and other registrations out of sclab, its modules out of ``sys.modules``
     (compiled ones stay: Python can't load them twice). Returns ``(the step classes, the modules kept)``."""
@@ -462,18 +497,7 @@ def _unload() -> tuple[list, list[str]]:
             module, _, attr = str(getattr(step, "path", "")).partition(":")
             if cls := getattr(sys.modules.get(module), attr, None):
                 classes.append(cls)
-        for kind, k, previous, value in reversed(record["registered"]):
-            registry = _registries()[kind]
-            if k in registry and registry[k] == value:
-                if previous is _MISSING:  # always, for a copy: sclab refuses to replace those
-                    _delete(kind, k)
-                else:
-                    registry[k] = previous
-        for kind, registry in _registries().items():
-            for k, value in list(registry.items()):
-                owner = _owner(kind, value)
-                if owner and not _protected(owner) and _under(owner, record["prefixes"]):
-                    _delete(kind, k)
+        _unregister_others(record)
     names = set()
     for record in _records.values():
         names.update(_modules(record))

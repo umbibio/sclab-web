@@ -188,14 +188,26 @@ kernel's environment with its own package manager (kernel-backends.md, "Package 
 | `./folder`, `/abs/folder`, `~/folder`, `file:///…`, a local wheel or archive | relative paths start at the server's root folder |
 | `-e ./folder` | editable: you edit the folder, then reload |
 
-`-e` (before a folder) is the only option: no `--index-url`, no other flag, no `http:` or `git+ssh:`. Credentials in a
-URL are stripped from the command shown and from the log (the manager, and pixi's manifest, get them as typed). pixi
-takes names and `name @ url` only: a path's name comes from its `pyproject.toml` or file name, a URL's from a wheel or
-`name-version` file name or `#egg=`; otherwise the plan refuses (`unsupported`).
+`-e` (before a folder) is the only option: no `--index-url`, no other flag, no `http:` or `git+ssh:`. A URL has no
+spaces, quotes, backticks, `<`, `>` or backslashes (percent-encode them), and `#egg=` is a package name. The same URL
+rule holds for a requirement one of sclab's features names. pixi takes names and `name @ url` only: a path's name comes
+from its `pyproject.toml` or file name, a URL's from a wheel or `name-version` file name or `#egg=`; otherwise the plan
+refuses (`unsupported`).
+
+**Redacted**: in a URL, the `user:password@` part shows as `***@` and the query string as `?***`, in the plan's
+`command` and `packages`, the progress label, the log lines and error messages (a query the manager prints without its
+host too). Nothing else is: not the host, the path, the revision or the `#fragment`, so don't put a secret there. The
+manager gets the URL as typed, and may record it (pixi in its manifest, pip and uv in the installed package's
+`direct_url.json`).
+
+git, when the manager runs it, fetches over `https` only, submodules included (a local path only where the manager
+names it itself, never as a submodule): `GIT_CONFIG_PARAMETERS` sets `protocol.*.allow`, and `GIT_ALLOW_PROTOCOL` is
+removed from the manager's environment.
 
 A custom requirement runs that package's code with the kernel's rights. A server's admin turns these installs off with
 `SCLAB_WEB_NO_CUSTOM_INSTALLS=1` in the kernels' environment (a JupyterHub: the spawner's environment): `env.info`
-says `custom_installs: false`, plan refuses with `disabled`, nothing runs. sclab's own features still install, and
+says `custom_installs: false`, plan refuses with `disabled`, nothing runs. sclab's own features still install (a kernel
+takes their packages from sclab itself: `packages.offer`, the browser host's, fails there with `Unsupported`), and
 reload still works. It is not a security boundary: whoever can run code in the kernel can run pip there.
 
 A successful custom install reloads the plugins, and its result says what arrived: `dist: {name, version, editable,
@@ -210,14 +222,17 @@ the other changed packages the kernel had imported already, and a plugin's own w
    code generators);
 2. drops its modules from `sys.modules`: the packages its distribution installed, the entry point's, and, for an
    editable install, whatever was imported from its folder. Never sclab's, sclab-web's or the standard library's; of a
-   namespace package, only its own part; compiled modules stay;
+   package other distributions share (a namespace), only its own files; compiled modules stay;
 3. discovers the entry points again (new installs show up, uninstalled ones are gone) and loads them;
 4. rebuilds the steps of every dataset in memory. Data and History stay; a dataset on a plugin's workflow takes its
    new version.
 
 Result: `{plugins, n_plugins, n_steps, n_failed, failed: [{name, package, error}], steps_added, steps_removed,
 steps_changed, readers}`, each step `{name, title, category, description, plugin, package}`; changed means another
-schema, version or source. It fails with type `Busy` while a step or an install runs. History keeps the runs of a
+schema, version or source. It fails with type `Busy` while a step or an install runs. The kernel's interrupt is held off
+and dropped while it runs (a half-done reload would leave steps half built): a plugin whose import hangs needs a kernel
+restart. With an sclab whose registries can't be read, plugins still load and reload, but their readers, workflows and
+other registrations are not taken out first. History keeps the runs of a
 removed step; replaying one fails ("not a step of this dashboard", nothing applied).
 
 What a reload does not renew: a library your plugin imports (edit your plugin's own modules, or restart), objects a

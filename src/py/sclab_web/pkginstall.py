@@ -71,7 +71,16 @@ _QUIET_ENV = {
     "TERM": "dumb",
 }
 
+# git's ``-c`` settings (GIT_CONFIG_PARAMETERS: the last wins), for child_env
+_GIT_PROTOCOLS = " ".join(
+    f"'protocol.{key}={value}'"
+    for key, value in [("allow", "never"), ("git.allow", "never"), ("http.allow", "never"), ("ssh.allow", "never"),
+                       ("https.allow", "always"), ("file.allow", "user")]
+)
+
 _USERINFO = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s@'\"<>]+@", re.I)
+# a URL's query string (a signed download's token), after its scheme, host and path
+_QUERY = re.compile(r"""\b([a-z][a-z0-9+.-]*://[^\s'"`<>?#]*)\?[^\s'"`<>#]*""", re.I)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 # PEP 508 without the packaging library: name [extras] (specifiers | @ url) (; marker)
@@ -98,8 +107,9 @@ class BadRequirement(ValueError):
 
 
 def strip_credentials(text: str) -> str:
-    """``https://user:pass@host/…`` -> ``https://***@host/…`` (any scheme), and no terminal colour codes."""
-    return _USERINFO.sub(r"\1***@", _ANSI.sub("", str(text)))
+    """``https://user:pass@host/x?token=1`` -> ``https://***@host/x?***`` (any scheme's user part and query string),
+    and no terminal colour codes."""
+    return _QUERY.sub(r"\1?***", _USERINFO.sub(r"\1***@", _ANSI.sub("", str(text))))
 
 
 def canon(name: str) -> str:
@@ -221,8 +231,14 @@ def _remote(url: str) -> tuple[str, str | None]:
     scheme = u.scheme.lower()
     if scheme not in ("https", "git+https"):
         raise BadRequirement("Only https URLs (git+https://… for a repository), or a local path")
-    if not u.hostname or u.netloc.startswith("-") or any(c.isspace() for c in url):
+    # (quotes and the like are percent-encoded in a URL: as they are, they would cut its redaction short)
+    if not u.hostname or u.netloc.startswith("-") or any(c.isspace() or c in "'\"`<>\\" for c in url):
         raise BadRequirement(ONE_REQUIREMENT)
+    egg = re.search(r"(?:^|&)egg=([^&]*)", u.fragment)
+    if egg:  # pixi gets it as the package's name: never one that reads as an option
+        egg = re.sub(r"\[[^\[\]]*\]$", "", egg.group(1))
+        if not _NAME.match(egg):
+            raise BadRequirement(ONE_REQUIREMENT)
     plain = _plain_url(url)
     if scheme == "https":
         return plain, None
@@ -231,8 +247,7 @@ def _remote(url: str) -> tuple[str, str | None]:
         if rev.startswith("-"):  # git would read it as an option
             raise BadRequirement(ONE_REQUIREMENT)
         plain = plain[: -len(rev) - 1]
-    egg = re.search(r"(?:^|&)egg=([A-Za-z0-9._-]+)", u.fragment)
-    return plain.removeprefix("git+"), canon(egg.group(1)) if egg else None
+    return plain.removeprefix("git+"), canon(egg) if egg else None
 
 
 def custom_requirement(text: str, *, root: str | None = None, home: str | None = None) -> Custom:
@@ -261,16 +276,28 @@ def custom_requirement(text: str, *, root: str | None = None, home: str | None =
         s, name = requirement(s, MAX_CUSTOM)
     except BadRequirement:
         raise BadRequirement(ONE_REQUIREMENT) from None
-    url = None
-    if direct := re.match(r"[^@;]*@\s*(\S+)", s):
-        target = direct.group(1)
-        if target.lower().startswith("file:"):
-            url = Path(_file_url_path(target.partition("#")[0])).as_uri()
-        else:
-            url = _remote(target)[0]
-    elif name.endswith(tuple(canon(a) for a in ARCHIVES)) or s.lower().endswith(ARCHIVES):
+    url = _direct_url(s)
+    if url is None and (name.endswith(tuple(canon(a) for a in ARCHIVES)) or s.lower().endswith(ARCHIVES)):
         raise BadRequirement(f"For a file, give its path · ./{s}")  # pip would read it as one
     return Custom(s, False, name, url, pep508=True)
+
+
+def _direct_url(spec: str) -> str | None:
+    """The URL of a ``name @ url`` requirement, checked (``file:``, ``https:`` or ``git+https:``; BadRequirement
+    otherwise), None for a requirement without one."""
+    if not (direct := re.match(r"[^@;]*@\s*(\S+)", spec)):
+        return None
+    target = direct.group(1)
+    if target.lower().startswith("file:"):
+        return Path(_file_url_path(target.partition("#")[0])).as_uri()
+    return _remote(target)[0]
+
+
+def _feature_requirement(spec: str) -> str:
+    """A feature's pip requirement, its URL (if any) under the same rule as the user's."""
+    s = requirement(spec)[0]
+    _direct_url(s)
+    return s
 
 
 def custom_installs_allowed() -> bool:
@@ -302,7 +329,8 @@ def _shell(arg: str, home: str | None) -> str:
 def display(argv: list[str], home: str | None, tool: str | None = None) -> str:
     """The command a person can copy and run: ``argv`` as shell words, ``tool`` (the manager's name, "uv") first
     instead of its absolute path."""
-    return strip_credentials(" ".join([tool or _shell(argv[0], home)] + [_shell(a, home) for a in argv[1:]]))
+    # each argument before it is quoted: a quoted word would end the query early
+    return " ".join([tool or _shell(argv[0], home)] + [_shell(strip_credentials(a), home) for a in argv[1:]])
 
 
 # ---------------------------------------------------------------- the plan
@@ -366,7 +394,7 @@ def plan(
     run; ``command`` is still the command to copy (``argv`` the one that would run). ``user``: when the environment is
     read-only but the user site works, the plan with ``user: true`` (its command and target).
     """
-    reqs = custom.argv if custom else [requirement(p)[0] for p in packages]
+    reqs = custom.argv if custom else [_feature_requirement(p) for p in packages]
     if not reqs:
         raise BadRequirement("No packages to install")
     kind = str(manager.get("kind") or "none")
@@ -375,7 +403,7 @@ def plan(
     out: dict = {
         "ok": True,
         "custom": custom is not None,
-        "packages": [" ".join(reqs)] if custom else reqs,
+        "packages": [strip_credentials(r) for r in ([" ".join(reqs)] if custom else reqs)],  # as shown
         "kind": kind,
         "route": kind,
         "refusal": None,
@@ -470,6 +498,12 @@ def child_env(base: Mapping[str, str] | None = None) -> dict:
     for k in _SECRET_ENV:
         env.pop(k, None)
     env.update(_QUIET_ENV)
+    # git, run by the manager: https only, also for a repository's submodules. A path (``file:``) only when the manager
+    # itself names it (uv checks out from its cache that way), never a submodule's. Not GIT_ALLOW_PROTOCOL, which
+    # would override this and let a submodule read any local repository.
+    env.pop("GIT_ALLOW_PROTOCOL", None)
+    env.pop("GIT_PROTOCOL_FROM_USER", None)
+    env["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [env.get("GIT_CONFIG_PARAMETERS"), _GIT_PROTOCOLS]))
     return env
 
 
@@ -535,6 +569,8 @@ def run(
             q.put(None)
 
     threading.Thread(target=pump, name="sclab-web-install-output", daemon=True).start()
+    # this command's query strings, also where the manager prints a URL's path without its host (pip's retries)
+    queries = sorted({m for a in argv for m in re.findall(r"://[^\s?#]*(\?[^\s#]+)", a)}, key=len, reverse=True)
     lines: list[str] = []
     start = last = time.monotonic()
     try:
@@ -550,7 +586,10 @@ def run(
                 break
             last = time.monotonic()
             # a progress bar redraws with \r: its last state
-            text = strip_credentials(raw.decode("utf-8", "replace").rstrip("\r\n").split("\r")[-1]).rstrip()
+            text = raw.decode("utf-8", "replace").rstrip("\r\n").split("\r")[-1]
+            for query in queries:
+                text = text.replace(query, "?***")
+            text = strip_credentials(text).rstrip()
             if not text:
                 continue
             lines.append(text)
@@ -727,11 +766,24 @@ def offerable() -> dict:
     }
 
 
+def _catalog() -> dict:
+    """The features that may be installed: in a kernel sclab's own (:func:`offerable`), whatever the app says; else
+    what the host offered (packages.offer)."""
+    from . import rpc
+
+    if rpc.S.environment != "kernel":
+        return rpc.S.installable
+    try:
+        return offerable()
+    except Exception:  # noqa: BLE001 - an sclab without features(): nothing offered
+        return {}
+
+
 def _feature_packages(feature: str) -> list[str]:
     """A feature's pip names that are missing here (all of them when none is)."""
     from . import rpc
 
-    info = rpc.S.installable.get(feature)
+    info = _catalog().get(feature)
     if info is None:
         raise BadRequirement(f"{feature} can't be installed from the app")
     pips = list(info.get("packages") or [])
@@ -761,7 +813,7 @@ def rpc_plan(feature: str | None = None, packages: list | None = None, upgrade: 
     p.pop("cwd", None)
     if custom and not custom_installs_allowed():
         p.update(ok=False, route=None, refusal="disabled", reason=TURNED_OFF, user=None)
-    return {**p, "packages": [strip_credentials(r) for r in p["packages"]], "feature": feature}
+    return {**p, "feature": feature}
 
 
 def rpc_install(feature: str | None = None, packages: list | None = None, upgrade: bool = False, user: bool = False) -> dict:
@@ -803,7 +855,7 @@ def _install(feature: str | None, packages: list | None, upgrade: bool, user: bo
         version = (more["dist"] or {}).get("version")
     elif feature:
         rpc.packages_installed(str(feature))
-        pips = list((rpc.S.installable.get(feature) or {}).get("packages") or [])
+        pips = list((_catalog().get(feature) or {}).get("packages") or [])
         own = next((n for n in pips if canon(n) == canon(feature)), pips[0] if pips else None)
         version = rpc._version(own) if own else None
     return {
@@ -813,7 +865,6 @@ def _install(feature: str | None, packages: list | None, upgrade: bool, user: bo
         "version": version,
         **out,
         **more,
-        "packages": [strip_credentials(r) for r in out["packages"]],
     }
 
 

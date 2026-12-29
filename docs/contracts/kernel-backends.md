@@ -131,7 +131,8 @@ interface KernelProfile {
 
 - Files: datasets are paths on the server (Jupyter contents API lists them). Upload, OPFS snapshots
   ("Keep in browser") are not in v1: those methods fail with `Unsupported`. Packages install into the kernel's own
-  environment with its own manager (below, "Package installs").
+  environment with its own manager (below, "Package installs"); which features may be installed is sclab's list, and
+  `packages.offer` fails with `Unsupported`.
 - S3 works, with the files moving between the bucket and the kernel machine and the credentials staying in the
   browser (below, "S3 with a kernel"). Not with a kernel: a `.zarr` in a bucket with credentials (read in place, one
   request per chunk), Save to S3 as `.zarr`, saving a browser copy (there is none).
@@ -408,8 +409,8 @@ with that environment's manager. Built in `sclab_web/pkginstall.py` (registered 
   `unsupported` (pixi can't tell the name).
 - `packages.install {feature | packages: [requirement], upgrade?, user?}`: the same plan, then the manager as a subprocess
   (argv, never a shell; its own process group; stdin closed; PIP_NO_INPUT, no progress bars, no colour; Jupyter/Hub
-  tokens removed from its environment). Each output line is a `log` event of the call (credentials in URLs replaced:
-  `https://***@host`). `packages` holds one custom requirement (plugins.md §8: a name or spec, `git+https:`, an https
+  tokens removed from its environment; git limited to `https`). Each output line is a `log` event of the call (in
+  URLs, credentials and query strings replaced: `https://***@host/…?***`, plugins.md §8). `packages` holds one custom requirement (plugins.md §8: a name or spec, `git+https:`, an https
   wheel or archive, a path, `-e` folder); anything else (another option, several, `http:`) fails with
   `BadRequirement` before anything runs. Exit code ≠ 0: `InstallFailed` with the manager's last error line. Timeouts:
   30 min in all, 10 min without output. Cancel = the kernel's interrupt (KernelBackend.cancelInstall, only while the
