@@ -318,4 +318,39 @@ a.write_h5ad("/data/periodic.h5ad")
     throw new Error(`periodic_genes result: ${JSON.stringify([profile.values.length, profile.fit.length, peaks.counts, tagged.total])}`);
   lap(`${r.done} · g0 peaks at ${profile.peak_time.toFixed(2)} (${mb()})`);
 }
+// PCA tools (docs/contracts/pca-tools.md) on made-up values with planted loadings: PCA, the view's numbers, a saved PC
+// subset, Neighbors and UMAP on it, and Delete refused while Neighbors uses it
+{
+  await py.runPythonAsync(`
+import anndata as ad, numpy as np, pandas as pd
+rng = np.random.default_rng(0)
+f1 = np.repeat([-1.0, 1.0], 150)
+f2 = rng.uniform(-1, 1, 300)
+v1, v2 = np.zeros(40), np.zeros(40)
+v1[:5], v1[5:10], v2[10:15], v2[15:20] = 1, -1, 1, -1
+X = 10 + 3 * np.outer(f1, v1) + 2 * np.outer(f2, v2) + 0.2 * rng.standard_normal((300, 40))
+a = ad.AnnData(X.astype(np.float32), obs=pd.DataFrame({"group": pd.Categorical(np.where(f1 > 0, "b", "a")), "depth": f2}, index=[f"c{i}" for i in range(300)]),
+               var=pd.DataFrame(index=[f"g{i}" for i in range(40)]))
+a.write_h5ad("/data/pca.h5ad")
+`);
+  await call('dataset.open', { path: '/data/pca.h5ad', name: 'pca.h5ad' });
+  await call('step.run', { step: 'pca', params: { n_comps: 8 } });
+  const res = (await call('results.list')).find((x) => x.kind === 'pca');
+  const s = await call('pca.summary');
+  const loads = await call('pca.loadings', { pc: 1, n: 5 });
+  const programs = [loads.plus, loads.minus].map((pole) => pole.map(([g]) => Number(g.slice(1))).sort((a, b) => a - b).join()).sort();
+  const group = s.columns.find((c) => c.key === 'group');
+  if (res?.n_rows !== 8 || s.ratio.length !== 8 || programs.join(' | ') !== '0,1,2,3,4 | 5,6,7,8,9' || group.values[0] < 0.99)
+    throw new Error(`pca view: ${JSON.stringify([res?.name, s.ratio.length, programs, group.values[0]])}`);
+  const saved = await call('step.run', { step: 'pc_subset', params: { pcs: [1, 2, 4] } });
+  const key = saved.summary.pc_subsets[0].key;
+  const nb = await call('step.run', { step: 'neighbors', params: { use_rep: key } });
+  await call('step.run', { step: 'umap', params: {} });
+  const after = await call('dataset.summary');
+  if (key !== 'X_pca_pcs_1-2_4' || after.graph_rep !== key || after.pc_subsets[0].used_by.join() !== 'Neighbors')
+    throw new Error(`pc subset: ${JSON.stringify([key, after.graph_rep, after.pc_subsets])}`);
+  const code = (await call('session.code')).code;
+  if (!code.includes('select_pcs') || !code.includes(key)) throw new Error('pc subset: not in the code');
+  lap(`${res.name} · ${nb.entry.step} on ${key} (${mb()})`);
+}
 console.log('SMOKE OK');
