@@ -117,7 +117,9 @@ export async function headSize(url: string, f: LinkAsk = (u, i) => fetch(u, i), 
       void r.body?.cancel().catch(() => {});
     }
     if (!r.ok) return { ok: false, detail: `${r.status} ${r.statusText || 'Error'}` };
-    const n = Number(r.headers.get('Content-Range')?.split('/')[1] ?? r.headers.get('Content-Length'));
+    // a 206's Content-Length is the range's own: the file's size is in Content-Range only, which a cross-origin page
+    // can't read unless the server exposes it (not CORS-safelisted)
+    const n = Number(r.status === 206 ? r.headers.get('Content-Range')?.split('/')[1] : r.headers.get('Content-Length'));
     return { ok: true, bytes: n > 0 ? n : 0 };
   } catch (e) {
     if (e instanceof LinkRedirectError) return { ok: false, detail: e.message, final: e.message !== URL_ARGS_TEXT.blocked };

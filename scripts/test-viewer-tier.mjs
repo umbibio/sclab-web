@@ -873,15 +873,16 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   ok(/if \(e instanceof LinkRedirectError && !o\.link\) throw linkDownloadError\(url, undefined, e\.message\)/.test(readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8')), 'the worker’s download says a refused redirect as a link’s');
 
   // the .h5ad's size check
-  const sized = (status = 200) => async (url, init) => {
-    const range = new Headers(init.headers).get('range');
+  // the range's answer as a cross-origin page reads it: its Content-Length (1), Content-Range only when exposed
+  const sized = (status = 200, exposed = false) => async (url, init) => {
     if (init.method === 'HEAD') return new Response(null, { status, headers: { 'Content-Length': '1234' } });
-    return new Response('x', { status: 206, headers: { 'Content-Range': `bytes 0-0/${range ? 4321 : 0}` } });
+    return new Response('x', { status: 206, headers: { 'Content-Length': '1', ...(exposed ? { 'Content-Range': 'bytes 0-0/4321' } : {}) } });
   };
   const one = `${HF}a.h5ad`;
   const host = (o) => redirectFetch({ from: HF, at: HOST, inner: sized(), ...o });
   eq(await headSize(one, host()), { ok: true, bytes: 1234 }, 'size: HEAD followed');
-  eq(await headSize(one, host({ inner: sized(403) })), { ok: true, bytes: 4321 }, 'size: a signed CDN address that refuses HEAD: the one-byte range');
+  eq(await headSize(one, host({ inner: sized(403, true) })), { ok: true, bytes: 4321 }, 'size: a signed CDN address that refuses HEAD: the one-byte range, its Content-Range');
+  eq(await headSize(one, host({ inner: sized(403) })), { ok: true, bytes: 0 }, 'size: a 206 without a readable Content-Range: unknown, never the range’s length');
   for (const to of ['https://192.168.0.1', 'http://cdn.example.net']) {
     const f = host({ to: () => to });
     eq(await headSize(one, f), { ok: false, detail: R.redirectBlocked, final: true }, `size: redirected to ${to}: refused`);
