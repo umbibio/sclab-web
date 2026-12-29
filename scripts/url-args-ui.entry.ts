@@ -28,3 +28,4 @@ export { default as PreviewTag } from '../src/lib/ui/common/PreviewTag.svelte';
 export { default as ViewLinkBanner } from '../src/lib/ui/workspace/ViewLinkBanner.svelte';
 export { default as SizeCheck } from '../src/lib/ui/sizecheck/SizeCheck.svelte';
 export { ROLES_STEP } from '../src/lib/state/expression';
+export { default as RolesTable } from '../src/lib/ui/common/RolesTable.svelte';

@@ -45,8 +45,9 @@ installSigner(self, () => s3Auths);
 // Registered by dataset.stage (a source sent with `viewer`); empty in the app.
 let guards: Guard[] = [];
 installGuard(self, () => guards);
-// A link's datasets (`?open`, a source sent `linked`): no cookies, referrer or redirect for anything under their
-// addresses, Python's Zarr reads included (linkFetch.ts). Kept for the page's life: a Zarr opened earlier reads on.
+// A link's datasets (`?open`, a source sent `linked`): no cookies, referrer or redirect for anything sent to their
+// addresses' origins (a bucket's listing at its root too), Python's Zarr reads included; this app's own origin exempt
+// (linkFetch.ts). Kept for the page's life: a Zarr opened earlier reads on.
 const linkBases: string[] = [];
 installLinkFetch(self, () => linkBases);
 

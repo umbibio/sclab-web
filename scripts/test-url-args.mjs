@@ -228,27 +228,37 @@ eq(A.PUBLIC_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'n
 eq(A.LINK_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' }, 'LINK_GET: no redirect either');
 eq(A.LINK_MAX_BYTES, 4 * 1024 ** 3, "a link's download: at most 4 GiB");
 {
-  // the worker's fetch under a link's address: no cookies, referrer or redirect; others as they were
+  // the worker's fetch to a link's origin: no cookies, referrer or redirect; other origins and the app's own as they were
   const seen = [];
-  const f = A.linkFetch((input, init) => (seen.push([String(input), init ?? null]), Promise.resolve(new Response('x'))), () => [
-    A.linkBase('https://data.example.org/s/atlas.zarr/?x=1', true),
-    A.linkBase('https://data.example.org/f/a.h5ad?sig=1', false),
-  ]);
+  const APP = 'https://app.example.net';
+  const bases = [A.linkBase('https://data.example.org/s/atlas.zarr/?x=1', true), A.linkBase('https://files.example.org/f/a.h5ad?sig=1', false)];
+  const f = A.linkFetch((input, init) => (seen.push([String(input), init ?? null]), Promise.resolve(new Response('x'))), () => bases, APP);
   await f('https://data.example.org/s/atlas.zarr/X/c/0/0', { headers: { Range: 'bytes=0-9' } });
   await f('https://data.example.org/s/atlas.zarr');
-  await f('https://data.example.org/f/a.h5ad?sig=1', { credentials: 'include', referrerPolicy: 'unsafe-url', redirect: 'follow' });
-  await f('https://data.example.org/s/atlas.zarr2/zarr.json');
+  await f('https://files.example.org/f/a.h5ad?sig=1', { credentials: 'include', referrerPolicy: 'unsafe-url', redirect: 'follow' });
+  await f('https://data.example.org/?list-type=2&prefix=s%2Fatlas.zarr%2F');
+  await f('https://data.example.org/other/path.json');
+  await f('https://elsewhere.example.org/s/atlas.zarr/zarr.json');
   await f('/pyodide/x.whl');
+  await f(`${APP}/pyodide/y.whl`);
   const L = { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' };
   eq(seen.map(([u, i]) => [u, i && { credentials: i.credentials, referrerPolicy: i.referrerPolicy, redirect: i.redirect }]), [
     ['https://data.example.org/s/atlas.zarr/X/c/0/0', L],
     ['https://data.example.org/s/atlas.zarr', L],
-    ['https://data.example.org/f/a.h5ad?sig=1', L],
-    ['https://data.example.org/s/atlas.zarr2/zarr.json', null],
+    ['https://files.example.org/f/a.h5ad?sig=1', L],
+    ['https://data.example.org/?list-type=2&prefix=s%2Fatlas.zarr%2F', L],
+    ['https://data.example.org/other/path.json', L],
+    ['https://elsewhere.example.org/s/atlas.zarr/zarr.json', null],
     ['/pyodide/x.whl', null],
-  ], "a link's keys and file: no cookies, referrer or redirect (the caller's asked for overridden); another path or the app's own: as asked");
-  eq(seen[0][1].headers, { Range: 'bytes=0-9' }, "a chunk read keeps its headers (the range)");
-  eq(A.underLink('https://data.example.org/s/atlas.zarr/.zmetadata', ['https://data.example.org/s/atlas.zarr']), true, 'under a store');
+    [`${APP}/pyodide/y.whl`, null],
+  ], "a link's origin (its keys, its file, a bucket listing at the root, any path): no cookies, referrer or redirect, the caller's asked overridden; another origin, the app's own: as asked");
+  eq(seen[0][1].headers, { Range: 'bytes=0-9' }, 'a chunk read keeps its headers (the range)');
+  eq(
+    [A.underLink('https://h.example.org/bucket/?list-type=2&prefix=x.zarr%2F', ['https://h.example.org/bucket/x.zarr']), A.underLink('https://g.example.org/bucket/x.zarr/zarr.json', ['https://h.example.org/bucket/x.zarr'])],
+    [true, false],
+    "a bucket's listing at its root: the link's; another origin: not",
+  );
+  eq(A.underLink(`${APP}/data/x.zarr/zarr.json`, [`${APP}/data/x.zarr`], APP), false, 'a link on the app\'s own origin: untouched (Pyodide\'s own loads)');
 }
 section("the worker's download of an address: no cookies, no referrer; a link's: no redirect, capped; its Zarr reads too");
 

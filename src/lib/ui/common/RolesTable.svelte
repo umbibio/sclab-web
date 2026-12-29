@@ -128,7 +128,7 @@
                 >{/if}
             </div>
             {#if notWhole(m.kind, form.roles[m.name])}<span class="amber">{NOT_WHOLE}</span>{/if}
-            {#if refused[m.name] && form.roles[m.name] === undefined}<span class="amber" data-role-refused={m.name}>{refused[m.name]}</span>{/if}
+            {#if Object.hasOwn(refused, m.name) && form.roles[m.name] === undefined}<span class="amber" data-role-refused={m.name}>{refused[m.name]}</span>{/if}
           </td>
         </tr>
       {/each}

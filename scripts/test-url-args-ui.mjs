@@ -889,6 +889,12 @@ await runtime.boot();
   await opened(prev, 'X alone, refused');
   eq([dataset.summary.expression?.open, toasts.msgs.slice(n5).some((m) => m.text === T.rolesSet)], [undefined, false], 'not used, no toast');
 
+  // layers named as Object's own keys: no note unless refused
+  {
+    const rows = ['constructor', 'toString', 'X'].map((name) => ({ name, kind: 'other', label: 'Other' }));
+    const t = render(U.RolesTable, { props: { matrices: rows, hasX: true, form: { roles: {}, analyze: null }, prefix: 't', onchange: () => {}, refused: { X: 'note' } } }).body;
+    eq([t.includes('data-role-refused="constructor"'), t.includes('data-role-refused="toString"'), t.includes('data-role-refused="X"')], [false, false, true], 'a layer named constructor or toString: no bogus note');
+  }
   section("the link: roles (accepted: open at once, toast; refused: the section prefilled with its note), title, basis and color");
 }
 
