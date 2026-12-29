@@ -397,7 +397,7 @@ const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other', negati
 /** dataset.inspect's expression facts of the mock's files, by name: "nox" (no X: logcounts 6,505 of 8,057 exact, scaled),
  *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled),
  *  "unnamed" (no X: "lc" reversible, "c" integer counts: names that hint nothing), "linkroles" (X log-normalized,
- *  adata.raw integer counts, nothing inferred: a CELLxGENE-style file), "rawother" (X log-normalized, a
+ *  adata.raw integer counts, nothing prefilled: a CELLxGENE-style file), "rawother" (X log-normalized, a
  *  "counts" layer that isn't whole numbers, adata.raw with 18,000 other genes); any other file: none (it has X and
  *  counts). Roles and Analyze with as rpc infers them (infer_roles: names and content agree; X never, next to others). */
 function mockExpression(name: string): ExpressionInfo | undefined {
@@ -412,7 +412,8 @@ function mockExpression(name: string): ExpressionInfo | undefined {
   if (/unnamed/i.test(name))
     return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_EXACT, name: 'lc' }, { name: 'c', kind: 'counts', label: 'Integer counts' }], roles: {}, analyze: null };
   if (/linkroles/i.test(name))
-    // a CELLxGENE-style file for ?open's roles (state/urlArgs): X log-normalized, adata.raw integer counts; none inferred
+    // a CELLxGENE-style file for ?open's roles (state/urlArgs): X log-normalized, adata.raw integer counts; no roles
+    // prefilled here (rpc now suggests these two from content), so the link's roles do the work
     return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: null }, { name: 'raw', kind: 'counts', label: 'Integer counts', raw: true }], roles: {}, analyze: null };
   if (/rawother/i.test(name))
     return {
