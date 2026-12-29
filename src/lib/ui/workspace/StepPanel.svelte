@@ -56,6 +56,7 @@
   import GeneSetsFields from './GeneSetsFields.svelte';
   import EnrichmentFields from './EnrichmentFields.svelte';
   import PeriodicFields from './PeriodicFields.svelte';
+  import PcStepNotes from './PcStepNotes.svelte';
   import { PERIODIC_STEP } from '../../periodic';
   import { genesChoice } from '../../timeGenes';
   import QcFilters from './QcFilters.svelte';
@@ -295,6 +296,8 @@
   /** Periodic genes: its own fields, and "Under 5 s" above Run */
   const periodicStep = $derived(schema?.name === PERIODIC_STEP);
   /** PCA's Genes mask reads as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a tag with no genes off) */
+  /** the steps that read the neighbors graph: their line says which PCs it was built on */
+  const graphReader = $derived(['umap', 'cluster', 'transfer_metadata'].includes(schema?.name ?? '') || (!!sct && sctBy === 'cells'));
   const maskChoice = $derived(schema?.name === 'pca' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
   function maskState(ps: ParamState): ParamState {
     if (!maskChoice || !ps.options) return ps;
@@ -445,6 +448,9 @@
     note={sct && p.name === 'save_scores' ? SCTYPE_NOTES.saveScores : sct && p.name === 'match_case' ? '' : (hvg?.note ?? null)}
   />
   {/if}
+  {#if p.name === 'use_rep' && (schema?.name === 'neighbors' || schema?.name === 'integration')}
+    <PcStepNotes at="rep" value={vals[p.name]} />
+  {/if}
   {#if sct && p.name === 'markers_format' && panelParams[p.name]?.visible}
     {#if sct.unreadable}<p class="amber">{sct.unreadable}</p>{:else if sct.summary}<p class="cap">{sct.summary}</p>{/if}
   {:else if sct && p.name === 'threshold'}
@@ -580,6 +586,7 @@
           </div>
         {:else}
         <div class="fields">
+          {#if graphReader}<PcStepNotes at="top" />{/if}
           {#each mainShown as p (p.name)}
             {@render field(p)}
           {/each}
@@ -720,6 +727,8 @@
           {/if}
 
           {#if gp}<PseudotimeActions key={name} />{/if}
+
+          {#if schema.name === 'pca'}<PcStepNotes at="pca" />{/if}
 
           {#if schema.name === DETECTION_STEP}<CombineCalls />{/if}
 

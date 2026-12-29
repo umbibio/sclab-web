@@ -50,7 +50,9 @@ export function nameEnrichmentResults(list: readonly ResultInfo[], genome: (id: 
       seen.set(r.name, (seen.get(r.name) ?? 0) + 1);
       return r;
     }
-    const base = e.collections.length ? defaultName(e.method, e.collections, genome) : r.name.replace(/ \(\d+\)$/, '');
+    let base = e.collections.length ? defaultName(e.method, e.collections, genome) : r.name.replace(/ \(\d+\)$/, '');
+    // the PCA view's run (docs/contracts/pca-tools.md) keeps its own start: "PCA enrichment · GO BP"
+    if (r.name.startsWith('PCA enrichment')) base = base.replace(/^Enrichment · (ORA|GSEA)/, 'PCA enrichment');
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     const name = n > 1 ? `${base} (${n})` : base;

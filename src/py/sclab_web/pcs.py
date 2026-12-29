@@ -220,6 +220,29 @@ def _last_pca(history) -> tuple[int | None, dict]:
     return None, {}
 
 
+# ---------------------------------------------------------------- the steps' panels
+
+
+def adapt_panel(adata, state: dict, sent: dict | None) -> None:
+    """With subsets saved, "Use representation" lists "PCA · all 30" first, then each subset, then the other data. A
+    subset's "Use dims" is hidden (all its components are used); the value the app sent is kept, for another choice."""
+    found = records(adata)
+    if not found:
+        return
+    params = state.get("params") or {}
+    rep = params.get("use_rep")
+    if not isinstance(rep, dict):
+        return
+    if options := rep.get("options"):
+        label = {"X_pca": f"PCA · all {width(adata)}", **{k: f"PCA · {pcs_text(r['pcs'])}" for k, r in found.items()}}
+        first = [[label[v], v] for v in label if any(v == o[1] for o in options)]
+        rep["options"] = first + [o for o in options if o[1] not in label]
+    if rep.get("value") in found and isinstance(dims := params.get("dims"), dict):
+        dims["visible"] = False
+        if sent and "dims" in sent:
+            dims["value"] = sent["dims"]
+
+
 # ---------------------------------------------------------------- enrichment
 
 

@@ -10,6 +10,7 @@
 // workflow) uses the step's own values, keyed by the step's name; a further slot ("Neighbors · integrated") keeps its
 // own, keyed by its slot id. History entries name the slot only when it is not the step's first (sclab's rule).
 import { PE_TEXT, PERIODIC_STEP } from '../periodic';
+import { PC_STEPS } from '../pcs';
 import {
   BackendError,
   type BackendEvent,
@@ -708,6 +709,7 @@ class Steps {
   historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
     if (slotLabel) return slotLabel;
     if (step === STEP_MAKE) return MAKE_LABEL;
+    if (PC_STEPS[step]) return PC_STEPS[step]; // hidden steps: not in steps.list
     const s = this.schemaOf(step);
     if (!s) return step;
     if (!slot && s.name === KEEP_DROP_STEP) return step; // the selection controls' Keep / Drop: not a slot's

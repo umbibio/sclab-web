@@ -101,6 +101,13 @@ export const PCA_TEXT = {
   viewOnly: 'Not available in view only',
 };
 
+/** A representation in Guided Pseudotime's lists. With subsets saved (`n`: the number of PCs), X_pca is
+ *  "PCA · all 30" and comes first, then the subsets, then the rest; `name` names those. */
+export function repList(keys: readonly string[], n: number, saved: boolean, name: (key: string) => string): { key: string; label: string }[] {
+  const rank = (k: string) => (!saved ? 0 : k === 'X_pca' ? 0 : subsetPcs(k) ? 1 : 2);
+  return [...keys].sort((a, b) => rank(a) - rank(b)).map((key) => ({ key, label: saved && key === 'X_pca' ? PCA_TEXT.all(n) : name(key) }));
+}
+
 /** A variance ratio as "12.4%". */
 export function percent(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`;
@@ -137,4 +144,45 @@ export function topColumn(columns: readonly { key: string; kind: 'numeric' | 'ca
   let best: (typeof columns)[number] | null = null;
   for (const c of columns) if (c.values[i] !== null && (!best || strength(c.kind, c.values[i]) > strength(best.kind, best.values[i]))) best = c;
   return best ? `${best.key} · ${best.kind === 'numeric' ? PCA_TEXT.r : PCA_TEXT.r2} ${statValue(best.values[i])}` : '';
+}
+
+// ---- History
+
+/** The hidden steps' History names by step name (a cancelled or failed run records the name). */
+export const PC_STEPS: Record<string, string> = { pc_subset: 'PC subset', drop_pc_subset: 'Delete PC subset', pc_enrichment: 'PCA enrichment' };
+
+type Params = Record<string, unknown>;
+
+/** A collection as History says it: "GO BP (1,204 sets)"; sclab summarizes long lists in saved files. */
+function collectionText(c: unknown): string {
+  const coll = (c ?? {}) as { name?: unknown; source?: { kind?: unknown; namespace?: unknown }; sets?: unknown };
+  const name = coll.source?.kind === 'gaf' ? `GO ${String(coll.source.namespace)}` : String(coll.name ?? '');
+  const sets = coll.sets;
+  const n = Array.isArray(sets) ? sets.length : Number((sets as { len?: unknown } | null)?.len ?? 0);
+  return n ? `${name} (${n.toLocaleString('en-US')} ${n === 1 ? 'set' : 'sets'})` : name;
+}
+
+/** The row of a hidden PCA step ("PCs 1–5, 7 · 6 of 30", "PC 3 · top 100 · GO BP (1,204 sets)"), null for another
+ *  step. `n`: the dataset's number of PCs. */
+export function pcHistory(step: string, p: Params | null | undefined, n: number): string | null {
+  const title = PC_STEPS[step] ?? step;
+  if (!p || !Object.values(PC_STEPS).includes(title)) return null;
+  const pcs = Array.isArray(p.pcs) ? (p.pcs as number[]) : null;
+  if (title === PC_STEPS.pc_subset) return pcs ? [pcsText(pcs), PCA_TEXT.of(pcs.length, Number(p.of ?? n))].join(' · ') : '';
+  if (title === PC_STEPS.drop_pc_subset) return pcs ? pcsText(pcs) : '';
+  const collections = Array.isArray(p.collections) ? p.collections.map(collectionText) : [];
+  return [pcs ? pcsText(pcs) : PCA_TEXT.allOpt(n), typeof p.n === 'number' ? `top ${p.n}` : '', ...collections].filter(Boolean).join(' · ');
+}
+
+/** A step's params with subset keys named ("use_rep=PCA · PCs 1–5, 7") and what the subset settles left out (Neighbors'
+ *  dims, pseudotime's n_dims); null when no subset is named. */
+export function pcRowParams(p: Params | null | undefined): Params | null {
+  const named = ['use_rep', 'order_rep'].filter((k) => typeof p?.[k] === 'string' && subsetPcs(p[k] as string));
+  if (!p || !named.length) return null;
+  const out: Params = {};
+  for (const [k, v] of Object.entries(p)) {
+    if (k === 'n_dims' || (k === 'dims' && named.includes('use_rep'))) continue;
+    out[k] = named.includes(k) ? subsetName(subsetPcs(v as string)!) : v;
+  }
+  return out;
 }

@@ -2249,6 +2249,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     for name, sent in sent_values.items():  # the app keeps its stubs: the staged items can be tens of MB
         if isinstance(shown := (state.get("params") or {}).get(name), dict):
             shown["value"] = sent
+    if step in ("neighbors", "integration") and S.adata is not None:
+        pcs.adapt_panel(S.adata, state, params)
     return _adapt_panel(step, state)
 
 

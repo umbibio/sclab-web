@@ -160,6 +160,24 @@ def test_dims_of_a_subset_leave_the_users(tmp_path):
     assert neighbors("X_pca_pcs_1-12", dims=[1, 2])["entry"]["params"]["dims"] == [1, 12]
 
 
+def test_neighbors_panel_lists_the_subsets(tmp_path):
+    run_pca(tmp_path, n_comps=14)
+
+    def panel(**params):
+        return call("step.panel_state", step="neighbors", params=params)["params"]
+
+    before = panel(use_rep="X_pca")
+    assert before["dims"]["visible"] and ["X_pca", "X_pca"] in before["use_rep"]["options"], "as today without subsets"
+    save(1, 2, 3, 4, 5, 7)
+    save(2, 3)
+    p = panel(use_rep="X_pca_pcs_1-5_7", dims=[1, 12])
+    assert p["use_rep"]["options"] == [["PCA · all 14", "X_pca"], ["PCA · PCs 1–5, 7", "X_pca_pcs_1-5_7"],
+                                       ["PCA · PCs 2–3", "X_pca_pcs_2-3"]]
+    assert not p["dims"]["visible"] and p["dims"]["value"] == [1, 12]
+    p = panel(use_rep="X_pca", dims=[1, 12])
+    assert p["dims"]["visible"] and p["dims"]["value"] == [1, 12]
+
+
 def test_stale_subset(tmp_path):
     run_pca(tmp_path)
     save(1, 3)
