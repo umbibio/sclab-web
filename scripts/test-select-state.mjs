@@ -395,13 +395,18 @@ eq(selection.current.count, nOf(ka, kb), 'Shift: added');
 await S.selectCategory(col, ca, 'sub', 'inspector');
 eq(selection.current.count, nOf(kb), 'Alt: subtracted');
 eq(await S.selectCategory(col, 'Unknown', 'set', 'inspector'), false, 'Unknown without missing labels and no such category: nothing');
-// Unknown: the cells without a label (below the threshold), as mask; from History & tables, to Analyze
+// Unknown: the cells without a label (below the threshold), as isna (or isin with na); from History & tables, to Analyze
 const syn = { kind: 'categorical', codes: Uint8Array.from({ length: M }, (_, i) => (i % 3 === 0 ? 255 : i % 2)), categories: ['T0', 'T1'], counts: [], na_code: 255, n_na: Math.ceil(M / 3), column: 'sctype_syn' };
 const inner = runtime.backend.call;
 runtime.backend.call = (method, params, opts) => (method === 'plot.color' && params?.column === 'sctype_syn' ? Promise.resolve(syn) : inner(method, params, opts));
 S.ui.section = 'data';
 eq(await S.selectCategory('sctype_syn', 'Unknown', 'set', 'data'), true, 'Unknown: applied');
-eq([selection.current.count, S.modeOf(selection.current), S.ui.section], [Math.ceil(M / 3), 'mask', 'analyze'], 'Unknown: the unlabeled cells, as mask; to Analyze');
+eq([selection.current.count, S.modeOf(selection.current), S.ui.section], [Math.ceil(M / 3), 'code', 'analyze'], 'Unknown: the unlabeled cells, as code; to Analyze');
+eq([S.toFilterParams(selection.current).filters, selection.current.shapes[0].shape.text], [{ sctype_syn: { isna: true } }, 'sctype_syn is NA'], 'Unknown with no such category: isna');
+syn.categories = ['T0', 'Unknown'];
+selection.clear();
+await S.selectCategory('sctype_syn', 'Unknown', 'set', 'data');
+eq([S.toFilterParams(selection.current).filters, selection.current.shapes[0].shape.text], [{ sctype_syn: { isin: ['Unknown'], na: true } }, 'sctype_syn in Unknown or NA'], 'Unknown the category too: isin with na');
 runtime.backend.call = inner;
 selection.clear();
 

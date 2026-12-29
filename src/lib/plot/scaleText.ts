@@ -53,6 +53,9 @@ export function groupReadout(column: string, group: string, median: string, n: n
 
 /** The tooltip's color row value for a cell without one (invented). */
 export const NA_VALUE = 'NA';
+/** A category's name where the missing values are named too: in a column with both, a category "NA" is quoted, so the
+ *  two don't look alike. */
+export const catLabel = (value: string, hasMissing: boolean): string => (hasMissing && value === NA_VALUE ? `"${value}"` : value);
 
 /** A categorical legend's NA row as a category code: the cells without a value (highlight and pick). */
 export const NA_CAT = -1;

@@ -1,5 +1,5 @@
 <!-- Keep / Drop's default values (the Workflows page): Keep or Drop, then the filters (column, In / Not in / Between / ≥ / ≤ /
-     Is NA / Not NA, values; an In that takes the missing values too says "or NA"), ANDed, as the Select tab's filters but typed: the dataset's columns are offered, a column typed that is not
+     is NA / is not NA, values; an In that takes the missing values too says "or NA"), ANDed, as the Select tab's filters but typed: the dataset's columns are offered, a column typed that is not
      there is kept. A row stays here while it is incomplete (its error under it, once touched) and joins the slot's
      filters when it is whole. A drawn shape the workflow has stays as a muted line. Commits on change (a field's blur or
      Enter), one workflow edit each. -->

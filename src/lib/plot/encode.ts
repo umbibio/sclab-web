@@ -9,7 +9,7 @@ import type { PlotColor } from '../backend';
 import type { Colorscale } from '../state/plots.svelte';
 import { lut, LUT_SIZE, PALETTE_SIZE, withAlpha, type PlotTheme } from './colormaps';
 import { fwd, inv, type AxisScale } from './scale';
-import { NA_CAT } from './scaleText';
+import { catLabel, NA_CAT } from './scaleText';
 
 /** Size factors relative to the marker size: bucket 0 = 0 or missing (sclab's "Min. size" 0.3), then 0.6–1.5 by rank. */
 export const SIZE_FACTORS = [0.3, 0.6, 0.75, 0.9, 1.05, 1.2, 1.35, 1.5];
@@ -171,7 +171,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
         tier[i] = 2;
       }
     }
-    const items = categories.map((label, k) => ({ k, label, count: color.counts[k] ?? 0, slot: k % PALETTE_SIZE, on: !some || hl.has(k) }));
+    const items = categories.map((c, k) => ({ k, label: catLabel(c, color.n_na > 0), count: color.counts[k] ?? 0, slot: k % PALETTE_SIZE, on: !some || hl.has(k) }));
     return {
       n,
       palette: { kind: 'cat' },

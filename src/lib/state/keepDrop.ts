@@ -5,6 +5,7 @@
 // (designer's specs 2026-12-15 and 2026-12-16). Pure: the panel state and History entries in, text out.
 import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protocol';
 import { fmtCount } from '../nb.ts';
+import { catLabel } from '../plot/scaleText.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn, rangeError } from '../plot/embedRange.ts';
 
 /** sclab's step name (History records it as is) */
@@ -49,7 +50,7 @@ export function filterLine(column: string, f: Filter): string {
   if (f.isna === true || (f.na === true && Array.isArray(f.isin) && !f.isin.length)) return `${column} ${KD.ops.isna}`;
   if (f.notna === true) return `${column} ${KD.ops.notna}`;
   if (Array.isArray(f.isin)) {
-    const line = isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map(lit).join(', ')}`;
+    const line = isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map((v) => catLabel(lit(v), f.na === true)).join(', ')}`;
     return f.na === true ? `${line} ${KD.orNa}` : line;
   }
   if (Array.isArray(f.not_in)) return `${column} is not ${f.not_in.map(lit).join(', ')}`;

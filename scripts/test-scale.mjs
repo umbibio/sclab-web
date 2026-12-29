@@ -716,6 +716,8 @@ function transform1(v) {
   // a legend row selects its level, with the modifiers
   const cond = { kind: 'categorical', codes: s2, categories: ['ctrl', 'treated'], counts: [0, 0], na_code: 255, n_na: 0, column: 'condition' };
   eq(S.pickTip('condition', 'treated'), 'Select condition = treated', 'legend row tooltip');
+const rowLabels = (n_na) => S.encode(3, { kind: 'categorical', column: 'phase', codes: Uint8Array.from([0, 1, n_na ? 255 : 0]), categories: ['G1', 'NA'], counts: [1, 1], na_code: 255, n_na }, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false }).legend.items.map((it) => it.label);
+eq([rowLabels(1), rowLabels(0)], [['G1', '"NA"'], ['G1', 'NA']], 'legend rows: a category "NA" quoted beside missing values');
   const pk = S.catPick('condition', cond, 1);
   eq([pk.shape.text, pk.shape.values, pk.cells.reduce((a, b) => a + b, 0)], ['condition = treated', ['treated'], 152], 'a legend row: its level as a category shape');
   const grp = S.catPick('leiden', { ...cond, codes: gcodes, categories: ['a', 'b'], column: 'leiden' }, 0);

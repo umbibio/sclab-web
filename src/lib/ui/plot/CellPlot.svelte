@@ -64,7 +64,7 @@
   import { bandRange, cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
   import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
-  import { colorNaNote, droppedNote, footNotes, NA_CAT, NA_VALUE, NA_VIOLINS_TIP, scaleSuffix } from '../../plot/scaleText';
+  import { catLabel, colorNaNote, droppedNote, footNotes, NA_CAT, NA_VALUE, NA_VIOLINS_TIP, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, legendPick, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
@@ -494,7 +494,7 @@
   function catTip(code: number, sel: { n: number; of: number } | null): string {
     const g = shown1?.group;
     if (!g || !dist.group || code >= g.categories.length) return '';
-    return groupTip(pickTip(dist.group, g.categories[code]), sel);
+    return groupTip(pickTip(dist.group, catLabel(g.categories[code], g.n_na > 0)), sel);
   }
 
   function clearSelection() {
@@ -1297,7 +1297,7 @@
       class:off
       data-legend-cat={k}
       disabled={!legendCats}
-      title={!legendCats ? undefined : k === NA_CAT && naNotDrawn ? NA_VIOLINS_TIP : pickTip(legendCats.column, label)}
+      title={!legendCats ? undefined : k === NA_CAT && naNotDrawn ? NA_VIOLINS_TIP : pickTip(legendCats.column, k === NA_CAT ? null : label)}
       onpointerenter={() => hoverRow(k)}
       onpointerleave={() => hoverCat === k && (hoverCat = null)}
       onfocus={() => hoverRow(k)}

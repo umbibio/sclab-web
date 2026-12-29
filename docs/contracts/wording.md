@@ -344,12 +344,14 @@ A click selects the cells without a value, with the modifiers, in every plot.
 | Where | Text |
 | --- | --- |
 | the row's label | `NA` |
-| its tooltip | `Select leiden = NA` |
+| a category "NA" in a column with missing values too: its row, the selection chip | `"NA"` · `leiden = "NA"` |
+| its tooltip | `Select leiden is NA` |
 | its tooltip in violins (no missing value is drawn; hover and focus change nothing) | `Missing values aren't drawn in violins` |
-| the selection, History | `leiden = NA` · with categories `leiden in 1, 3 or NA` · as code |
+| the selection, History ("is" for missing only) | `leiden is NA` · with categories `leiden in 1, 3 or NA` · as code |
+| a real category, "NA" too | `leiden = NA`, as any value |
 | removed from a selection | History `leiden is not NA` |
 | Keep / Drop slot (panel, History) | `leiden is NA` · `leiden is not NA` · `leiden is one of 1, 3 or NA` |
 | under an edited list that takes NA too | `or NA` |
-| Workflows editor's tests | `Is NA` · `Not NA` |
+| Workflows editor's tests | `is NA` · `is not NA` |
 | the one case no filter says (categories and NA both removed) | `Recorded as a cell mask · missing values` · `as mask` |
 

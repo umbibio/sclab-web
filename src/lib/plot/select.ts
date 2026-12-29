@@ -12,7 +12,7 @@ import type { PlotColor } from '../backend/protocol';
 import { fwd, inv, type AxisScale } from './scale.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, rangeText } from './embedRange.ts';
 import { countFinite, extent, rangeLabel } from './dist1d.ts';
-import { NA_CAT, NA_VALUE } from './scaleText.ts';
+import { catLabel, NA_CAT, NA_VALUE } from './scaleText.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -248,9 +248,14 @@ export function cardFilter(card: FilterCard, data: PlotColor | null | undefined)
 }
 
 /** "leiden = 3", "leiden 0–3" (3+ consecutive integers), "cell_type in B, NK", "cell_type in 5 values"; `na` (the
- *  missing values too): "leiden in 1, 3 or NA" */
+ *  missing values too): "leiden in 1, 3 or NA", with no value "leiden is NA" ("is" for missing only: a category is
+ *  "="). A category "NA" beside them is quoted */
 export function valsText(column: string, on: readonly string[], na = false): string {
-  if (na) return `${on.length === 1 ? `${column} in ${on[0]}` : valsText(column, on)} or ${NA_VALUE}`;
+  if (na) {
+    if (!on.length) return `${column} is ${NA_VALUE}`;
+    const v = on.map((x) => catLabel(x, true));
+    return `${v.length === 1 ? `${column} in ${v[0]}` : valsText(column, v)} or ${NA_VALUE}`;
+  }
   if (on.length === 1) return `${column} = ${on[0]}`;
   const ints = on.every((v) => /^\d+$/.test(v));
   if (ints && on.length >= 3 && on.every((v, i) => i === 0 || Number(v) === Number(on[i - 1]) + 1)) return `${column} ${on[0]}–${on[on.length - 1]}`;
@@ -274,7 +279,8 @@ export function cardText(card: FilterCard, data: PlotColor | null | undefined, d
     const { lo, hi } = cardBounds(card, data.range);
     return boundsText(card.column, lo, hi, data.range, dp);
   }
-  return valsText(card.column, tickedOf(card, data));
+  const gaps = data.kind === 'categorical' && data.n_na > 0;
+  return valsText(card.column, tickedOf(card, data).map((v) => catLabel(v, gaps)));
 }
 
 // ---------------------------------------------------------------- the selection record
@@ -374,7 +380,7 @@ export interface CatsShape {
   /** the cells missing a value too (isna), which are no category: a category named "NA" is one of `values`. With no
    *  values, the missing ones only */
   missing?: boolean;
-  /** "leiden = 3", "leiden = NA" */
+  /** "leiden = 3", "leiden is NA" */
   text: string;
 }
 
@@ -398,12 +404,13 @@ export function catPick(column: string, c: Extract<PlotColor, { kind: 'categoric
   const want = na ? c.na_code : code;
   const cells = new Uint8Array(c.codes.length);
   for (let i = 0; i < cells.length; i++) if (c.codes[i] === want) cells[i] = 1;
-  const text = valsText(column, na ? [NA_VALUE] : values);
+  const text = valsText(column, values.map((v) => catLabel(v, c.n_na > 0)), na);
   return { shape: { type: 'cats', column, values, bool, ...(na && { missing: true }), text }, cells };
 }
 
-/** The tooltip of a category that selects on click: "Select condition = treated". */
-export const pickTip = (column: string, value: string) => `Select ${valsText(column, [value])}`;
+/** The tooltip of a category that selects on click: "Select condition = treated"; `value` null: the missing values,
+ *  "Select condition is NA". */
+export const pickTip = (column: string, value: string | null) => `Select ${value === null ? valsText(column, [], true) : valsText(column, [value])}`;
 
 export interface SelShape {
   op: SelOp;
@@ -771,9 +778,9 @@ export function filterText(column: string, f: Record<string, unknown>): string {
   }
   if (f.ge != null) return `${column} ≥ ${auto(Number(f.ge))}`;
   if (f.le != null) return `${column} ≤ ${auto(Number(f.le))}`;
-  if (f.isna === true) return valsText(column, [NA_VALUE]);
+  if (f.isna === true) return valsText(column, [], true);
   if (f.notna === true) return `${column} is not ${NA_VALUE}`;
-  if (Array.isArray(f.isin)) return f.na === true && !f.isin.length ? valsText(column, [NA_VALUE]) : valsText(column, f.isin.map(litText), f.na === true);
+  if (Array.isArray(f.isin)) return valsText(column, f.isin.map(litText), f.na === true);
   if (Array.isArray(f.not_in)) {
     const v = f.not_in.map(litText);
     return `${column} not in ${v.length <= 3 ? v.join(', ') : fmtCount(v.length, 'value')}`;

@@ -4,6 +4,7 @@ import { plotData } from '../../state/plotData.svelte';
 import { resultViews } from '../../state/resultViews.svelte';
 import { results } from '../../state/results.svelte';
 import { plots, type PlotTab } from '../../state/plots.svelte';
+import { catLabel } from '../../plot/scaleText';
 import { SCTYPE_UNKNOWN } from '../../state/sctype';
 import { selection } from '../../state/selection.svelte';
 import { toasts } from '../../state/toasts.svelte';
@@ -76,17 +77,21 @@ export function pickGroup(column: string, group: string, newTab: boolean, from: 
 
 /** Click on a category of a result's label column (scType's cell types), as on a violin's label: its cells combined
  *  with the selection by `op` (the keys held, opOf). "Unknown" also takes the cells without a label (below the
- *  threshold): a mask then, not sclab's isin. From History & tables it goes to Analyze. Resolves to whether it applied. */
+ *  threshold): sclab's isin with na, or isna. From History & tables it goes to Analyze. Resolves to whether it
+ *  applied. */
 export async function selectCategory(column: string, value: string, op: SelOp, from: Origin): Promise<boolean> {
   const c = await plotData.color(plotData.dataId(), { column });
   if (c.kind !== 'categorical') return false;
   const k = c.categories.indexOf(value);
-  const na = value === SCTYPE_UNKNOWN && c.n_na > 0 ? c.na_code : -1;
-  if (k < 0 && na < 0) return false;
+  const missing = value === SCTYPE_UNKNOWN && c.n_na > 0;
+  const na = missing ? c.na_code : -1;
+  if (k < 0 && !missing) return false;
   const cells = new Uint8Array(c.codes.length);
   for (let i = 0; i < cells.length; i++) if (c.codes[i] === k || c.codes[i] === na) cells[i] = 1;
-  const shape: CatsShape = { type: 'cats', column, values: [value], text: valsText(column, [value]) };
-  const r = selection.apply({ op, shape, on: column, exact: na < 0 }, cells);
+  const values = k < 0 ? [] : [value];
+  const text = valsText(column, values.map((v) => catLabel(v, c.n_na > 0)), missing);
+  const shape: CatsShape = { type: 'cats', column, values, ...(missing && { missing }), text };
+  const r = selection.apply({ op, shape, on: column, exact: true }, cells);
   if (from === 'data') ui.section = 'analyze';
   return !!r;
 }

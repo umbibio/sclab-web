@@ -9,7 +9,7 @@
 // for it, and its banner offers "Open example" in place of Open…).
 import { untrack } from 'svelte';
 import type { PlotColor } from '../backend';
-import { NA_VALUE } from '../plot/scaleText';
+import { catLabel } from '../plot/scaleText';
 import { cellsInShape, modeOf, toFilterParams, valsText, type CatsShape, type FilterCard, type SclabShape, type SelShape } from '../plot/select';
 import { sha256Hex } from '../storage/sigv4';
 import { dataset } from './dataset.svelte';
@@ -397,7 +397,7 @@ class ViewLinks {
           const on = new Set(values);
           const picked = data.categories.map((c) => on.has(c));
           const cells = Uint8Array.from(data.codes, (k) => ((k === data.na_code ? missing : picked[k]) ? 1 : 0));
-          const text = missing && !values.length ? valsText(col, [NA_VALUE]) : valsText(col, values, missing);
+          const text = valsText(col, values.map((v) => catLabel(v, data.n_na > 0)), missing);
           const shape: CatsShape = { type: 'cats', column: col, values, ...(bool && { bool }), ...(missing && { missing }), text };
           parts.push({ part: { op: sub ? 'sub' : 'and', shape, on: col, exact: true }, cells });
         }

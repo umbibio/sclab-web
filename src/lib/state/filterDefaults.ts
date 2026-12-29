@@ -11,8 +11,8 @@ export const FILTER_OPS: { op: FilterOp; label: string }[] = [
   { op: 'between', label: 'Between' },
   { op: 'ge', label: '≥' },
   { op: 'le', label: '≤' },
-  { op: 'isna', label: 'Is NA' },
-  { op: 'notna', label: 'Not NA' },
+  { op: 'isna', label: 'is NA' },
+  { op: 'notna', label: 'is not NA' },
 ];
 
 /** One filter as typed: `a` the values ("0, 3") or the first number, `b` the second of Between, `na` an In that takes

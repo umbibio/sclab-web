@@ -223,6 +223,7 @@ eq(readOnlyValue(['a']), { text: 'a', more: '', full: 'a' }, 'read-only: one val
 // missing values (sclab dev111): isna / notna have nothing to edit; an isin keeps its `na` through an edit
 eq([controlOf(C({ op: 'isna', value: true })), controlOf(C({ op: 'notna', value: true }))], ['none', 'none'], 'isna, notna: no control');
 eq(filterLines({ a: { isna: true }, b: { notna: true }, c: { isin: ['1', '3'], na: true }, d: { isin: [], na: true }, e: { isin: [true], na: true }, f: { isin: ['NA'] } }, null, basisName), ['a is NA', 'b is not NA', 'c is one of 1, 3 or NA', 'd is NA', 'e is true or NA', 'f is one of NA'], 'the lines: missing values, and a category named NA');
+eq(filterLines({ c: { isin: ['NA'], na: true } }, null, basisName), ['c is one of "NA" or NA'], 'a category "NA" beside the missing values: quoted');
 const naCols = [C({ column: 'stage', value: ['E6.5'], default: ['E6.5'], options: ['E6.5', 'E7.5'], na: true }), C({ column: 'phase', op: 'isna', value: true, default: true }), C({ column: 'batch', value: ['NA'], options: ['NA', 'b'] })];
 const sent = editedFilters(naCols, null, 'stage', ['E7.5']);
 eq(sent, { stage: { isin: ['E7.5'], na: true }, phase: { isna: true }, batch: { isin: ['NA'] } }, 'an edit sends na back with its column');
