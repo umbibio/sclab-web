@@ -547,9 +547,12 @@ class DatasetsPage {
     if (this.inFolder(e) && row.status !== 'open' && !(await storagePlace.ensure('folder'))) return;
     // a file dropped in the folder by hand, not in this session: opened as a file is (the size and memory checks, the
     // loader), linked to its entry; the file itself is never written
-    if (!row.r && e.copy?.adopted && e.copy.place === 'folder' && !e.copyLost) {
+    // (one listed this session by Download or Duplicate, never loaded, the same: its stand-in goes)
+    const listedOnly = !row.r || (row.r.adopting && row.r.id !== datasets.currentId && !datasets.isLive(row.r));
+    if (listedOnly && e.copy?.adopted && e.copy.place === 'folder' && !e.copyLost) {
       const file = await storagePlace.droppedFile(e.copy.id);
       if (file) {
+        if (row.r) datasets.list = datasets.list.filter((x) => x !== row.r);
         if (datasets.rowError && datasets.rowError.id === e.id) datasets.rowError = null;
         await this.readAgain(e, { kind: 'file', file });
         return;

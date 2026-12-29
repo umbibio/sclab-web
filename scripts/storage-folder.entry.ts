@@ -28,3 +28,4 @@ export { toErrorInfo } from '../src/lib/state/runtime.svelte';
 export { default as PlaceStrip } from '../src/lib/ui/datasets/PlaceStrip.svelte';
 export { default as StoredDatasets } from '../src/lib/ui/picker/StoredDatasets.svelte';
 export { default as DatasetView } from '../src/lib/ui/datasets/DatasetView.svelte';
+export { dataset } from '../src/lib/state/dataset.svelte';

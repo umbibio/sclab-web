@@ -759,6 +759,20 @@ const dRow = dp.rows.find((r) => r.e.copy?.id === 'file-dropped2');
 ok(dRow?.e.copy.adopted && !dp.canDeleteCopy(dRow), 'a dropped file: Delete stored copy not offered');
 await dp.doRemove(dRow.e.id);
 eq([lastCall('snapshot.delete').place, lastCall('snapshot.delete').record_only], ['folder', true], 'Remove from list: the record only');
+// Load of a dropped file: the loader on the file (the size and memory checks of opening a file), nothing restored
+await put(ds3, 'dropped3.h5ad', bytes(16, 90));
+await dp.refresh();
+const lRow = dp.rows.find((r) => r.e.copy?.id === 'file-dropped3');
+const realPrepare = U.dataset.prepare.bind(U.dataset);
+const prepared = [];
+U.dataset.prepare = async (src) => void prepared.push(src);
+const restores = calls.filter(([m]) => m === 'snapshot.restore').length;
+// (Python not started in this test: nothing else blocks a Load)
+Object.defineProperty(datasets, 'block', { get: () => '', configurable: true });
+await dp.load(lRow);
+delete datasets.block;
+U.dataset.prepare = realPrepare;
+eq([prepared.length, prepared[0]?.kind, prepared[0]?.file?.size, calls.filter(([m]) => m === 'snapshot.restore').length - restores], [1, 'file', 90, 0], 'Load of a dropped .h5ad: the loader with its size check, not a restore');
 runtime.backend.call = realCall;
 section('both copies of one id, each in its place');
 
