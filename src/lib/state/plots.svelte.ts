@@ -263,6 +263,9 @@ export function basisName(basis: string): string {
   if (!basis || basis === 'metadata') return 'Metadata';
   const pcs = subsetPcs(basis);
   if (pcs) return subsetName(pcs); // "PCA · PCs 1–5, 7"
+  const [, of = '', method] = /^(X_pca_pcs_[\d_-]*\d)_([a-z]\w*)$/i.exec(basis) ?? [];
+  const from = subsetPcs(of);
+  if (from) return `${subsetName(from)} ${method}`; // integrated on a subset: "PCA · PCs 1–5, 7 harmony"
   const b = basis.replace(/^X_?/, '').replace(/^2D(umap|tsne)/i, '$1');
   const [first, ...rest] = b.replace(/^3D(umap|tsne)/i, '$1_3D').split('_');
   return [first.toUpperCase(), ...rest].join(' ');

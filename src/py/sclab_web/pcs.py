@@ -239,6 +239,7 @@ def adapt_panel(adata, state: dict, sent: dict | None) -> None:
         rep["options"] = first + [o for o in options if o[1] not in label]
     if rep.get("value") in found and isinstance(dims := params.get("dims"), dict):
         dims["visible"] = False
+        dims.pop("max", None)  # not checked against the subset's width (the step queue)
         if sent and "dims" in sent:
             dims["value"] = sent["dims"]
 

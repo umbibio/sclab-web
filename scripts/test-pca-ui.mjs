@@ -84,6 +84,7 @@ eq([topColumn(columns, 0), topColumn(columns, 1), topColumn(columns, 2), topColu
 eq(repList(['X_harmony', 'X_pca_pcs_2-3', 'X_pca'], 30, true, basisName).map((o) => o.label), ['PCA · all 30', 'PCA · PCs 2–3', basisName('X_harmony')], 'representations with subsets');
 eq(repList(['X_harmony', 'X_pca'], 30, false, basisName).map((o) => o.key), ['X_harmony', 'X_pca'], 'without: as listed');
 eq([basisName(KEY), componentName(KEY, 5), componentName('X_pca_pcs_2-3', 0)], ['PCA · PCs 1–5, 7', 'PC7', 'PC2'], "a subset's names keep PCA's numbers");
+eq([basisName(`${KEY}_harmony`), componentName(`${KEY}_harmony`, 0)], ['PCA · PCs 1–5, 7 harmony', 'PCA · PCs 1–5, 7 harmony 1'], 'integrated on a subset');
 eq(axisLabel(KEY, 5), 'PC 7', 'an axis');
 
 eq(rowParams('PC subset', { pcs: [1, 2, 3, 4, 5, 7], of: 30, key_added: KEY }), 'PCs 1–5, 7 · 6 of 30', "History: a subset");

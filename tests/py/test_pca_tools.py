@@ -173,7 +173,7 @@ def test_neighbors_panel_lists_the_subsets(tmp_path):
     p = panel(use_rep="X_pca_pcs_1-5_7", dims=[1, 12])
     assert p["use_rep"]["options"] == [["PCA · all 14", "X_pca"], ["PCA · PCs 1–5, 7", "X_pca_pcs_1-5_7"],
                                        ["PCA · PCs 2–3", "X_pca_pcs_2-3"]]
-    assert not p["dims"]["visible"] and p["dims"]["value"] == [1, 12]
+    assert not p["dims"]["visible"] and p["dims"]["value"] == [1, 12] and "max" not in p["dims"]
     p = panel(use_rep="X_pca", dims=[1, 12])
     assert p["dims"]["visible"] and p["dims"]["value"] == [1, 12]
 
