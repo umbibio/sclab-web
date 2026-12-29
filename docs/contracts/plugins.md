@@ -201,8 +201,10 @@ manager gets the URL as typed, and may record it (pixi in its manifest, pip and 
 `direct_url.json`).
 
 git, when the manager runs it, fetches over `https` only, submodules included (a local path only where the manager
-names it itself, never as a submodule): `GIT_CONFIG_PARAMETERS` sets `protocol.*.allow`, and `GIT_ALLOW_PROTOCOL` is
-removed from the manager's environment.
+names it itself, never as a submodule): `GIT_CONFIG_PARAMETERS` sets `protocol.*.allow` (replacing an inherited one),
+and `GIT_ALLOW_PROTOCOL` and `GIT_CONFIG_COUNT` / `KEY_*` / `VALUE_*` are removed from the manager's environment. One
+way to widen this remains: a remote helper the server user's git config allows by name (`protocol.<helper>.allow`, with
+`git-remote-<helper>` on the PATH) can still be used.
 
 A custom requirement runs that package's code with the kernel's rights. A server's admin turns these installs off with
 `SCLAB_WEB_NO_CUSTOM_INSTALLS=1` in the kernels' environment (a JupyterHub: the spawner's environment): `env.info`

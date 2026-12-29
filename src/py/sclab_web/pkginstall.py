@@ -71,10 +71,12 @@ _QUIET_ENV = {
     "TERM": "dumb",
 }
 
-# git's ``-c`` settings (GIT_CONFIG_PARAMETERS: the last wins), for child_env
+# git's ``-c`` settings (GIT_CONFIG_PARAMETERS), for child_env. A protocol's own key is read before ``protocol.allow``,
+# so each is named: the user's git config would otherwise open it (``ext::`` runs a command)
 _GIT_PROTOCOLS = " ".join(
     f"'protocol.{key}={value}'"
     for key, value in [("allow", "never"), ("git.allow", "never"), ("http.allow", "never"), ("ssh.allow", "never"),
+                       ("ext.allow", "never"), ("ftp.allow", "never"), ("ftps.allow", "never"),
                        ("https.allow", "always"), ("file.allow", "user")]
 )
 
@@ -503,7 +505,9 @@ def child_env(base: Mapping[str, str] | None = None) -> dict:
     # would override this and let a submodule read any local repository.
     env.pop("GIT_ALLOW_PROTOCOL", None)
     env.pop("GIT_PROTOCOL_FROM_USER", None)
-    env["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [env.get("GIT_CONFIG_PARAMETERS"), _GIT_PROTOCOLS]))
+    for k in [k for k in env if k == "GIT_CONFIG_COUNT" or k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]:
+        del env[k]
+    env["GIT_CONFIG_PARAMETERS"] = _GIT_PROTOCOLS  # in place of an inherited one
     return env
 
 

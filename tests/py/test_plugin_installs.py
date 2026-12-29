@@ -267,17 +267,22 @@ def test_install_redacts_progress_and_lines(monkeypatch):
 
 
 def test_child_env_limits_git():
-    env = P.child_env({"GIT_ALLOW_PROTOCOL": "git:http", "GIT_PROTOCOL_FROM_USER": "1", "GIT_CONFIG_PARAMETERS": "'a.b=c'"})
-    assert "GIT_ALLOW_PROTOCOL" not in env and "GIT_PROTOCOL_FROM_USER" not in env
-    assert env["GIT_CONFIG_PARAMETERS"].startswith("'a.b=c' 'protocol.allow=never' ")
-    assert "'protocol.https.allow=always'" in env["GIT_CONFIG_PARAMETERS"]
-    assert "'protocol.http.allow=never'" in env["GIT_CONFIG_PARAMETERS"]
+    env = P.child_env({
+        "GIT_ALLOW_PROTOCOL": "git:http", "GIT_PROTOCOL_FROM_USER": "1", "GIT_CONFIG_PARAMETERS": "'protocol.zz.allow=always'",
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.zz.allow", "GIT_CONFIG_VALUE_0": "always",
+    })
+    assert sorted(k for k in env if k.startswith("GIT_")) == ["GIT_CONFIG_PARAMETERS", "GIT_TERMINAL_PROMPT"]
+    params = env["GIT_CONFIG_PARAMETERS"]
+    assert params.startswith("'protocol.allow=never' ") and "zz" not in params
+    assert "'protocol.https.allow=always'" in params
+    for protocol in ("git", "http", "ssh", "ext", "ftp", "ftps"):
+        assert f"'protocol.{protocol}.allow=never'" in params
 
 
 @pytest.mark.skipif(UV is None or not shutil.which("git") or not shutil.which("openssl"), reason="needs uv, git, openssl")
 def test_git_install_submodules_only_over_https(tmp_path):
-    """Real installs by uv from a repository served here over https, with submodules over https (installed), http and
-    file (refused by git)."""
+    """Real installs by uv from a repository served here over https, with submodules over https (installed), http,
+    file and ext:: (refused by git), the user's git config allowing ext."""
     import functools
     import http.server
     import ssl
@@ -324,6 +329,7 @@ def test_git_install_submodules_only_over_https(tmp_path):
             "over-https": f"https://127.0.0.1:{port}/dep.git",
             "over-http": f"http://127.0.0.1:{plain_port}/dep.git",
             "over-file": (www / "dep.git").as_uri(),
+            "over-ext": f"ext::sh -c touch% {tmp_path / 'ran'}",  # a command git would run
         }
         for name, url in submodules.items():
             source = make_project(tmp_path / name, name, "", plugin=False)
@@ -333,7 +339,18 @@ def test_git_install_submodules_only_over_https(tmp_path):
             publish(source, f"{name}.git")
         py = uv_venv(tmp_path / "venv")
         env = {**os.environ, "GIT_SSL_NO_VERIFY": "1", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
-               "UV_CACHE_DIR": str(tmp_path / "cache"), "GIT_ALLOW_PROTOCOL": "http:https:file"}
+               "UV_CACHE_DIR": str(tmp_path / "cache"), "GIT_ALLOW_PROTOCOL": "http:https:file",
+               "HOME": str(tmp_path / "home")}
+        for name in ("GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"):
+            env.pop(name, None)
+        (tmp_path / "home").mkdir()
+        (tmp_path / "home" / ".gitconfig").write_text('[protocol "ext"]\n\tallow = always\n')
+        # the setup does run the command where nothing limits git
+        unlimited = {k: v for k, v in env.items() if k != "GIT_ALLOW_PROTOCOL"}
+        subprocess.run([*git, "clone", "-q", "--recurse-submodules", str(www / "over-ext.git"), str(tmp_path / "control")],
+                       env=unlimited, capture_output=True, timeout=60)
+        assert (tmp_path / "ran").exists()
+        (tmp_path / "ran").unlink()
         results = {}
         for name in submodules:
             argv = [UV, "pip", "install", "--python", str(py), f"git+https://127.0.0.1:{port}/{name}.git"]
@@ -342,7 +359,8 @@ def test_git_install_submodules_only_over_https(tmp_path):
         tls.shutdown()
         plain.shutdown()
     assert results["over-https"][0] == 0, results["over-https"][1][-10:]
-    for name, protocol in (("over-http", "http"), ("over-file", "file")):
+    assert not (tmp_path / "ran").exists()
+    for name, protocol in (("over-http", "http"), ("over-file", "file"), ("over-ext", "ext")):
         code, output = results[name]
         assert code != 0 and f"transport '{protocol}' not allowed" in "\n".join(output), (name, output[-10:])
 
