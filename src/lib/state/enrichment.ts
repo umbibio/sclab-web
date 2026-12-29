@@ -2,6 +2,7 @@
 // pure parts of the view, shared by the plot tab, History & tables and the inspector's compact view. Numbers and
 // texts as the board computes them (fmtQ, the dot sizes, the captions, the summary line).
 import type { EnrichmentInfo, EnrichmentRow, ResultInfo } from '../backend';
+import { tsvCell } from '../csvSafe';
 import { collectionLabels } from '../enrichmentNames';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -141,10 +142,10 @@ export function enrichmentSummary(info: ResultInfo, deName: string | null): stri
 /** Export TSV's file name: the result's name lowercased, every run of other characters "_" ("enrichment_ora_go_bp.tsv"). */
 export const exportFileName = (name: string) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'enrichment'}.tsv`;
 
-/** The table as TSV: a header line, then the rows (NA empty; tabs and line breaks in a value become spaces). */
+/** The table as TSV: a header line, then the rows (NA empty; csvSafe.tsvCell: formula-like text gets a "'", tabs and
+ *  line breaks in a value become spaces). */
 export function tsvText(columns: string[], rows: (string | number | boolean | null)[][]): string {
-  const cell = (v: string | number | boolean | null) => (v === null || v === undefined ? '' : String(v).replace(/[\t\r\n]+/g, ' '));
-  return [columns.map(cell).join('\t'), ...rows.map((r) => r.map(cell).join('\t'))].join('\n') + '\n';
+  return [columns.map(tsvCell).join('\t'), ...rows.map((r) => r.map(tsvCell).join('\t'))].join('\n') + '\n';
 }
 
 /** The table's sort keys ("effect": odds ratio or NES) and the direction of a header's first click: counts and effects

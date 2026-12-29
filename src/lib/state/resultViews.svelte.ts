@@ -4,6 +4,7 @@
 // dataset open, a run, a restore). Tables come with at most MAX_ROWS rows; "Download all" fetches the full table as
 // CSV (`results.table`), a complete one downloads what it has ("Download CSV").
 import type { ResultView, ResultViewEntry } from '../backend';
+import { csvSafe } from '../csvSafe';
 import { saveText } from '../download';
 import { fmtCount } from '../nb';
 import { log } from './log.svelte';
@@ -72,7 +73,7 @@ export function viewAt(view: ResultView, path: ViewPath): ResultView | null {
 
 const csvCell = (v: unknown) => {
   if (v === null || v === undefined) return '';
-  const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const s = typeof v === 'object' ? JSON.stringify(v) : String(csvSafe(v));
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

@@ -5,6 +5,7 @@
 // Test hook `force`: a merge (label, samples with cells, kept) or null (not merged) in place of the history's.
 import type { ParamsOf, TableExportInfo } from './protocol';
 import type { MockFrameLike } from './mockColumns';
+import { csvSafe } from '../csvSafe';
 
 export interface MockMerge {
   label: string;
@@ -13,7 +14,10 @@ export interface MockMerge {
   kept: boolean;
 }
 
-const csvCell = (v: unknown) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+const csvCell = (v: unknown) => {
+  const s = v == null ? '' : String(csvSafe(v));
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 export class MockTableExport {
   /** test hook: a merge, or null (not merged); undefined: from the history */

@@ -2,6 +2,7 @@
 // UsesR), the counts layer's caveat, results viewers (a QC run's views), resources (one for Attach Metadata's Table,
 // downloaded with progress) and plot presets. Switches for tests and the dev page: `?backend=mock&r=1` (a kernel with R),
 // `floatcounts=1` (the counts layer isn't whole numbers), `resfail=1` (the download fails).
+import { csvSafe } from '../csvSafe';
 import type { CallOptions } from './backend';
 import { BackendError } from './protocol';
 import type { CountsWarning, DatasetSummary, HistoryEntry, PanelState, PlotPreset, ResourceInfo, ResultViewEntry } from './protocol';
@@ -153,7 +154,7 @@ export class MockDev76 {
         if (!v || !view) throw new BackendError({ type: 'KeyError', message: `No view '${p.viewer}' of result '${p.result}'` });
         if (view.type !== 'table') throw new BackendError({ type: 'TypeError', message: `View '${p.viewer}' of result '${p.result}' is not a table` });
         if (p.format === 'json') return { result: view };
-        const text = [view.columns, ...view.rows].map((r) => r.map((x) => (x === null ? '' : String(x))).join(',')).join('\n') + '\n';
+        const text = [view.columns, ...view.rows].map((r) => r.map((x) => (x === null ? '' : String(csvSafe(x)))).join(',')).join('\n') + '\n';
         return { result: { text, rows: view.rows.length, filename: `${view.download_name ?? 'table'}.csv` } };
       }
       case 'resources.list':

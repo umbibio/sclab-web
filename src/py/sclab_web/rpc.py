@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, pcs, periodic
+from . import citations, csv_safe, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, pcs, periodic
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -2698,7 +2698,7 @@ def results_table(result: str, viewer: str, path: list | None = None, format: st
     name = re.sub(r"[\\/\x00-\x1f]", "_", str(name))
     if not name.lower().endswith(".csv"):
         name += ".csv"
-    return {"text": df.to_csv(index=False, lineterminator="\n"), "rows": int(len(df)), "filename": name}
+    return {"text": csv_safe.frame(df).to_csv(index=False, lineterminator="\n"), "rows": int(len(df)), "filename": name}
 
 
 # ---- plot presets (sclab dev76 ``Session.plot_presets``): named plot states plugins offer while their ``when`` holds
@@ -4041,7 +4041,7 @@ def result_xlsx_write(key: str, path: str):
     if not isinstance(entry, dict) or "table" not in entry:
         raise KeyError(f"No result {key!r}")
     with open(path, "wb") as f:
-        f.write(_excel_bytes()(entry))
+        f.write(_excel_bytes()(csv_safe.excel_entry(entry)))
     return {"filename": f"{key}.xlsx"}
 
 

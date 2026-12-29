@@ -165,6 +165,7 @@
     "test:tips-targets": "node scripts/test-tips-targets.mjs",
     "test:plot-row": "node scripts/test-plot-row.mjs",
     "test:table-export-ui": "node scripts/test-table-export-ui.mjs",
+    "test:csv-safety": "node scripts/test-csv-safety.mjs",
     "test:start-over-ui": "node scripts/test-start-over-ui.mjs",
     "test:umap-grid": "node scripts/test-umap-grid.mjs",
     "test:url-args": "node scripts/test-url-args.mjs",
