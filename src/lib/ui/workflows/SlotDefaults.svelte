@@ -2,13 +2,15 @@
      run, status or footer; every param shows. A value that follows the dataset (a column, layer or batch key) is typed
      as text, empty = "Follow dataset" (the key is left out of the workflow), with this dataset's values as suggestions.
      A param set in the workflow has a reset to the step default; a value equal to the step default removes the key.
-     validate() errors show under their field. -->
+     A param with no control (a File or Data one) has a row only when the workflow sets it: its value as text, with the
+     reset. validate() errors show under their field. -->
 <script lang="ts">
   import type { ParamSchema, ParamState, StepSchema } from '../../backend';
   import { editor } from '../../state/editor.svelte';
   import { KEEP_DROP_STEP } from '../../state/keepDrop';
   import ParamField from '../workspace/ParamField.svelte';
   import FilterDefaults from './FilterDefaults.svelte';
+  import { valueText } from './valueText';
 
   let {
     step,
@@ -37,6 +39,8 @@
   const has = (k: string) => Object.prototype.hasOwnProperty.call(values, k);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const fmt = (v: unknown) => (Array.isArray(v) ? v.join('–') : v === '' || v == null ? 'none' : String(v));
+  /** the param types ParamField draws a control for */
+  const CONTROLS = new Set(['Int', 'Float', 'Bool', 'Text', 'Choice', 'IntRange']);
 
   interface View {
     p: ParamSchema;
@@ -47,6 +51,8 @@
     follows: boolean;
     free: boolean;
     suggest: string[];
+    /** a param with no control: its value as text (null: it has one) */
+    text: string | null;
     /** validate()'s error for this param ('' when none) */
     error: string;
     /** set in the workflow: a reset to the step default (or Follow dataset) */
@@ -87,6 +93,7 @@
       follows,
       free,
       suggest: free ? [...new Set(x?.suggest ?? [])] : [],
+      text: CONTROLS.has(shown.type) || !set ? null : valueText(step.name, p, value, values),
       error: errors[p.name] ?? '',
       reset: set && !readOnly ? { tip: follows ? 'Follow dataset' : `Step default: ${fmt(def)}`, run: () => onparam(p.name, undefined) } : null,
     };
@@ -108,9 +115,8 @@
 
   // Keep / Drop's defaults are filters and a choice, not schema controls
   const keepDrop = $derived(step.name === KEEP_DROP_STEP);
-  // Guided Pseudotime's Dimensions has no control here: a row only for a workflow that sets it (to show and reset it)
-  const unused = (p: ParamSchema) => step.name === 'guided_pseudotime' && p.name === 'n_dims' && !has(p.name);
-  const views = $derived(keepDrop ? [] : step.params.filter((p) => !unused(p)).map(view));
+  // a param with no control has a row only when set, however its value reads
+  const views = $derived(keepDrop ? [] : step.params.map(view).filter((v) => CONTROLS.has(v.shown.type) || has(v.p.name)));
 </script>
 
 <div class="form">
@@ -127,6 +133,7 @@
       error={v.error}
       suggest={v.suggest}
       reset={v.reset}
+      text={v.text}
       onchange={(x) => change(v, x)}
     />
   {/each}

@@ -83,6 +83,12 @@ eq([typed('12'), typed('1,000'), typed('ab')], [12, 1000, 'ab'], 'a typed field'
 const params = { time_key: 'pseudotime', n: 10, alpha: 0.05, n_harmonics: 1, layer: 'counts' };
 eq(historyParams(params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', "History's parameters");
 eq(rowParams('Periodic Genes', params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'the History row');
+eq(rowParams('Periodic Genes', { ...params, method: 'cosinor', min_pct_power_below: null }), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'cosinor, the default, is not named');
+eq(
+  rowParams('Periodic Genes', { time_key: 'pseudotime', method: 'periodogram', n: 12, layer: 'counts', n_harmonics: null, alpha: null, min_pct_power_below: 0.75 }),
+  'pseudotime · counts · 12 bins · periodogram',
+  'a periodogram run names its method',
+);
 eq(summaryText({ n_periodic: 412, n_genes: 18204, bins: 10 }, params), '412 of 18,204 genes · 10 bins · 1 harmonic · adj. p 0.05 · counts', 'the summary');
 eq(profileCaption('SAG1', 0.31, 1.24, 2.1e-8, null), 'SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8', "Profile's caption");
 eq(profileCaption('SAG1', 0.31, 1.24, 2.1e-8, null, 4.12), 'SAG1 · peak 0.31 · peak value 4.12 · amplitude 1.24 · adj. p 2.1e-8', 'with Harmonics above 1');
@@ -367,13 +373,66 @@ eq(
   "Integration's Genes",
 );
 
-// the workflow editor: Guided Pseudotime's Dimensions (no control) has a row only when the workflow sets it
-const gp = { name: 'guided_pseudotime', label: 'Guided Pseudotime', params: [
-  { type: 'Data', name: 'n_dims', label: 'Dimensions', help: '', default: null },
+// the workflow editor: a param with no control (File, Data) has a row only when the workflow sets it, its value as text
+const editorText = (name, params, values, readOnly = false) =>
+  text(render(SlotDefaults, { props: { step: { name, label: name, params }, inst: name, values, errors: {}, readOnly, onparam: () => {} } }).body).trim();
+const data = (name, label, type = 'Data') => ({ type, name, label, help: '', default: null });
+const gp = [
+  data('cells_selection', 'Cells selection'),
+  data('order_dims', 'Components'),
+  data('order_fit_selection', 'Fit selection'),
+  data('n_dims', 'Dimensions'),
+  data('guide', 'Path'),
   { type: 'Text', name: 'key_added', label: 'Key added', help: '', default: 'pseudotime' },
-] };
-const slotForm = (values) => text(render(SlotDefaults, { props: { step: gp, inst: 'gp', values, errors: {}, readOnly: false, onparam: () => {} } }).body);
-eq([/Key added/.test(slotForm({})), /Dimensions/.test(slotForm({})), /Dimensions/.test(slotForm({ n_dims: 20 }))], [true, false, true], 'Dimensions');
+];
+eq(editorText('guided_pseudotime', gp, {}), 'Key added', 'nothing set: no row for a param with no control');
+eq(
+  editorText('guided_pseudotime', gp, {
+    cells_selection: { filters: { total_counts: { ge: 500 } } },
+    order_dims: [0, 2],
+    order_fit_selection: { mask: 'm1', n: 4305 },
+    n_dims: 20,
+    guide: { path: 'M0 0 L1 1 L2 0', basis: 'X_umap', dims: [0, 1] },
+  }),
+  'Cells selection total_counts ≥ 500 Components UMAP 1, UMAP 3 Fit selection cell mask · 4,305 cells Dimensions 20 Path Drawn · 3 points · UMAP 1 × UMAP 2 Key added',
+  'set: the value as text',
+);
+eq(editorText('guided_pseudotime', gp, { order_dims: [0, 1, 2] }), 'Components 1, 2, 3 Key added', 'components with no embedding set');
+eq(editorText('guided_pseudotime', gp, { order_rep: 'X_pca', order_dims: [1, 2] }), 'Components PC2, PC3 Key added', "the embedding's names");
+eq(editorText('guided_pseudotime', gp, { guide: { path: 'auto' } }), 'Path Auto Key added', 'a legacy Automatic guide');
+eq(editorText('attach_metadata', [data('path', 'Table', 'File')], {}), 'No parameters', 'no file set');
+eq(editorText('attach_metadata', [data('path', 'Table', 'File')], { path: '/files/meta.csv' }), 'Table meta.csv', "a file's name");
+eq(
+  editorText('gene_set_scores', [data('sets', 'Gene sets'), data('reference', 'Reference'), data('registry', 'Genome registry')], {
+    sets: [
+      { id: 'a', name: 'Cell cycle', genes: ['g1', 'g2'] },
+      { id: 'b', name: 'Hypoxia', genes: Array.from({ length: 40 }, (_, i) => `h${i}`) },
+    ],
+    reference: 'ref1',
+  }),
+  'Gene sets Cell cycle · 2 genes, Hypoxia · 40 genes Reference ref1',
+  'gene sets by name',
+);
+eq(
+  editorText('enrichment', [data('gene_lists', 'Gene lists'), data('background', 'Background')], { gene_lists: { up: ['g1'] }, background: ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'] }),
+  'Gene lists up · 1 gene Background g1, g2, g3, g4, g5 and 2 more',
+  'lists',
+);
+eq(editorText('set_layer_roles', [data('roles', 'Roles')], { roles: { X: 'lognorm', counts: 'counts' } }), 'Roles X: log-normalized · counts: raw counts', 'layer roles');
+eq(editorText('gene_set_scores', [data('sets', 'Gene sets')], { sets: [] }), 'Gene sets None', 'set, and empty');
+eq(editorText('enrichment', [data('background', 'Background')], { background: [''] }), 'Background None', 'a set value whose text is empty keeps its row');
+const blank = render(SlotDefaults, { props: { step: { name: 'enrichment', label: 'Enrichment', params: [data('background', 'Background')] }, inst: 'e', values: { background: [''] }, errors: {}, readOnly: false, onparam: () => {} } }).body;
+eq(blank.includes('Reset Background'), true, 'and its reset');
+const set = (readOnly) => render(SlotDefaults, { props: { step: { name: 'sctype', label: 'scType', params: [data('markers_path', 'Markers file', 'File')] }, inst: 's', values: { markers_path: 'm.csv' }, errors: {}, readOnly, onparam: () => {} } }).body;
+eq([set(false).includes('Reset Markers file'), set(true).includes('Reset Markers file')], [true, false], 'a set value has its reset');
+
+// Periodic genes' alpha there (the schema as steps.list gives it, without bounds): a number field, not a slider
+const alphaParam = { type: 'Float', name: 'alpha', label: 'Adjusted p below', help: '', default: 0.05, min: null, max: null, step: null };
+const alphaForm = render(SlotDefaults, { props: { step: { name: 'periodic_genes', label: 'Periodic genes', params: [alphaParam] }, inst: 'pg', values: { alpha: 0.0001 }, errors: {}, readOnly: false, onparam: () => {} } }).body;
+const alphaInput = alphaForm.match(/<input[^>]*>/g) ?? [];
+eq(alphaInput.length, 1, 'one field');
+ok(/type="number"/.test(alphaInput[0]) && /value="0\.0001"/.test(alphaInput[0]) && /step="any"/.test(alphaInput[0]), 'a number field that takes 0.0001');
+ok(!/ (min|max)=/.test(alphaInput[0]), 'no bounds');
 
 console.log(`test-periodic-ui: ${n} checks passed`);
 process.exit(0);

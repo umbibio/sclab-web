@@ -1,7 +1,8 @@
 <!-- One step parameter (StepPanel.dc.html), from the schema plus its panel_state entry.
      Looks: normal; locked (value frozen while a step runs, text stays readable); disabled (enabled false: does not apply).
      The workflow editor's defaults form (StepPanel mode "defaults") adds a reset to the step default, the validation
-     error under the field and, for a text field, the dataset's values as suggestions.
+     error under the field and, for a text field, the dataset's values as suggestions; a param with no control shows
+     `text` (its value in words, read only).
      A switch can carry a muted `note` under it (replacing its inline help text, which moves to the `tip` tooltip) and be
      held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). A select's option can be held off
      with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). Glossary terms in the
@@ -34,6 +35,7 @@
     disabled = false,
     offOptions = {},
     promised = new Map(),
+    text = null,
   }: {
     step: string;
     p: ParamSchema;
@@ -51,6 +53,8 @@
     offOptions?: Record<string, string>;
     /** Choice: values a queued or running step will write → its label */
     promised?: Map<string, string>;
+    /** shown in place of a control */
+    text?: string | null;
   } = $props();
 
   const uid = $derived(`p-${step}-${p.name}`.replace(/\s+/g, '_'));
@@ -132,7 +136,9 @@
       </div>
     {/if}
 
-    {#if p.type === 'Int'}
+    {#if text !== null}
+      <output id={uid} class="value">{text}</output>
+    {:else if p.type === 'Int'}
       <input
         id={uid}
         class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
@@ -279,6 +285,10 @@
 <style>
   .after {
     color: var(--sc-muted);
+  }
+  .value {
+    color: var(--sc-ink);
+    overflow-wrap: anywhere;
   }
   .param {
     display: flex;

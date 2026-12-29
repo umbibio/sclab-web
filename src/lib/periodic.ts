@@ -63,12 +63,14 @@ export function typed(raw: string): number | string {
 /** "10 bins" | "1 harmonic" | "2 harmonics" */
 const plural = (n: number, one: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : `${one}s`}`;
 
-/** The summary line of the result and History: "pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05". */
+/** History's line: "pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05"; a method other than cosinor, the default,
+ *  is named: "pseudotime · counts · 12 bins · periodogram". */
 export function historyParams(p: Record<string, unknown>): string {
   return [
     typeof p.time_key === 'string' ? p.time_key : '',
     typeof p.layer === 'string' ? p.layer : '',
     typeof p.n === 'number' ? plural(p.n, 'bin') : '',
+    typeof p.method === 'string' && p.method !== 'cosinor' ? p.method : '',
     typeof p.n_harmonics === 'number' ? plural(p.n_harmonics, 'harmonic') : '',
     typeof p.alpha === 'number' ? `adj. p ${p.alpha}` : '',
   ]

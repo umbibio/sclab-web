@@ -4,6 +4,7 @@ mark and the no-genes state. Synthetic data only."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import anndata as ad
@@ -370,9 +371,48 @@ def test_the_app_takes_the_place_of_sclabs_step(tmp_path):
     assert [(s["label"], s["description"]) for s in listed] == [("Periodic genes", "Periodic Genes")]
     # no Method field in the app (nor in the workflow editor)
     assert [p["name"] for p in listed[0]["params"]] == ["time_key", "n", "layer", "n_harmonics", "alpha"]
-    theirs = [p.name for p in PeriodicGenes.params]
-    assert [p.name for p in periodic.step_class().params] == theirs
-    assert [p.omit_hidden for p in periodic.step_class().params] == [p.omit_hidden for p in PeriodicGenes.params]
+    assert listed[0]["category"] == "analysis"
+    n, alpha = listed[0]["params"][1], listed[0]["params"][4]
+    assert (n["default"], n["min"]) == (10, 4)
+    # a number field in the workflow editor (no bounds: two would make it a slider)
+    assert (alpha["label"], alpha["default"], alpha["min"], alpha["max"]) == ("Adjusted p below", 0.05, None, None)
+    # its bounds are a new run's checks
+    assert panel(alpha=0.0001)["reason"] is None
+    assert panel(alpha=0)["reason"] == panel(alpha=1.5)["reason"] == "Check Adjusted p below"
+
+
+def test_the_apps_step_is_sclabs_with_the_panels_checks(tmp_path):
+    from sclab.examples.processor_steps import PeriodicGenes
+
+    open_(make(), tmp_path)
+    cls = periodic.step_class()
+    assert issubclass(cls, PeriodicGenes)
+    for name in ("to_code", "inputs", "outputs", "tool"):
+        assert getattr(cls, name) == getattr(PeriodicGenes, name), name
+    ours = {p.name: p for p in cls.params}
+    assert list(ours) == [p.name for p in PeriodicGenes.params]
+    for p in PeriodicGenes.params:
+        if p.name == "alpha":
+            assert dataclasses.replace(ours["alpha"], label=p.label, min=p.min, max=p.max) == p
+        elif p.name != "time_key":  # the periodic times only: the app's
+            assert ours[p.name] is p, p.name
+    assert ours["layer"].options.name == PeriodicGenes.params[3].options.name
+
+
+def test_sclabs_instance_leaves_the_event_broker(tmp_path):
+    open_(make(), tmp_path)
+    session = rpc.S.session
+    step = session.processor.steps[periodic.ENTRY]
+    assert [c for c in session.broker.clients if getattr(c, "name", None) == periodic.STEP] == [step]
+    assert set(step.events) <= session.broker.available_events  # ours can still publish them
+
+
+def test_the_layer_field_leaves_out_log_transformed_layers(tmp_path):
+    a = make()
+    a.layers["log1p"] = a.X.copy()
+    open_(a, tmp_path)
+    options = [v for _, v in panel()["params"]["layer"]["options"]]
+    assert "counts" in options and "log1p" not in options  # sclab's filter
 
 
 @pytest.mark.parametrize("method, options", [
@@ -391,6 +431,9 @@ def test_an_entry_of_sclabs_step_replays_here(tmp_path, method, options):
     (got,) = [e for e in call("dataset.summary")["history"] if e["step"] == periodic.ENTRY]
     assert got["status"] == "success" and got["params"] == entry["params"]
     assert list(rpc.S.adata.var["periodic"]) == list(session.adata.var["periodic"])
+    # and back: the app's record of it replays with sclab
+    (back,) = plain_session(make()).replay([got])
+    assert back["status"] == "success" and back["params"] == entry["params"]
     # the results view lists cosinor only
     assert [r["kind"] for r in call("results.list")] == (["periodic_genes"] if method == "cosinor" else [])
     one_line = " ".join(line.strip() for line in call("session.code")["code"].split("\n"))
@@ -477,6 +520,38 @@ def test_replay_refuses_what_sclab_refuses(tmp_path):
     assert periodic.NEEDS_PERIODIC in fail("session.replay", entries=[entry])
 
 
+@pytest.mark.parametrize("params, reason", [
+    ({"time_key": "gone"}, "No column 'gone' in this dataset"),
+    ({"time_key": None}, periodic.NEEDS_TIME),
+    ({"layer": "gone"}, periodic.NEEDS_COUNTS),
+    ({"layer": "X"}, periodic.NEEDS_COUNTS),  # log-normalized: refused by the run, not by the step
+])
+def test_replay_refusals_in_the_apps_words(tmp_path, params, reason):
+    open_(make(), tmp_path)
+    entry = {"step": periodic.ENTRY, "status": "success", "params": {**PARAMS, **params}}
+    message = fail("session.replay", entries=[entry])
+    assert f"ValueError: {reason}." in message, message
+    assert "periodic" not in rpc.S.adata.var
+
+
+def test_replay_without_raw_counts(tmp_path):
+    a = make()
+    del a.layers["counts"]
+    open_(a, tmp_path)
+    entry = {"step": periodic.ENTRY, "status": "success", "params": PARAMS}
+    message = fail("session.replay", entries=[entry])
+    assert f"ValueError: {periodic.NEEDS_COUNTS}." in message, message
+
+
+def test_a_refusal_without_the_apps_words_keeps_sclabs(tmp_path, monkeypatch):
+    from sclab.examples.processor_steps import PeriodicGenes
+
+    open_(make(), tmp_path)
+    monkeypatch.setattr(PeriodicGenes, "validate", lambda self, params: "Something sclab adds later")
+    entry = {"step": periodic.ENTRY, "status": "success", "params": PARAMS}
+    assert "ValueError: Something sclab adds later." in fail("session.replay", entries=[entry])
+
+
 # ---------------------------------------------------------------- sclab's errors, by code
 
 
@@ -491,6 +566,8 @@ def test_sclabs_errors_by_code(tmp_path):
     assert periodic.error_reason(TooFewBinsError("x"), a, params) == periodic.too_few_bins(2, 10)
     assert periodic.error_reason(TooFewBinsError("x"), a, {**params, "n": 120}) == periodic.too_few_bins(2, 0)
     assert periodic.error_reason(ValueError("is not periodic"), a, params) is None
+    raw = ValueError("layer 'X' does not look like raw counts (expected non-negative integers).")
+    assert periodic.error_reason(raw, a, params) == periodic.NEEDS_COUNTS
 
 
 @pytest.mark.parametrize("n, reason", [(10, periodic.SOME_BINS), (100, periodic.NO_BIN)])
