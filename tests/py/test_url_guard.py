@@ -21,7 +21,7 @@ DATA = b"cells" * 100
 SECRET = "sig=not-for-messages"
 # the raw reason (the log's) → what the app shows
 DETAILS = {
-    "private address refused": "Private address refused",
+    "private address refused": "Private address blocked",
     "redirect to a private address refused": "Redirects to a blocked address",
     "redirect to a blocked address refused": "Redirects to a blocked address",
     "redirect from https to http refused": "Redirects to a blocked address",
@@ -228,16 +228,19 @@ def test_probe_and_fetch_url(servers, tmp_path, monkeypatch):
     assert k.source_probe("file:///etc/hostname", trusted=True)["ok"] is False
     assert private.seen == []
     assert k.source_probe(local, trusted=True) == {"ok": True, "status": 200, "bytes": len(DATA), "reason": ""}
-    for url, said in ((local, "Private address refused"), (hop, "Redirects to a blocked address")):
+    for url, said in ((local, "Private address blocked"), (hop, "Redirects to a blocked address")):
         with pytest.raises(k.HTTPError, match=said):
             k.fetch_url(url, key="abcdef12")
-    with pytest.raises(k.HTTPError, match="Private address refused"):
+    with pytest.raises(k.HTTPError, match="Private address blocked"):
         k.fetch_files([{"name": "matrix.mtx.gz", "url": local}], "mtx", key="abcdef34")
     assert list((tmp_path / k.TEMP_DIR).iterdir()) == []  # nothing kept
     st = k.fetch_url(local, key="abcdef12", trusted=True)
     assert (tmp_path / st["path"]).read_bytes() == DATA
     # a .zarr is read in place by zarr, which would follow redirects unchecked
     zarr = f"http://a.test:{public.port}/d.zarr"
-    with pytest.raises(k.HTTPError, match="Can't download d.zarr · A .zarr is read in place"):
-        k.fetch_url(zarr)
+    said = "Can't download d.zarr · Zarr links don't open on a Jupyter kernel"
+    for params, message in (({}, f"{said} · use Python in this browser"), ({"browser": False}, said)):
+        with pytest.raises(k.HTTPError) as err:
+            k.fetch_url(zarr, **params)
+        assert str(err.value) == message
     assert k.fetch_url(zarr, trusted=True)["path"] == zarr

@@ -2048,8 +2048,9 @@ export interface Methods {
   /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
    *  a .zarr URL (or one sent with `format: 'zarr'`) is read in place. `trusted` (here, dataset.fetch_files and
    *  source.probe): the user typed or picked the URL in the app, so it may name a private address; without it only
-   *  public addresses are read, redirects included. Never set it for a URL that came in a link. */
-  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null; trusted?: boolean; format?: 'zarr' }; result: StagedFile };
+   *  public addresses are read, redirects included. Never set it for a URL that came in a link. `browser` false: the
+   *  page has no Python in this browser, so a refused .zarr link doesn't offer it. */
+  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null; trusted?: boolean; format?: 'zarr'; browser?: false }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a 10x mtx folder of URLs): each file downloaded into one temp folder under the name
    *  sclab reads (progress "Downloading" over all files). URLs (here and in dataset.fetch_url) may be presigned (S3 with
    *  credentials kept in this browser): an expired one fails with type 'LinkExpired' and keeps what was downloaded for

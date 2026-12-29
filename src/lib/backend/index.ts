@@ -31,7 +31,7 @@ export const backendFactories = {
   // absolute against the page: a relative base ('./', the pages deploy) would otherwise resolve against the worker's URL
   pyodide: (): Backend => new PyodideBackend(new URL(`${import.meta.env.BASE_URL}pyodide/`, document.baseURI).href),
   kernel: (profile: KernelProfile, o: KernelOptions = {}): Backend =>
-    new KernelBackend(profile, { appVersion: __APP_VERSION__, sources: appSources, ...(o.deps ? { deps: o.deps } : {}), ...(o.timeout ? { timeout: o.timeout } : {}) }),
+    new KernelBackend(profile, { appVersion: __APP_VERSION__, sources: appSources, browserPython: !pageProfile(), ...(o.deps ? { deps: o.deps } : {}), ...(o.timeout ? { timeout: o.timeout } : {}) }),
 };
 
 export function createFor(t: BackendTarget, o: KernelOptions = {}): Backend {

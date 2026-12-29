@@ -559,14 +559,14 @@ _ZARR_UNCHECKED = "a .zarr is read in place, its redirects unchecked: refused"
 # what the app shows for each (the browser's words for a link's redirects: urlArgs.ts redirects, redirectBlocked)
 _TO_BLOCKED = "Redirects to a blocked address"
 _DETAILS = {
-    _PRIVATE: "Private address refused",
+    _PRIVATE: "Private address blocked",
     _PRIVATE_HOP: _TO_BLOCKED,
     _BLOCKED_HOP: _TO_BLOCKED,
     _DOWNGRADE: _TO_BLOCKED,
     _SCHEME_HOP: _TO_BLOCKED,
     _UNLISTED_HOP: "Redirects elsewhere · use the direct address",
     _TOO_MANY: "Too many redirects",
-    _ZARR_UNCHECKED: "A .zarr is read in place, its redirects unchecked",
+    _ZARR_UNCHECKED: "Zarr links don't open on a Jupyter kernel",
 }
 
 
@@ -634,9 +634,10 @@ def _http_error(url: str, detail: str, raw: str) -> HTTPError:
     return e
 
 
-def _refused(url: str, reason: str) -> HTTPError:
-    """A URL or a redirect refused; ``reason`` (source.probe's, and the log's): _DETAILS says it in the app's words."""
-    e = _http_error(url, _DETAILS[reason], f"Could not download {_url_name(url)}: {reason}")
+def _refused(url: str, reason: str, then: str = "") -> HTTPError:
+    """A URL or a redirect refused; ``reason`` (source.probe's, and the log's): _DETAILS says it in the app's words,
+    ``then`` what the user can do."""
+    e = _http_error(url, _DETAILS[reason] + then, f"Could not download {_url_name(url)}: {reason}")
     e.reason = reason
     return e
 
@@ -810,18 +811,26 @@ def _temp_target(key: str | None, suffix: str) -> tuple[str, str]:
 
 
 @rpc.method("dataset.fetch_url")
-def fetch_url(url: str, name: str | None = None, key: str | None = None, trusted: bool = False, format: str | None = None):
+def fetch_url(
+    url: str,
+    name: str | None = None,
+    key: str | None = None,
+    trusted: bool = False,
+    format: str | None = None,
+    browser: bool = True,
+):
     """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
     dataset.open reads. ``url`` may be presigned (S3 with credentials kept in the browser): ``name`` then comes from
     the browser. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel (KeyboardInterrupt) and
     a failure delete the partial file, except LinkExpired: the browser signs the URL again and calls with the same
     ``key``, and the download continues where it stopped. ``trusted``: the user typed or picked the URL in the app
     (_open); without it only public addresses are read, and no .zarr (its reads can't be checked). ``format`` "zarr": a
-    Zarr store whatever its name (the app found one at the address), read in place as a .zarr; staged with its format."""
+    Zarr store whatever its name (the app found one at the address), read in place as a .zarr; staged with its format.
+    ``browser`` False: the page has no Python in this browser (served by the extension), so a refusal doesn't offer it."""
     name = name or _url_name(url)
     if format == "zarr" or name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
         if trusted is not True:
-            raise _refused(url, _ZARR_UNCHECKED)
+            raise _refused(url, _ZARR_UNCHECKED, " · use Python in this browser" if browser else "")
         return {"path": url, "name": name, "bytes": 0, "format": "zarr"}
     # a plugin's type keeps its whole suffix (".foo.gz"): sclab picks the reader by it
     found = rpc.plugin_reader(name)
