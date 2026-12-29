@@ -19,3 +19,12 @@ export { default as StoragePlaceRow } from '../src/lib/ui/settings/StoragePlaceR
 export { default as PlaceBand } from '../src/lib/ui/datasets/PlaceBand.svelte';
 export { default as PlaceDialogs } from '../src/lib/ui/datasets/PlaceDialogs.svelte';
 export { sizeText } from '../src/lib/memory';
+export { freeStored, checkEntry } from '../src/lib/storage/library';
+export { freeName } from '../src/lib/files';
+export { storageLock, StorageLock, usesStorage } from '../src/lib/storage/lock';
+export { placeSize } from '../src/lib/state/storagePlace.svelte';
+export { datasets } from '../src/lib/state/datasets.svelte';
+export { toErrorInfo } from '../src/lib/state/runtime.svelte';
+export { default as PlaceStrip } from '../src/lib/ui/datasets/PlaceStrip.svelte';
+export { default as StoredDatasets } from '../src/lib/ui/picker/StoredDatasets.svelte';
+export { default as DatasetView } from '../src/lib/ui/datasets/DatasetView.svelte';

@@ -105,14 +105,33 @@ kernel setups.
   a picked folder holding the marker is used directly; a `sclab/` without it is refused with nothing written.
 - The short id is the id's page-local part (`d1` of `ds-k3f9qa-d1`), the longer one when another copy uses it. Names are
   safe on every OS (characters illegal on Windows or macOS become `-`, reserved names get `-`, at most 150 bytes).
-- The record maps a file to its id. A `.h5ad` without one is a copy named after its file (id `file-<stem>`); its record
-  is written on its first Load. A size or modified time other than the record's: `Changed outside sclab`; Load updates
-  the record. A copy is deleted only when a record of sclab's names it; restore points and kept columns only by their
-  own name patterns; Clear removes only the files `files.json` names.
+- The record maps a file to its id. A `.h5ad` without one is a file dropped there by hand (id `file-<stem>`); its record
+  is written on its first Load with `adopted: true`. sclab never writes over, renames or deletes an adopted file: its
+  Load goes through the loader (the size and memory checks of opening a file), a save writes a new copy of sclab's,
+  Remove from list drops only its record (`snapshot.delete` `record_only`), Delete stored copy is not offered, a move
+  copies it and leaves the original (`<name> left in <folder>`). A size or modified time other than the record's:
+  `Changed outside sclab`; Load updates the record. A copy is deleted only when a record of sclab's (not adopted) names
+  it; restore points and kept columns only by their own name patterns; Clear removes only the files `files.json` names,
+  one file at a time (never a folder, never recursively, never a name another entry uses).
+- Folder content is untrusted: every record and `files.json` entry is checked (types, lengths, counts, a 64-hex
+  fingerprint, a stored name that is one plain name), `.json` reads stop at 1 MB. A bad one is skipped and named
+  (`<name> couldn't be read`, Settings) and written back as it was; it never hides the folder or turns it Not found.
+  An unreadable `files.json` lists nothing and is never written over. A file moved into a library is hashed again from
+  its bytes. Names are compared NFC + lower case (`Markers.csv` takes `markers.csv`).
 - Writes use `createWritable` (a swap file: the old file stays on failure) a slice at a time from MEMFS; reads stream
-  the File into MEMFS a slice at a time. A failed write puts the old record back and leaves no partial new copy.
-- Moves run on the page, item by item (each copy checked by size and fingerprint before its old one is deleted); a
-  dropped file without a record is copied, never deleted.
+  the File into MEMFS a slice at a time. A new copy's record is written after its file; a failed write keeps the old
+  record and removes a file it created (no 0-byte debris). Folder → browser copies stream into OPFS after a quota check.
+- Moves run on the page, item by item (each copy checked by size and fingerprint before its old one is deleted; a
+  fingerprint that can't be read is a mismatch). A place that already holds the id is never written over: the same save
+  (size and `saved_at`) deletes only the source; another save leaves both, with the note
+  `<name> left in <place> · another copy in <place>`. Counts are datasets; files and restore points move along.
+- One writer: during a move the page holds every storage call to the worker (saves, loads, steps, Files, merges,
+  S3 saves; `storage/lock.ts`) and the move waits for calls already under way.
+- Both places may hold a copy of one id: the list shows both, each with its place, and every call for a copy names its
+  place (`place` on `snapshot.save`/`restore`/`delete`/`annotate`/`export`, `merge.stage`'s `snapshot_place`,
+  `snapshot.copy`'s `from_place`/`place`, `s3.save`'s `copy.place`); the worker never sends a folder copy's call to
+  browser storage. A folder copy's save asks for the folder even while browser storage is active. "Clear browser
+  files" clears only browser storage's library.
 - Later visits: `queryPermission` at start (no prompt); `requestPermission` only in a click (Allow access, Load of a
   folder copy, a save into the folder). While the folder can't be read, its entries keep their records (`Not connected`,
   `Folder not found`), never `Stored copy lost`; the worker gets no handle and the folder stays the active place, so a

@@ -96,7 +96,7 @@ With nothing open (docs/contracts/start-page.md): the Open section reads "No dat
 spec; the segment's empty text too), and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, then Analyze;
 a failure shows "Can't load <name> · <detail>" under its name with Retry as its action, no toast. The row keeps its place and
 Last opened while it loads and after a failure (updated once the load succeeds). The start page's
-"Stored in this browser" lists this page's Stored rows and loads them through the same Load.
+"Stored datasets" lists this page's Stored rows and loads them through the same Load.
 
 Escape closes the top one only (a confirm or the column picker, then a popover or menu, the checklist), focus back
 on what opened it; with none open, the dataset view goes back. A dialog of another part of the app handles its own.

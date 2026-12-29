@@ -153,8 +153,13 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | a `sclab/` that isn't sclab's | `<folder>/sclab holds other files · choose another folder` |
 | the first-time dialog | `Move browser storage to <folder>?` · `4 datasets · 2.9 GB · Files and snapshots included` · `Not now` · `Copy` · `Move` |
 | an entry's Storage tab | `Stored in <folder>` · `Stored in this browser` · `Move to folder` · `Move to browser` |
-| the moving strip | `Moving 2 of 4 · <name> · 1.2 GB` · `Stop` |
-| stopped (toast) | `Stopped · moved 2 of 4` |
+| an entry's Storage tab, folder data | `Stored copy` · `Delete stored copy` · `Delete the stored copy of <name>?` · toast `Deleted stored copy · 28 MB freed`; the place section's heading `Stored in <folder>` with `4 stored · 2.9 GB` (no browser warning) |
+| the moving strip | `Moving 2 of 4 · <name> · 1.2 GB` · `Stop` (datasets counted; files and restore points move along uncounted) |
+| the moving strip, files and restore points | `Moving files · <name>` · `Moving restore points` |
+| after a move (under the strip) | `<name> left in <folder>` (a file dropped there by hand: copied, never deleted) · `<name> left in <place> · another copy in <place>` (the other place holds another save of it; *invented*), places `<folder>` or `this browser` |
+| a restore point written to the folder (over 2 s) | `Saving restore point · 1.2 GB` (no Stop) |
+| a restore point not written | `Restore point not saved · <reason>` · `Retry` |
+| stopped (toast) | `Stopped · moved 2 of 4` (datasets) |
 | a failed move | `Moved 2 of 4 · <reason>` · `Retry`; reasons `the disk is full`, `access to <folder> was lost`, `<name> couldn't be read` |
 | moving back without room | `Not enough browser storage · needs 2.9 GB · 1.1 GB free` |
 | Stop using | `Stop using <folder>?` · `Its data stays in the folder · new data goes to browser storage` · `Move its data to this browser first` · `Cancel` · `Stop using` |
@@ -162,6 +167,11 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | the band, folder gone | `<folder> isn't found · moved or deleted` · `Choose folder…` · `Use browser storage` |
 | an entry's tag | `Not connected` · `Folder not found` (also Load's tooltip) · `Changed outside sclab` · `Stored copy lost` |
 | the status line of a lost copy | `Stored copy lost · open the source again` |
-| a save declined (toast) | `Not saved · <folder> isn't allowed` |
+| a save declined (toast) | `Not saved · <folder> isn't allowed` (one toast; no `Can't unload · …` after it) |
+| a save to a folder not found (toast) | `Not saved · <folder> isn't found · moved or deleted` |
+| an unreadable record or files.json entry (Settings, under the folder) | `<name> couldn't be read` |
+| a copy that is gone (load, merge, duplicate) | `Can't load <name> · its stored copy is gone` · `Can't merge · <name>'s stored copy is gone` · `Can't duplicate <name> · its stored copy is gone` |
+| the Start page's stored list | heading `Stored datasets`; both places holding data: line 2 ends `· in this browser` or `· in <folder>` |
+| sizes under 1 MB | `28 B` · `24 KB` (not `0 MB`) |
 | usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
 | Files page header | `In <folder>` · `In this browser` |

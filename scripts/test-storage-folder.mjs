@@ -12,7 +12,11 @@
 //   6. the state: choosing a folder (the root switch, the worker's root), "Found 3 stored datasets", the foreign line,
 //      the first-time dialog; later visits granted, prompt (the band, Allow access), denied, not found; Stop using;
 //      the entries' tags; hidden on kernel and hub setups; the unsupported line;
-//   7. nothing is ever written outside sclab/ in the picked folder.
+//   7. nothing is ever written outside sclab/ in the picked folder;
+//   8. the review's fixes: names in any case, untrusted records and files.json, no debris after a failed write, a
+//      failed fingerprint read, a destination holding the id, dropped files never deleted, the storage lock, both
+//      copies of an id listed and acted on in their place, a folder copy's save with browser storage active, the
+//      strip (dataset counts, files, restore points), the Storage tab and the Start page wording, sizes in B.
 //
 //   node scripts/test-storage-folder.mjs
 import { mkdtempSync } from 'node:fs';
@@ -42,6 +46,8 @@ const writes = [];
 let clock = 1_700_000_000_000;
 /** a write that fails (path → an error name), for the disk-full case */
 let failWrite = () => null;
+/** a read that fails (path → an error name), for an unreadable fingerprint */
+let failRead = () => null;
 const nf = () => Object.assign(new Error('A requested file or directory could not be found'), { name: 'NotFoundError' });
 const tm = () => Object.assign(new Error('type mismatch'), { name: 'TypeMismatchError' });
 
@@ -114,6 +120,16 @@ class FFile {
   async getFile() {
     if (this.gone) throw nf();
     this.parent.alive();
+    const err = failRead(this.path);
+    if (err === 'BadBytes') {
+      // the file opens, its bytes can't be read (a fingerprint that fails)
+      const f = new File([this.data], this.name, { lastModified: this.mtime });
+      const no = () => Promise.reject(Object.assign(new Error('io'), { name: 'NotReadableError' }));
+      f.arrayBuffer = no;
+      f.slice = () => ({ arrayBuffer: no, text: no, stream: () => new ReadableStream({ pull: (c) => c.error(new Error('io')) }) });
+      return f;
+    }
+    if (err) throw Object.assign(new Error(err), { name: err });
     return new File([this.data], this.name, { lastModified: this.mtime });
   }
   async createWritable() {
@@ -544,6 +560,309 @@ delete globalThis.__sclabPickFolder;
 h = html(StoragePlaceRow);
 ok(text(h).includes('Folders need Chrome or Edge on a computer · data stays in browser storage') && /data-place="folder"[^>]*disabled|disabled[^>]*data-place="folder"/.test(h), 'no folder picker (Firefox, Safari, phones): A folder off, the muted line');
 section('hidden on kernel and hub setups, unsupported browsers');
+
+// ---------------------------------------------------------------- 8. the review's fixes
+
+const { freeStored, checkEntry, freeName, StorageLock, usesStorage, placeSize, datasets, toErrorInfo, PlaceStrip, StoredDatasets, DatasetView } = U;
+const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
+const put = async (dir, name, data) => (await dir.getFileHandle(name, { create: true })).touch(data instanceof Uint8Array ? data : enc(data));
+const pickedF = await home.getDirectoryHandle('fixes', { create: true });
+const R3 = new P.StorageRoot(async () => opfs);
+R3.set((await P.openSclab(pickedF)).dir, 'folder', 'fixes');
+const ds3 = await R3.dir('datasets', 'folder', true);
+
+// names compared in any case (NFC + lower case)
+eq(freeName('Markers.csv', [{ name: 'markers.csv' }]), 'Markers (2).csv', 'freeName: "Markers.csv" takes "markers.csv"');
+eq(freeName('e\u0301.csv', [{ name: '\u00c9.csv' }]), 'e\u0301 (2).csv', 'freeName: NFC and case folded');
+eq(freeStored('Markers.csv', (k) => k === 'markers.csv'), 'Markers (2).csv', 'freeStored: any case');
+ok(FC.stemTaken(new Set(['pbmc (d1).h5ad']))('PBMC (d1)'), 'stemTaken: any case');
+const flF = new FileLibrary(opfsDir(await R3.libRoot('folder')), (s, nm) => `/files/${s}/${nm}`, () => '2026-12-28T12:00:00.000Z', 'flat');
+await flF.add({ data: new Blob(['a\n1\n']), name: 'Markers.csv', kind: 'markers' });
+const m2 = await flF.add({ data: new Blob(['a\n2\n']), name: 'markers.csv', kind: 'markers' });
+const libF = await R3.libRoot('folder');
+const filesF = libF.kids.get('files');
+eq([m2.file.name, names(filesF)], ['markers (2).csv', ['Markers.csv', 'markers (2).csv']], 'a library name taken in another case: " (2)", nothing written over');
+await put(ds3, 'PBMC (d1).h5ad', bytes(1, 40));
+const wCase = await FC.writeFolderCopy(ds3, 'ds-case-d1', src(2), meta('pbmc'));
+ok(wCase.file !== 'pbmc (d1).h5ad' && ds3.kids.get('PBMC (d1).h5ad').data.length === 40, `a copy name taken in another case (stemFor): another name (${wCase.file}), the dropped file untouched`);
+section('names in any case');
+
+// untrusted records and files.json
+const rec = (o = {}) => ({ v: 1, id: 'ds-x', name: 'x', n_obs: 1, n_vars: 2, bytes: 3, saved_at: '2026-12-28T00:00:00Z', mtime: 1, ...o });
+eq(FC.checkRecord(rec())?.id, 'ds-x', 'a valid record');
+for (const [bad, why] of [
+  [rec({ id: 5 }), 'an id not a string'],
+  [rec({ id: 'a\u0000b' }), 'a control character'],
+  [rec({ id: 'x'.repeat(400) }), 'an id too long'],
+  [rec({ n_obs: 1.5 }), 'a count not whole'],
+  [rec({ bytes: -1 }), 'bytes below 0'],
+  [rec({ saved_at: 'soon' }), 'a date not a date'],
+  [rec({ adopted: 'yes' }), 'adopted not true'],
+  [[1, 2], 'an array'],
+])
+  eq(FC.checkRecord(bad), null, `a bad record refused: ${why}`);
+await put(ds3, 'odd.h5ad', bytes(3, 30));
+await put(ds3, 'odd.json', { v: 1, id: 5 });
+await put(ds3, 'huge.h5ad', bytes(4, 30));
+await put(ds3, 'huge.json', new Uint8Array(2 ** 20 + 10).fill(32));
+const all3 = await FC.listFolderCopiesAll(ds3);
+eq(all3.bad.sort(), ['huge.h5ad', 'odd.h5ad'], 'a bad record and one over 1 MB: skipped and named');
+eq(all3.copies.map((c) => c.id).sort(), ['ds-case-d1', 'file-PBMC (d1)'], 'the others listed: the folder never hidden');
+for (const x of ['huge.json', 'odd.json', 'huge.h5ad', 'odd.h5ad', 'PBMC (d1).h5ad']) await ds3.removeEntry(x);
+// files.json: a bad entry, a stored name used twice, an entry naming a folder
+const ixF = JSON.parse(new TextDecoder().decode(libF.kids.get('files.json').data));
+const good = ixF.files[0];
+await put(await filesF.getDirectoryHandle('a-folder', { create: true }), 'inside.txt', 'keep me');
+ixF.files.push({ ...good, name: 'evil', stored: '../escape' }, { ...good, name: 'twin', sha256: 'f'.repeat(64) }, { name: 'broken' }, { ...good, name: 'dir', sha256: 'e'.repeat(64), stored: 'a-folder' });
+await put(libF, 'files.json', ixF);
+const listF = await flF.list();
+eq(listF.map((f) => f.name).sort(), ['Markers.csv', 'dir', 'markers (2).csv'], 'files.json: bad entries skipped, the rest listed');
+eq([...flF.unreadable].sort(), ['broken', 'evil', 'twin'], "skipped entries named (\"<name> couldn't be read\")");
+ok(!checkEntry({ ...good, sha256: 'NOT' }) && !checkEntry({ ...good, used_by: [{ dataset: 1 }] }) && !checkEntry({ ...good, kind: 'virus' }) && checkEntry(good), 'checkEntry: types, fingerprints, kinds');
+await flF.forget('e'.repeat(64));
+ok(filesF.kids.get('a-folder')?.kids.has('inside.txt'), 'an entry naming a folder: never removed recursively');
+const after = JSON.parse(new TextDecoder().decode(libF.kids.get('files.json').data));
+eq((after.bad ?? []).map((b) => b.name).sort(), ['broken', 'evil', 'twin'], 'skipped entries written back as they were (never lost)');
+// an unreadable files.json: nothing listed, nothing written over
+const keepIx = libF.kids.get('files.json').data;
+await put(libF, 'files.json', '{not json');
+eq([await flF.list(), flF.unreadable], [[], ['files.json']], "files.json unreadable: \"files.json couldn't be read\"");
+await rejects(flF.add({ data: new Blob(['z']), name: 'z.csv', kind: 'other' }), 'unreadable index');
+await rejects(flF.clear(), 'unreadable index');
+eq([new TextDecoder().decode(libF.kids.get('files.json').data), filesF.kids.has('z.csv'), filesF.kids.has('Markers.csv')], ['{not json', false, true], 'an unreadable files.json: never written over, no file added, nothing cleared');
+libF.kids.get('files.json').touch(keepIx);
+section('untrusted records and files.json');
+
+// no debris after a failed write
+failWrite = (p) => (p.endsWith('/new.csv') ? 'QuotaExceededError' : null);
+await rejects(flF.add({ data: new Blob(['new']), name: 'new.csv', kind: 'other' }), 'disk full');
+failWrite = () => null;
+ok(!filesF.kids.has('new.csv'), 'a failed library write (opfsDir.write): no 0-byte file left');
+const opfsDs3 = await opfs.getDirectoryHandle('sclab-datasets', { create: true });
+await FC.writeFolderCopy(ds3, 'ds-deb-d1', src(7, 900), meta('debris'));
+failWrite = (p) => (p.startsWith('opfs/') && p.includes('ds-deb-d1') ? 'QuotaExceededError' : null);
+await rejects(MV.moveItem(R3, { kind: 'dataset', id: 'ds-deb-d1', name: 'debris', bytes: 900 }, 'folder', 'browser', 'move'), 'disk full');
+failWrite = () => null;
+ok(!opfsDs3.kids.has('ds-deb-d1.h5ad') && !opfsDs3.kids.has('ds-deb-d1.json'), 'a failed folder → browser copy: nothing left in browser storage');
+ok((await FC.listFolderCopies(ds3)).some((c) => c.id === 'ds-deb-d1'), 'and the folder copy kept');
+section('no debris after a failed write');
+
+// a failed fingerprint read is a mismatch
+await put(opfsDs3, 'ds-fp-d1.h5ad', bytes(8, 700));
+await writeRecord(opfsDs3, makeRecord('ds-fp-d1', meta('fp'), 700, new Date(Date.UTC(2026, 11, 21))));
+failRead = (p) => (p.startsWith('home/fixes/') && /\/fp \([^)]*\)\.h5ad$/.test(p) ? 'BadBytes' : null);
+const fpErr = await rejects(MV.moveItem(R3, { kind: 'dataset', id: 'ds-fp-d1', name: 'fp', bytes: 700 }, 'browser', 'folder', 'move'), 'unreadable');
+failRead = () => null;
+eq([fpErr.reason, opfsDs3.kids.has('ds-fp-d1.h5ad')], ['read', true], "the copy's fingerprint unreadable: a mismatch, the source kept");
+section('a failed fingerprint read');
+
+// a destination already holding the id
+const fold3 = async (id) => (await FC.listFolderCopies(ds3)).find((c) => c.id === id);
+await FC.writeFolderCopy(ds3, 'ds-same-d1', src(9, 500), meta('same'), undefined, new Date(Date.UTC(2026, 11, 22)));
+await put(opfsDs3, 'ds-same-d1.h5ad', bytes(9, 500));
+await writeRecord(opfsDs3, makeRecord('ds-same-d1', meta('same'), 500, new Date(Date.UTC(2026, 11, 22))));
+eq(await MV.moveItem(R3, { kind: 'dataset', id: 'ds-same-d1', name: 'same', bytes: 500 }, 'browser', 'folder', 'move'), null, 'the same save there: moved');
+ok(!opfsDs3.kids.has('ds-same-d1.h5ad') && (await fold3('ds-same-d1')).bytes === 500, 'the same save: only the source deleted');
+await FC.writeFolderCopy(ds3, 'ds-diff-d1', src(10, 600), meta('diff'), undefined, new Date(Date.UTC(2026, 11, 22)));
+await put(opfsDs3, 'ds-diff-d1.h5ad', bytes(11, 650));
+await writeRecord(opfsDs3, makeRecord('ds-diff-d1', meta('diff'), 650, new Date(Date.UTC(2026, 11, 23))));
+eq(await MV.moveItem(R3, { kind: 'dataset', id: 'ds-diff-d1', name: 'diff', bytes: 650 }, 'browser', 'folder', 'move'), { kind: 'differs', name: 'diff' }, 'another save there: a note');
+ok(opfsDs3.kids.get('ds-diff-d1.h5ad').data.length === 650 && (await fold3('ds-diff-d1')).bytes === 600, 'another save there: neither written over nor deleted');
+section('a destination holding the id');
+
+// a dropped file: never deleted by sclab
+await put(ds3, 'by hand.h5ad', bytes(12, 300));
+ok((await fold3('file-by hand'))?.adopted, 'a dropped file: adopted');
+eq((await rejects(FC.deleteFolderCopy(ds3, 'file-by hand'), 'adopted')).type, 'NotOurs', 'Delete copy refused');
+await FC.touchFolderRecord(ds3, 'file-by hand', meta('by hand'));
+ok(JSON.parse(new TextDecoder().decode(ds3.kids.get('by hand.json').data)).adopted === true, 'its first Load writes a record with adopted: true');
+ok((await fold3('file-by hand')).adopted, 'with its record: still adopted');
+eq((await rejects(FC.writeFolderCopy(ds3, 'file-by hand', src(13, 10), meta('by hand')), 'adopted')).type, 'NotOurs', 'a save never writes over it');
+await FC.annotateFolderCopy(ds3, 'file-by hand', { name: 'renamed by sclab' });
+ok(ds3.kids.has('by hand.h5ad'), 'a rename never renames its file');
+eq(await MV.moveItem(R3, { kind: 'dataset', id: 'file-by hand', name: 'by hand', bytes: 300 }, 'folder', 'browser', 'move'), { kind: 'adopted', name: 'by hand' }, 'Move: copied, the note');
+ok(ds3.kids.has('by hand.h5ad') && opfsDs3.kids.has('file-by_hand.h5ad'), 'Move: the original left in the folder');
+await opfsDs3.removeEntry('file-by_hand.h5ad');
+await opfsDs3.removeEntry('file-by_hand.json');
+eq(await FC.deleteFolderCopy(ds3, 'file-by hand', true), false, 'Remove: only its record');
+ok(ds3.kids.has('by hand.h5ad') && !ds3.kids.has('by hand.json'), 'Remove: the file stays');
+// a file moved: its size and fingerprint from its bytes, not from the index
+const opfsLib3 = new FileLibrary(opfsDir(await opfs.getDirectoryHandle('sclab-files', { create: true })), (s, nm) => `/files/${s}/${nm}`);
+const liar = await opfsLib3.add({ data: new Blob(['true bytes']), name: 'liar.csv', kind: 'table' });
+const ixO = opfs.kids.get('sclab-files').kids.get('index.json');
+const ixv = JSON.parse(new TextDecoder().decode(ixO.data));
+ixv.files.find((f) => f.name === 'liar.csv').size = 3;
+ixO.touch(enc(ixv));
+await MV.moveItem(R3, { kind: 'file', id: liar.file.sha256, name: 'liar.csv', bytes: 3 }, 'browser', 'folder', 'move');
+const movedLiar = (await flF.list()).find((f) => f.name === 'liar.csv');
+eq([movedLiar.size, movedLiar.sha256], [10, liar.file.sha256], 'a moved file: size and fingerprint from its bytes');
+section('dropped files, rehash');
+
+// the storage lock: a move waits for calls in flight and holds the others
+const L = new StorageLock();
+const order = [];
+let release1;
+const c1 = L.call(() => new Promise((r) => (release1 = r)).then(() => order.push('save done')));
+let waited = false;
+const mv = L.exclusive(
+  async () => order.push('move'),
+  () => (waited = true),
+);
+await new Promise((r) => setTimeout(r, 5));
+const c2 = L.call(async () => order.push('load'));
+await new Promise((r) => setTimeout(r, 5));
+eq([order, waited, L.waiting], [[], true, 1], 'a move waits for the save in flight; a load waits for the move');
+release1();
+await Promise.all([c1, mv, c2]);
+eq(order, ['save done', 'move', 'load'], 'one at a time: the save, the move, then the load');
+ok(['snapshot.save', 'snapshot.restore', 'step.run', 'files.add', 'files.use', 'merge.stage', 's3.save'].every(usesStorage) && !usesStorage('snapshot.list') && !usesStorage('plot.data'), 'storage calls held during a move; list reads and plots not');
+section('the storage lock');
+
+// the state: both copies of one id, each acted on in its place
+globalThis.__sclabPickFolder = async () => pickedF;
+globalThis.__sclabFolderAccess = 'granted';
+await sp.choose();
+if (sp.moveAsk) sp.answerMove('not-now');
+eq([sp.active, sp.name], ['folder', 'fixes'], 'the fixes folder active');
+bc.read = async () => ({ copies: await listCopiesIn(opfsDs3).catch(() => []), persisted: false, usage_bytes: 1e6, quota_bytes: 8e9 });
+await dp.refresh();
+eq(
+  bc.data.copies
+    .filter((c) => c.id === 'ds-diff-d1')
+    .map((c) => c.place ?? 'browser')
+    .sort(),
+  ['browser', 'folder'],
+  'both copies of one id listed',
+);
+const twoRows = dp.rows.filter((r) => r.e.copy?.id === 'ds-diff-d1');
+eq(twoRows.map((r) => [r.e.copy.place ?? 'browser', r.placeNote]).sort(), [['browser', 'in this browser'], ['folder', 'in fixes']], 'each with its place');
+eq(
+  dp.storage.lines.map((l) => l.replace(/\u00a0/g, ' ').replace(/[\d.]+ (B|KB|MB)/, 'x')),
+  [`${(await FC.listFolderCopies(ds3)).length} stored in fixes · x`, `${(await listCopiesIn(opfsDs3)).length} stored in this browser · x`],
+  'the counts: each place its own (the browser line counts browser copies)',
+);
+const calls = [];
+const realCall = runtime.backend.call.bind(runtime.backend);
+runtime.backend.call = (m, p, o) => (calls.push([m, p]), realCall(m, p, o));
+const lastCall = (m) => calls.filter(([x]) => x === m).at(-1)?.[1];
+const bRow = twoRows.find((r) => r.e.copy.place !== 'folder');
+const fRow = twoRows.find((r) => r.e.copy.place === 'folder');
+eq([dp.copyWords(bRow).delete, dp.copyWords(fRow).delete, dp.copyWords(fRow).title], ['Delete browser copy', 'Delete stored copy', 'Delete the stored copy of diff?'], 'each delete names its place');
+await dp.doDeleteCopy(bRow.e.id);
+eq([lastCall('snapshot.delete')?.id, lastCall('snapshot.delete')?.place], ['ds-diff-d1', 'browser'], 'Delete browser copy: browser storage only');
+await dp.doDeleteCopy(fRow.e.id);
+eq(lastCall('snapshot.delete')?.place, 'folder', 'Delete stored copy: the folder only');
+// Remove of a dropped file: its record only
+await put(ds3, 'dropped2.h5ad', bytes(14, 80));
+await dp.refresh();
+const dRow = dp.rows.find((r) => r.e.copy?.id === 'file-dropped2');
+ok(dRow?.e.copy.adopted && !dp.canDeleteCopy(dRow), 'a dropped file: Delete stored copy not offered');
+await dp.doRemove(dRow.e.id);
+eq([lastCall('snapshot.delete').place, lastCall('snapshot.delete').record_only], ['folder', true], 'Remove from list: the record only');
+runtime.backend.call = realCall;
+section('both copies of one id, each in its place');
+
+// a folder copy's save with browser storage active
+sp.active = 'browser';
+sp.access = 'prompt';
+globalThis.__sclabFolderRequest = async () => 'denied';
+const t0 = toasts.msgs.length;
+const refused = await rejects(datasets.allowSave('folder'), 'not allowed');
+eq([toErrorInfo(refused).type, toasts.msgs.length - t0, lastToast()], ['NotSaved', 1, "Not saved · fixes isn't allowed"], "a folder copy's save asks for its folder with browser storage active; refused: one toast, typed NotSaved");
+await datasets.allowSave('browser');
+sp.access = 'not-found';
+const gone2 = await rejects(datasets.allowSave('folder'), 'not found');
+eq([toErrorInfo(gone2).type, lastToast()], ['NotSaved', "Not saved · fixes isn't found · moved or deleted"], 'a folder not found: its own toast');
+globalThis.__sclabFolderRequest = async () => 'granted';
+sp.access = 'prompt';
+ok((await datasets.allowSave('folder')) === undefined && sp.access === 'granted', 'allowed in the click: the folder copy saves (browser storage still active)');
+eq(sp.active, 'browser', 'the active place unchanged');
+sp.active = 'folder';
+sp.push();
+section("a folder copy's save");
+
+// the strip: datasets counted, files and restore points along
+for (const [i, nm] of ['c1', 'c2'].entries()) {
+  await put(opfsDs3, `ds-cnt-d${i}.h5ad`, bytes(20 + i, 100));
+  await writeRecord(opfsDs3, makeRecord(`ds-cnt-d${i}`, meta(nm), 100, new Date(Date.UTC(2026, 11, 24, i))));
+}
+await opfsLib3.add({ data: new Blob(['cell,x\n']), name: 'along.csv', kind: 'table' });
+(await (await opfs.getDirectoryHandle('sclab-restore-points', { create: true })).getFileHandle('before-9-umap.h5ad', { create: true })).touch(bytes(15, 50));
+const strips = new Set();
+failWrite = (p) => {
+  if (p.includes('home/fixes/') && sp.strip) strips.add(sp.strip.replace(/\u00a0/g, ' ').replace(/[\d.]+ (B|KB|MB)/, 'x'));
+  return null;
+};
+await dp.refresh();
+const c1Entry = records.list.find((e) => e.copy?.id === 'ds-cnt-d0');
+eq(c1Entry?.copy.place ?? 'browser', 'browser', 'c1 in browser storage');
+const items3 = await MV.itemsIn(sp.root, 'browser');
+const dsItems = items3.filter((i) => i.kind === 'dataset');
+ok(await sp.moveAll('folder', 'move'), `moved (${sp.failure?.text})`);
+failWrite = () => null;
+const counted = [...strips].filter((x) => x.startsWith('Moving ') && / of /.test(x));
+ok(dsItems.length < items3.length && strips.has(`Moving 1 of ${dsItems.length} · ${dsItems[0].name} · x`) && counted.every((x) => x.includes(` of ${dsItems.length} · `)), `the count: datasets only, of ${dsItems.length} (${[...strips].join(' | ')})`);
+ok(strips.has('Moving files · along.csv') && strips.has('Moving restore points'), 'files and restore points: their own strip text');
+eq(sp.notes, ['diff left in this browser · another copy in fixes'], 'what a move left where it was: its note');
+await dp.refresh();
+eq(records.list.filter((e) => e.copy?.id === 'ds-cnt-d0').map((e) => [e.id, e.copy.place ?? 'browser']), [[c1Entry.id, 'folder']], 'a moved copy: its entry follows it (no second entry, not lost)');
+ok(text(html(PlaceStrip)).includes('diff left in this browser · another copy in fixes'), 'the note under the strip');
+section('the strip: datasets counted');
+
+// restore points: the strip after 2 s (here 5 ms), no Stop; a failure with Retry
+let doneSave;
+const rp = sp.restorePoint(
+  1.2e9,
+  () => new Promise((r) => (doneSave = r)),
+  null,
+  5,
+);
+await until(() => sp.strip, 'the saving strip');
+eq(sp.strip.replace(/\u00a0/g, ' '), 'Saving restore point · 1.2 GB', 'Saving restore point · 1.2 GB');
+h = html(PlaceStrip);
+ok(text(h).includes('Saving restore point') && !h.includes('data-place-stop-move'), 'its strip: no Stop');
+doneSave(1);
+await rp;
+eq(sp.strip, '', 'saved: the strip gone');
+await sp.restorePoint(10, async () => 1, null, 50);
+eq(sp.strip, '', 'under 2 s: nothing');
+let retried = 0;
+await rejects(
+  sp.restorePoint(
+    10,
+    async () => {
+      throw { type: 'DiskFull', message: 'the disk is full' };
+    },
+    async () => retried++,
+    5,
+  ),
+  'disk full',
+);
+eq(sp.failure.text, 'Restore point not saved · the disk is full', 'Restore point not saved · <reason>');
+h = html(PlaceStrip);
+ok(/<button[^>]*class="btn btn-sm"[^>]*data-sc="btn-quiet"[^>]*data-place-retry/.test(h), "Retry in the app's button style");
+await sp.failure.retry();
+eq([retried, sp.failure], [1, null], 'Retry runs it again');
+section('restore points');
+
+// sizes, Settings, the Storage tab, the Start page
+eq([placeSize(28).replace(/\u00a0/g, ' '), placeSize(24_000).replace(/\u00a0/g, ' ')], ['28 B', '24 KB'], 'small sizes: "28 B", not "0 MB"');
+await dp.refresh();
+h = text(html(StoragePlaceRow));
+ok(!h.includes('stored in fixes') && /\d+ stored · /.test(h), 'Settings: the folder line once, no duplicate "N stored in <folder>"');
+const fr = dp.rows.find((r) => r.e.copy?.place === 'folder' && !r.e.copy.adopted && r.status === 'stored');
+dp.show(fr.id, 'storage');
+h = text(html(DatasetView));
+ok(h.includes('Stored copy') && h.includes('Delete stored copy') && h.includes('Stored in fixes') && !h.includes('Browser copy') && !h.includes('may clear'), 'the Storage tab of folder data: stored-copy wording, no browser warning');
+sp.access = 'not-found';
+dp.show(fr.id, 'summary');
+h = html(DatasetView);
+ok(text(h).includes('Folder not found') && /data-dsv-summary-act[^>]*disabled|disabled[^>]*data-dsv-summary-act/.test(h), 'folder not found: the header tag, Load off');
+sp.access = 'granted';
+h = text(html(StoredDatasets));
+ok(h.includes('Stored datasets') && !h.includes('Stored in this browser'), 'the Start page: "Stored datasets"');
+section('sizes, Settings, the Storage tab, the Start page');
+
 
 // ---------------------------------------------------------------- 7. never outside sclab/
 

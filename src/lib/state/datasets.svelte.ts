@@ -38,7 +38,7 @@ import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, withScales, type PlotControls } from './plots.svelte';
 import { storagePersist } from './storagePersist.svelte';
-import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
+import { placeSize, PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { records } from './records.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -688,7 +688,7 @@ class Datasets {
     if (r && r.id === this.currentId) Object.assign(r, { copy: null, copyHist: 0, copyAt: undefined });
     else if (r) Object.assign(r, { copy: null, copyHist: 0, copyAt: undefined, backing: 'ok' as Backing });
     for (const e of records.list.filter((x) => x.copy?.id === d.copy.id && (x.copy.place === 'folder' ? 'folder' : 'browser') === at)) records.dropCopy(e.id);
-    toasts.push('info', BROWSER_TEXT.deleted(sizeText(d.copy.bytes)));
+    toasts.push('info', at === 'folder' ? PLACE_TEXT.deletedStored(placeSize(d.copy.bytes)) : BROWSER_TEXT.deleted(placeSize(d.copy.bytes)));
   }
 
   /** Delete stored copy `id` in `place` only. `recordOnly` (Remove from list): a file dropped in the folder by hand
@@ -1257,7 +1257,7 @@ class Datasets {
 
   /** A save into the folder asks for its permission in the click; declined: nothing saved ("Not saved · <folder>
    *  isn't allowed"). */
-  private async allowSave(place: 'browser' | 'folder') {
+  async allowSave(place: 'browser' | 'folder') {
     // refused: the toast is ensureSave's (one toast; callers leave NotSaved unsaid)
     if (place === 'folder' && !(await storagePlace.ensureSave('folder'))) throw new BackendError({ type: 'NotSaved', message: storagePlace.access === 'not-found' ? PLACE_TEXT.notSavedGone(storagePlace.name) : PLACE_TEXT.notSaved(storagePlace.name) });
   }
@@ -2072,9 +2072,11 @@ class Datasets {
     }
     if (d.kind === 'delete-copy') {
       const B = BROWSER_TEXT;
-      const used = this.sessionOf(d.copy.id);
-      const line = [B.freed(sizeText(d.copy.bytes)), ...(used ? [B.loses(used.name)] : [])].join(' · ');
-      return { kind: 'delete-copy', title: B.deleteTitle(d.copy.name ?? B.unnamed), line, note: '', save: null };
+      const folder = d.copy.place === 'folder';
+      const used = this.sessionOf(d.copy.id, folder ? 'folder' : 'browser');
+      const line = [B.freed(placeSize(d.copy.bytes)), ...(used ? [B.loses(used.name)] : [])].join(' · ');
+      const name = d.copy.name ?? B.unnamed;
+      return { kind: 'delete-copy', title: folder ? PLACE_TEXT.deleteStoredTitle(name) : B.deleteTitle(name), line, note: '', save: null };
     }
     const rows = this.list.filter((x) => d.ids.includes(x.id));
     if (!rows.length) return null;

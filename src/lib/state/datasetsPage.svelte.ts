@@ -781,7 +781,7 @@ class DatasetsPage {
     } else {
       // the copy in this row's place only
       await runtime.backend.call('snapshot.delete', { id: c.id, dir: 'datasets', place: c.place === 'folder' ? 'folder' : 'browser' }).catch(() => {});
-      toasts.push('info', T.deletedCopy(sizeText(c.bytes)));
+      toasts.push('info', c.place === 'folder' ? PLACE_TEXT.deletedStored(placeSize(c.bytes)) : T.deletedCopy(placeSize(c.bytes)));
     }
     records.dropCopy(id);
     void this.refresh();

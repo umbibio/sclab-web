@@ -144,6 +144,8 @@ interface Index {
   trash: Entry[];
   /** entries skipped (not of this version's shape): written back as they were, never used */
   bad: unknown[];
+  /** the index is there but can't be read (too large, not JSON): nothing is written over it */
+  broken?: true;
 }
 
 /** An error the app shows as it is ({type, message}, as a backend's). */
@@ -233,6 +235,7 @@ export class FileLibrary {
 
   /** Keep a new file's bytes; the name it is kept under. */
   private async put(sha: string, name: string, bytes: Uint8Array | Blob, ix: Index): Promise<string> {
+    if (ix.broken) throw new LibraryError('NotReadable', `${this.index} couldn't be read`);
     if (this.layout === 'sha') {
       await (await this.root.dir(sha, true)).write(name, bytes);
       return name;
@@ -269,13 +272,20 @@ export class FileLibrary {
 
   private async read(): Promise<Index> {
     let v: Partial<Index>;
+    let f: Blob;
     try {
-      const f = await this.root.file(this.index);
-      if (f.size > 2 ** 20) throw new Error('over 1 MB');
-      v = JSON.parse(await f.text()) as Partial<Index>;
+      f = await this.root.file(this.index);
     } catch {
       this.unreadable = [];
       return { version: 1, files: [], trash: [], bad: [] };
+    }
+    try {
+      if (f.size > 2 ** 20) throw new Error('over 1 MB');
+      v = JSON.parse(await f.text()) as Partial<Index>;
+    } catch {
+      // there, not readable: listed as nothing, never written over (the user's to fix)
+      this.unreadable = [this.index];
+      return { version: 1, files: [], trash: [], bad: [], broken: true };
     }
     const ix: Index = { version: 1, files: [], trash: [], bad: [] };
     const keys = new Set<string>();
@@ -298,6 +308,7 @@ export class FileLibrary {
   }
 
   private write(ix: Index): Promise<void> {
+    if (ix.broken) return Promise.reject(new LibraryError('NotReadable', `${this.index} couldn't be read`));
     // entries skipped stay as they were (never lost, never used)
     const out = { version: 1, files: ix.files, trash: ix.trash, ...(ix.bad.length ? { bad: ix.bad } : {}) };
     return this.root.write(this.index, new TextEncoder().encode(JSON.stringify(out)));
@@ -469,6 +480,8 @@ export class FileLibrary {
     return this.serial(async () => {
       const ix = await this.read();
       if (this.layout === 'flat') {
+        // the folder's files.json unreadable: its files can't be told from the user's own; nothing goes
+        if (ix.broken) throw new LibraryError('NotReadable', `${this.index} couldn't be read`);
         const all = [...ix.files, ...ix.trash];
         const empty: Index = { version: 1, files: [], trash: [], bad: ix.bad };
         for (const e of all) await this.drop(e, empty);

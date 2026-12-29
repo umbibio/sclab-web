@@ -83,6 +83,7 @@ export const PLACE_TEXT = {
   storedCopy: 'Stored copy',
   deleteStored: 'Delete stored copy',
   deleteStoredTitle: (name: string) => `Delete the stored copy of ${name}?`,
+  deletedStored: (size: string) => `Deleted stored copy · ${size} freed`,
 };
 const T = PLACE_TEXT;
 
@@ -503,7 +504,8 @@ class StoragePlace {
         return false;
       }
     }
-    const datasets = items.filter((i) => i.kind === 'dataset').length;
+    // counted: datasets (files and restore points move along uncounted); none: the items themselves
+    const datasets = items.filter((i) => i.kind === 'dataset').length || items.length;
     const m: Moving = { to, mode, items, done: 0, doneDatasets: 0, datasets };
     this.stopReq = false;
     this.moving = m;
@@ -527,7 +529,7 @@ class StoragePlace {
           }
           if (note) notes.push(this.noteText(note, from, to));
           m.done++;
-          if (it.kind === 'dataset') m.doneDatasets++;
+          if (it.kind === 'dataset' || datasets === items.length) m.doneDatasets++;
           this.moving = { ...m };
         }
         return true;
