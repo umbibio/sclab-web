@@ -37,6 +37,7 @@ import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, withScales, type PlotControls } from './plots.svelte';
 import { storagePersist } from './storagePersist.svelte';
+import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { records } from './records.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -439,7 +440,7 @@ class Datasets {
       if (r.live != null) continue;
       const p = probed.find((x) => x.id === r.id && x.source === r.source);
       if (p && this.readsSource(r)) this.setBacking(r, p.ok ? 'ok' : 'source-missing');
-      else if (stored && r.copy != null) {
+      else if (stored && r.copy != null && !this.unreachable(r)) {
         const has = stored.has(copyId(r));
         if (r.id === this.currentId) {
           if (!has) r.copyHist = -1;
@@ -457,7 +458,7 @@ class Datasets {
   /** The same check of one dataset, before it is opened or merged. */
   private async checkOne(r: DsRecord): Promise<Backing> {
     if (r.id === this.currentId || r.live != null) return 'ok';
-    if (!this.noStore && r.copy != null) {
+    if (!this.noStore && r.copy != null && !this.unreachable(r)) {
       const writes = this.writes;
       try {
         const has = (await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).some((s) => s.id === copyId(r));
@@ -1221,8 +1222,27 @@ class Datasets {
     return this.editOf(r) === 'Modified' || !r.source || (r.copy != null && r.copyHist !== n);
   }
 
+  /** Where `r`'s copy is (its entry says), else where a new one goes (the active place). */
+  copyPlace(r: DsRecord): 'browser' | 'folder' {
+    const e = r.entry ? records.get(r.entry) : undefined;
+    if (e?.copy && e.copy.id === copyId(r)) return e.copy.place === 'folder' ? 'folder' : 'browser';
+    return r.copy != null ? 'browser' : storagePlace.active;
+  }
+
+  /** Its copy is in the folder, which can't be read now (not allowed yet, not found): not known to be lost. */
+  private unreachable(r: DsRecord): boolean {
+    return r.copy != null && this.copyPlace(r) === 'folder' && !storagePlace.granted;
+  }
+
+  /** A save into the folder asks for its permission in the click; declined: nothing saved ("Not saved · <folder>
+   *  isn't allowed"). */
+  private async allowSave(place: 'browser' | 'folder') {
+    if (place === 'folder' && !(await storagePlace.ensureSave())) throw Object.assign(new Error(PLACE_TEXT.notSaved(storagePlace.name)), { type: 'NotSaved' });
+  }
+
   /** Write the current dataset to browser storage (replacing its copy). */
   private async writeCopy(r: DsRecord) {
+    await this.allowSave(this.copyPlace(r));
     const st = await runtime.backend.call('snapshot.status', {});
     if (!st.available) throw new Error(`Can't save ${r.name} · no browser storage · export it first`);
     this.writes++;
@@ -2118,11 +2138,13 @@ class Datasets {
         const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
         Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
       } else if (cur) {
+        await this.allowSave(storagePlace.active);
         this.writes++;
         const info = await runtime.backend.call('snapshot.save', { id: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name) });
         Object.assign(copy, { copy: info.bytes, copyHist: doneLen(s?.history) });
         void storagePersist.afterSave();
       } else {
+        await this.allowSave(storagePlace.active);
         this.writes++;
         const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name) });
         Object.assign(copy, { copy: info.bytes, copyHist: r.copyHist });

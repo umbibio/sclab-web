@@ -9,6 +9,7 @@
   import { browserCopies } from '../../state/browserCopies.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import Icon from '../Icon.svelte';
+  import PlaceStrip from './PlaceStrip.svelte';
   import SummaryTab from './SummaryTab.svelte';
   import InfoTab from './InfoTab.svelte';
   import SamplesTab from './SamplesTab.svelte';
@@ -120,6 +121,15 @@
               </span>
             </div>
           {/each}
+          {#if dp.placeOf(row)}
+            {@const place = dp.placeOf(row)!}
+            <!-- a folder connected: where the copy is, and the move to the other place -->
+            <div class="btns" data-dsv-place>
+              <span>{place.text}</span>
+              <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsv-move disabled={!!place.move.block || place.move.busy} title={place.move.block || undefined} onclick={place.move.run}>{place.move.label}</button>
+            </div>
+            <PlaceStrip />
+          {/if}
           <div class="btns">
             {#if canDownload || canDelete}
               {#if canDownload}<button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => void dp.download(row)}>{T.download}</button>{/if}

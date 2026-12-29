@@ -85,8 +85,9 @@ export interface DatasetEntry {
   shape: [number, number] | null;
   /** size in memory when last measured */
   bytes: number | null;
-  /** its browser copy (OPFS sclab-datasets/<id>.h5ad) */
-  copy: { id: string; bytes: number; saved_at: string } | null;
+  /** its stored copy: browser storage (OPFS sclab-datasets/<id>.h5ad) or, `place: 'folder'`, the folder whose marker
+   *  says `folder` (storage/place.ts); `changed`: the folder's file differs from its record */
+  copy: { id: string; bytes: number; saved_at: string; place?: 'folder'; folder?: string; changed?: true } | null;
   /** the copy was there and is gone */
   copyLost?: boolean;
   /** its source file can't be read any more */
@@ -421,7 +422,7 @@ export function mergeRecords(here: DatasetEntry[], incoming: DatasetEntry[], mod
 
 /** Browser copies stored before records (or whose entry is gone) become Stored entries: their record's name, shape,
  *  source label and date; nothing is deleted. `mint`: the lineage record of each (lineage.onLoad). */
-export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: (c: StoredCopy) => LineageRecord): DatasetEntry[] {
+export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: (c: StoredCopy) => LineageRecord, folder = ''): DatasetEntry[] {
   const out: DatasetEntry[] = [];
   for (const c of copies) {
     if (here.some((e) => e.copy?.id === c.id)) continue;
@@ -435,7 +436,7 @@ export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: 
       source: src,
       shape: c.n_obs != null && c.n_vars != null ? [c.n_obs, c.n_vars] : null,
       bytes: null,
-      copy: { id: c.id, bytes: c.bytes, saved_at: c.saved_at },
+      copy: { id: c.id, bytes: c.bytes, saved_at: c.saved_at, ...(c.place === 'folder' ? { place: 'folder' as const, folder, ...(c.changed ? { changed: true as const } : {}) } : {}) },
       openedAt: Date.parse(c.saved_at) || 0,
       lineage,
       info: null,

@@ -14,6 +14,8 @@
   import { dayText, whenText } from '../../storage/records';
   import { START_TEXT as T, storedFacts, storedList } from '../../startPage';
   import Icon from '../Icon.svelte';
+  import PlaceBand from '../datasets/PlaceBand.svelte';
+  import { PLACE_TEXT } from '../../state/storagePlace.svelte';
 
   // the browser copies in storage: those stored before records listed, lost ones marked (as the Datasets page reads them)
   onMount(() => {
@@ -37,13 +39,16 @@
 
   /** the row and its Load / Retry (their clicks reach the row) */
   function load(row: DsRow) {
-    if (!busy && !block) void dp.load(row);
+    if (!busy && !block && !gone(row)) void dp.load(row);
   }
+  /** its folder isn't found: no Load (the tooltip says so) */
+  const gone = (row: DsRow) => row.placeTag === PLACE_TEXT.folderNotFound;
 </script>
 
 {#if list.rows.length}
   <section class="stored" aria-label={T.stored} data-stored>
     <h2 class="panel-title">{T.stored}</h2>
+    <PlaceBand />
     <ul>
       {#each list.rows as row (row.id)}
         {@const ld = loadingOf(row)}
@@ -55,7 +60,7 @@
           <div class="l1">
             <span class="name" title={row.name}>{row.name}</span>
             <!-- the loading row: no button, line 2's progress says it -->
-            {#if !ld}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block} title={why || undefined}>{err ? T.retry : T.load}</button>{/if}
+            {#if !ld}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block || gone(row)} title={gone(row) ? PLACE_TEXT.folderNotFound : why || undefined}>{err ? T.retry : T.load}</button>{/if}
           </div>
           {#if ld}
             <span class="l2 loading sc-num" role="status" data-stored-loading><Icon name="loader-circle" size={14} spin />{T.loading(ld.done, ld.total)}</span>

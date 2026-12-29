@@ -7,6 +7,7 @@ import { datasets } from './datasets.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { requestPersistent } from './storagePersist.svelte';
 import { steps } from './steps.svelte';
+import { storagePlace } from './storagePlace.svelte';
 import { toasts } from './toasts.svelte';
 
 /** "Dec 20, 14:02" */
@@ -26,11 +27,19 @@ class BrowserCopies {
   private seq = 0;
   /** where the copies are read from: this origin's storage, or the mock's */
   read: () => Promise<StoredCopies> = () => runtime.backend.storedCopies?.() ?? listStoredCopies();
+  /** the connected folder was read with the last refresh (its copies are in `copies`) */
+  folderRead = $state(false);
 
   async refresh(): Promise<void> {
     const seq = ++this.seq;
     try {
-      const data = await this.read();
+      // browser storage's copies, then the folder's (storage/folderCopies.ts; none while it can't be read)
+      const own = await this.read();
+      const read = storagePlace.granted;
+      const folder = await storagePlace.folderCopies();
+      const ids = new Set(folder.map((c) => c.id));
+      const data: StoredCopies = { ...own, copies: [...folder, ...own.copies.filter((c) => !ids.has(c.id))].sort((a, b) => b.saved_at.localeCompare(a.saved_at)) };
+      this.folderRead = read && storagePlace.granted;
       if (seq !== this.seq) return;
       this.data = data;
       this.error = null;
@@ -50,7 +59,7 @@ class BrowserCopies {
     const d = this.data;
     if (!d) return '';
     const size = d.usage_bytes != null && d.quota_bytes != null ? T.usage(sizeText(d.usage_bytes), sizeText(d.quota_bytes)) : null;
-    return [T.count(d.copies.length), ...(size ? [size] : [])].join(' · ');
+    return [T.count(d.copies.filter((c) => c.place !== 'folder').length), ...(size ? [size] : [])].join(' · ');
   }
 
   /** "Keep them": ask the browser to keep this site's storage */

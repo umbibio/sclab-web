@@ -398,7 +398,9 @@ class Records {
   /** Its browser copy was written (or is gone: null). */
   copySaved(r: DsRecord, copy: { id: string; bytes: number } | null) {
     const e = this.ensure(r);
-    this.update(e.id, { copy: copy ? { ...copy, saved_at: new Date().toISOString() } : null, copyLost: undefined });
+    // written where it was (the same id); a new copy's place: the next storage read says
+    const was = e.copy && copy && e.copy.id === copy.id && e.copy.place === 'folder' ? { place: 'folder' as const, folder: e.copy.folder } : {};
+    this.update(e.id, { copy: copy ? { ...copy, saved_at: new Date().toISOString(), ...was } : null, copyLost: undefined });
   }
 
   /** Saved as a file (Save…, Export…). Under the entry's own name: the same entry. Under a new one: a new entry made
@@ -552,27 +554,29 @@ class Records {
   }
 
   /** The stored copies now in storage: copies stored before records (or whose entry went) become Stored entries; an
-   *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). */
-  syncCopies(copies: StoredCopy[], keep: (copyId: string) => boolean = () => false) {
+   *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). A copy's place and
+   *  "changed outside sclab" follow the listing (a move changes its place). `folder`: the connected folder's key and
+   *  whether it was read; an entry of another folder, or of this one while it can't be read, is left as it is. */
+  syncCopies(copies: StoredCopy[], keep: (copyId: string) => boolean = () => false, folder: { key: string; read: boolean } = { key: '', read: false }) {
     // their data not read: a placeholder record each, the data's own on the next load
-    const added = migrateCopies(this.list, copies, (c) => placeholder(c.source?.label ?? null));
+    const added = migrateCopies(this.list, copies, (c) => placeholder(c.source?.label ?? null), folder.key);
     let changed = added.length > 0;
-    const ids = new Set(copies.map((c) => c.id));
+    const byId = new Map(copies.map((c) => [c.id, c]));
     const next = [...this.list, ...added].map((e) => {
       if (!e.copy) return e;
-      const there = ids.has(e.copy.id);
-      if (!there && !keep(e.copy.id) && !e.copyLost) {
+      const c = byId.get(e.copy.id);
+      // a folder's copy not read now (another folder, or no access): nothing learned
+      if (!c && e.copy.place === 'folder' && (e.copy.folder !== folder.key || !folder.read)) return e;
+      if (!c && !keep(e.copy.id) && !e.copyLost) {
         changed = true;
         return { ...e, copyLost: true };
       }
-      if (there && e.copyLost) {
+      if (!c) return e;
+      const place = c.place === 'folder' ? { place: 'folder' as const, folder: folder.key, ...(c.changed ? { changed: true as const } : {}) } : {};
+      const copy = { id: e.copy.id, bytes: c.bytes, saved_at: e.copy.saved_at, ...place };
+      if (e.copyLost || JSON.stringify(copy) !== JSON.stringify(e.copy)) {
         changed = true;
-        return { ...e, copyLost: undefined };
-      }
-      const c = copies.find((x) => x.id === e.copy!.id);
-      if (c && c.bytes !== e.copy.bytes) {
-        changed = true;
-        return { ...e, copy: { ...e.copy, bytes: c.bytes } };
+        return { ...e, copy, copyLost: undefined };
       }
       return e;
     });

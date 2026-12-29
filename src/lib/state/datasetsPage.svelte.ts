@@ -38,6 +38,7 @@ import {
   type Section,
 } from '../storage/records';
 import { browserCopies } from './browserCopies.svelte';
+import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { dataset } from './dataset.svelte';
 import { dsInfo } from './datasetInfo.svelte';
 import { copyId, datasets, type DsRecord } from './datasets.svelte';
@@ -87,6 +88,8 @@ export interface DsRow {
   species: { text: string; tip: string; muted: boolean };
   reference: { text: string; tip: string; muted: boolean };
   opened: number;
+  /** a folder copy's tag: "Not connected", "Folder not found", "Changed outside sclab" ('' none) */
+  placeTag: string;
 }
 
 export interface MenuItem {
@@ -253,12 +256,51 @@ class DatasetsPage {
       species: this.speciesOf(info),
       reference: this.referenceOf(info, e),
       opened: Math.max(e.openedAt, r?.openedAt ?? 0),
+      placeTag: this.placeTag(e, status),
     };
+  }
+
+  /** A folder copy's tag (storagePlace): its folder not readable, or its file changed outside sclab. */
+  placeTag(e: DatasetEntry, status: EntryStatus): string {
+    if (e.copy?.place !== 'folder' || e.copyLost || status === 'open') return '';
+    return storagePlace.entryTag || (e.copy.changed ? PLACE_TEXT.changed : '');
+  }
+
+  /** Listed: every entry but those of a folder not connected now (Stop using; another folder chosen). */
+  private listed(e: DatasetEntry): boolean {
+    return e.copy?.place !== 'folder' || !storagePlace.shown || e.copy.folder === storagePlace.key;
+  }
+
+  /** An entry's copy is in the folder. */
+  inFolder(e: DatasetEntry): boolean {
+    return e.copy?.place === 'folder' && !e.copyLost;
+  }
+
+  /** The Storage tab's place line and its move button; null: no folder connected or no copy. */
+  placeOf(row: DsRow): { text: string; move: { label: string; run: () => void; block: string; busy: boolean } } | null {
+    const e = row.e;
+    if (!storagePlace.saved || !storagePlace.shown || !e.copy || e.copyLost) return null;
+    const folder = this.inFolder(e);
+    const to = folder ? 'browser' : 'folder';
+    // off while a move runs (no tooltip: the strip says it) and for a folder that isn't found
+    const block = folder && storagePlace.access === 'not-found' ? PLACE_TEXT.folderNotFound : '';
+    return {
+      text: folder ? PLACE_TEXT.storedIn(storagePlace.name) : PLACE_TEXT.storedInBrowser,
+      move: { label: folder ? PLACE_TEXT.moveToBrowser : PLACE_TEXT.moveToFolder, block, busy: !!storagePlace.moving, run: () => void this.moveCopy(row, to) },
+    };
+  }
+
+  /** Move to folder · Move to browser (an entry's Storage tab). */
+  async moveCopy(row: DsRow, to: 'browser' | 'folder') {
+    const e = row.e;
+    if (!e.copy || storagePlace.moving) return;
+    if (to === 'browser' && !(await storagePlace.ensure('folder'))) return;
+    await storagePlace.moveCopy(e.copy.id, to);
   }
 
   /** Every row: the records' entries (a session dataset not linked yet shows from a stand-in entry). */
   get rows(): DsRow[] {
-    const out = records.list.map((e) => this.rowOf(e));
+    const out = records.list.filter((e) => this.listed(e)).map((e) => this.rowOf(e));
     for (const r of datasets.list) {
       if (r.entry && records.get(r.entry)) continue;
       const e = { ...records.blankFor(r) };
@@ -326,8 +368,11 @@ class DatasetsPage {
   // ------------------------------------------------------------ storage line
 
   /** "4 stored · 2.9 GB of 10.9 GB" (every browser copy); at risk: the browser may clear them. */
-  get storage(): { text: string; atRisk: boolean } {
+  get storage(): { text: string; atRisk: boolean; lines?: string[] } {
     const d = browserCopies.data;
+    // a folder connected: a line per place that holds data ("4 stored in pbmc-lab · 2.9 GB")
+    const lines = d ? storagePlace.usageLines(d.copies) : null;
+    if (lines) return { text: lines.join(' · '), lines, atRisk: false };
     const n = d?.copies.length ?? records.list.filter((e) => e.copy && !e.copyLost).length;
     const text = d?.usage_bytes != null && d.quota_bytes != null ? T.storeLine(n, sizeText(d.usage_bytes), sizeText(d.quota_bytes)) : T.storeCount(n);
     return { text, atRisk: d?.persisted === false };
@@ -342,7 +387,7 @@ class DatasetsPage {
     if (datasets.noStore) return;
     await browserCopies.refresh();
     const d = browserCopies.data;
-    if (d) records.syncCopies(d.copies, (id) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id));
+    if (d) records.syncCopies(d.copies, (id) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id), { key: storagePlace.key, read: browserCopies.folderRead });
   }
 
   // ------------------------------------------------------------ actions
@@ -454,6 +499,8 @@ class DatasetsPage {
   async load(row: DsRow) {
     if (datasets.block) return;
     const { e } = row;
+    // a folder copy: its folder allowed in this click (Load asks, then loads); a folder not found can't load
+    if (this.inFolder(e) && row.status !== 'open' && !(await storagePlace.ensure('folder'))) return;
     let r = row.r;
     if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
     if (datasets.rowError && datasets.rowError.id === r?.id) datasets.rowError = null;
@@ -1140,3 +1187,9 @@ function historyDetailsOf(h: HistoryEntry): string {
 
 export const datasetsPage = new DatasetsPage();
 export type { DatasetSource };
+
+// stored data changed (a folder chosen, allowed, a move): read storage again
+storagePlace.onChange = () => {
+  datasets.stored++;
+  void datasetsPage.refresh();
+};

@@ -24,6 +24,7 @@
   import { browserFiles } from '../../state/files.svelte';
   import { PANEL_TEXT as P } from '../../files';
   import { toasts } from '../../state/toasts.svelte';
+  import StoragePlaceRow from './StoragePlaceRow.svelte';
 
   const rows = $derived(s3conn.list);
 
@@ -106,6 +107,8 @@
 
 <section aria-labelledby="set-storage">
   <h3 id="set-storage">Storage</h3>
+  <!-- first: where new data goes (browser storage or a folder on this computer) -->
+  <StoragePlaceRow />
   <h4 id="set-rt">Python runtime</h4>
   <div class="rt" aria-labelledby="set-rt" role="group">
     <div class="rt-text">
