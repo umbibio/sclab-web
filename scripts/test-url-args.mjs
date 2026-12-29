@@ -6,12 +6,12 @@
 // token dropped, no scheme: http for this machine, https else); ?open's refusals (not https), its kinds (a file, a
 // Zarr store from its .zarr path, maybe a Zarr store for any other https address, with a file name for when it is
 // none), its address, name and host; the link's roles, title, basis and color (each open gathers the roles and title
-// after it; a second open and a link over 8,000 characters refused); the precedence (?demo over ?open, ?server kept, a
+// after it; only the first open opens; dropped parameters named; a link over 8,000 characters refused); the precedence (?demo over ?open, ?server kept, a
 // top-level token dropped with ?server, the rest of
 // the query kept).
 //
 //   node scripts/test-url-args.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -169,7 +169,7 @@ const O = 'open=https%3A%2F%2Fdata.example.org%2Fa.h5ad';
 const enc = encodeURIComponent;
 eq(readLinkArgs(`?${O}&roles=X:lognorm,raw:counts&title=${enc('PBMC 3k · test')}&basis=X_umap&color=cell_type`), {
   opens: [{ open: 'https://data.example.org/a.h5ad', roles: [['X', 'lognorm'], ['raw', 'counts']], title: 'PBMC 3k · test' }],
-  basis: 'X_umap', color: 'cell_type', then: null, refuse: null, notes: [],
+  basis: 'X_umap', color: 'cell_type', then: null, refuse: null, ignored: [], notes: [],
 }, 'the approved format');
 eq(readAddressArgs(`?backend=mock&${O}&roles=X:lognorm&title=t&basis=b&color=c&then=merge`).rest, '?backend=mock', 'the dataset arguments go with ?open');
 eq(readAddressArgs(`?demo=pbmc3k&${O}&roles=X:lognorm&title=t&basis=b`), { open: null, link: null, server: null, rest: '?demo=pbmc3k' }, '?demo: dropped with ?open, unread');
@@ -180,8 +180,9 @@ eq(readLinkArgs(`?title=early&${O}`).notes, ['title before open: dropped'], 'and
 eq(readLinkArgs(`?${O}&title=one&title=two`).opens[0].title, 'one', 'a second title: the first kept');
 const two = readLinkArgs(`?${O}&roles=X:counts&title=A&open=${enc('https://data.example.org/b.h5ad')}&title=B&then=merge`);
 eq(two.opens.map((o) => [o.open, o.title, o.roles]), [['https://data.example.org/a.h5ad', 'A', [['X', 'counts']]], ['https://data.example.org/b.h5ad', 'B', null]], 'two opens: each with its own roles and title (structure for later)');
-eq([two.then, two.refuse], ['merge', T.oneOpen], 'a second open: refused for now, then=merge read');
-eq(readAddressArgs(`?${O}&open=${enc('https://data.example.org/b.h5ad')}`).link.refuse, T.oneOpen, 'refused through readAddressArgs too');
+eq([two.then, two.refuse, two.ignored, two.notes], ['merge', null, [], ['2 datasets: the first opens']], 'a second open: not refused (the first opens), then=merge read');
+eq(readAddressArgs(`?${O}&open=${enc('https://data.example.org/b.h5ad')}&open=${enc('https://data.example.org/c.h5ad')}`).link.opens.length, 3, 'all opens counted through readAddressArgs');
+eq(readLinkArgs(`?${O}&open=${enc('https://data.example.org/b.h5ad')}&roles=X:raw`).ignored, [], "a later open's bad roles: not the opening dataset's");
 // length: the whole link
 eq(readLinkArgs(`?${O}`, LINK_MAX).refuse, null, `${LINK_MAX} characters: read`);
 eq(readLinkArgs(`?${O}`, LINK_MAX + 1).refuse, T.tooLong, 'one more: refused');
@@ -195,6 +196,9 @@ for (const v of ['', 'X', 'X:', ':counts', 'X:raw', 'X:Raw counts', 'X:counts,ra
 eq(parseRoles(`${'l'.repeat(NAME_MAX)}:counts`)?.length, 1, `a ${NAME_MAX}-character layer name`);
 eq(A.LINK_ROLES, ['counts', 'lognorm', 'scaled', 'ignore'], 'the app\'s four roles');
 eq(readLinkArgs(`?${O}&roles=X:raw`).notes, ['roles not valid: dropped'], 'a bad roles value: dropped, noted');
+eq(readLinkArgs(`?${O}&roles=X:raw`).ignored, ['roles'], 'and named for the note');
+eq(readLinkArgs(`?roles=X:counts&${O}`).ignored, ['roles'], 'roles before any open: named too');
+eq(readLinkArgs(`?title=early&${O}`).ignored, [], 'a title before open: not (the title is plain text, never invalid)');
 // title: plain text, capped
 eq(parseTitle('  <b>Atlas</b>\n\tof   cells  '), '<b>Atlas</b> of cells', 'plain text: white space and control characters made one space; markup kept as text (never rendered)');
 eq(parseTitle('   '), null, 'empty: none');
@@ -203,7 +207,21 @@ eq([...parseTitle('🧬'.repeat(TITLE_MAX + 1))].length, TITLE_MAX, 'cut by char
 // basis, color
 eq([parseName(' X_umap '), parseName(''), parseName(null), parseName('a\nb'), parseName('c'.repeat(NAME_MAX + 1))], ['X_umap', null, null, null, null], 'basis and color: plain names, else ignored');
 eq(readLinkArgs(`?${O}&color=${enc('a\nb')}`).notes, ['color not valid: dropped'], 'noted');
+eq(readLinkArgs(`?color=&basis=${enc('a\tb')}&roles=X:x&${O}&roles=raw:counts`).ignored, ['roles', 'basis', 'color'], 'every dropped parameter named, in the order roles, basis, color');
+eq(readLinkArgs(`?${O}&basis=X_umap&color=c`).ignored, [], 'valid: none');
 eq([T.rolesSet, T.change, T.roleRefused('counts', 'X', 'not whole numbers'), T.notInDataset(['X_tsne', 'celltype'])], ['Layer roles set from the link', 'Change', "counts doesn't fit X · not whole numbers", 'Not in this dataset: X_tsne, celltype'], "the designer's words");
-section('the link: roles, title, basis, color; one open; its length');
+eq([T.tooLong, T.onlyFirst(3), T.ignored(['roles', 'color'])], ['Link too long · at most 8,000 characters', 'Only the first of 3 datasets opens for now', 'Ignored from the link: roles, color'], "the designer's words: length, several opens, dropped parameters");
+eq('oneOpen' in T, false, 'a second open is no longer refused');
+section('the link: roles, title, basis, color; several opens (the first opens); what was ignored; its length');
+
+// the worker downloads an address's file as it was checked: no cookies, no referrer, past the cache; a bucket's object
+// (signed) keeps its defaults
+eq(A.PUBLIC_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }, 'PUBLIC_GET');
+{
+  const w = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
+  ok(/download\(src\.url, [^\n]*, src\.s3 \? undefined : PUBLIC_GET\)/.test(w), "the worker's URL download: PUBLIC_GET unless signed");
+  ok(/async function download\(url: string, progress: .*, init\?: RequestInit\): Promise<Uint8Array> \{\n\s*const res = await fetch\(url, init\);/.test(w), 'download passes it to fetch');
+}
+section("the worker's download of an address: no cookies, no referrer");
 
 console.log(`url args: ${n} checks passed`);

@@ -26,7 +26,8 @@
 //     line; a long title cut at 80 with its tooltip); every role accepted: opened at once with them, "Layer roles set
 //     from the link" with Change; a refused one: the size check's Layer roles prefilled with the rest, the row's note;
 //     a missing layer, basis or color: "Not in this dataset: …"; the title the record's name; a Zarr: the step Layer
-//     roles prefilled; a link over 8,000 characters and a second open refused;
+//     roles prefilled; a link over 8,000 characters refused; several opens: the first, a muted line; parameters not
+//     valid: "Ignored from the link: …" once open;
 //   - an address without a file type (an API's download link): no Zarr store, read as a file named from its path; HEAD
 //     refused or throwing: a ranged GET (fake fetch, and a real local server: a whole body dropped unread, no cookies);
 //   - the first plot: the dataset info's default embedding.
@@ -759,7 +760,8 @@ await runtime.boot();
   let h = html(UrlArgsDialog);
   has(h, `<span class="title" data-url-arg-title="">${TITLE}</span>`, 'the title, first');
   has(h, '<span class="mono muted" data-url-arg-name="">linkroles.h5ad</span>', 'the file name under it, muted, monospace');
-  has(h, '<span class="muted" data-url-arg-roles="">Layer roles · <span class="mono">X</span> lognorm · <span class="mono">raw</span> counts</span>', 'the roles line');
+  has(h, '<span class="muted" data-url-arg-roles="">Layer roles · <span class="mono">X</span>: log-normalized · <span class="mono">raw</span>: raw counts</span>', "the roles line: the step's names, lower case");
+  ok(!h.includes('lognorm') && !h.includes('data-url-arg-opens'), "the link's codes stay out; one dataset: no line about others");
   ok(h.indexOf('data-url-arg-title') < h.indexOf('data-url-arg-name') && h.indexOf('data-url-arg-from') < h.indexOf('data-url-arg-roles'), 'title, name, size, from, roles');
   ok(!h.includes('X_pca') && !h.includes('stage'), 'basis and color not shown');
   eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'buttons unchanged');
@@ -808,15 +810,28 @@ await runtime.boot();
   await opened(prev, 'missing layer');
   eq(toasts.msgs.slice(n2).filter((m) => m.kind === 'warning').map((m) => m.text), ['Not in this dataset: umi'], 'the missing layer named');
 
-  // refused links: too long, two datasets
+  // a refused link: too long (Close only)
   const long = await linkTo(`open=${enc(URL2)}&title=${'x'.repeat(8000)}`);
   eq([long.kind, long.text], ['open-refused', T.tooLong], 'over 8,000 characters: refused');
-  urlArgs.dismiss();
-  const twice = await linkTo(`open=${enc(URL2)}&open=${enc('https://data.example.org/b.h5ad')}&then=merge`);
-  eq([twice.kind, twice.text], ['open-refused', T.oneOpen], 'a second open: refused for now');
-  has(html(UrlArgsDialog), `<p class="body" data-url-arg-text="">${T.oneOpen}</p>`, 'its note');
+  has(html(UrlArgsDialog), `<p class="body" data-url-arg-text="">${T.tooLong}</p>`, 'its note');
+  eq(buttons(html(UrlArgsDialog)), [['btn-secondary', 'Close']], 'Close only');
   urlArgs.dismiss();
   eq(viewLinks.hold, false, 'nothing waits');
+
+  // three datasets: the first's dialog, one muted line; parameters not valid: dropped, one note once it is open
+  const B = 'https://data.example.org/b.h5ad';
+  const three = await linkTo(`open=${enc(URL2)}&roles=X:raw&color=${enc('a\nb')}&open=${enc(B)}&title=B&open=${enc(B)}&then=merge`);
+  eq([three.kind, three.url, three.opens, three.roles, three.title], ['open', URL2, 3, undefined, undefined], 'the first dataset, as usual; its bad roles dropped');
+  h = html(UrlArgsDialog);
+  has(h, '<span class="muted" data-url-arg-opens="">Only the first of 3 datasets opens for now</span>', 'the muted line, with the count of opens');
+  eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'Cancel / Open as usual');
+  const n3 = toasts.msgs.length;
+  prev = datasets.currentId;
+  await urlArgs.open();
+  if (dataset.pending) await openPending(null);
+  await opened(prev, 'three');
+  eq(toasts.msgs.slice(n3).filter((m) => m.kind === 'warning').map((m) => m.text), ['Ignored from the link: roles, color'], 'one note naming what was dropped');
+  eq(datasets.current.name.startsWith('linkroles'), true, "the later datasets' titles not used");
 
   // a long title: cut at 80 characters in the dialog, the whole in its tooltip
   const LONG = `${'Atlas '.repeat(20)}end`;

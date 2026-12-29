@@ -33,8 +33,9 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { viewLinks } from './viewLinks.svelte';
 
-/** A dialog the address asks for: one at a time, `?server`'s first. `open`: the link's title and roles shown too;
- *  `fileUrl` / `fileName` (maybe a Zarr store): the address read as a file when no store is found there. */
+/** A dialog the address asks for: one at a time, `?server`'s first. `open`: the link's title and roles shown too, and
+ *  `opens` (more than one `open` in the link: only the first opens); `fileUrl` / `fileName` (maybe a Zarr store): the
+ *  address read as a file when no store is found there. */
 export type UrlAsk =
   | {
       kind: 'open';
@@ -47,6 +48,7 @@ export type UrlAsk =
       roles?: [string, LinkRole][] | null;
       fileUrl?: string;
       fileName?: string;
+      opens?: number;
     }
   | { kind: 'open-refused'; text: string; host: string; mono: boolean }
   | { kind: 'server'; address: string; host: string }
@@ -148,6 +150,8 @@ interface LinkPlan {
   title: string | null;
   basis: string | null;
   color: string | null;
+  /** the link's parameters dropped (not valid): one note once open */
+  ignored: string[];
   /** the roles checked against the file (after staging); null: not checked (no roles, or no Layer roles section) */
   check: LinkRolesCheck | null;
   /** the form the size check was prefilled with (all accepted): unchanged at Open, the toast says they came from the link */
@@ -161,8 +165,8 @@ class UrlArgs {
   queue = $state<UrlAsk[]>([]);
   /** the link's dataset arguments while its dataset opens; done (null) once applied or dropped */
   private plan: LinkPlan | null = null;
-  /** the first plot and the dataset's name from the link (the `?open` values, read at start) */
-  private linkView: Pick<LinkArgs, 'basis' | 'color'> = { basis: null, color: null };
+  /** the first plot from the link and the parameters it dropped (the `?open` values, read at start) */
+  private linkView: Pick<LinkArgs, 'basis' | 'color' | 'ignored'> = { basis: null, color: null, ignored: [] };
   /** a link's refused roles, for the step Layer roles (a Zarr opened view only): its rows' notes, for that dataset */
   stepRefused = $state<{ id: string; refused: Record<string, string> } | null>(null);
   /** the `?open` URL is being checked (no dialog yet) */
@@ -209,8 +213,8 @@ class UrlArgs {
     }
     for (const n of link.notes) console.info(`?open: ${n}`);
     viewLinks.hold = true; // a view link in the same address waits for this dataset
-    this.linkView = { basis: link.basis, color: link.color };
-    return this.check(link.opens[0]);
+    this.linkView = { basis: link.basis, color: link.color, ignored: link.ignored };
+    return this.check(link.opens[0], link.opens.length);
   }
 
   // ---------------------------------------------------------------- ?server=
@@ -237,14 +241,14 @@ class UrlArgs {
 
   /** A file: the URL checked as the URL tab checks it (one HEAD request); then "Open this dataset?" or why not. A Zarr
    *  store (or maybe one): "Open this dataset?" at once, nothing fetched (its check comes after Open). */
-  async check(req: string | OpenRequest): Promise<void> {
+  async check(req: string | OpenRequest, opens = 1): Promise<void> {
     const r: OpenRequest = typeof req === 'string' ? { open: req, roles: null, title: null } : req;
     const o = parseOpenArg(r.open);
     if (o.kind === 'refuse') {
       this.queue = [...this.queue, { kind: 'open-refused', text: o.text, host: '', mono: false }];
       return;
     }
-    const extra = { ...(r.title ? { title: r.title } : {}), ...(r.roles ? { roles: r.roles } : {}) };
+    const extra = { ...(r.title ? { title: r.title } : {}), ...(r.roles ? { roles: r.roles } : {}), ...(opens > 1 ? { opens } : {}) };
     if (o.format !== 'file') {
       const file = o.fileUrl ? { fileUrl: o.fileUrl, fileName: o.fileName } : {};
       this.queue = [...this.queue, { kind: 'open', url: o.url, name: o.name, host: o.host, size: T.sizeUnknown, format: o.format, ...extra, ...file }];
@@ -421,6 +425,7 @@ class UrlArgs {
       toasts.push('success', T.rolesSet, { label: T.change, run: openRolesStep });
     }
     if (missing.length) toasts.push('warning', T.notInDataset(missing));
+    if (plan.ignored.length) toasts.push('warning', T.ignored(plan.ignored));
     if (plan.title) {
       // a view link in the same address names the dataset as the file does: it applies first
       const applying = viewLinks.maybeApply();

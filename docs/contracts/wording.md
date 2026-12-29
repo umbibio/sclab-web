@@ -90,12 +90,13 @@ The error's type (`FileIncomplete`) is not shown.
 | When | Text |
 | --- | --- |
 | the dialog | `Open this dataset?` · the link's title (body text, cut at 80 characters) over the name (muted, mono), or the name alone · `1.2 GB` or `Size unknown` · `From <host>` |
-| the dialog, a link with roles (muted, layer names mono) | `Layer roles · X lognorm · raw counts` |
+| the dialog, a link with roles (muted, layer names mono, the step's role names in lower case) | `Layer roles · X: log-normalized · raw: raw counts` |
+| the dialog, a link with more than one `open` (muted; the count of `open`s) | `Only the first of 3 datasets opens for now` |
 | after Open, every link role accepted | `Layer roles set from the link` with `Change` (toast) |
 | a link role the data contradicts (its row in Layer roles, amber) | `<role> doesn't fit <layer> · <reason>` (`counts doesn't fit X · not whole numbers`) |
 | a basis, color or layer of the link the dataset lacks | `Not in this dataset: X_tsne, celltype` (the view links' note) |
-| a link over 8,000 characters (placeholder, not in the spec) | `Link too long · at most 8,000 characters` |
-| a second `open` (placeholder, not in the spec) | `One dataset per link for now` |
+| once open, `roles`, `basis` or `color` not valid (the names of those dropped; as the note above) | `Ignored from the link: roles, color` |
+| a link over 8,000 characters (Close only) | `Link too long · at most 8,000 characters` |
 | not https | `Only https addresses can be opened` |
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |

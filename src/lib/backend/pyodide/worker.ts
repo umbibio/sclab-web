@@ -27,6 +27,7 @@ import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
+import { PUBLIC_GET } from '../../urlArgs';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -345,9 +346,10 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
 
 /** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent.
  *  No URL check here (kernel.py _open has one): the browser follows redirects under its own rules (mixed content, CORS,
- *  local network access) and what arrives stays in this tab. */
-async function download(url: string, progress: (done: number, total: number | undefined) => void): Promise<Uint8Array> {
-  const res = await fetch(url);
+ *  local network access) and what arrives stays in this tab. `init`: an address's file (URL tab, ?open) goes without
+ *  cookies or a referrer and past the cache (PUBLIC_GET); a bucket's object keeps the signer's defaults. */
+async function download(url: string, progress: (done: number, total: number | undefined) => void, init?: RequestInit): Promise<Uint8Array> {
+  const res = await fetch(url, init);
   if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${url}: HTTP ${res.status}` } satisfies BackendErrorInfo;
   const total = Number(res.headers.get('Content-Length')) || undefined;
   const chunks: Uint8Array[] = [];
@@ -435,7 +437,7 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
     bytes = await readLocal(src.file);
   } else {
     name = src.name ?? decodeURIComponent(new URL(src.url, self.location.href).pathname.split('/').pop() || 'dataset');
-    bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id));
+    bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id), src.s3 ? undefined : PUBLIC_GET);
   }
   checkComplete(bytes, src.kind === 'file' ? src.file.size : undefined);
   clearDir('/data');

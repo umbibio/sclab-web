@@ -1,11 +1,13 @@
 <!-- The address's `?open=` and `?server=` dialogs (state/urlArgs.svelte.ts; docs/contracts/url-args-viewer-ui.md §1a,
      §1b), one at a time. "Open this dataset?": the link's title (body text, cut at 80 characters) over the file name
      (monospace, muted), or the file name alone (monospace), its size, "From <host>" (the full address in
-     its tooltip), the link's roles muted ("Layer roles · X lognorm · raw counts", layer names in monospace); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
+     its tooltip), the link's roles muted ("Layer roles · X: log-normalized · raw: raw counts", layer names in monospace, the step's
+     role names), more than one dataset in the link muted ("Only the first of 3 datasets opens for now"); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
      site's list; Cancel / Continue, both secondary on purpose. Remote http: why, Close only. Escape, the close button,
      Cancel and Close drop the argument. -->
 <script lang="ts">
   import { urlArgs } from '../../state/urlArgs.svelte';
+  import { ROLE_LABELS } from '../../state/expression';
   import { TITLE_SHOWN, URL_ARGS_TEXT as T } from '../../urlArgs';
   import Icon from '../Icon.svelte';
 
@@ -50,8 +52,11 @@
           <span data-url-arg-from title={a.url}>{T.from}<span class="mono">{a.host}</span></span>
           {#if a.roles?.length}
             <span class="muted" data-url-arg-roles
-              >{T.rolesLead}{#each a.roles as [layer, role] (layer)}{' · '}<span class="mono">{layer}</span>{' '}{role}{/each}</span
+              >{T.rolesLead}{#each a.roles as [layer, role] (layer)}{' · '}<span class="mono">{layer}</span>: {ROLE_LABELS[role].toLowerCase()}{/each}</span
             >
+          {/if}
+          {#if a.opens}
+            <span class="muted" data-url-arg-opens>{T.onlyFirst(a.opens)}</span>
           {/if}
         </div>
         <div class="foot">

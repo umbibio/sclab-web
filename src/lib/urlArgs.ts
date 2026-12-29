@@ -26,7 +26,8 @@ export const URL_ARGS_TEXT = {
   httpsRemote: 'Use an https address for remote servers',
   tokenHint: 'Paste the token or the whole line the server printed',
   // the link's roles, title, basis and color (designer's spec, HANDOFF "?open= with roles, title, basis, color")
-  /** the dialog's muted line: "Layer roles · X lognorm · raw counts" (layer names in monospace) */
+  /** the dialog's muted line: "Layer roles · X: log-normalized · raw: raw counts" (layer names in monospace, the step's
+   *  role names in lower case) */
   rolesLead: 'Layer roles',
   /** after Open, every role of the link accepted and nothing else to choose: the toast and its button */
   rolesSet: 'Layer roles set from the link',
@@ -35,11 +36,12 @@ export const URL_ARGS_TEXT = {
   roleRefused: (role: string, layer: string, reason: string) => `${role} doesn't fit ${layer} · ${reason}`,
   /** a basis, color or layer the dataset lacks (the view links' note) */
   notInDataset: (names: string[]) => `Not in this dataset: ${names.join(', ')}`,
-  // TODO(designer): not in the spec yet; placeholders
-  /** TODO(designer) a link longer than LINK_MAX characters: refused (Close only) */
+  /** a link longer than LINK_MAX characters: refused (Close only) */
   tooLong: 'Link too long · at most 8,000 characters',
-  /** TODO(designer) a second `open` (several datasets in one link come later): refused (Close only) */
-  oneOpen: 'One dataset per link for now',
+  /** more than one `open` (several datasets in one link come later): the dialog's muted line, n = the `open`s */
+  onlyFirst: (n: number) => `Only the first of ${n} datasets opens for now`,
+  /** `roles`, `basis` or `color` not valid (dropped): one note once the dataset is open, as notInDataset */
+  ignored: (params: string[]) => `Ignored from the link: ${params.join(', ')}`,
 };
 
 /** The dialog's title line: a title longer than this is cut, the whole text in its tooltip (designer's spec). */
@@ -220,6 +222,10 @@ export function parseOpenArg(value: string): OpenArg {
 // ---------------------------------------------------------------- the link's roles, title, basis, color
 
 /** A whole link longer than this is refused (the portal checks its links against it). */
+/** An address's file (URL tab, ?open, a link without a file type), downloaded by the worker as it was checked
+ *  (picker headOrFirstByte, the Zarr probe): never with this site's cookies or address, past the cache. */
+export const PUBLIC_GET: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
+
 export const LINK_MAX = 8000;
 /** A title's characters (more are cut). */
 export const TITLE_MAX = 200;
@@ -278,14 +284,17 @@ export function parseName(value: string | null): string | null {
 
 /** The dataset arguments of a link, read in order: each `open` gathers the `roles` and `title` after it (the first of
  *  each; before any `open` they are dropped); `basis` and `color` (the first plot) and `then` (a hint for later, e.g.
- *  `merge`) are the link's. `refuse`: the whole link is refused (longer than LINK_MAX; more than one `open`, which comes
- *  later). `notes`: what was dropped and why (for the log and tests; not shown, no spec yet). */
+ *  `merge`) are the link's. Only the first `open` opens for now (the dialog says how many there were). `refuse`: the
+ *  whole link is refused (longer than LINK_MAX). `ignored`: the parameters dropped for the dataset that opens (not
+ *  valid, or `roles` before any `open`), in the order roles, basis, color: one note once it is open. `notes`: what was
+ *  dropped and why (the log and tests). */
 export interface LinkArgs {
   opens: OpenRequest[];
   basis: string | null;
   color: string | null;
   then: string | null;
   refuse: string | null;
+  ignored: string[];
   notes: string[];
 }
 
@@ -293,6 +302,7 @@ export function readLinkArgs(search: string, linkLength = search.length): LinkAr
   const q = new URLSearchParams(search);
   const opens: OpenRequest[] = [];
   const notes: string[] = [];
+  const bad = new Set<string>();
   let cur: (OpenRequest & { had: Set<string> }) | null = null;
   for (const [k, v] of q) {
     if (k === 'open') {
@@ -301,6 +311,7 @@ export function readLinkArgs(search: string, linkLength = search.length): LinkAr
     } else if (k === 'roles' || k === 'title') {
       if (!cur) {
         notes.push(`${k} before open: dropped`);
+        if (k === 'roles') bad.add(k);
         continue;
       }
       if (cur.had.has(k)) {
@@ -310,21 +321,28 @@ export function readLinkArgs(search: string, linkLength = search.length): LinkAr
       cur.had.add(k);
       if (k === 'roles') {
         cur.roles = parseRoles(v);
-        if (!cur.roles) notes.push('roles not valid: dropped');
+        if (!cur.roles) {
+          notes.push('roles not valid: dropped');
+          if (cur === opens[0]) bad.add(k);
+        }
       } else cur.title = parseTitle(v);
     }
   }
   const basis = parseName(q.get('basis'));
   const color = parseName(q.get('color'));
-  if (q.has('basis') && basis === null) notes.push('basis not valid: dropped');
-  if (q.has('color') && color === null) notes.push('color not valid: dropped');
-  const refuse = linkLength > LINK_MAX ? URL_ARGS_TEXT.tooLong : opens.length > 1 ? URL_ARGS_TEXT.oneOpen : null;
+  for (const [k, v] of [['basis', basis], ['color', color]] as const)
+    if (q.has(k) && v === null) {
+      notes.push(`${k} not valid: dropped`);
+      bad.add(k);
+    }
+  if (opens.length > 1) notes.push(`${opens.length} datasets: the first opens`);
   return {
     opens: opens.map(({ open, roles, title }) => ({ open, roles, title })),
     basis,
     color,
     then: parseName(q.get('then')),
-    refuse,
+    refuse: linkLength > LINK_MAX ? URL_ARGS_TEXT.tooLong : null,
+    ignored: ['roles', 'basis', 'color'].filter((k) => bad.has(k)),
     notes,
   };
 }

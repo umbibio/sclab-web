@@ -48,7 +48,8 @@ check finds none (and not a v3 store without consolidated metadata), the whole a
 a file, as the URL tab checks one: `HEAD`, and when that fails (not 2xx) or throws, a `GET` with `Range: bytes=0-0`
 (its size from `Content-Range`; a server that ignores the range sends its headers and the body is dropped unread).
 Both without cookies or a referrer. When it answers, it opens as an `.h5ad` file through the URL tab's open path and the
-size check. Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
+size check; the worker downloads it the same way (`PUBLIC_GET`: `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`,
+`cache: 'no-store'`; any address's file, not a signed bucket object). Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
 (`content`, `download`, `raw`, `files`, `api`, …), else the host; `.h5ad` added when it has no file type. The dialog
 shows that name too (not `content`). The download itself is the URL tab's.
 
@@ -69,16 +70,20 @@ the dialog and the notes: the designer's spec (HANDOFF "?open= with roles, title
 | `color` | an obs column | plain name, at most 256 characters |
 
 The whole link is at most 8,000 characters (`LINK_MAX`); a longer one is refused, Close only ("Link too long · at most
-8,000 characters", a placeholder).
+8,000 characters"). A `roles`, `basis` or `color` that isn't valid is dropped (the details logged) and named, once the
+dataset is open, in one warning toast as "Not in this dataset" is: `Ignored from the link: roles, color` (in the order
+roles, basis, color; `roles` before any `open` counts too; a `title` is never invalid, only cut).
 
 **Several datasets (later).** The parser reads the query in order: each `open` gathers the `roles` and `title` that
 follow it, up to the next `open` (`roles` or `title` before any `open` are dropped; a second `roles` or `title` for the
-same `open` too). `then` (e.g. `then=merge`) is read for later. For now a second `open` refuses the link, Close only
-("One dataset per link for now", a placeholder).
+same `open` too). `then` (e.g. `then=merge`) is read for later. For now only the first `open` opens, with its own
+`roles` and `title`; the dialog says so in one muted line, `Only the first of 3 datasets opens for now` (the count of
+`open`s).
 
 **The dialog.** With a title: the title first (body text, cut at 80 characters, the whole in its tooltip), the file
 name under it, muted and in monospace; without one, the file name as before. Then the size and `From <host>`, and with
-roles one muted line: `Layer roles · X lognorm · raw counts` (layer names in monospace). Basis and color aren't shown.
+roles one muted line: `Layer roles · X: log-normalized · raw: raw counts` (layer names in monospace, the step's role
+names in lower case; the link's codes stay out of the page). Basis and color aren't shown.
 
 **After Open: the roles.** They are checked against the file's matrices as the size check's Layer roles section sees
 them (`dataset.inspect`'s `expression`): a role fits the content as Layer roles' rules say (rpc `_fits`: Raw counts
