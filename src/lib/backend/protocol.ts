@@ -772,6 +772,8 @@ export interface FrameQuery {
   desc?: boolean;
   query?: string | null;
   columns?: string[] | null;
+  /** var.table: only the genes a gene tag (a true/false var column) marks */
+  tag?: string | null;
 }
 
 /** A feature the app downloads on demand (manifest.json `optional`). */
@@ -2242,7 +2244,7 @@ export interface Methods {
   'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
   /** Export table (Cells or Genes; sclab_web.cells_export): what its dialog shows. `query` and `scope` (the table's visible
    *  columns, null: all) are the table's search, counted in `shown` (and per sample). */
-  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null }; result: TableExportInfo };
+  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null }; result: TableExportInfo };
   /** Export table as CSV text: the index first (cells: "barcode", merged names, or `original`: each sample's own; ValueError
    *  when they weren't kept; genes: "gene"), then `columns`. `rows` "shown": the table's search (`query` looked up in
    *  `scope`), "all": every row; both in the table's sort. Cells of a merged dataset: only those of `samples` (null:
@@ -2258,6 +2260,8 @@ export interface Methods {
       samples: string[] | null;
       columns: string[];
       barcodes: 'original' | 'merged';
+      /** genes: the Genes table's gene tag filter (`rows` "shown") */
+      tag?: string | null;
     };
     result: { text: string; rows: number };
   };

@@ -61,6 +61,8 @@ export interface TableView {
   sort: string | null;
   desc: boolean;
   visible: string[] | null;
+  /** the Genes tab's gene tag filter */
+  tag?: string | null;
 }
 
 export class TableExportForm {
@@ -96,9 +98,9 @@ export class TableExportForm {
   get indexName() {
     return this.table === 'obs' ? TX_TEXT.barcode : TX_TEXT.gene;
   }
-  /** a search is active: Rows offers Shown | All */
+  /** a search or the Genes filter is active: Rows offers Shown | All */
   get searched() {
-    return this.view.query !== null;
+    return this.view.query !== null || !!this.view.tag;
   }
   /** a merged dataset: Barcodes shows */
   get merged() {
@@ -213,6 +215,7 @@ export class TableExportForm {
       samples: this.hasSamples && !this.allSamples ? [...this.samples] : null,
       columns: this.chosen,
       barcodes: this.merged ? this.barcodes : ('merged' as const),
+      ...(this.view.tag ? { tag: this.view.tag } : {}),
     };
   }
 }
@@ -225,9 +228,10 @@ class TableExport {
     if (this.opening || this.form) return;
     this.opening = true;
     const v = tables.views[table];
-    const view: TableView = { query: v.q.trim() || null, sort: v.sort, desc: v.desc, visible: tables.shownColumns(table) };
+    const tag = tables.genesTag(table);
+    const view: TableView = { query: v.q.trim() || null, sort: v.sort, desc: v.desc, visible: tables.shownColumns(table), ...(tag ? { tag } : {}) };
     try {
-      this.form = new TableExportForm(table, await runtime.backend.call('table.export_info', { table, query: view.query, scope: view.visible }), view);
+      this.form = new TableExportForm(table, await runtime.backend.call('table.export_info', { table, query: view.query, scope: view.visible, ...(tag ? { tag } : {}) }), view);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type !== 'Stopped') toasts.push('error', `Can't export the ${table === 'obs' ? 'cells' : 'genes'} table · ${err.message.split('\n')[0]}`);

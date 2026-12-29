@@ -244,3 +244,19 @@ def test_no_genes_found(tmp_path):
     assert not rpc.S.adata.var["periodic"].any()
     assert call("result.table", key="periodic_genes", group="periodic")["total"] == 0
     assert {t["column"]: t["n"] for t in out["summary"]["gene_tags"]}["periodic"] == 0
+
+
+def test_genes_table_and_export_limited_to_a_tag(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    tagged = call("genes.tagged", column="periodic")["genes"]
+    page = call("var.table", tag="periodic", limit=1000)
+    assert page["total"] == len(tagged) and [r[0] for r in page["rows"]] == tagged
+    assert call("var.table", tag="periodic", query="g1", limit=1000)["total"] == len([g for g in tagged if "g1" in g])
+    assert call("var.table", tag="nope")["total"] == N_GENES  # not a tag: limits nothing
+    info = call("table.export_info", table="var", query=None, scope=None, tag="periodic")
+    assert (info["rows"], info["shown"]) == (N_GENES, len(tagged))
+    params = dict(table="var", query=None, sort=None, desc=False, scope=None, samples=None, columns=["periodic"],
+                  barcodes="merged", tag="periodic")
+    assert call("table.export_csv", rows="shown", **params)["rows"] == len(tagged)
+    assert call("table.export_csv", rows="all", **params)["rows"] == N_GENES

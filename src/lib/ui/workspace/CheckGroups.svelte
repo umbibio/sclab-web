@@ -8,6 +8,8 @@
     name: string;
     meta?: string;
     on: boolean;
+    /** nothing to choose (a gene tag with no genes): off unless already ticked */
+    disabled?: boolean;
   }
   export interface CheckGroup {
     head: string | null;
@@ -43,7 +45,7 @@
         {#if g.head}<span class="head" title={g.head}>{g.head}</span>{/if}
         {#each g.rows as r (r.id)}
           <label class="row" title={[r.name, r.meta].filter(Boolean).join(' · ')}>
-            <input type="checkbox" name="{id}-{r.id}" data-sc="check" checked={r.on} disabled={locked} onchange={() => ontoggle(r.id)} />
+            <input type="checkbox" name="{id}-{r.id}" data-sc="check" checked={r.on} disabled={locked || (!!r.disabled && !r.on)} onchange={() => ontoggle(r.id)} />
             <span class="name">{r.name}</span>
             {#if r.meta}<span class="meta sc-num">{r.meta}</span>{/if}
           </label>

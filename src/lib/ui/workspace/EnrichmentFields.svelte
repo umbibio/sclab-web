@@ -5,7 +5,10 @@
      Permutations, Seed; Set size; Significance (q); More options (Ontology file, Name). Field errors amber under the field;
      the values go to sclab once they read right. State: state/geneSetSteps.svelte.ts. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { PanelState, ParamSchema } from '../../backend';
+  import { GENES_TEXT } from '../../timeGenes';
+  import { dataset } from '../../state/dataset.svelte';
   import { fileParamField } from '../../files';
   import { contrastLabel, deLabel, nonnegErr, permErr, probErr, seedErr, sizeErr, EN_TEXT as T, GS_TEXT } from '../../geneSetSteps';
   import { plural } from '../../references';
@@ -40,6 +43,12 @@
 
   const listGroups = $derived(enrichUi.listSets(ctx));
   const listAll = $derived(listGroups.flatMap((g) => g.sets));
+  /** Lists › Tags: the dataset's gene tags ("Periodic genes · 412"), after the reference's sets */
+  const tagRows = $derived(enrichUi.tagRows(key));
+  $effect(() => {
+    void dataset.summary?.gene_tags;
+    untrack(() => void enrichUi.refreshTags(key));
+  });
   const collGroups = $derived(enrichUi.collections(ctx));
   const collAll = $derived(collGroups.flatMap((g) => g.items));
   // the collections follow the library and the reference: staged and sent when the choice changes
@@ -141,8 +150,11 @@
     <CheckGroups
       id="p-{key}-lists"
       label={T.lists}
-      count={GS_TEXT.of(listAll.filter((x) => s.lists[x.id]).length, listAll.length)}
-      groups={listGroups.map((g) => ({ head: g.comp.head, rows: g.sets.map((x) => ({ id: x.id, name: x.name, meta: plural(x.genes.length, 'gene'), on: !!s.lists[x.id] })) }))}
+      count={GS_TEXT.of(listAll.filter((x) => s.lists[x.id]).length + tagRows.filter((t) => t.on).length, listAll.length + tagRows.length)}
+      groups={[
+        ...listGroups.map((g) => ({ head: g.comp.head, rows: g.sets.map((x) => ({ id: x.id, name: x.name, meta: plural(x.genes.length, 'gene'), on: !!s.lists[x.id] })) })),
+        ...(tagRows.length ? [{ head: GENES_TEXT.tags, rows: tagRows.map((t) => ({ id: t.id, name: t.name, meta: plural(t.n, 'gene'), on: t.on, disabled: !t.n })) }] : []),
+      ]}
       {locked}
       ontoggle={(id) => enrichUi.toggleList(key, id)}
       hint={listAll.length ? T.listsHint : ''}

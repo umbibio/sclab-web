@@ -7,6 +7,8 @@
   import { steps } from '../../state/steps.svelte';
   import { tables, type Frame } from '../../state/tables.svelte';
   import TableExportDialog from './TableExportDialog.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { genesChoice, GENES_TEXT } from '../../timeGenes';
 
   let { frame }: { frame: Frame } = $props();
 
@@ -28,9 +30,24 @@
   $effect(() => () => clearTimeout(timer));
 
   const why = $derived(steps.busy ? 'Step running' : '');
+  /** Genes: a filter by gene tag beside the search (the Genes choice), while the dataset has one */
+  const genes = $derived(frame === 'var' && dataset.summary?.gene_tags?.length ? genesChoice(dataset.summary.n_vars, dataset.summary.gene_tags) : null);
 </script>
 
 <div class="tools" role="group" aria-label="Table">
+  {#if genes}
+    <select
+      name="frame-genes"
+      data-sc="field"
+      class="field genes"
+      aria-label={GENES_TEXT.label}
+      title={GENES_TEXT.label}
+      value={tables.genesTag(frame) ?? ''}
+      onchange={(e) => tables.setGenes(frame, e.currentTarget.value || null)}
+    >
+      {#each genes as o (o.value)}<option value={o.value ?? ''} disabled={o.disabled}>{o.label}</option>{/each}
+    </select>
+  {/if}
   <input
     name="frame-search"
     data-sc="field"
@@ -71,6 +88,12 @@
     display: flex;
     gap: var(--sc-s-2);
     padding: var(--sc-s-1) 0;
+  }
+  .genes {
+    width: auto;
+    max-width: 220px;
+    height: var(--sc-h-md);
+    text-overflow: ellipsis;
   }
   .search {
     width: 160px;

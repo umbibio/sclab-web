@@ -4487,12 +4487,14 @@ def _page_values(s) -> list:
     return out
 
 
-def _frame_select(table: str, df, index_name: str, sort, desc, query, columns):
+def _frame_select(table: str, df, index_name: str, sort, desc, query, columns, tag=None):
     """What a table of ``df`` shows: the index's name (``index_name``, or "index" if a column has
     that name), the shown columns (``columns``, all when None; unknown names skipped), the positions
     of its column in ``df``, and the row order (None: every row in ``df``'s order). ``query``:
     case-insensitive substring of the index or of a shown text or categorical column. ``sort``: a
-    shown column or the index; NaN/missing last either way. Works on whole columns as numpy arrays."""
+    shown column or the index; NaN/missing last either way. ``tag``: only the rows a true/false column marks
+    (the Genes tab's Genes filter; a column that isn't there or isn't true/false limits nothing). Works on whole
+    columns as numpy arrays."""
     import numpy as np
     import pandas as pd
 
@@ -4523,6 +4525,10 @@ def _frame_select(table: str, df, index_name: str, sort, desc, query, columns):
                 hit |= np.append(m, False)[codes]  # code -1 (missing) -> the appended False
         rows = np.flatnonzero(hit)
 
+    if tag is not None and str(tag) in pos and pd.api.types.is_bool_dtype(col(str(tag)).dtype):
+        mask = col(str(tag)).fillna(False).to_numpy(dtype=bool)
+        rows = np.flatnonzero(mask) if rows is None else rows[mask[rows]]
+
     order = None
     if sort is not None and (str(sort) == index_name or str(sort) in shown):
         s = df.index.to_series() if str(sort) == index_name else col(str(sort))
@@ -4540,11 +4546,12 @@ def _frame_select(table: str, df, index_name: str, sort, desc, query, columns):
     return index_name, shown, [pos[c] for c in shown], order
 
 
-def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns) -> dict:
+def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns,
+                 tag=None) -> dict:
     """One page of ``df`` (see _frame_select); only the page is converted to Python values."""
     import numpy as np
 
-    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns)
+    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns, tag)
     total = int(len(df)) if order is None else int(len(order))
     limit = max(0, int(limit))
     offset = max(0, int(offset))
@@ -4710,9 +4717,10 @@ def columns_categories(axis: str, column: str):
 
 @method("var.table")
 def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
-              query: str | None = None, columns: list | None = None):
-    """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``."""
-    return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns)
+              query: str | None = None, columns: list | None = None, tag: str | None = None):
+    """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``; ``tag``: only that
+    gene tag's genes."""
+    return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns, tag)
 
 
 # ---------------------------------------------------------------- gene labels

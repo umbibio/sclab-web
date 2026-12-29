@@ -21,6 +21,8 @@
     monoOf?: (v: Cell) => boolean;
     tip?: (v: Cell) => string;
     muted?: boolean;
+    /** a true/false column drawn as a check: "True" a check, "False" nothing */
+    check?: boolean;
     /** cells are buttons acting on the column; the tooltip */
     act?: string;
   }
@@ -99,6 +101,10 @@
   }
 </script>
 
+{#snippet mark(c: GridColumn, r: Cell[])}
+  {#if c.at >= 0 && r[c.at] === 'True'}<span class="tick" role="img" aria-label="True"><Icon name="check" size={14} /></span>{/if}
+{/snippet}
+
 <div class="scroll" bind:this={scroller} class:dim>
   <div role="table" aria-label={label} aria-rowcount={total} class="tbl" class:full>
     <div role="row" class="row head" style="grid-template-columns:{grid}">
@@ -137,7 +143,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{#if c.check}{@render mark(c, r)}{:else}{cellText(c, r)}{/if}</span>
             {/each}
           </button>
         {:else}
@@ -165,6 +171,11 @@
 </div>
 
 <style>
+  .tick {
+    display: inline-flex;
+    vertical-align: middle;
+    color: var(--sc-ink-2);
+  }
   .scroll {
     flex: 1 1 auto;
     min-height: 0;

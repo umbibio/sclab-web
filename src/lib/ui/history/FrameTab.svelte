@@ -20,6 +20,7 @@
   import GeneLabelsBar from './GeneLabelsBar.svelte';
   import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
   import { viewerMode } from '../../viewer/mode';
+  import { PERIODIC_COLUMN } from '../../timeGenes';
   import { pickEntity } from '../results/actions';
 
   let { frame }: { frame: Frame } = $props();
@@ -92,6 +93,7 @@
         right: c.kind === 'number',
         mono,
         text: fmt,
+        check: frame === 'var' && c.name === PERIODIC_COLUMN,
         act: frame === 'obs' && i > 0 ? `Color by ${c.name}` : undefined,
       };
     });
@@ -109,7 +111,7 @@
     if (!shown) return '';
     const parts: string[] = [];
     if (total > PAGE) parts.push(`Rows ${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}`);
-    else if (view.q.trim()) parts.push(`${fmtInt(total)} of ${fmtCount(all, 'row')}`);
+    else if (view.q.trim() || tables.genesTag(frame) !== null) parts.push(`${fmtInt(total)} of ${fmtCount(all, 'row')}`);
     else parts.push(fmtCount(total, 'row'));
     if (nShown < nCols) parts.push(`${fmtInt(nShown)} of ${fmtCount(nCols, 'column')}`);
     if (view.sort !== null) parts.push(`sorted by ${view.sort}`);

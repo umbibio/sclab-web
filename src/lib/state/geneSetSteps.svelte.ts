@@ -24,6 +24,7 @@ import {
 } from '../geneSetSteps';
 import { defaultName, speciesName } from '../enrichmentNames';
 import { genomeById } from '../genomes';
+import { tagName } from '../timeGenes';
 import { componentView, isCollection, withoutTables, type GeneSet, type GeneSetCollection, type Reference } from '../references';
 import { dataset } from './dataset.svelte';
 import { openEnrichment } from './enrichmentView.svelte';
@@ -281,10 +282,13 @@ const hash = (s: string) => {
 };
 
 const NS_ORDER: Record<string, number> = { BP: 0, MF: 1, CC: 2 };
+const TAG_PREFIX = 'tag:';
 
 interface EnState {
   from: 'de' | 'lists';
   lists: Record<string, boolean>;
+  /** the gene tags ticked (Lists › Tags), by var column, with their genes once read */
+  tags: Record<string, string[] | null>;
   paste: string;
   pasted: string[];
   found: { found: number; n: number } | null;
@@ -320,6 +324,7 @@ class EnrichUi {
     const fresh: EnState = {
       from: 'de',
       lists: {},
+      tags: {},
       paste: '',
       pasted: [],
       found: null,
@@ -420,8 +425,44 @@ class EnrichUi {
     return ctx.comps.map((comp) => ({ comp, sets: plainSets().filter((s) => s.component === comp.genome && s.source.kind === 'custom') })).filter((g) => g.sets.length);
   }
   toggleList(key: string, id: string) {
+    if (id.startsWith(TAG_PREFIX)) return void this.toggleTag(key, id.slice(TAG_PREFIX.length));
     this.put(key, { lists: { ...this.of(key).lists, [id]: !this.of(key).lists[id] } });
     this.applyLists(key);
+  }
+  /** the dataset's gene tags as Lists rows: "Periodic genes" · "412 genes" */
+  tagRows(key: string): { id: string; name: string; n: number; on: boolean }[] {
+    const tags = this.of(key).tags;
+    return (dataset.summary?.gene_tags ?? []).map((t) => ({ id: TAG_PREFIX + t.column, name: tagName(t.column), n: t.n, on: t.column in tags }));
+  }
+  private async toggleTag(key: string, column: string) {
+    const tags = { ...this.of(key).tags };
+    if (column in tags) delete tags[column];
+    else tags[column] = null;
+    this.put(key, { tags });
+    this.applyLists(key);
+    if (column in tags) await this.readTag(key, column);
+  }
+  private async readTag(key: string, column: string) {
+    try {
+      const { genes } = await runtime.backend.call('genes.tagged', { column });
+      if (!(column in this.of(key).tags)) return;
+      this.put(key, { tags: { ...this.of(key).tags, [column]: genes } });
+      this.applyLists(key);
+    } catch {
+      /* the tick stays; the list counts once read */
+    }
+  }
+  /** the ticked tags read again (a step wrote a tag anew); a tag the dataset no longer has is unticked */
+  async refreshTags(key: string) {
+    const have = new Set((dataset.summary?.gene_tags ?? []).map((t) => t.column));
+    const tags = this.st[key]?.tags;
+    if (!tags || !Object.keys(tags).length) return;
+    const kept = Object.fromEntries(Object.entries(tags).filter(([c]) => have.has(c)));
+    if (Object.keys(kept).length !== Object.keys(tags).length) {
+      this.put(key, { tags: kept });
+      this.applyLists(key);
+    }
+    await Promise.all(Object.keys(kept).map((c) => this.readTag(key, c)));
   }
   setPaste(key: string, text: string) {
     this.put(key, { paste: text });
@@ -447,7 +488,8 @@ class EnrichUi {
     if (this.fromDe(key)) return this.contrastsOn(key).length;
     const s = this.of(key);
     const sets = this.listSets(refContext()).flatMap((g) => g.sets);
-    return sets.filter((x) => s.lists[x.id]).length + (s.found && s.found.found > 0 ? 1 : 0);
+    const tagged = Object.values(s.tags).filter((g) => g?.length).length;
+    return sets.filter((x) => s.lists[x.id]).length + tagged + (s.found && s.found.found > 0 ? 1 : 0);
   }
   /** gene_lists: {name: genes} under Gene lists, else none (the DE result's lists) */
   private applyLists(key: string) {
@@ -458,6 +500,7 @@ class EnrichUi {
     const s = this.of(key);
     const out: Record<string, string[]> = {};
     for (const x of this.listSets(refContext()).flatMap((g) => g.sets)) if (s.lists[x.id]) out[x.name] = [...x.genes];
+    for (const [column, genes] of Object.entries(s.tags)) if (genes?.length) out[tagName(column)] = [...genes];
     if (s.pasted.length) out['Pasted genes'] = [...s.pasted];
     steps.setValue(key, 'gene_lists', out);
   }
