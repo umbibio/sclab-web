@@ -25,7 +25,7 @@ The other method's options are recorded as None, as sclab's step records them.
 
 Run is off with, in order: no time record; no periodic one; no raw counts; a field out of range (`Check <field>`); no
 bin with 30 cells; fewer filled bins than 2 × harmonics + 2. These are the panel's, for new runs. A replay of History
-refuses only what sclab's step refuses (Bins above 100, `alpha` 0 and a time with no record run), so every entry plain
+refuses only what sclab's step refuses (Bins above 100, `alpha` 0 and a time with no record all run), so every entry plain
 sclab writes replays. An error of the run itself reads as one of the app's reasons, by sclab's `code`: `not_periodic`,
 `too_few_bins`, and `too_few_cells_per_bin` (`No bin has 30 cells · use fewer bins`, or, when only some are short, which
 a periodogram refuses, `Some bins have fewer than 30 cells · use fewer bins`). `step.panel_state` adds
