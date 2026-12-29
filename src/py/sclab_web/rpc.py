@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, periodic
+from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, pcs, periodic
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -138,6 +138,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
     periodic.add_steps(S.session)
+    pcs.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -558,6 +559,8 @@ def summary(adata=None, name=None) -> dict:
         "obsp": [str(k) for k in adata.obsp.keys()],
         "uns_keys": [str(k) for k in adata.uns.keys()],
         "history": hist,
+        "pc_subsets": pcs.subsets(adata, hist),
+        "graph_rep": pcs.graph_rep(adata),
         "lazy": False,
         # the time fields' columns (uns[column] with t_range) and the gene subsets (true/false var columns)
         "times": periodic.time_records(adata, hist),
@@ -2797,6 +2800,9 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         out["done"] = done
     elif step == periodic.STEP and (done := periodic.done(S.adata)):
         out["done"] = done
+    elif step == pcs.ENRICH_STEP and (key := (entry or {}).get("params", {}).get("key_added")):
+        n = pcs.significant(S.adata, key)
+        out["done"] = f"{pcs.ENRICH_TITLE} · {_n(n, 'significant term') if n else 'no significant terms'}"
     return out
 
 
@@ -3576,6 +3582,8 @@ def _find_results() -> list[dict]:
                         for c in t.columns if c not in ("contrast", "cell_identity")],
         })
     out.extend(_enrichment_results(hist, keys))
+    if (found := pcs.result_info(S.adata, hist)) is not None:
+        out.append(found)
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
     if (found := periodic.result_info(S.adata, hist)) is not None:
         out.append(found)
@@ -4111,7 +4119,7 @@ def _enrichment_frame(t):
     def lists(c):
         return pd.Series([v.split(";") if isinstance(v, str) and v else [] for v in t[c]], dtype=object).to_numpy()
 
-    names = t["list"].astype(str).to_numpy()
+    names = np.array([pcs.pole_name(n) or n for n in t["list"].astype(str)], dtype=object)  # "PC 3 +"
     directions = [d if d in ("up", "down") else None for d in t["direction"].astype(object)]
     gsea = t["method"].astype(str).to_numpy() == "gsea"
     df = pd.DataFrame({
@@ -4176,7 +4184,7 @@ def _enrichment_history(key: str, hist: list) -> tuple[int | None, dict]:
     """The last successful Enrichment entry that wrote ``key``: ``(index, entry)``, else ``(None, {})``."""
     for i in range(len(hist) - 1, -1, -1):
         h = hist[i]
-        if (h.get("step") == _ENRICHMENT_STEP and h.get("status", "success") == "success"
+        if (h.get("step") in (_ENRICHMENT_STEP, pcs.ENRICH_TITLE) and h.get("status", "success") == "success"
                 and (h.get("params") or {}).get("key_added") == key):
             return i, h
     return None, {}
@@ -4194,6 +4202,8 @@ def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
     collections = _collection_infos(step_params, table_params, table)
     shorts = " + ".join(dict.fromkeys(c["short"] for c in collections))
     default = " · ".join(x for x in ("Enrichment", method_.upper(), shorts) if x)
+    if h.get("step") == pcs.ENRICH_TITLE:
+        default = " · ".join(x for x in (pcs.ENRICH_TITLE, shorts) if x)
     params = {k: v for k, v in (step_params or table_params).items()
               if k not in ("collections", "gene_lists", "registry", "versions")}
     if not isinstance(params.get("background"), (str, type(None))):  # a list of genes
@@ -6118,6 +6128,31 @@ def pca_variance():
         raise LookupError("Run PCA first")
     ratio = np.asarray(pca["variance_ratio"], dtype=np.float64)
     return {"ratio": _round(ratio, 6), "cumulative": _round(np.cumsum(ratio), 6)}
+
+
+# the PCA view (pcs.py): computed on demand, nothing written
+
+
+def _history() -> list:
+    from sclab import read_step_history
+
+    return read_step_history(_adata())
+
+
+@method("pca.summary")
+def pca_summary():
+    """The PC list (variance, top genes) and the columns grid (protocol.ts PcaSummary)."""
+    return pcs.view(_adata(), _history())
+
+
+@method("pca.loadings")
+def pca_loadings(pc: int, n: int = 20):
+    return pcs.loadings(_adata(), pc, n)
+
+
+@method("pca.enrichment")
+def pca_enrichment(pc: int):
+    return pcs.enrichment(_adata(), _history(), pc)
 
 
 # ---------------------------------------------------------------- Guided Pseudotime
