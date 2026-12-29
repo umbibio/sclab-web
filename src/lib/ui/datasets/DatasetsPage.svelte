@@ -123,7 +123,7 @@
 {/snippet}
 
 {#snippet tags(row: DsRow)}
-  {#each statusTags(row.status, row.unsaved) as t (t.label)}
+  {#each statusTags(row.status, row.unsavedShown) as t (t.label)}
     <span class={tagClass(t.kind)}>
       {#if t.kind === 'unsaved'}<span class="dot" aria-hidden="true"></span>{/if}
       {#if t.kind === 'warn'}<Icon name="triangle-alert" size={14} />{/if}
@@ -270,7 +270,7 @@
                       {#if ld}
                         <span class="td tags loading sc-num" role="cell" data-dsp-status data-dsp-loading><Icon name="loader-circle" size={14} spin /><span class="ell">{START_TEXT.loading(ld.done, ld.total)}</span></span>
                       {:else}
-                        <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsaved).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
+                        <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsavedShown).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
                       {/if}
                       <span class="td when sc-num" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>

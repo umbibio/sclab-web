@@ -35,16 +35,17 @@ export const SESSION_TIMING = {
   SAVING_SHOW_MS: 2_000,
 } as const;
 
-/** Open question 1 (filters on Resume): restored filter cards select their cells again (the designer's default). false:
- *  they come back switched off (nothing ticked, bounds at the ends) until touched. */
-export const RESTORED_FILTERS_SELECT = true;
+/** Filters on Resume (the user's answer): restored filter cards come back switched off (nothing ticked, no bounds)
+ *  until touched, so nothing is selected. true: they would select their cells again. */
+export const RESTORED_FILTERS_SELECT = false;
 
-/** Open question 2 (Delete a session): "Delete its stored copies too" starts off (the designer's default). */
+/** Delete a session (the user's answer): "Delete its stored copies too" starts off. */
 export const DELETE_COPIES_DEFAULT = false;
 
-/** Open question 3: "Unsaved changes" stays beside "Session saved" (the designer's default). false: the export state
- *  reads "Not exported" / "Exported" instead. */
-export const UNSAVED_BESIDE_SAVED = true;
+/** "Unsaved changes" beside "Session saved" (the user's answer: not shown). false: the dataset switcher and the
+ *  Datasets page leave it out while the session is saved; it shows when not saved and with no session. The warnings
+ *  before data is lost keep their words. */
+export const UNSAVED_BESIDE_SAVED = false;
 
 /** Storage hint thresholds (spec §9): low under 2 GB left, or under twice the open datasets' stored size; full under
  *  1.1 × the next save. */

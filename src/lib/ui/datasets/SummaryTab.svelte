@@ -25,7 +25,7 @@
       <span class="lab">{T.status}</span>
       <span class="val">
         {#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}
-        {#each statusTags(row.status, row.unsaved) as t (t.label)}<span class="tag tag-{t.kind}">{t.label}</span>{/each}
+        {#each statusTags(row.status, row.unsavedShown) as t (t.label)}<span class="tag tag-{t.kind}">{t.label}</span>{/each}
       </span>
     </div>
     {#each dp.overview(row) as o (o.label)}

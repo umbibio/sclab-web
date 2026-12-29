@@ -49,7 +49,7 @@
 {#snippet statusTagsOf()}
   <span class="tagrow">
     {#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}
-    {#each statusTags(row.status, row.unsaved) as t (t.label)}
+    {#each statusTags(row.status, row.unsavedShown) as t (t.label)}
       <span class="tag tag-{t.kind}">
         {#if t.kind === 'unsaved'}<span class="dot" aria-hidden="true"></span>{/if}
         {#if t.kind === 'warn'}<Icon name="triangle-alert" size={14} />{/if}

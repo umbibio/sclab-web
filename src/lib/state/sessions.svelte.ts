@@ -243,7 +243,7 @@ class Sessions {
   async start(search = typeof location !== 'undefined' ? location.search : '') {
     if (this.started) return;
     this.started = true;
-    datasets.sessionHooks = { leaving: (r) => this.leaving(r), entered: (r, how) => this.entered(r, how) };
+    datasets.sessionHooks = { leaving: (r) => this.leaving(r), entered: (r, how) => this.entered(r, how), saved: () => this.showsSaved };
     this.lock.listen(() => void this.refresh());
     if (typeof window !== 'undefined') {
       const input = () => (this.lastInput = this.clock());
@@ -1099,14 +1099,15 @@ class Sessions {
       tabs.push(t);
     }
     if (tabs.length) plots.restoreTabs(tabs, current);
-    // the filter cards: they select their cells again (open question 1), a column the data lacks is named
+    // the filter cards come back switched off (RESTORED_FILTERS_SELECT), a column the data lacks is named; a drawn
+    // range stays behind the card's Reset
     const cards: FilterCard[] = [];
     for (const c of u.filters) {
       if (!selection.column(c.column)) {
         missing(c.column);
         continue;
       }
-      cards.push(RESTORED_FILTERS_SELECT ? c : c.t === 'num' ? { ...c, lo: c.init?.[0] ?? null, hi: c.init?.[1] ?? null } : { ...c, values: [] });
+      cards.push(RESTORED_FILTERS_SELECT ? c : c.t === 'num' ? { ...c, lo: null, hi: null } : { ...c, values: [] });
     }
     if (cards.length) selection.replace(cards, []);
     // a restore: what the data lacks falls back to the defaults quietly (the log says what)
@@ -1489,6 +1490,11 @@ class Sessions {
     if (this.saveError) return 'unsaved';
     if (this.hint) return 'low';
     return 'saved';
+  }
+
+  /** The top bar says the session is saved, or is saving it with no failed save behind. */
+  get showsSaved(): boolean {
+    return this.saveState !== 'hidden' && !this.saveError;
   }
 
   saveLine(clockNow: number): string {
