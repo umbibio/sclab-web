@@ -6,7 +6,8 @@
      legend beside it when `legend`. Hover shows the numbers; a click on a dot or a gene acts like a table click
      (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl.
      The groups shown follow the result view's Rows choice (DotRowsMenu). mini: a caption counts them and opens the full
-     plot (`onopen`), and a row's label names its group on hover (labels are thinned when rows are short). -->
+     plot (`onopen`). A group's label names its group on hover (labels are thinned when rows are short, cut when groups run
+     across), on touch a tap names it a moment; the canvas's accessible description lists the groups ("Groups: …"). -->
 <script lang="ts">
   import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
@@ -22,6 +23,7 @@
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
   import { steps } from '../../state/steps.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
+  import { GROUP_LABELS_TEXT, LABEL_TAP_MS } from '../../plot/cutLabel';
 
   let {
     resultKey,
@@ -152,8 +154,10 @@
   let w = $state(0);
   let h = $state(0);
   let hover = $state<{ gi: number; ci: number } | null>(null);
-  /** mini: the row label under the pointer */
-  let rowTip = $state<{ name: string; top: number } | null>(null);
+  /** the group label under the pointer (its full name: a label may be cut or thinned) */
+  let rowTip = $state<{ name: string; left: number; top: number } | null>(null);
+  let tapT: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(tapT));
   let pointer = $state(false);
   // other rows: what was under the pointer is elsewhere
   $effect(() => {
@@ -217,7 +221,8 @@
     const t = { ...dotTheme(canvas), show: (g: string) => geneLabels.short(g) };
     const ctx = measurer();
     if (!ctx) return null;
-    const lay = dotLayout(ctx, M, 0, 0, mini, swap, t);
+    // full: the box's height as the live figure has it (the group labels' band is a share of it)
+    const lay = dotLayout(ctx, M, 0, mini ? 0 : h, mini, swap, t);
     const fw = lay.cw + 16 + LEGEND_W;
     const fh = Math.max(lay.ch, LEGEND_H + 8);
     const fig: DotDraw = { w: fw, h: fh, L: { ...lay, W: fw, H: fh }, M, scale, selGene: selected, selGroups, hover: null, legend: true, theme: t };
@@ -234,8 +239,9 @@
     const { x, y } = local(e);
     const t = dotTarget(L, x, y);
     pointer = !!t;
-    // mini draws the genes on x: a row label is a group
-    rowTip = mini && t?.kind === 'group' ? { name: t.name, top: Math.max(2, Math.round(y - 12)) } : null;
+    clearTimeout(tapT);
+    // a group's label: a row's (left), or a column's (groups across)
+    rowTip = t?.kind === 'group' ? { name: t.name, left: L.genesOnX ? L.gx + 4 : Math.round(x + 12), top: Math.max(2, Math.round(y - 12)) } : null;
     const next = t?.kind === 'cell' ? { gi: t.gi, ci: t.ci } : null;
     if (next?.gi !== hover?.gi || next?.ci !== hover?.ci) {
       hover = next;
@@ -243,9 +249,12 @@
     }
   }
 
-  function leave() {
+  function leave(e?: Event) {
+    clearTimeout(tapT);
+    // touch: a tapped label's name stays a moment (the finger's lift leaves the canvas)
+    if (e instanceof PointerEvent && e.pointerType === 'touch' && rowTip) tapT = setTimeout(() => (rowTip = null), LABEL_TAP_MS);
+    else rowTip = null;
     hover = null;
-    rowTip = null;
     pointer = false;
     if (results.hoverGene !== null) results.hoverGene = null;
   }
@@ -280,20 +289,34 @@
     return rowsCaption(rows.mode, rows.kept.length, shown.groups.length, !!L && labelsHidden(L, selected, selGroups));
   });
   const aria = $derived(shown ? `Dot plot, ${fmtCount(shown.genes.length, 'gene')} by ${shown.groupby}` : 'Dot plot');
+  /** the accessible description: the groups drawn, by their full names */
+  const groupsText = $derived(vis ? GROUP_LABELS_TEXT.groups(vis.groups) : '');
+  const uid = $props.id();
 </script>
 
 <div class="dot" class:full={!mini}>
   <div class="main">
   <div class="wrap" bind:this={wrap} aria-busy={loading} onscroll={leave}>
     <div class="inner">
-      <canvas bind:this={canvas} aria-label={aria} class:pick={pointer} style="width:{L?.W ?? 0}px;height:{L?.H ?? 0}px" onpointermove={move} onpointerleave={leave} onclick={click}></canvas>
+      <canvas
+        bind:this={canvas}
+        aria-label={aria}
+        aria-describedby={groupsText ? `${uid}-groups` : undefined}
+        class:pick={pointer}
+        style="width:{L?.W ?? 0}px;height:{L?.H ?? 0}px"
+        onpointermove={move}
+        onpointerdown={(e) => e.pointerType === 'touch' && move(e)}
+        onpointerleave={leave}
+        onclick={click}
+      ></canvas>
+      {#if groupsText}<span id="{uid}-groups" class="visually-hidden" data-groups-desc>{groupsText}</span>{/if}
       {#if tip}
         <div class="tip" role="tooltip" style={tip.style}>
           <strong title={geneLabels.tip(tip.gene)}>{geneLabels.short(tip.gene)}</strong>
           {#each tip.lines as l (l)}<span>{l}</span>{/each}
         </div>
       {:else if rowTip}
-        <div class="tip" role="tooltip" style="left:{(L?.gx ?? 0) + 4}px;top:{rowTip.top}px">{rowTip.name}</div>
+        <div class="tip" role="tooltip" style="left:{rowTip.left}px;top:{rowTip.top}px">{rowTip.name}</div>
       {/if}
     </div>
     {#if note}<p class="note danger"><NeedsLoad message={note} /></p>{:else if none}<p class="note">{ROWS_TEXT.none}</p>{/if}

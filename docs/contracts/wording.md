@@ -89,14 +89,24 @@ The error's type (`FileIncomplete`) is not shown.
 
 | When | Text |
 | --- | --- |
-| the dialog | `Open this dataset?` · the name · `1.2 GB` or `Size unknown` · `From <host>` |
+| the dialog | `Open this dataset?` · the link's title (body text, cut at 80 characters) over the name (muted, mono), or the name alone · `1.2 GB` or `Size unknown` · `From <host>` |
+| the dialog, a link with roles (muted, layer names mono, the step's role names in lower case) | `Layer roles · X: log-normalized · raw: raw counts` |
+| the dialog, a link with more than one `open` (muted; the count of `open`s) | `Only the first of 3 datasets opens for now` |
+| after Open, every link role accepted | `Layer roles set from the link` with `Change` (toast) |
+| a link role the data contradicts (its row in Layer roles, amber) | `<role> doesn't fit <layer> · <reason>` (`counts doesn't fit X · not whole numbers`) |
+| a basis, color or layer of the link the dataset lacks | `Not in this dataset: X_tsne, celltype` (the view links' note; at most 5 names, each cut to 40 characters, then `and 2 more`) |
+| once open, `roles`, `basis` or `color` not valid (the names of those dropped; as the note above) | `Ignored from the link: roles, color` |
+| a link over 8,000 characters (Close only) | `Link too long · at most 8,000 characters` |
 | not https | `Only https addresses can be opened` |
+| a host the reader refuses (private, loopback, a wildcard DNS service, the deploy's list; a user name or password), before any request | `Can't show data from <host> · this host is blocked` (the viewer's words) |
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
 | a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
 
 No file type is refused from the address: any https address that isn't an `.h5ad` or `.h5` is checked as a Zarr store
-after Open.
+after Open, then, when there is none, as a file (an API's download link). The reasons in a refused role's note are the
+Layer roles step's own (`not whole numbers`, `whole numbers`, `negative values`, `not log-normalized`, `no negative
+values`).
 
 ## The viewer tier
 
@@ -180,3 +190,14 @@ are `CHECK_ALL_TEXT` in `src/lib/checkAll.ts`.
 | right after the label, disabled options counted too | `3 of 12` |
 | at the line's right, two buttons (the `·` is text); off when it would change nothing (`aria-disabled`, still focusable) | `All` · `None` |
 | their accessible names | `Select all <label>` · `Clear <label>` |
+
+## Group labels (app and embed)
+
+Build spec: HANDOFF "Group labels in the app's violin, box and strip plots" (2026-12-28); the text is
+`GROUP_LABELS_TEXT` in `src/lib/plot/cutLabel.ts` (the embed's `EMBED_TEXT.groupNames` is the same function).
+
+| Where | Text |
+| --- | --- |
+| a plot's accessible description (1D violins and strips, the Genes tab's violins, the dot plot; the embed's too) | `Groups: T cells, B cells, NK` · past 50 names `Groups: <50 names> and 12 more` |
+| a cut label: hover, or a tap on touch (shown a moment) | the group's full name |
+| a cut label as drawn | start and end around `…` (`gametoc…_HR2`) · labels one plot's cut makes alike (or that could read as each other's names): split elsewhere (`gametocyte_ma…A`, `gametocyte_fe…A`), else the end alone (`…R1_replicate_A`), the start alone (`gametocyte_ma…`), the part where they differ (`…HR1_…`) · every group label (1D violins, the Genes tab's and the embed's, the dot plot's groups and bracket names) through the same cut · the dot plot's names over gene brackets: the same cut, -45° when a bracket keeps under 6 characters |

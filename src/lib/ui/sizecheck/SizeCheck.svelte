@@ -250,7 +250,7 @@
         <section class="sec expr" aria-labelledby="sc-expr-title">
           <h3 id="sc-expr-title">{SECTION_TITLE}</h3>
           <p class="cap">{INTRO}</p>
-          <RolesTable matrices={expr.layers} hasX={expr.has_x} {form} rawOther={expr.raw_other ?? null} prefix="size-roles" onchange={(f) => (p.expression = f)} />
+          <RolesTable matrices={expr.layers} hasX={expr.has_x} {form} rawOther={expr.raw_other ?? null} refused={p.refused ?? {}} prefix="size-roles" onchange={(f) => (p.expression = f)} />
         </section>
       {/if}
 

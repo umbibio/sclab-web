@@ -44,6 +44,8 @@ export interface Pending {
   /** the size check's Layer roles section (`info.expression.show`): each matrix's role and Analyze with; Open sends it
    *  (expression.choiceOf). Absent: the section doesn't show, Open sends nothing new. */
   expression?: RolesForm | null;
+  /** a link's roles the data contradicts (`?open=…&roles=`, state/urlArgs): each refused row's note in the section */
+  refused?: Record<string, string>;
 }
 
 export function sourceName(src: DatasetSource): string {

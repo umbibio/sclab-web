@@ -1,14 +1,18 @@
 """Layer roles: what X and each layer of a file hold, which matrix the analysis reads ("Analyze with") and which holds
 the raw counts. Roles are inferred cautiously (``infer_roles``): X alone from its content; otherwise only a layer whose
-name and content agree, alone in its role (X and adata.raw never); the rest stay unset for the user. An open with no
-dialog applies the confident ones (``plan``). adata.raw with X's genes is a row too: a role makes it a layer.
+name and content agree, alone in its role (X and adata.raw never by name); two layouts by content alone (CELLxGENE's:
+integer counts in adata.raw and log data in X; integer counts in X next to velocity layers only); the rest stay unset
+for the user. An open with no dialog applies the confident ones (``plan``). adata.raw with X's genes is a row too: a
+role makes it a layer.
 
 - detection: the kind of X and of each layer, from a sample of rows read cheaply (h5py / zarr slices for a file not
   opened yet, the matrix itself once in memory): "counts" (non-negative integers), "lognorm_reversible" (log1p of
   counts scaled per cell: expm1 of a row divided by its smallest value, or that value over k = 2..5, gives whole
-  numbers), "lognorm" (non-negative, non-integer, expm1 row sums near-constant) and "other" (negatives: scaled; or
-  anything else). ``dataset.inspect`` reports it (``file_info``) with the inferred roles, for files not saved by
-  sclab with more than one matrix or whose X isn't raw counts (the size check's "Layer roles");
+  numbers), "lognorm" (non-negative, non-integer, expm1 row sums near-constant, or under a shared ceiling:
+  ``_under_ceiling``; or the same of log2(1 + y), ``log_base`` 2) and "other" (negatives: scaled; normalized but not
+  logged: values past 16, row sums themselves near-constant as proportions', or none past 1; or anything else).
+  ``dataset.inspect`` reports it (``file_info``) with the inferred roles, for files not saved by sclab with more than
+  one matrix or whose X isn't raw counts (the size check's "Layer roles");
 - the roles at open (``dataset.open`` / ``view`` / ``load``'s ``roles`` and ``analyze``, ``apply_roles``): each
   matrix is Raw counts, Log-normalized, Scaled or Ignore; Analyze with names the matrix X is: a layer becomes X as a
   reference (nothing is copied; the file's X, if any, is kept as the layer "X_file"). The Raw counts one is the
@@ -86,6 +90,16 @@ _TOL_MAX = 0.01  # never more: past it float32 can't tell whole counts from frac
 _MAX_K = 5  # a cell's smallest value may be up to 5 counts
 _REVERSIBLE_MIN = 0.5  # fraction of the sampled cells that must invert for "lognorm_reversible"
 _SUM_SPREAD = 0.01  # expm1 row sums within 1% of their median: near-constant
+# the ceiling rule (_under_ceiling): log1p of counts normalized per cell to a target, then genes dropped (CELLxGENE keeps
+# only its reference genes) or the counts not whole (ambient-corrected): expm1 row sums at or below a shared ceiling
+_LOG_MAX = 16.0  # largest value of log data: ln(1 + 1e6) = 13.8 at CPM scale; CPM, TPM or counts themselves go past it
+_LOG_TOP_MIN = 2.0  # log data normalized to a target of 100 or more has values past ln(1 + 6.4); data in [0, 1] doesn't
+_CEIL_Q = 90  # the ceiling: the 90th percentile of the row sums ...
+_CEIL_OVER = 0.01  # ... with no row more than 1% above it (at least a tenth of the cells sit at the target) ...
+_CEIL_FLOOR = 0.5  # ... and none below half of it ...
+_CEIL_MIN = 100.0  # ... at a target of 100 or more
+_LN2 = 0.6931471805599453
+_LINEAR_TOP = 1.0  # no value past 1 (proportions, data in [0, 1]): not log data without the exact inversion
 
 AUTO = object()  # a parameter not given
 
@@ -147,26 +161,78 @@ def _classify_csr(data, indptr) -> dict:
     import numpy as np
 
     data, indptr = _nonzero_csr(data, indptr)
-    n = len(indptr) - 1
     if data.size == 0:
         return {"kind": "counts"}  # all zeros
     if not np.all(np.isfinite(data)) or np.any(data < 0):
         return {"kind": "other", "negative": bool(np.any(data < 0))}
     if np.all(data == np.floor(data)):
         return {"kind": "counts"}
+    # log data has values up to _LOG_MAX; past it (CPM, TPM, counts scaled but not logged) expm1 overflows and the
+    # tests below would pass on infinities: not log data
+    top = float(data.max())
+    # normalized but not logged (proportions: counts / total; data in [0, 1]): the row sums themselves near-constant,
+    # or no value past 1. Not log data unless the exact inversion says so (log1p of proportions inverts)
+    linear = top <= _LINEAR_TOP or _sums_constant(np.add.reduceat(data, indptr[np.flatnonzero(np.diff(indptr))]))
+    if top <= _LOG_MAX:
+        frac, sums, constant, target = _log_facts(data, indptr)
+        if frac >= _REVERSIBLE_MIN:
+            return {"kind": "lognorm_reversible", "reversible_fraction": round(frac, 4), "target_sum": target}
+        if linear:
+            return {"kind": "other"}
+        if constant:
+            return {"kind": "lognorm", "target_sum": target}
+        if top >= _LOG_TOP_MIN and _under_ceiling(sums):
+            return {"kind": "lognorm", "target_sum": None}
+    # log2(1 + y) (scater's logNormCounts, Bioconductor's logcounts): the same tests on its natural-log equivalent,
+    # ln(1 + y) = v * ln 2. Never "lognorm_reversible": Rebuild counts inverts with expm1
+    top2 = top * _LN2
+    if top2 <= _LOG_MAX and not linear:
+        frac2, sums2, constant2, _ = _log_facts(data * _LN2, indptr)
+        if frac2 >= _REVERSIBLE_MIN or constant2 or (top2 >= _LOG_TOP_MIN and _under_ceiling(sums2)):
+            return {"kind": "lognorm", "target_sum": None, "log_base": 2}
+    return {"kind": "other"}
+
+
+def _log_facts(data, indptr):
+    """For data taken as log1p of scaled counts: the fraction of rows that invert exactly, the expm1 row sums (rows with
+    values), whether they are near-constant, and the target sum then (else None)."""
+    import numpy as np
+
+    n = len(indptr) - 1
     _, exact = invert_rows(data, indptr)
     frac = float(exact.mean()) if n else 0.0
-    counts = np.diff(indptr)
-    rows = np.flatnonzero(counts)
+    rows = np.flatnonzero(np.diff(indptr))
     sums = np.add.reduceat(np.expm1(data), indptr[rows]) if rows.size else np.zeros(0)
+    constant = _sums_constant(sums)
+    return frac, sums, constant, (_nice(float(np.median(sums))) if constant else None)
+
+
+def _sums_constant(sums) -> bool:
+    """Row sums (rows with values) within _SUM_SPREAD of their median."""
+    import numpy as np
+
     med = float(np.median(sums)) if sums.size else 0.0
-    constant = med > 0 and float(sums.max() - sums.min()) <= _SUM_SPREAD * med
-    target = _nice(med) if constant else None
-    if frac >= _REVERSIBLE_MIN:
-        return {"kind": "lognorm_reversible", "reversible_fraction": round(frac, 4), "target_sum": target}
-    if constant:
-        return {"kind": "lognorm", "target_sum": target}
-    return {"kind": "other"}
+    return med > 0 and float(sums.max() - sums.min()) <= _SUM_SPREAD * med
+
+
+def _under_ceiling(sums) -> bool:
+    """The expm1 row sums sit at or below a shared ceiling: log1p of counts normalized per cell to a target T, then some
+    genes dropped (CELLxGENE keeps its reference genes only; others drop mitochondrial genes) and the counts not whole
+    (ambient-corrected) or the values rounded, so neither the exact inversion nor the 1% spread holds. Then each sum
+    is T times the share of counts kept: never above T, and T itself for every cell that lost nothing.
+
+    The rule: the ceiling C, the 90th percentile of the sums, is 100 or more; no sum is more than 1% above C (a tenth
+    of the cells or more sit at the target); none is below C / 2. The caller also asks the largest value to be in log
+    range (2 to 16). Sound because each part rules out a look-alike: counts, CPM or TPM (and their fractions) have
+    values past 16; expm1 of anything not log data (sqrt counts, imputed or scaled values) gives sums that follow the
+    cells' depths, a spread with a tail on top, not a pile-up under a ceiling; proportions or [0, 1] data sum below
+    100 or have no value past 2."""
+    import numpy as np
+
+    if sums.size < 10 or not np.all(np.isfinite(sums)):
+        return False
+    c = float(np.percentile(sums, _CEIL_Q))
+    return c >= _CEIL_MIN and float(sums.max()) <= c * (1 + _CEIL_OVER) and float(sums.min()) >= _CEIL_FLOOR * c
 
 
 def _nice(x: float) -> float:
@@ -393,8 +459,8 @@ def infer_roles(entries: list[dict]) -> dict:
     """The roles inferred cautiously, ``{name: role}`` for the confident ones only; each entry gets ``hint`` ("name":
     its name and content agree; "content": X alone) or ``conflict`` (the amber text). X alone: integer X Raw counts,
     log-normalized X Log-normalized. More than one matrix: a layer gets a role when its name hints it, its content
-    fits, and no other layer's does; X and adata.raw never (no name). Unknown names, velocity layers, conflicts and
-    ties: unset."""
+    fits, and no other layer's does; X and adata.raw never by name. Unknown names, velocity layers, conflicts and
+    ties: unset. Then two rules from content alone (``_content_roles``, hint "content")."""
     for e in entries:
         e.pop("hint", None)
         e.pop("conflict", None)
@@ -416,7 +482,33 @@ def infer_roles(entries: list[dict]) -> dict:
         if len(agree) == 1:
             out[agree[0]["name"]] = role
             agree[0]["hint"] = "name"
+    _content_roles(entries, out)
     return out
+
+
+def _content_roles(entries: list[dict], out: dict) -> None:
+    """Roles from content, next to other matrices, added to ``out`` (hint "content"):
+
+    - CELLxGENE's layout: adata.raw (X's genes) holds integer counts, X is log-normalized and not integer, and no
+      matrix is Raw counts by name: adata.raw Raw counts, and X Log-normalized unless a layer is by name;
+    - integer counts in X, nothing inferred by name, and no other matrix holds integer counts but velocity layers
+      (spliced, unspliced, ambiguous, matrix: scVelo's): X Raw counts."""
+    x = next((e for e in entries if e["name"] == "X"), None)
+    if x is None:
+        return
+    taken = set(out.values())
+    raw = next((e for e in entries if e.get("raw")), None)
+    if raw is not None and "counts" not in taken and _fits(raw, "counts") and not _fits(x, "counts") and _fits(x, "lognorm"):
+        out[raw["name"]] = "counts"
+        raw["hint"] = "content"
+        if "lognorm" not in taken:
+            out["X"] = "lognorm"
+            x["hint"] = "content"
+        return
+    others = [e for e in entries if e is not x and e["kind"] == "counts" and name_hint(e["name"]) != "velocity"]
+    if not out and _fits(x, "counts") and not others:
+        out["X"] = "counts"
+        x["hint"] = "content"
 
 
 def suggest_roles(entries: list[dict]) -> dict:
@@ -1213,14 +1305,18 @@ def current_roles(step) -> dict:
 
 
 def roles_panel(step) -> dict:
-    """The Layer roles panel's extras: each matrix with its detected kind, and whether the dataset is view only."""
+    """The Layer roles panel's extras: each matrix with its detected kind (and whether it has negative values: a link's
+    roles are checked against them, urlArgs), whether the dataset is view only, whether it has an X, and whether roles
+    are recorded for it (``recorded``: a link's roles are not used then; a store written by sclab.io.write_web_zarr
+    counts as saved by sclab but records none)."""
     info = _info(step)
     rec = (note(step.parent.dataset.adata) or {}).get("roles") or {}
-    keys = ("name", "kind", "label", "raw")
+    keys = ("name", "kind", "label", "raw", "negative")
     out = {"matrices": [{k: e[k] for k in keys if k in e}
                         | ({k: e[k] for k in ("hint", "conflict") if k in e} if e["name"] not in rec else {})
                         for e in info["layers"]],
-           "pending": pending(step.parent.dataset.adata)}
+           "pending": pending(step.parent.dataset.adata), "has_x": bool(info.get("has_x")),
+           "recorded": note(step.parent.dataset.adata) is not None}
     if info.get("raw_other"):
         out["raw_other"] = info["raw_other"]
     return out

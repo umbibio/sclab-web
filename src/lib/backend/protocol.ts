@@ -135,6 +135,9 @@ export interface DatasetSummary {
   obsm: ObsmEntry[];
   obsp: string[];
   uns_keys: string[];
+  /** the dataset info field `default_embedding` (top-level uns, a CELLxGENE field): the obsm key shown first, when it is
+   *  a non-empty string (plots.autoDataKey checks it names an embedding of 2 or more components) */
+  default_embedding?: string;
   history: HistoryEntry[];
   /** opened lazily (a Zarr through `dataset.view`, sclab's lazy Session): everything read but X and the layers (view
    *  only until `dataset.load`); absent or false for a dataset read whole */
@@ -1127,8 +1130,9 @@ export interface PanelState {
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
   combined?: { rule: string; methods: string[] } | null;
-  /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind; the dataset is view only */
-  layer_roles?: { matrices: RoleMatrix[]; pending: boolean; raw_other?: RawOther };
+  /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind (`negative`: it has negative values);
+   *  `pending`: the dataset is view only; `has_x`; `recorded`: roles are recorded for it (a link's are not used) */
+  layer_roles?: { matrices: (RoleMatrix & { negative?: boolean })[]; pending: boolean; raw_other?: RawOther; has_x?: boolean; recorded?: boolean };
   /** Transform layer (rpc, `transform_layer`): the note under Rebuild counts ("6,558 of 8,057 cells exact · the rest
    *  rounded"), the amber "Source isn't raw counts", "Adds about 320 MB", and why Rebuild counts is off for the source
    *  ("Needs a reversible log-normalized layer"; null: it isn't) */
@@ -2640,7 +2644,8 @@ export interface BackendErrorInfo {
    *  server answers, but not to this page's origin), 'KernelAuth' (under a JupyterHub: signed out), 'KernelServerStopped' (the
    *  JupyterHub server stopped),
    *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
-   *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
+   *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel); a link's download: 'LinkUnreachable'
+   *  (its message the whole line, "Can't reach <host> · …") */
   type: string;
   message: string;
   traceback?: string;

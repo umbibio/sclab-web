@@ -91,6 +91,7 @@ assert(s.roles_pending === true && !s.lazy && s.open_warnings?.[0] === 'Set laye
 // adata.raw with X's genes: a row; a role makes it a layer
 const ri = await call('dataset.inspect', { path: '/data/withraw.h5ad' });
 assert(JSON.stringify(ri.expression.layers.map((e) => [e.name, e.kind, !!e.raw])) === JSON.stringify([['X', 'lognorm_reversible', false], ['raw', 'counts', true]]), 'adata.raw: a row');
+assert(JSON.stringify(ri.expression.roles) === JSON.stringify({ raw: 'counts', X: 'lognorm' }) && ri.expression.analyze === 'X', `CELLxGENE's layout suggested from content: ${JSON.stringify(ri.expression.roles)}`);
 s = await call('dataset.open', { path: '/data/withraw.h5ad', name: 'withraw.h5ad', roles: { X: 'lognorm', raw: 'counts' }, analyze: 'X' });
 assert(s.expression.counts_layer === 'raw' && py.runPython('import sclab_web.rpc as r; r.S.adata.layers["raw"] is r.S.adata.raw.X'), 'adata.raw as the Raw counts layer');
 assert((await call('session.code', {})).code.includes('adata.layers["raw"] = adata.raw.X'), 'code: adata.raw as a layer');

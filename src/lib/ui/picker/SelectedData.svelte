@@ -303,8 +303,13 @@
   {:else if err}
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
-      <!-- FileIncomplete's message is the whole sentence (hdf5Header.ts) -->
-      <span><strong>Can't open</strong> · {err.type === 'FileIncomplete' ? '' : `${err.type}: `}{err.message}</span>
+      <!-- FileIncomplete's message is the whole sentence (hdf5Header.ts); LinkUnreachable's is the link check's words
+           ("Can't reach <host> · …", worker.ts download) -->
+      {#if err.type === 'LinkUnreachable'}
+        <span>{err.message}</span>
+      {:else}
+        <span><strong>Can't open</strong> · {err.type === 'FileIncomplete' ? '' : `${err.type}: `}{err.message}</span>
+      {/if}
     </div>
   {/if}
 

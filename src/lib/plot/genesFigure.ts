@@ -6,7 +6,7 @@ import type { GenesOpts } from '../state/genes';
 import { readTheme } from './colormaps';
 import { SvgCanvas, estimateWidth } from './svgCanvas';
 import type { AxisScale } from './scale';
-import { AXIS_W, scaleModel, catModel, drawAxis, drawCat, drawNum, geometry, numModel, yScale, type CatModel, type GenesGeo, type GenesTheme, type NumModel } from './genesDraw';
+import { AXIS_W, scaleModel, catModel, drawAxis, drawCat, drawNum, labeledGeometry, numModel, yScale, type CatModel, type GenesGeo, type GenesTheme, type NumModel } from './genesDraw';
 
 /** What a Genes figure shows (a tab's or a pinned view's settings). */
 export interface GenesFig {
@@ -112,7 +112,7 @@ export function drawGenesFigure(
   H: number,
   scale = 1,
 ): number {
-  const G: GenesGeo = geometry(m, Math.max(120, W - AXIS_W), H);
+  const G: GenesGeo = labeledGeometry(ctx, th, m, Math.max(120, W - AXIS_W), H);
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   paintGenes(ctx, th, bg, m, G, f, layerLabel, H);
@@ -201,7 +201,8 @@ export function genesSvg(
   return svg.svg(w, leg.top + H);
 }
 
-/** The figure's width for a `W` x `H` box (a chart with many groups is wider). */
-export function genesFigureWidth(m: CatModel | NumModel, W: number, H: number): number {
-  return AXIS_W + geometry(m, Math.max(120, W - AXIS_W), H).cw;
+/** The figure's width for a `W` x `H` box (a chart with many groups is wider; -45° labels keep room on the left),
+ *  measured with `ctx` as drawGenesFigure draws it. */
+export function genesFigureWidth(ctx: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, th: GenesTheme, m: CatModel | NumModel, W: number, H: number): number {
+  return AXIS_W + labeledGeometry(ctx, th, m, Math.max(120, W - AXIS_W), H).cw;
 }
