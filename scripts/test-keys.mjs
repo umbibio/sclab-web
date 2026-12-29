@@ -263,8 +263,9 @@ for (const f of ['src/lib/ui/history/FrameTab.svelte', 'src/lib/ui/results/Resul
   ok(/isModClick\(/.test(read(f)) && !/ctrlKey \|\| e\.metaKey|metaKey \|\| e\.ctrlKey/.test(read(f)), `${f}: a click that opens takes Mod (isModClick)`);
 for (const f of ['src/lib/ui/plot/Dist1D.svelte', 'src/lib/ui/results/ResultView.svelte']) ok(/opOf\(/.test(read(f)), `${f}: a click that selects takes the modifiers (opOf)`);
 const cp = read('src/lib/ui/plot/CellPlot.svelte');
-ok(/legendPick\(/.test(cp) && /onpointerenter=\{\(\) => \(hoverCat = k\)\}/.test(cp) && /legendRow\(NA_CAT, NA_VALUE, legend\.na/.test(cp) && !/toggleHighlight/.test(cp + read('src/lib/state/plots.svelte.ts')), 'legend: hover highlights, click selects; the old Mod+click highlight is gone');
+ok(/legendPick\(/.test(cp) && /onpointerenter=\{\(\) => hoverRow\(k\)\}/.test(cp) && /onfocus=\{\(\) => hoverRow\(k\)\}/.test(cp) && /legendRow\(NA_CAT, NA_VALUE, legend\.na/.test(cp) && !/toggleHighlight/.test(cp + read('src/lib/state/plots.svelte.ts')), 'legend: hover highlights, click selects; the old Mod+click highlight is gone');
 ok(!/Click: highlight|\+click: add|\+click: toggle/.test(cp), 'legend: the old tooltip text is gone');
+ok(/naNotDrawn = \$derived\(grouped && !strip\)/.test(cp) && /if \(k !== NA_CAT \|\| !naNotDrawn\) hoverCat = k/.test(cp) && /k === NA_CAT && naNotDrawn \? NA_VIOLINS_TIP/.test(cp), 'violins: the NA row highlights nothing, its tooltip says why');
 ok(/this\.mode = dragMode\(e\)/.test(read('src/lib/plot/gl3d.ts')) && /wheelZoom\(e\)/.test(read('src/lib/plot/gl3d.ts')), '3D: the drag and wheel come from dragMode / wheelZoom');
 ok(!/\+drag or scroll to zoom/.test(cp), '3D hint: no Mod+drag zoom');
 ok(!/altKey/.test(read('src/lib/ui/workflows/WorkflowsPage.svelte')) && !/e\.altKey \|\| \(e\.key/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'no Alt+←/→ reorder');

@@ -8,6 +8,7 @@
 import { saveText } from '../download';
 import { libRef } from '../files';
 import {
+  annotationById,
   derivedBuildRegex,
   genomeById,
   newId,
@@ -53,6 +54,7 @@ import {
 import { datasets } from './datasets.svelte';
 import { datasetsPage } from './datasetsPage.svelte';
 import { files } from './files.svelte';
+import { FindGenes } from './geneFind.svelte';
 import { genomeStore } from './genomes.svelte';
 import { library, readAnnotation, type ReadAnnotation } from './references.svelte';
 import { toErrorInfo } from './runtime.svelte';
@@ -385,6 +387,10 @@ export class SetDraft {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** ms between a keystroke and the check */
   static delay = 250;
+  /** the Find genes section */
+  readonly find: FindGenes = new FindGenes(this);
+  /** "Load gene table" is reading the chosen file */
+  loadingTable = $state(false);
 
   constructor(
     readonly mode: 'new' | 'edit',
@@ -419,6 +425,48 @@ export class SetDraft {
     const r = genomesPage.ref;
     const c = r?.components.find((x) => x.genome === this.component);
     return c ? componentView(genomeStore.reg, c).table : '';
+  }
+
+  private get componentEntry(): Component | null {
+    return genomesPage.ref?.components.find((x) => x.genome === this.component) ?? null;
+  }
+
+  /** "ME49", "GRCh38": the component as Find genes names it */
+  get componentName(): string {
+    const c = this.componentEntry;
+    return c ? componentView(genomeStore.reg, c).tag : '';
+  }
+
+  /** a gene table can be given here: the component has an annotation release to hold it */
+  get canLoadTable(): boolean {
+    const a = this.componentEntry?.annotation;
+    return !!a && !!annotationById(genomeStore.reg, a);
+  }
+
+  /** "Load gene table": the chosen file (a gene table, or a GFF / GTF made into one as the assistant does) kept in Files
+   *  and set as the component's release's gene table. */
+  async loadTable(f: Blob & { name: string }) {
+    const id = this.componentEntry?.annotation;
+    const ann = id ? annotationById(genomeStore.reg, id) : null;
+    if (!ann || this.loadingTable) return;
+    this.loadingTable = true;
+    try {
+      let path: string;
+      if (/\.(gff3?|gtf)(\.gz)?$/i.test(f.name)) path = (await readAnnotation({ file: f })).path;
+      else {
+        // the check reads the table as text: a .tsv.gz is kept unzipped
+        let file = f;
+        if (/\.gz$/i.test(f.name)) file = new File([await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).blob()], f.name.slice(0, -3));
+        path = (await files.call('files.add', { file, name: file.name, kind: 'gene_table' })).file.path;
+        await files.load();
+      }
+      await genomeStore.put('annotations', { ...toSclab('annotations', ann), table: path });
+      await this.recheck();
+    } catch (e) {
+      toasts.push('error', T.cantRead(f.name, firstLine(e)));
+    } finally {
+      this.loadingTable = false;
+    }
   }
 
   /** sclab's check of the list now (also what Save waits for). */
@@ -597,10 +645,13 @@ class GenomesPage {
     this.menu = this.menu === m ? '' : m;
   }
 
-  /** Escape: the open menu, then the dialog, then the assistant. true when something closed. */
+  /** Escape: the open menu, then the dialog (its Find genes field's text first), then the assistant. true when something
+   *  closed or cleared. */
   escape(): boolean {
     if (this.menu) this.menu = '';
-    else if (this.gs) this.gs = null;
+    else if (this.gs) {
+      if (!this.gs.find.escape()) this.gs = null;
+    }
     else if (this.ex) this.ex = null;
     else if (this.gafd && !this.gafd.busy) this.gafd = null;
     else if (this.confirm) this.confirm = false;

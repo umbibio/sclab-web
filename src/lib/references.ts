@@ -11,7 +11,7 @@
 // `parse_gene_list` and `match`; GO collections (ids "go:BP:<gaf>", set ids GO ids) come from `read_obo` + `read_gaf` +
 // `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
 import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
-import { pickColumn, stripIdPrefix, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from './geneIds.ts';
+import { pickColumn, stripIdPrefix, TABLE_DESCRIPTION_COLUMNS, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from './geneIds.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
@@ -362,13 +362,16 @@ export function fastaNames(text: string): string[] {
 export interface GeneIndex {
   ids: string[];
   names: string[];
+  /** each row's description ('' none), when the table has a column of them (Find genes searches it) */
+  descs?: string[];
 }
 
 /** A gene table (TSV with a header), its columns picked as sclab dev99's read_gene_table picks them (pickColumn): the ID
  *  column the first of gene_id, id, ID, Gene stable ID (as written, else ignoring case, spaces and underscores), else
  *  the first column (Make gene table's "ID from", e.g. locus_tag: sclab doesn't read it as one, so such a table is
  *  recorded without a source); its ids without an id prefix such as gene: or rna- (sclab dev98). The name column the
- *  first of gene_name, name, symbol, Name, gene_symbol, Gene name; none when that is the first column taken as the ID. */
+ *  first of gene_name, name, symbol, Name, gene_symbol, Gene name; none when that is the first column taken as the ID.
+ *  The description column (description, desc, product, Gene description) the same way. */
 export function geneIndexOf(text: string): GeneIndex {
   const lines = text.split(/\r?\n/).filter(Boolean);
   const head = (lines.shift() ?? '').split('\t');
@@ -376,14 +379,18 @@ export function geneIndexOf(text: string): GeneIndex {
   const ii = idCol === null ? 0 : head.indexOf(idCol);
   const nameCol = pickColumn(head, TABLE_NAME_COLUMNS);
   const ni = nameCol === null ? -1 : head.indexOf(nameCol);
+  const descCol = pickColumn(head, TABLE_DESCRIPTION_COLUMNS);
+  const di = descCol === null ? -1 : head.indexOf(descCol);
   const ids: string[] = [];
   const names: string[] = [];
+  const descs: string[] = [];
   for (const l of lines) {
     const c = l.split('\t');
     ids.push(stripIdPrefix(c[ii] ?? ''));
     names.push(ni >= 0 && ni !== ii ? (c[ni] ?? '') : '');
+    descs.push(di >= 0 && di !== ii ? (c[di] ?? '') : '');
   }
-  return { ids, names };
+  return di >= 0 && di !== ii ? { ids, names, descs } : { ids, names };
 }
 
 export interface GeneCheck {
@@ -748,6 +755,27 @@ export const REF_TEXT = {
   notIn: (missing: string[]) => `${plural(missing.length, 'gene')} not in this reference · ${missing[0] ?? ''}${missing.length > 1 ? ', …' : ''}`,
   save: 'Save',
   add: 'Add',
+  // gene set dialog, Find genes (HANDOFF "Find genes in the gene set dialog")
+  findGenes: 'Find genes',
+  findPlaceholder: 'surface antigen · "exact phrase" · SAG OR SRS · -pseudo · SRS*',
+  findRegexPlaceholder: 'Regular expression · case is ignored',
+  findFields: { id: 'ID', name: 'Name', desc: 'Description' } as const,
+  findRegex: 'Regex',
+  /** the ? tooltip, one line per rule; with Regex on it is the placeholder's line */
+  findHelp: ['words · all must match', '"…" · exact phrase', 'OR · either', '-word · exclude', '* · any characters', 'Matches anywhere in the field', 'Case is ignored'],
+  matches: (n: number, inSet: number) => `${fmt(n)} match · ${fmt(inSet)} already in the set`,
+  matchesBroad: (n: number) => `${fmt(n)} match · check the pattern before adding`,
+  inSet: 'in set',
+  showAllRows: (n: number) => `Show all ${fmt(n)}`,
+  addGenes: (n: number) => `Add ${plural(n, 'gene')}`,
+  addedGenes: (n: number) => `Added ${plural(n, 'gene')}`,
+  genesIn: (n: number, component: string) => `${plural(n, 'gene')} in ${component}`,
+  noGeneTable: (component: string) => `${component}'s gene table isn't loaded`,
+  loadGeneTable: 'Load gene table',
+  noMatch: 'No match',
+  unclosedQuote: 'Unclosed quote',
+  invalidPattern: (reason: string) => `Invalid pattern · ${reason}`,
+  searchStopped: 'Search stopped after 2 s · simplify the pattern',
   savedSet: (name: string, n: number) => `Saved ${name} · ${plural(n, 'gene')}`,
   addedSet: (name: string, n: number) => `Added ${name} · ${plural(n, 'gene')}`,
   // extra sequences

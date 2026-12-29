@@ -183,10 +183,10 @@ const pick = (cols) => [I.pickColumn(cols, I.TABLE_ID_COLUMNS), I.pickColumn(col
 eq([pick(['Gene stable ID', 'Gene name']), pick(['id', 'GENE_ID']), pick(['GENE NAME', 'x']), pick(['Name', 'gene_name']), pick(['a'])],
   [['Gene stable ID', 'Gene name'], ['id', null], [null, 'GENE NAME'], [null, 'gene_name'], [null, null]], "pickColumn: sclab dev99's picks");
 eq([I.idLike('ID'), I.idLike('parent'), I.idLike('Gene_ID'), I.idLike('transcript_id'), I.idLike('Name'), I.idLike('locus_tag'), I.idLike('gene_id_version')], [true, true, true, true, false, false, false], "idLike: sclab dev99's _id_like");
-eq(R.geneIndexOf('Gene stable ID\tGene name\tGene description\ngene:ENSG1\tA\tx\nENSG2\t\ty\n'), { ids: ['ENSG1', 'ENSG2'], names: ['A', ''] }, "a gene table read: BioMart's headers (sclab dev99 read_gene_table)");
+eq(R.geneIndexOf('Gene stable ID\tGene name\tGene description\ngene:ENSG1\tA\tx\nENSG2\t\ty\n'), { ids: ['ENSG1', 'ENSG2'], names: ['A', ''], descs: ['x', 'y'] }, "a gene table read: BioMart's headers (sclab dev99 read_gene_table)");
 eq(R.geneIndexOf('symbol\tGENE_ID\nA\tX1\nB\tX2\n'), { ids: ['X1', 'X2'], names: ['A', 'B'] }, 'a gene table read: the ID column wherever it is, any case');
 eq(R.geneIndexOf('locus_tag\tName\nL1\tA\n'), { ids: ['L1'], names: ['A'] }, 'a gene table read: no ID column sclab knows, the first column');
-eq(R.geneIndexOf('Name\tdescription\nA\tx\n'), { ids: ['A'], names: [''] }, 'a gene table read: a name column taken as the ID gives no names');
+eq(R.geneIndexOf('Name\tdescription\nA\tx\n'), { ids: ['A'], names: [''], descs: ['x'] }, 'a gene table read: a name column taken as the ID gives no names');
 const listed = ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'NOPE1', 'RPS*', 'RPL*', 'XYZ*'];
 const um = M.matchGenes(listed.filter((t) => !R.isRule(t)), [...ix.ids, ...ix.names]).unmatched;
 eq(um, ['NOPE1'], "match's unmatched: versions stripped, IDs and names");

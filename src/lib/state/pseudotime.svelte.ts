@@ -834,10 +834,9 @@ class Pseudotime {
     const rep = this.orderRep(key);
     const [d0, d1] = this.orderDims(key);
     plots.focus(MAIN);
-    // drawing is 2D only: a 1D or 3D main plot goes back to 2D first (its title follows)
-    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
-    // a new data key resets the axes: then the components
+    // a new data key resets the axes and may open in 3D: then 2D (drawing is 2D only; the title follows), then the components
     if (plots.mainControls.data_key !== rep) plots.update({ data_key: rep });
+    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
     const c = plots.mainControls;
     const ax: [string, string] = [axisKey(rep, d0), axisKey(rep, d1)];
     if (c.selected_axes_1 !== ax[0] || c.selected_axes_2 !== ax[1]) plots.update({ selected_axes_1: ax[0], selected_axes_2: ax[1] });
@@ -1117,8 +1116,8 @@ class Pseudotime {
     if (!embeddings(dataset.summary).some((o) => o.key === rep)) return;
     const pair = r && !r.open && r.plane.length === 2 ? r.plane : this.orderDims(key).slice(0, 2);
     plots.focus(MAIN);
-    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
     if (plots.mainControls.data_key !== rep) plots.update({ data_key: rep });
+    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
     if (pair.length === 2) {
       const ax: [string, string] = [axisKey(rep, pair[0]), axisKey(rep, pair[1])];
       const c = plots.mainControls;
@@ -1355,6 +1354,8 @@ class Pseudotime {
     if (res.use_rep && c.data_key !== res.use_rep && embeddings(dataset.summary).some((o) => o.key === res.use_rep)) patch.data_key = res.use_rep;
     if (c.color !== name || c.gene) Object.assign(patch, { color: name, gene: null });
     if (Object.keys(patch).length) plots.update(patch);
+    // the curve is drawn in 2D only
+    if (dimsOf(plots.mainControls) === '3D') plots.setDims('2D');
   }
 
   /** Plot fitted curve: show it, or hide it when it shows. */

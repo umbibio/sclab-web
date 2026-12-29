@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Find genes in the New / Edit gene set dialog: search a genome's gene table by ID, name and description (words, exact phrases, OR, exclusions, wildcards or a regular expression) and add the selected genes to the set.
 - Self-hosted builds: `npm run build:pyodide` takes extra local wheels (`--extra-wheel`, `SCLAB_EXTRA_WHEELS`), so plugins load in the browser at boot.
 - Periodic genes step: cosinor fits along a periodic pseudotime, with Profile, Peak times and gene tags you can use wherever genes are chosen.
 - PCA tools: component variance, loadings, column associations and enrichment per pole.
@@ -23,6 +24,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Changed
 - Plot legends: the NA row highlights and selects the cells without a value, like a category row.
+- Plot tab: Basis comes before Dimensions, and 3D shows only for embeddings with 3 or more components.
+- Embeddings with 3 or more components, PCA included, open in 3D, in the app, the viewer and embeds. The app keeps your 2D pick per basis; links and saved views keep their own dimensions, and an embed's `dims` wins.
 - Uses sclab 0.5.0.dev108; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.

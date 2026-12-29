@@ -32,7 +32,8 @@
      Legend (keyboard shortcuts decision 2026-12-20, with or without Split by): hovering (or focusing) a row highlights
      its category (the others grey); a click selects its cells (the column the legend shows), Shift adds, Alt removes,
      Mod (⌘ on Mac, Ctrl elsewhere) keeps the overlap, as a drag. The NA row works the same on the cells without a
-     value (lit in ink while highlighted); a selection with it is kept as a mask.
+     value (lit in ink while highlighted); a selection with it is kept as a mask. Violins draw no missing value: there
+     hovering the NA row changes nothing and its tooltip says so (a click still selects).
      The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
      tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
      Log (x+1)", "120 cells ≤ 0 shown as NA"); short of room the hint truncates first.
@@ -63,7 +64,7 @@
   import { bandRange, cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
   import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
-  import { colorNaNote, droppedNote, footNotes, NA_CAT, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
+  import { colorNaNote, droppedNote, footNotes, NA_CAT, NA_VALUE, NA_VIOLINS_TIP, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, legendPick, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
@@ -466,6 +467,12 @@
     const c = color;
     return !orderColor && c?.kind === 'categorical' && c.column ? { column: c.column, g: c } : null;
   });
+  /** violins draw no cell without a value: the legend's NA row has nothing to highlight */
+  const naNotDrawn = $derived(grouped && !strip);
+  /** A legend row under the pointer or focused. */
+  function hoverRow(k: number) {
+    if (k !== NA_CAT || !naNotDrawn) hoverCat = k;
+  }
   // another legend: no row is under the pointer any more
   $effect(() => {
     void legendTitle;
@@ -1290,10 +1297,10 @@
       class:off
       data-legend-cat={k}
       disabled={!legendCats}
-      title={legendCats ? pickTip(legendCats.column, label) : undefined}
-      onpointerenter={() => (hoverCat = k)}
+      title={!legendCats ? undefined : k === NA_CAT && naNotDrawn ? NA_VIOLINS_TIP : pickTip(legendCats.column, label)}
+      onpointerenter={() => hoverRow(k)}
       onpointerleave={() => hoverCat === k && (hoverCat = null)}
-      onfocus={() => (hoverCat = k)}
+      onfocus={() => hoverRow(k)}
       onblur={() => hoverCat === k && (hoverCat = null)}
       onclick={(e) => legendClick(k, e)}
     >
