@@ -102,6 +102,21 @@ export interface CitationList {
   steps: number;
 }
 
+/** A time column and its record (periodic.time_records). */
+export interface TimeRecord {
+  column: string;
+  t_range: [number, number];
+  periodic: boolean;
+  /** real time's unit ("%", "min", "h", "days"), null for a pseudotime */
+  t_units: string | null;
+}
+
+/** A true/false var column and the genes it tags. */
+export interface GeneTag {
+  column: string;
+  n: number;
+}
+
 export interface DatasetSummary {
   name: string;
   n_obs: number;
@@ -112,6 +127,10 @@ export interface DatasetSummary {
   x_name: string | null;
   obs: ObsColumn[];
   var_columns: string[];
+  /** the obs columns with a time record (uns[column] with t_range), oldest to newest: the Time fields */
+  times?: TimeRecord[];
+  /** the true/false var columns and how many genes each tags: the Genes choices */
+  gene_tags?: GeneTag[];
   layers: string[];
   obsm: ObsmEntry[];
   obsp: string[];
@@ -528,7 +547,7 @@ export interface ResultInfo {
   key: string;
   /** "sctype": the cell types of a scType label column (no contrasts, identities or cut-off; rows: cell_type, cells,
    *  median_score with saved scores) */
-  kind: 'de' | 'sctype' | 'enrichment';
+  kind: 'de' | 'sctype' | 'enrichment' | 'periodic_genes';
   /** the name given to the run ("wt vs ko", " · 2" when repeated), else "DE · leiden · wilcoxon" */
   name: string;
   /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
@@ -551,8 +570,43 @@ export interface ResultInfo {
   columns: { name: string; kind: ColumnKind | 'category' }[];
   /** the dot plot's Rows choice by obs column, as saved in the dataset (`result.dot_rows`); no entry: all groups */
   dot_rows?: Record<string, DotRows>;
+  /** kind "periodic_genes" (groups "periodic" and "all"; uns["periodic_genes"]) */
+  periodic?: PeriodicInfo;
   /** kind "enrichment" (sclab's Enrichment step: uns["enrichment[_<name>]"], sclab.tools.enrichment's table) */
   enrichment?: EnrichmentInfo;
+}
+
+/** The Periodic genes result (docs/contracts/periodic-genes.md). */
+export interface PeriodicInfo {
+  time_key: string;
+  t_range: [number, number];
+  t_units: string | null;
+  n_periodic: number;
+  n_genes: number;
+  /** Bins as run, and those dropped for holding under 30 cells */
+  bins: number;
+  dropped: number;
+  /** the time was fitted again since this run */
+  stale: boolean;
+}
+
+/** `periodic.profile`: a gene's binned values at the bin centers and its fit over one cycle. */
+export interface PeriodicProfile {
+  gene: string;
+  t_range: [number, number];
+  times: number[];
+  values: number[];
+  fit_times: number[];
+  fit: number[];
+  peak_time: number | null;
+  amplitude: number | null;
+  padj: number | null;
+}
+
+/** `periodic.peaks`: the shown genes' peak times, in equal bins over one cycle. */
+export interface PeriodicPeaks {
+  t_range: [number, number];
+  counts: number[];
 }
 
 /** An Enrichment result (docs/contracts/enrichment.md). `params` holds the run's params (History's, collections and
@@ -721,6 +775,8 @@ export interface FrameQuery {
   desc?: boolean;
   query?: string | null;
   columns?: string[] | null;
+  /** var.table: only the genes a gene tag (a true/false var column) marks */
+  tag?: string | null;
 }
 
 /** A feature the app downloads on demand (manifest.json `optional`). */
@@ -1011,6 +1067,9 @@ export interface PanelState {
   unavailable: string | null;
   /** blocked by current inputs (e.g. "Needs PCA"): Run disabled, one line under Run */
   reason: string | null;
+  /** Periodic genes: the cells of the smallest of the chosen time's bins, and the bins under 30 (rpc); null while the
+   *  time or Bins is unusable */
+  periodic?: { bins: number; smallest: number; under: number } | null;
   /** sclab's warning (the step's own, then the counts caveat's text in the app's words, joined by "; ") */
   warning: string | null;
   /** sclab dev76: the step reads the counts layer, which doesn't look like raw counts (rpc); null otherwise */
@@ -2142,9 +2201,15 @@ export interface Methods {
   /** One group of a result, searched (gene substring, or the substring of its value in the var columns `label_cols`:
    *  symbols, descriptions), sorted and paged. */
   'result.table': {
-    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null; max_padj?: number | null; label_cols?: string[] | null };
+    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null; max_padj?: number | null; label_cols?: string[] | null; peak?: [number, number] | null };
     result: ResultTable;
   };
+  /** Periodic genes: one gene's binned values and fit. */
+  'periodic.profile': { params: { gene: string }; result: PeriodicProfile };
+  /** Periodic genes: the shown genes' peak times. */
+  'periodic.peaks': { params: { group: string; query?: string | null; label_cols?: string[] | null }; result: PeriodicPeaks };
+  /** The genes a true/false var column tags. */
+  'genes.tagged': { params: { column: string }; result: { genes: string[] } };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score'; off?: number[] } };
   /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order, only genes
@@ -2188,7 +2253,7 @@ export interface Methods {
   'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
   /** Export table (Cells or Genes; sclab_web.cells_export): what its dialog shows. `query` and `scope` (the table's visible
    *  columns, null: all) are the table's search, counted in `shown` (and per sample). */
-  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null }; result: TableExportInfo };
+  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null }; result: TableExportInfo };
   /** Export table as CSV text: the index first (cells: "barcode", merged names, or `original`: each sample's own; ValueError
    *  when they weren't kept; genes: "gene"), then `columns`. `rows` "shown": the table's search (`query` looked up in
    *  `scope`), "all": every row; both in the table's sort. Cells of a merged dataset: only those of `samples` (null:
@@ -2204,6 +2269,8 @@ export interface Methods {
       samples: string[] | null;
       columns: string[];
       barcodes: 'original' | 'merged';
+      /** genes: the Genes table's gene tag filter (`rows` "shown") */
+      tag?: string | null;
     };
     result: { text: string; rows: number };
   };

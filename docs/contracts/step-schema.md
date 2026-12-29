@@ -55,6 +55,8 @@ Source-backed fields appear as `{"source": "<Name>"}` or `{"source": "dynamic"}`
 Pipeline (pipeline=True): QC 10, Preprocess 20, PCA 30, Integration 35, Neighbors 40, UMAP 50, Cluster 60.
 Other: Attach Metadata 5, Transfer Metadata 45, Doublet Detection 70; analysis steps 1000.
 
+Added by the app (Analysis): Periodic genes (`periodic_genes`, periodic-genes.md).
+
 Short labels: Metadata, Transfer, Doublets, Gene Expr., Diff. Expr., Pseudotime; others fall back to the label.
 
 Migrated: UMAP, Cluster, QC, Preprocess, PCA, Neighbors, Integration, Transfer Metadata, Doublet Detection (hidden Combine + Drop action).

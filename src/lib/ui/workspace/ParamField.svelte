@@ -47,7 +47,7 @@
     note?: string | null;
     tip?: string;
     disabled?: boolean;
-    /** Choice: option value → why it is off (the option is disabled, its label says why) */
+    /** Choice: option value → why it is off (the option is disabled, its label says why; '' disables without a reason) */
     offOptions?: Record<string, string>;
     /** Choice: values a queued or running step will write → its label */
     promised?: Map<string, string>;
@@ -232,7 +232,8 @@
         {#each selOptions as [l, v], i (i)}
           {@const why = typeof v === 'string' ? offOptions[v] : undefined}
           {@const by = after(v)}
-          <option value={i} disabled={!!why} data-promised={by ? '' : undefined}>{why ? `${l} · ${why}` : by ? `\u25F7 ${l} ${QUEUE_TEXT.promised(by)}` : l}</option>
+          <!-- an empty reason: off without one (a gene tag with no genes, its label already says 0) -->
+          <option value={i} disabled={why !== undefined} data-promised={by ? '' : undefined}>{why ? `${l} · ${why}` : by ? `\u25F7 ${l} ${QUEUE_TEXT.promised(by)}` : l}</option>
         {/each}
       </select>
     {:else if p.type === 'IntRange'}

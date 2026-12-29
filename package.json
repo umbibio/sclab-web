@@ -81,6 +81,7 @@
     "test:form-fields": "node scripts/check-form-fields.mjs",
     "test:open-close": "node scripts/test-open-close.mjs",
     "test:expression": "node scripts/test-expression.mjs",
+    "test:periodic": "node scripts/test-periodic-ui.mjs",
     "test:runtime-cache": "node scripts/test-runtime-cache.mjs",
     "test:runtime-bases": "node scripts/test-runtime-bases.mjs",
     "test:merge-ui": "node scripts/test-merge-ui.mjs",

@@ -39,6 +39,8 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { pickGroup } from '../results/actions';
   import EnrichmentView from '../results/EnrichmentView.svelte';
+  import ProfileFigure from '../results/ProfileFigure.svelte';
+  import PeakTimes from '../results/PeakTimes.svelte';
 
   /** `compact`: the viewer's embed (one plot tab, no tab strip) */
   let { compact = false }: { compact?: boolean } = $props();
@@ -379,6 +381,13 @@
           <div class="startfig"><StartFigure data={pseudotime.startPlot[act.step]} marker={pseudotime.startMarker(act.step)} /></div>
         {:else if pseudotime.startWhy[act.step]}
           <p class="gone">{pseudotime.startWhy[act.step]}</p>
+        {/if}
+      {:else if act.kind === 'profile' || act.kind === 'peaks'}
+        {@const info = results.list.find((r) => r.key === act.key)}
+        {#if info}
+          <div class="startfig">
+            {#key act.id}{#if act.kind === 'profile'}<ProfileFigure {info} size="full" />{:else}<PeakTimes {info} size="full" />{/if}{/key}
+          </div>
         {/if}
       {:else if act.kind === 'enrichment'}
         {@const info = results.list.find((r) => r.key === act.key)}

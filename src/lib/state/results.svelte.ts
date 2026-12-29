@@ -2,7 +2,8 @@
 // page), shared by the compact view (inspector) and the full one (History & tables). The list reloads after each
 // successful step run, restore, or dataset open (steps.load, steps.run). Table pages and volcano points are fetched by
 // the views (`result.table`, `result.volcano`); only the lookup here changes when sclab's registry lands.
-import type { DotPlotData, DotRows, ResultInfo, ResultTable } from '../backend';
+import type { DotPlotData, DotRows, PeriodicPeaks, PeriodicProfile, ResultInfo, ResultTable } from '../backend';
+import { PE_TEXT } from '../periodic';
 import { baseName, saveText } from '../download';
 import { nameEnrichmentResults, speciesName } from '../enrichmentNames';
 import { dataset } from './dataset.svelte';
@@ -43,6 +44,11 @@ export interface ResultViewState {
   fig: FigureSpec['id'];
   /** the dot plot's Rows choice by obs column (no entry: all groups); saved in the dataset */
   rows: Record<string, DotRows>;
+  /** Periodic genes: the peak time range dragged on Peak times ([lo, hi], lo > hi wraps over the cycle's end); it
+   *  filters the table */
+  peak: [number, number] | null;
+  /** Periodic genes: the gene Profile draws (null: the first row's) */
+  gene: string | null;
 }
 
 /** The genes of a dot plot: the top N per contrast among those passing the result's adj. p cut-off (`padj`; null: no
@@ -131,6 +137,7 @@ class Results {
   private sizeCache = new Map<string, Promise<number>>();
   private volcanoCache = new Map<string, Promise<VolcanoData>>();
   private dotCache = new Map<string, Promise<DotPlotData>>();
+  private profileCache = new Map<string, Promise<PeriodicProfile>>();
 
   get has(): boolean {
     return this.list.length > 0;
@@ -196,7 +203,10 @@ class Results {
       const fig = old && kind.figures.some((f) => f.id === old.fig) ? old.fig : (kind.figures[0]?.id ?? 'volcano');
       // the open dataset's Rows choices are the app's (written back below when the data lost them, as after a restore)
       const rows = old ? old.rows : (r.dot_rows ?? {});
-      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj, fig }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig, rows };
+      views[r.key] =
+        old && group === old.group && identity === old.identity
+          ? Object.assign(old, { padj, fig })
+          : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig, rows, peak: null, gene: null };
     }
     this.brushes = {};
     this.allCache.clear();
@@ -216,12 +226,14 @@ class Results {
     this.gen++;
     this.volcanoCache.clear();
     this.dotCache.clear();
+    this.profileCache.clear();
     if (!list.some((r) => r.key === this.sel)) this.sel = list[0]?.key ?? '';
     // plot tabs of results, groups or identities that are gone
     plots.keepOnly((t) => {
       if (t.kind === 'volcano') return list.some((r) => r.key === t.key && testedGroups(r).includes(t.group));
       if (t.kind === 'dot') return list.some((r) => r.key === t.key && (t.identity === null || r.identities.includes(t.identity)));
       if (t.kind === 'enrichment') return list.some((r) => r.key === t.key && r.kind === 'enrichment');
+      if (t.kind === 'profile' || t.kind === 'peaks') return list.some((r) => r.key === t.key && r.kind === 'periodic_genes');
       return true;
     });
     // an Enrichment tab is named after its result
@@ -244,6 +256,7 @@ class Results {
     this.gen++;
     this.volcanoCache.clear();
     this.dotCache.clear();
+    this.profileCache.clear();
     this.allCache.clear();
     this.sizeCache.clear();
     this.lastTable.clear();
@@ -263,6 +276,13 @@ class Results {
   setGroup(key: string, group: string) {
     const v = this.views[key];
     if (v) Object.assign(v, { group, offset: 0 });
+    this.dropGene(key);
+  }
+
+  /** Periodic genes: a Periodic list with no genes keeps none picked (Profile and its tab's name). */
+  private dropGene(key: string) {
+    const v = this.views[key];
+    if (v?.group === 'periodic' && this.list.find((r) => r.key === key)?.periodic?.n_periodic === 0) v.gene = null;
   }
 
   /** The figure the result view shows. */
@@ -325,6 +345,16 @@ class Results {
     if (v) v.offset = 0;
   }
 
+  setPeak(key: string, peak: [number, number] | null) {
+    const v = this.views[key];
+    if (v) Object.assign(v, { peak, offset: 0 });
+  }
+
+  setGene(key: string, gene: string) {
+    const v = this.views[key];
+    if (v) v.gene = gene;
+  }
+
   setQuery(key: string, q: string) {
     const v = this.views[key];
     if (v && v.q !== q) Object.assign(v, { q, offset: 0 });
@@ -373,7 +403,7 @@ class Results {
   table(
     info: ResultInfo,
     v: ResultViewState,
-    o: { offset?: number; limit?: number; query?: string | null; padj?: number | null } = {},
+    o: { offset?: number; limit?: number; query?: string | null; padj?: number | null; peak?: [number, number] | null } = {},
   ): Promise<ResultTable> {
     return runtime.backend.call('result.table', {
       key: info.key,
@@ -386,6 +416,7 @@ class Results {
       query: 'query' in o ? o.query : v.q.trim() || null,
       max_padj: 'padj' in o ? o.padj : v.padj,
       label_cols: [geneLabels.cols.names, geneLabels.cols.descs].filter((c): c is string => !!c),
+      ...(info.kind === 'periodic_genes' ? { peak: 'peak' in o ? o.peak : v.peak } : {}),
     });
   }
 
@@ -441,7 +472,7 @@ class Results {
     const id = `${info.key}|${v.group}|${v.identity ?? ''}`;
     let p = this.sizeCache.get(id);
     if (!p) {
-      p = this.table(info, v, { offset: 0, limit: 1, query: null, padj: null }).then((t) => t.total);
+      p = this.table(info, v, { offset: 0, limit: 1, query: null, padj: null, peak: null }).then((t) => t.total);
       this.sizeCache.set(id, p);
       p.catch(() => this.sizeCache.delete(id));
     }
@@ -500,7 +531,7 @@ class Results {
       let rows: (string | number | null)[][] = [];
       if (brush) ({ columns, rows } = await this.boxRows(info, $state.snapshot(v), brush));
       else {
-        const o = all ? { query: null, padj: null } : {};
+        const o = all ? { query: null, padj: null, peak: null } : {};
         for (let offset = 0; ; offset += EXPORT_PAGE) {
           const page = await this.table(info, v, { ...o, offset, limit: EXPORT_PAGE });
           columns = page.columns;
@@ -508,7 +539,7 @@ class Results {
           if (!page.rows.length || offset + page.rows.length >= page.total) break;
         }
       }
-      const keep = this.visibleColumns(info, 'full').map((c) => c.name).filter((c) => columns.includes(c));
+      const keep = [...this.visibleColumns(info, 'full').map((c) => c.name), ...(kindOf(info).csvExtra ?? [])].filter((c) => columns.includes(c));
       const at = keep.map((c) => columns.indexOf(c));
       rows = rows.map((r) => at.map((i) => r[i]));
       // a gene column: gene_id and symbol (and description when the dataset has them) in its place (gene-names.md §6)
@@ -530,6 +561,46 @@ class Results {
     } finally {
       this.exporting = '';
     }
+  }
+
+  /** Copy genes: the rows the table shows (group, search, peak range), in its order, one gene per line. */
+  async copyGenes(info: ResultInfo) {
+    const v = this.views[info.key];
+    if (!v) return;
+    try {
+      const genes: string[] = [];
+      for (let offset = 0; ; offset += EXPORT_PAGE) {
+        const page = await this.table(info, v, { offset, limit: EXPORT_PAGE });
+        const at = page.columns.indexOf('gene');
+        genes.push(...page.rows.map((r) => String(r[at])));
+        if (!page.rows.length || offset + page.rows.length >= page.total) break;
+      }
+      await navigator.clipboard.writeText(genes.join('\n'));
+      toasts.push('success', PE_TEXT.copied(genes.length));
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type !== 'Stopped') toasts.push('error', "Can't copy · clipboard blocked");
+    }
+  }
+
+  /** Periodic genes: one gene's binned values and fit, cached until the list reloads. */
+  profile(gene: string): Promise<PeriodicProfile> {
+    let p = this.profileCache.get(gene);
+    if (!p) {
+      p = runtime.backend.call('periodic.profile', { gene });
+      this.profileCache.set(gene, p);
+      p.catch(() => this.profileCache.delete(gene));
+    }
+    return p;
+  }
+
+  /** Periodic genes: the peak times of the shown genes (group and search, not the dragged range). */
+  peaks(group: string, q: string): Promise<PeriodicPeaks> {
+    return runtime.backend.call('periodic.peaks', {
+      group,
+      query: q.trim() || null,
+      label_cols: [geneLabels.cols.names, geneLabels.cols.descs].filter((c): c is string => !!c),
+    });
   }
 
   /** Copy the Python that reads the current group. */
@@ -560,3 +631,5 @@ class Results {
 }
 
 export const results = new Results();
+// a Profile plot tab is named after the gene it draws
+plots.profileGene = (key) => results.view(key)?.gene ?? null;

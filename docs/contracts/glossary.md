@@ -81,6 +81,18 @@ headers and controls show the tooltip on hover without an underline.
 | assembly | assembly | A genome sequence version, such as GRCh38 | final | Info page "Genome assembly" (genomes.md §9) |
 | strain | strain | A genetic variant within a species, such as ME49 | final | Genomes page "Strain" (genomes.md §9) |
 | gene ID pattern | gene ID pattern | How a genome's gene IDs start · used to guess the genome | final | Genomes page "Gene ID patterns" (genomes.md §9) |
+| periodic | periodic time | A time that wraps · the end meets the start | final | Periodic genes: step, catalog, result name (time-and-pca-steps §0) |
+| cosinor | cosinor test | Fits a cosine wave to each gene along a periodic time · tests the fit | final | Periodic genes (time-and-pca-steps §0) |
+| Harmonics | harmonics | Waves per cycle the fit can use · 1 is a single cosine | final | Periodic genes "Harmonics" (time-and-pca-steps §0) |
+| Amplitude | amplitude | Half the swing of the fitted wave, in log expression | final | Periodic genes table (time-and-pca-steps §0) |
+| Peak time | peak time | Time at which the gene's fit is highest | final | Periodic genes table (time-and-pca-steps §0) |
+| gene tag | gene tag | A true/false gene column · usable as a gene subset | final | Columns panel (Genes) (time-and-pca-steps §0) |
+| Bandwidth | kernel bandwidth | Width of the smoothing, as a fraction of the time range | final | Time density (time-and-pca-steps §0) |
+| zone | zone | Cells around one density peak, between two valleys | final | Time density (time-and-pca-steps §0) |
+| real time | real time | Pseudotime rescaled so that equal spans hold equal numbers of cells | final | Time density (time-and-pca-steps §0) |
+| Onset / Offset | onset / offset | Where the trend crosses half its peak height, before and after the peak | final | Gene trends (time-and-pca-steps §0) |
+| PC subset | PC subset | The principal components later steps use | final | PCA (time-and-pca-steps §0) |
+| loading | loading | A gene's weight in a principal component | final | PCA (time-and-pca-steps §0) |
 
 Notes:
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).

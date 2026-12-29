@@ -345,4 +345,37 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     lap(`${en.done} · ${view.total} rows, best ${view.rows[0].set_name} (${view.rows[0].k} of ${view.rows[0].K} genes) (${mb()})`);
   }
 }
+// Periodic genes (docs/contracts/periodic-genes.md) on made-up counts: a periodic pseudotime and 6 genes that follow a
+// cosine along it, run as the panel runs it, then its result
+{
+  py.FS.mkdirTree('/data');
+  await py.runPythonAsync(`
+import anndata as ad, numpy as np, pandas as pd, scipy.sparse as sp
+rng = np.random.default_rng(0)
+t = rng.uniform(0, 1, 900)
+mu = np.tile(rng.uniform(3, 8, 60), (900, 1))
+for g in range(6):
+    mu[:, g] *= 1 + 0.8 * np.cos(2 * np.pi * (t - (g + 0.5) / 6))
+counts = sp.csr_matrix(rng.poisson(mu).astype(np.float32))
+a = ad.AnnData(X=counts.copy(), obs=pd.DataFrame({"pseudotime": t}, index=[f"c{i}" for i in range(900)]),
+               var=pd.DataFrame(index=[f"g{i}" for i in range(60)]))
+a.layers["counts"] = counts
+a.uns["pseudotime"] = {"t_range": [0.0, 1.0], "periodic": True}
+a.write_h5ad("/data/periodic.h5ad")
+`);
+  await call('dataset.open', { path: '/data/periodic.h5ad', name: 'periodic.h5ad' });
+  const ps = await call('step.panel_state', { step: 'periodic_genes' });
+  if (ps.reason || ps.periodic?.bins !== 10) throw new Error(`periodic_genes panel: ${JSON.stringify([ps.reason, ps.periodic])}`);
+  const r = await call('step.run', { step: 'periodic_genes', params: {} });
+  const res = (await call('results.list')).find((x) => x.kind === 'periodic_genes');
+  const rows = await call('result.table', { key: res.key, group: 'periodic' });
+  const planted = Array.from({ length: 6 }, (_, i) => `g${i}`).filter((g) => rows.rows.some((row) => row[0] === g));
+  if (planted.length !== 6 || rows.total > 8) throw new Error(`periodic_genes: ${planted.length} planted of ${rows.total} found`);
+  const profile = await call('periodic.profile', { gene: 'g0' });
+  const peaks = await call('periodic.peaks', { group: 'periodic' });
+  const tagged = await call('var.table', { tag: 'periodic', limit: 100, columns: ['periodic'] });
+  if (profile.values.length !== 10 || profile.fit.length !== 101 || peaks.counts.reduce((s, x) => s + x, 0) !== rows.total || tagged.total !== rows.total)
+    throw new Error(`periodic_genes result: ${JSON.stringify([profile.values.length, profile.fit.length, peaks.counts, tagged.total])}`);
+  lap(`${r.done} · g0 peaks at ${profile.peak_time.toFixed(2)} (${mb()})`);
+}
 console.log('SMOKE OK');

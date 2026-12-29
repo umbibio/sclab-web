@@ -47,6 +47,8 @@ export const VIEWER_CALLS: ReadonlySet<string> = new Set([
   'result.table',
   'result.volcano',
   'result.dotplot',
+  'periodic.profile',
+  'periodic.peaks',
   // Code (read only) and the references
   'session.code',
   'citations.list',

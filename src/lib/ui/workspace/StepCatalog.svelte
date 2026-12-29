@@ -138,7 +138,7 @@
           {@const text = qmark === 'queued' ? QUEUE_TEXT.chipTip(queue.position(key)) : qmark === 'notrun' ? QUEUE_TEXT.notRun(queue.notRunOf(key)) : steps.statusText(key, clock.since(steps.job.startedAt))}
           {@const big = !!lazy?.tooLarge && steps.needsLoad(key)}
           {@const lastTip = steps.lastRunTip(key)}
-          {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
+          {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? steps.catalogWhy(key)) : '')}
           <button
             type="button"
             data-sc="row"

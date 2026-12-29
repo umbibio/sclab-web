@@ -9,6 +9,7 @@
 // the workflow. An item's key mirrors where sclab keeps its values: a step's first slot (and the step outside the
 // workflow) uses the step's own values, keyed by the step's name; a further slot ("Neighbors · integrated") keeps its
 // own, keyed by its slot id. History entries name the slot only when it is not the step's first (sclab's rule).
+import { PE_TEXT, PERIODIC_STEP } from '../periodic';
 import {
   BackendError,
   type BackendEvent,
@@ -1027,8 +1028,15 @@ class Steps {
     if (this.item(name)?.active === false) return 'unavailable'; // its workflow condition fails
     const r = this.runs[name];
     if (r) return r.st;
-    if (this.reasons(name).unavailable) return 'unavailable';
+    if (this.reasons(name).unavailable || this.catalogWhy(name)) return 'unavailable';
     return 'ready';
+  }
+
+  /** A short reason a step's catalog row is greyed with while the data lacks what it needs (not a sclab condition):
+   *  Periodic genes without a periodic time; '' otherwise. */
+  catalogWhy(key: string): string {
+    if (this.schema(key)?.name !== PERIODIC_STEP) return '';
+    return (dataset.summary?.times ?? []).some((t) => t.periodic) ? '' : PE_TEXT.catalogRow;
   }
 
   /** Chip and catalog tooltip fragment ("Ran 9.7 s", "Ready", "Running 7 s"). */
@@ -1040,7 +1048,7 @@ class Steps {
     if (st === 'running') return `Running ${elapsed}\u00a0s`;
     if (st === 'cancelled') return 'Canceled';
     if (st === 'failed') return 'Failed';
-    return this.reason(name) ?? '';
+    return this.reason(name) ?? this.catalogWhy(name);
   }
 
   // ---------------------------------------------------------------- loading

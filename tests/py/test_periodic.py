@@ -1,0 +1,336 @@
+"""Periodic genes (periodic.py) through the RPC layer: the summary's time records and gene tags, the panel's reasons and
+bins hint, a run that tags planted cosine genes, History and Code, the result (table, profile, peak times), the stale
+mark and the no-genes state. Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+from sclab_web import periodic, rpc
+
+N_CELLS, N_GENES, PLANTED = 900, 60, 6
+PEAKS = [(k + 0.5) / PLANTED for k in range(PLANTED)]
+
+
+def call(rpc_name, **params):
+    r = json.loads(rpc.dispatch_sync(rpc_name, json.dumps(params)))
+    assert r["ok"], r["error"]
+    return r["result"]
+
+
+def fail(rpc_name, **params):
+    r = json.loads(rpc.dispatch_sync(rpc_name, json.dumps(params)))
+    assert not r["ok"]
+    return r["error"]["message"]
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    call("dataset.close")
+    yield
+    call("dataset.close")
+
+
+def make(planted=True, periodic_time=True, with_time=True, seed=0):
+    """Counts of N_GENES over a pseudotime in [0, 1): the first PLANTED follow a cosine peaking at PEAKS, the rest
+    (and all of them without ``planted``) are flat."""
+    rng = np.random.default_rng(seed)
+    t = rng.uniform(0, 1, N_CELLS)
+    mu = np.tile(rng.uniform(3, 8, N_GENES), (N_CELLS, 1))
+    if planted:
+        for g, peak in enumerate(PEAKS):
+            mu[:, g] *= 1 + 0.8 * np.cos(2 * np.pi * (t - peak))
+    counts = sp.csr_matrix(rng.poisson(mu).astype(np.float32))
+    adata = ad.AnnData(X=counts.copy(), obs=pd.DataFrame(index=[f"c{i}" for i in range(N_CELLS)]),
+                       var=pd.DataFrame(index=[f"g{i}" for i in range(N_GENES)]))
+    total = np.asarray(counts.sum(axis=1)).ravel()
+    adata.X = sp.csr_matrix(np.log1p(counts.multiply(1e4 / total[:, None]).toarray()).astype(np.float32))
+    adata.layers["counts"] = counts
+    adata.var["highly_variable"] = [i % 3 == 0 for i in range(N_GENES)]
+    if with_time:
+        adata.obs["pseudotime"] = t
+        adata.uns["pseudotime"] = {"t_range": [0.0, 1.0], "periodic": periodic_time, "snr": [1.5, 1.2]}
+    return adata
+
+
+def open_(adata, tmp_path, name="d.h5ad"):
+    p = str(tmp_path / name)
+    adata.write_h5ad(p)
+    return call("dataset.open", path=p, name=name)
+
+
+def panel(**params):
+    return call("step.panel_state", step="periodic_genes", params=params)
+
+
+def test_summary_has_time_records_and_gene_tags(tmp_path):
+    a = make()
+    a.obs["real_time"] = a.obs["pseudotime"] * 24
+    a.uns["real_time"] = {"t_range": [0.0, 24.0], "periodic": True, "t_units": "h"}
+    a.obs["other"] = a.obs["pseudotime"]
+    a.uns["other"] = {"t_range": [0.0, 1.0], "periodic": False}
+    a.obs["drawn_path"] = a.obs["pseudotime"]  # Preview order's column is not a time
+    a.uns["drawn_path"] = {"t_range": [0.0, 1.0], "path_is_closed": True}
+    a.var["mt"] = False
+    s = open_(a, tmp_path)
+    assert [t["column"] for t in s["times"]] == ["pseudotime", "real_time", "other"]
+    assert s["times"][1] == {"column": "real_time", "t_range": [0.0, 24.0], "periodic": True, "t_units": "h"}
+    assert s["times"][2]["periodic"] is False and s["times"][0]["t_units"] is None
+    assert s["gene_tags"] == [{"column": "highly_variable", "n": 20}, {"column": "mt", "n": 0}]
+
+
+def test_newest_periodic_time_is_the_default(tmp_path):
+    a = make()
+    a.obs["pseudotime_2"] = a.obs["pseudotime"]
+    a.uns["pseudotime_2"] = dict(a.uns["pseudotime"])
+    open_(a, tmp_path)
+    st = panel()
+    assert st["params"]["time_key"]["options"] == [["pseudotime", "pseudotime"], ["pseudotime_2", "pseudotime_2"]]
+    assert st["params"]["time_key"]["value"] == "pseudotime_2"
+    # the History entry that wrote a column makes it the newest
+    hist = [{"step": "Guided Pseudotime", "params": {"key_added": "pseudotime"}, "status": "success"}]
+    assert [t["column"] for t in periodic.time_records(rpc.S.adata, hist)] == ["pseudotime_2", "pseudotime"]
+
+
+@pytest.mark.parametrize("make_args, reason", [
+    ({"with_time": False}, periodic.NEEDS_TIME),
+    ({"periodic_time": False}, periodic.NEEDS_PERIODIC),
+])
+def test_time_reasons(tmp_path, make_args, reason):
+    open_(make(**make_args), tmp_path)
+    assert panel()["reason"] == reason
+    assert reason in fail("step.run", step="periodic_genes")
+
+
+def test_time_reason_before_counts(tmp_path):
+    a = make(with_time=False)
+    a.X = a.layers["counts"] = a.X  # no raw counts anywhere
+    open_(a, tmp_path)
+    assert panel()["reason"] == periodic.NEEDS_TIME
+
+
+def test_fields_and_bins(tmp_path):
+    open_(make(), tmp_path)
+    st = panel()
+    assert st["reason"] is None and st["warning"] is None
+    assert st["params"]["n"]["value"] == 10 and st["params"]["alpha"]["value"] == 0.05
+    assert st["params"]["layer"]["value"] == "counts"
+    assert st["periodic"]["bins"] == 10 and st["periodic"]["under"] == 0 and st["periodic"]["smallest"] > 30
+    assert st["estimate"]["memory_bytes"] > 0
+    assert panel(n=3)["reason"] == "Check Bins"
+    assert panel(n=101)["reason"] == "Check Bins"
+    assert panel(n="abc")["reason"] == "Check Bins"
+    assert panel(n=10, alpha=0)["reason"] == "Check Adjusted p below"
+    assert panel(alpha=0.05, n_harmonics=5)["reason"] == "Check Harmonics"  # (10 - 2) / 2 = 4
+    assert panel(n_harmonics=4)["reason"] is None
+    st = panel(n_harmonics=1, n=100)  # about 9 cells a bin
+    assert st["reason"] == periodic.NO_BIN and st["periodic"]["under"] == 100
+
+
+def test_too_few_bins_for_the_harmonics(tmp_path):
+    a = make()
+    t = a.obs["pseudotime"].to_numpy().copy()
+    t = np.where(t < 0.5, t, t / 2)  # nothing above 0.5: half the bins stay empty
+    a.obs["pseudotime"] = t
+    open_(a, tmp_path)
+    st = panel(n=10, n_harmonics=4)
+    left = 10 - st["periodic"]["under"]
+    assert st["reason"] == f"Too few bins for 4 harmonics · needs 10, has {left}"
+
+
+def test_bin_counts_match_sclab(tmp_path):
+    from sclab.tools.cellflow import periodic_genes
+    from sclab.tools.cellflow.utils.periodic_genes import MIN_CELLS_PER_BIN
+
+    assert MIN_CELLS_PER_BIN == periodic.MIN_CELLS
+    a = make()
+    a.obs.loc[a.obs.index[:400], "pseudotime"] = np.random.default_rng(1).uniform(0, 0.3, 400)
+    for n in (4, 10, 17, 25, 33):
+        counts = periodic.bin_counts(a.obs["pseudotime"], 0.0, 1.0, n)
+        assert counts.sum() == a.n_obs
+        periodic_genes(a, "pseudotime", n=n, layer="counts")
+        assert a.varm["profile"].shape[1] == int((counts >= 30).sum()), n
+
+
+def test_run_tags_the_planted_genes(tmp_path):
+    open_(make(), tmp_path)
+    out = call("step.run", step="periodic_genes", params={})
+    assert out["entry"]["step"] == "Periodic genes" and out["entry"]["status"] == "success"
+    assert out["entry"]["params"] == {"time_key": "pseudotime", "n": 10, "alpha": 0.05, "n_harmonics": 1, "layer": "counts"}
+    var = rpc.S.adata.var
+    assert all(var["periodic"].iloc[:PLANTED])
+    n = int(var["periodic"].sum())
+    assert n <= PLANTED + 2
+    assert out["done"] == f"Periodic genes · {n} of {N_GENES} genes"
+    for key in ("profile", "cosinor_fit", "harmonic_amplitudes"):
+        assert rpc.S.adata.varm[key].shape[0] == N_GENES
+    assert {t["column"]: t["n"] for t in out["summary"]["gene_tags"]} == {"highly_variable": 20, "periodic": n}
+    code = call("session.code")["code"]
+    assert "import sclab.tools.cellflow" in code
+    one_line = " ".join(line.strip() for line in code.split("\n"))
+    assert "sclab.tools.cellflow.periodic_genes(" in one_line
+    assert '"pseudotime"' in code and "n_harmonics=1" in one_line and "alpha=0.05" in one_line
+
+    (info,) = [r for r in call("results.list") if r["kind"] == "periodic_genes"]
+    assert info["key"] == "periodic_genes" and info["name"] == "Periodic genes · pseudotime"
+    assert info["history_id"] == len(out["summary"]["history"]) - 1 and info["time"]
+    p = info["periodic"]
+    assert (p["n_periodic"], p["n_genes"], p["bins"], p["dropped"], p["stale"]) == (n, N_GENES, 10, 0, False)
+    assert info["groups"] == ["periodic", "all"]
+
+    table = call("result.table", key="periodic_genes", group="periodic")
+    assert table["total"] == n and table["columns"][0] == "gene" and "cosinor_phase" in table["columns"]
+    padj = [r[table["columns"].index("cosinor_padj")] for r in table["rows"]]
+    assert padj == sorted(padj)
+    assert call("result.table", key="periodic_genes", group="all")["total"] == N_GENES
+    at = table["columns"].index("cosinor_peak_time")
+    everything = call("result.table", key="periodic_genes", group="all", limit=1000)
+    peak = {r[0]: r[at] for r in everything["rows"]}
+    for g, want in enumerate(PEAKS):
+        gap = abs(peak[f"g{g}"] - want)
+        assert min(gap, 1 - gap) < 0.1, (g, peak[f"g{g}"], want)
+    # a range, and one that wraps over the end
+    within = call("result.table", key="periodic_genes", group="all", peak=[0.2, 0.4], limit=1000)
+    assert within["total"] and all(0.2 <= r[at] <= 0.4 for r in within["rows"])
+    wrapped = call("result.table", key="periodic_genes", group="all", peak=[0.9, 0.1], limit=1000)
+    assert wrapped["total"] and all(r[at] >= 0.9 or r[at] <= 0.1 for r in wrapped["rows"])
+    assert call("result.table", key="periodic_genes", group="all", query="g1")["total"] == 11  # g1, g10-g19
+
+    pr = call("periodic.profile", gene="g0")
+    assert len(pr["times"]) == len(pr["values"]) == 10 and len(pr["fit"]) == len(pr["fit_times"]) == 101
+    assert abs(pr["fit_times"][int(np.argmax(pr["fit"]))] - pr["peak_time"]) < 0.02
+    peaks = call("periodic.peaks", group="periodic")
+    assert len(peaks["counts"]) == 50 and sum(peaks["counts"]) == n
+    assert call("genes.tagged", column="periodic")["genes"][:PLANTED] == [f"g{i}" for i in range(PLANTED)]
+    assert "No gene tag" in fail("genes.tagged", column="nope")
+
+
+def test_more_harmonics_fit_line_passes_through_the_fitted_values(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={"n_harmonics": 3})
+    pr = call("periodic.profile", gene="g2")
+    fitted = rpc.S.adata.varm["cosinor_fit"].loc["g2"].to_numpy()
+    line = np.interp(pr["times"], pr["fit_times"], pr["fit"])
+    assert np.allclose(line, fitted, atol=2e-3)
+
+
+def test_stale_after_the_time_is_fitted_again_and_after_a_reload(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    path = str(tmp_path / "saved.h5ad")
+    rpc.S.adata.write_h5ad(path)
+
+    def stale():
+        return next(r for r in call("results.list") if r["kind"] == "periodic_genes")["periodic"]["stale"]
+
+    assert stale() is False
+    rpc.S.adata.uns["pseudotime"] = {"t_range": [0.0, 1.0], "periodic": True, "snr": [2.5, 1.0]}
+    assert stale() is True
+    call("dataset.close")
+    call("dataset.open", path=path, name="saved.h5ad")
+    assert stale() is False  # read back: arrays for lists, numpy scalars
+
+
+def test_no_genes_found(tmp_path):
+    open_(make(planted=False), tmp_path)
+    out = call("step.run", step="periodic_genes", params={"alpha": 1e-6})
+    assert out["done"] == "Periodic genes · none at adj. p 1e-06"
+    assert not rpc.S.adata.var["periodic"].any()
+    assert call("result.table", key="periodic_genes", group="periodic")["total"] == 0
+    assert {t["column"]: t["n"] for t in out["summary"]["gene_tags"]}["periodic"] == 0
+
+
+def test_genes_table_and_export_limited_to_a_tag(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    tagged = call("genes.tagged", column="periodic")["genes"]
+    page = call("var.table", tag="periodic", limit=1000)
+    assert page["total"] == len(tagged) and [r[0] for r in page["rows"]] == tagged
+    assert call("var.table", tag="periodic", query="g1", limit=1000)["total"] == len([g for g in tagged if "g1" in g])
+    assert call("var.table", tag="nope")["total"] == N_GENES  # not a tag: limits nothing
+    info = call("table.export_info", table="var", query=None, scope=None, tag="periodic")
+    assert (info["rows"], info["shown"]) == (N_GENES, len(tagged))
+    params = dict(table="var", query=None, sort=None, desc=False, scope=None, samples=None, columns=["periodic"],
+                  barcodes="merged", tag="periodic")
+    assert call("table.export_csv", rows="shown", **params)["rows"] == len(tagged)
+    assert call("table.export_csv", rows="all", **params)["rows"] == N_GENES
+
+
+def listed():
+    return {r["kind"]: r for r in call("results.list")}
+
+
+def test_stale_after_another_start(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    before = str(tmp_path / "before.h5ad")
+    rpc.S.adata.write_h5ad(before)
+    everything = rpc.S.adata
+    # Keep / Drop: fewer cells, the same fit
+    assert periodic.result_info(everything[:800].copy())["periodic"]["stale"] is False
+    # only Start changed: the same record, every value shifted
+    everything.obs["pseudotime"] = (everything.obs["pseudotime"] + 0.3) % 1
+    assert listed()["periodic_genes"]["periodic"]["stale"] is True
+    after = str(tmp_path / "after.h5ad")
+    everything.write_h5ad(after)
+    for path, stale in ((before, False), (after, True)):
+        call("dataset.close")
+        call("dataset.open", path=path, name="d.h5ad")
+        assert listed()["periodic_genes"]["periodic"]["stale"] is stale, path
+
+
+def test_malformed_time_records(tmp_path):
+    a = make()
+    records = {
+        "array": {"t_range": [0.0, 1.0], "periodic": np.array([1, 2])},
+        "text": {"t_range": [0.0, 1.0], "periodic": "False"},
+        "no_range": {"periodic": True},
+        "endless": {"t_range": [0.0, np.inf], "periodic": True},
+    }
+    for column, rec in records.items():
+        a.obs[column] = a.obs["pseudotime"]
+        a.uns[column] = rec
+    s = open_(a, tmp_path)
+    assert {t["column"]: t["periodic"] for t in s["times"]} == {"pseudotime": True, "array": False, "text": False}
+    assert panel()["params"]["time_key"]["options"] == [["pseudotime", "pseudotime"]]
+
+
+def test_a_malformed_entry_leaves_the_other_results(tmp_path):
+    a = make()
+    a.obs["grp"] = pd.Categorical(np.where(np.arange(N_CELLS) % 2, "a", "b"))
+    open_(a, tmp_path)
+    call("step.run", step="preprocess", params={})
+    call("step.run", step="differential_expression", params={"groupby": "grp", "method": "wilcoxon"})
+    call("step.run", step="periodic_genes", params={})
+    assert set(listed()) == {"de", "periodic_genes"}
+    params = rpc.S.adata.uns["periodic_genes"]["params"]
+    good = dict(params)
+    del params["tmin"]
+    assert set(listed()) == {"de"}
+    params.update(good, n="abc")
+    assert set(listed()) == {"de"}
+    params.update(good)
+    assert set(listed()) == {"de", "periodic_genes"}
+    # a periodogram run leaves the older cosinor columns: not this result
+    params["method"] = "periodogram"
+    assert set(listed()) == {"de"}
+
+
+def test_bins_with_one_name_are_refused(tmp_path):
+    from sclab.tools.cellflow import periodic_genes
+
+    a = make()
+    a.obs["pseudotime"] *= 0.4
+    a.uns["pseudotime"] = {"t_range": [0.0, 0.4], "periodic": True}
+    with pytest.raises(ValueError):  # sclab itself: the categories are not unique
+        periodic_genes(a.copy(), "pseudotime", n=50, layer="counts")
+    open_(a, tmp_path)
+    assert panel(n=50)["reason"] == periodic.SAME_NAMES
+    assert periodic.SAME_NAMES in fail("step.run", step="periodic_genes", params={"n": 50})
+    assert panel(n=20)["reason"] is None

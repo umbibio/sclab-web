@@ -18,9 +18,11 @@ export interface FrameView {
   /** search text */
   q: string;
   offset: number;
+  /** Genes only: the gene tag the rows are limited to (the tab's Genes filter); null: all */
+  genes: string | null;
 }
 
-const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0 });
+const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0, genes: null });
 
 class Tables {
   views = $state<Record<Frame, FrameView>>({ obs: fresh(), var: fresh() });
@@ -58,7 +60,13 @@ class Tables {
   /** What a page request depends on: the dataset and the view. */
   tag(f: Frame): string {
     const v = this.views[f];
-    return JSON.stringify([this.dataId(), v.sort, v.desc, v.q.trim(), v.offset, this.shownColumns(f)]);
+    return JSON.stringify([this.dataId(), v.sort, v.desc, v.q.trim(), v.offset, this.shownColumns(f), this.genesTag(f)]);
+  }
+
+  /** The Genes filter in effect: the chosen tag while the dataset has it (with genes), else null (all). */
+  genesTag(f: Frame): string | null {
+    const g = f === 'var' ? this.views[f].genes : null;
+    return g !== null && dataset.summary?.gene_tags?.some((t) => t.column === g && t.n > 0) ? g : null;
   }
 
   /** One page as the view asks. */
@@ -71,6 +79,7 @@ class Tables {
       desc: v.desc,
       query: v.q.trim() || null,
       columns: this.shownColumns(f),
+      ...(this.genesTag(f) !== null ? { tag: this.genesTag(f) } : {}),
     });
   }
 
@@ -102,6 +111,11 @@ class Tables {
   setQuery(f: Frame, q: string) {
     const v = this.views[f];
     if (v.q !== q) Object.assign(v, { q, offset: 0 });
+  }
+
+  setGenes(f: Frame, genes: string | null) {
+    const v = this.views[f];
+    if (v.genes !== genes) Object.assign(v, { genes, offset: 0 });
   }
 
   setOffset(f: Frame, offset: number) {

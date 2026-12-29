@@ -121,6 +121,7 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   combine_doublets: ['obs:doublet_*'],
   attach_metadata: ['obs:*'],
   guided_pseudotime: ['obs:pseudotime*'],
+  periodic_genes: ['var:periodic', 'var:cosinor_*'],
   subsample_cells: ['*'],
   // the Columns panel's steps: the columns they drop, make or set (a view colored by one is "changed since pin")
   drop_columns: (p) => columnWrites('drop_columns', p),

@@ -15,6 +15,8 @@ import { groupLabel } from './resultKinds';
 import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
 import { catColumns, dataSig, genesKey, genesName, logByDefault, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 import { geneLabels } from './geneLabels.svelte';
+import { periodOfRecord } from '../timeGenes';
+import { PE_TEXT } from '../periodic';
 import { viewerMode } from '../viewer/mode';
 import type { SideMemory } from './plotTab';
 
@@ -230,7 +232,20 @@ export interface EnrichmentTab {
   name: string;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab | EnrichmentTab;
+/** Periodic genes' Profile or Peak times, expanded: one of each per result; Profile draws the result's picked gene. */
+export interface ProfileTab {
+  id: string;
+  kind: 'profile';
+  /** the result's key */
+  key: string;
+}
+export interface PeaksTab {
+  id: string;
+  kind: 'peaks';
+  key: string;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab | EnrichmentTab | ProfileTab | PeaksTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -572,7 +587,7 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'> | Omit<ProfileTab, 'id'> | Omit<PeaksTab, 'id'>;
 
 /** A patch of a Genes tab's settings (display options merged). */
 export type GenesPatch = Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> };
@@ -598,6 +613,8 @@ const tabKey = (t: NewTab) =>
     ? genesKey(t)
     : t.kind === 'enrichment'
     ? `enrichment|${t.key}`
+    : t.kind === 'profile' || t.kind === 'peaks'
+    ? `${t.kind}|${t.key}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 /** A cell plot's controls and how they followed the dataset, to put it back (plotPresets' Undo). */
@@ -629,8 +646,8 @@ class Plots {
   sides = $state<Record<string, SideMemory>>({});
   /** The Plot tab's "More options" open (collapsed to start; kept while the inspector switches tabs). */
   moreOpen = $state(false);
-  /** The period of a cyclic pseudotime column (null: not cyclic); set by the pseudotime store. */
-  periodOf: (column: string) => number | null = () => null;
+  /** The period of a periodic time column, from its record (DatasetSummary.times; null: not periodic). */
+  periodOf: (column: string) => number | null = (column) => periodOfRecord(dataset.summary?.times, column);
   private seq = 0;
 
   /** The main plot's controls resolved against the open data: data and axes that exist, the default color. */
@@ -700,6 +717,11 @@ class Plots {
     if (t.kind === 'variance') return 'PCA · variance ratio';
     if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
     if (t.kind === 'enrichment') return t.name;
+    if (t.kind === 'peaks') return PE_TEXT.peaks;
+    if (t.kind === 'profile') {
+      const gene = this.profileGene(t.key);
+      return gene ? `${PE_TEXT.profile} · ${geneShort(gene)}` : PE_TEXT.profile;
+    }
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -780,6 +802,14 @@ class Plots {
   /** Click on an obs column (see pick). */
   pickColumn(column: string, newTab = false): PlotTab | null {
     return this.pick({ column }, newTab);
+  }
+
+  /** the gene a result's Profile draws (results.svelte sets it) */
+  profileGene: (key: string) => string | null = () => null;
+
+  /** Expand Periodic genes' figure into its own tab and show it. */
+  openPeriodic(kind: 'profile' | 'peaks', key: string) {
+    this.open(kind === 'profile' ? { kind, key } : { kind, key }, false);
   }
 
   /** Expand a result figure into its own tab and show it. */

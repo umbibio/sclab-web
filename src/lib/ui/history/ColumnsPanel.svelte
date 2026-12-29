@@ -14,6 +14,8 @@
   import type { ColDtype } from '../../backend';
   import { BATCH_TIP, DT_OPTS, dtTag, LOOKS_TAG, MAKE_LABEL, NEED_SCLAB } from '../../state/columns';
   import { columns } from '../../state/columns.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { GENES_TEXT } from '../../timeGenes';
   import { fmtInt } from '../../state/clock.svelte';
   import { steps } from '../../state/steps.svelte';
   import { tables, type Frame } from '../../state/tables.svelte';
@@ -24,6 +26,8 @@
   const p = $derived(columns.panel(frame));
   /** Gene Set Scores' columns: named by their label ("% Mitochondrial", the column in the tooltip), the muted "gene set" tag on the second line */
   const gsCols = $derived<Record<string, string>>(frame === 'obs' ? Object.fromEntries(scoreColumns().map((g) => [g.col, g.label])) : {});
+  /** Genes: the true/false columns a step can take as a gene subset, with the muted "gene tag" */
+  const tagCols = $derived(new Set(frame === 'var' ? (dataset.summary?.gene_tags ?? []).map((t) => t.column) : []));
   const lock = $derived(columns.lock);
   const list = $derived(columns.list(frame));
   const rows = $derived(columns.rows(frame));
@@ -157,6 +161,11 @@
                   <span class="subrow">
                     <span class="tag" data-gene-set>{GS_TEXT.tag}</span>
                     {#if c.by || c.batch}<span class="sub">{[c.by ? `Written by ${c.by}` : '', c.batch ? 'Batch key' : ''].filter(Boolean).join(' · ')}</span>{/if}
+                  </span>
+                {:else if tagCols.has(c.name)}
+                  <span class="subrow">
+                    <span class="tag" data-gene-tag>{GENES_TEXT.tag}</span>
+                    {#if c.by}<span class="sub">Written by {c.by}</span>{/if}
                   </span>
                 {:else if c.by || c.batch}
                   <span class="sub">{[c.by ? `Written by ${c.by}` : '', c.batch ? 'Batch key' : ''].filter(Boolean).join(' · ')}</span>

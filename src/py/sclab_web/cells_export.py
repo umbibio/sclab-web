@@ -53,22 +53,22 @@ def _frame(adata, table: str):
     raise ValueError(f"table must be 'obs' or 'var', not {table!r}")
 
 
-def _rows(adata, table: str, query=None, sort=None, desc=False, scope=None):
+def _rows(adata, table: str, query=None, sort=None, desc=False, scope=None, tag=None):
     """Row positions (numpy, in the table's sort) of the table's search, or None (every row, the data's order):
     rpc._frame_select, the code the Cells and Genes tables page through. ``scope``: the table's visible columns
-    (None: all); the search looks in them."""
+    (None: all); the search looks in them. ``tag``: the Genes table's gene tag filter."""
     df, _ = _frame(adata, table)
-    return rpc._frame_select(table, df, "cell" if table == "obs" else "gene", sort, desc, query, scope)[3]
+    return rpc._frame_select(table, df, "cell" if table == "obs" else "gene", sort, desc, query, scope, tag)[3]
 
 
-def info(adata, table: str = "obs", query: str | None = None, scope: list | None = None) -> dict:
+def info(adata, table: str = "obs", query: str | None = None, scope: list | None = None, tag: str | None = None) -> dict:
     """What the dialog shows: the obs (or var) columns; ``rows`` in the table, ``shown`` of them for its search
     (``query`` in the ``scope`` columns; every row without one). Cells: merged or not, the label column, the samples with
     their cells (``n``) and the cells of them the search finds (``shown``), whether the original barcodes can be
     recovered."""
     df, _ = _frame(adata, table)
     columns = [str(c) for c in df.columns]
-    order = _rows(adata, table, query, None, False, scope)
+    order = _rows(adata, table, query, None, False, scope, tag)
     out = {"merged": False, "label": None, "samples": [], "original": False, "columns": columns, "rows": int(len(df)),
            "shown": int(len(df)) if order is None else int(len(order))}
     if table != "obs":
@@ -95,9 +95,9 @@ def info(adata, table: str = "obs", query: str | None = None, scope: list | None
 
 def table_csv(adata, samples: list | None = None, columns: list | None = None, barcodes: str = "merged", *, table: str = "obs",
               rows: str = "all", query: str | None = None, sort: str | None = None, desc: bool = False,
-              scope: list | None = None) -> dict:
+              scope: list | None = None, tag: str | None = None) -> dict:
     """The CSV text and its row count (see the module's docstring). ``rows`` "shown": the table's search (``query``
-    in the ``scope`` columns), "all": every row; both in the table's sort (``sort``, ``desc``). ``samples`` (cells of a
+    in the ``scope`` columns, and the gene tag ``tag``), "all": every row; both in the table's sort (``sort``, ``desc``). ``samples`` (cells of a
     merged dataset) limit the rows further."""
     import numpy as np
 
@@ -111,7 +111,8 @@ def table_csv(adata, samples: list | None = None, columns: list | None = None, b
     missing = [c for c in cols if c not in names]
     if missing:
         raise KeyError(f"No column {missing[0]!r} in the {'cells' if table == 'obs' else 'genes'} table")
-    order = _rows(adata, table, query if rows == "shown" else None, sort, desc, scope)
+    shown = rows == "shown"
+    order = _rows(adata, table, query if shown else None, sort, desc, scope, tag if shown else None)
     pos = np.arange(len(df)) if order is None else np.asarray(order)
     ids = np.asarray(df.index.astype(str), dtype=object)
     if table == "obs":
@@ -138,9 +139,9 @@ def table_csv(adata, samples: list | None = None, columns: list | None = None, b
 
 
 @rpc.method("table.export_info")
-def table_export_info(table: str = "obs", query: str | None = None, scope: list | None = None):
+def table_export_info(table: str = "obs", query: str | None = None, scope: list | None = None, tag: str | None = None):
     """The Export table dialog's data (see info)."""
-    out = info(rpc._adata(), table, query, scope)
+    out = info(rpc._adata(), table, query, scope, tag)
     out["name"] = rpc.S.name or "dataset"
     return out
 
@@ -148,6 +149,7 @@ def table_export_info(table: str = "obs", query: str | None = None, scope: list 
 @rpc.method("table.export_csv")
 def table_export_csv(table: str = "obs", rows: str = "all", query: str | None = None, sort: str | None = None,
                      desc: bool = False, scope: list | None = None, samples: list | None = None,
-                     columns: list | None = None, barcodes: str = "merged"):
+                     columns: list | None = None, barcodes: str = "merged", tag: str | None = None):
     """The rows of the Cells (or Genes) table (see table_csv) with ``columns``, as CSV text and its row count."""
-    return table_csv(rpc._adata(), samples, columns, barcodes, table=table, rows=rows, query=query, sort=sort, desc=desc, scope=scope)
+    return table_csv(rpc._adata(), samples, columns, barcodes, table=table, rows=rows, query=query, sort=sort, desc=desc,
+                     scope=scope, tag=tag)
