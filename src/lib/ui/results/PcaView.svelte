@@ -50,7 +50,7 @@
       {#if pcaViews.loading}<p class="muted" role="status">{PCA_TEXT.computing}</p>{/if}
       <PcaLoadingsBlock {from} {compact} />
       <PcaColumnsBlock {from} {compact} />
-      {#if s.loadings}<PcaGeneSetsBlock />{/if}
+      {#if s.loadings}<PcaGeneSetsBlock {compact} />{/if}
     </div>
   {/if}
 </div>

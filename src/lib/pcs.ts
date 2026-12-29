@@ -81,7 +81,9 @@ export const PCA_TEXT = {
   stopped: (t: string) => `Stopped · ${t}`,
   open: 'Open enrichment',
   noTerms: 'No significant terms',
-  term: (name: string, q: string, n: number) => `${name} · q ${q} · ${n} ${n === 1 ? 'gene' : 'genes'}`,
+  termQ: (q: string) => `q ${q}`,
+  termGenes: (n: number) => `${n} ${n === 1 ? 'gene' : 'genes'}`,
+  term: (name: string, q: string, n: number) => `${name} · ${PCA_TEXT.termQ(q)} · ${PCA_TEXT.termGenes(n)}`,
   enriched: (n: number) => `PCA enrichment · ${n ? `${n.toLocaleString('en-US')} significant ${n === 1 ? 'term' : 'terms'}` : 'no significant terms'}`,
   // subset
   subset: 'PC subset',
@@ -91,6 +93,7 @@ export const PCA_TEXT = {
   save: 'Save subset',
   newSubset: 'New subset',
   del: 'Delete',
+  showAll: (n: number) => `Show all ${n}`,
   choose: 'Choose',
   change: 'Change',
   notApplied: 'Not applied',
@@ -174,14 +177,27 @@ export function topColumn(
 
 // ---- History
 
+type Ran = { step: string; params: Record<string, unknown>; status?: string };
+
+const succeeded = (e: Ran): boolean => (e.status ?? 'success') === 'success';
+/** `e` saved the subset of `pcs` */
+const saves = (e: Ran, pcs: readonly number[]): boolean =>
+  succeeded(e) && e.step === PC_STEPS.pc_subset && Array.isArray(e.params?.pcs) && pcsRanges(e.params.pcs as number[]) === pcsRanges(pcs);
+
+/** Subsets in the order History last saved them, oldest first; those it doesn't name come first, as they were. */
+export function bySaved<T extends { pcs: number[] }>(subsets: readonly T[], history: readonly Ran[]): T[] {
+  const at = new Map(subsets.map((s) => [s, history.findLastIndex((e) => saves(e, s.pcs))]));
+  return [...subsets].sort((a, b) => at.get(a)! - at.get(b)!);
+}
+
 /** The graph was built on the subset `key`, then PCA ran again and the subset was saved again. */
-export function resavedSince(history: readonly { step: string; params: Record<string, unknown>; status?: string }[], key: string): boolean {
+export function resavedSince(history: readonly Ran[], key: string): boolean {
   const pcs = subsetPcs(key);
   if (!pcs) return false;
-  const last = (found: (e: (typeof history)[number]) => boolean) => history.findLastIndex((e) => (e.status ?? 'success') === 'success' && found(e));
+  const last = (found: (e: Ran) => boolean) => history.findLastIndex((e) => succeeded(e) && found(e));
   const built = last((e) => e.step === 'Neighbors' && e.params?.use_rep === key);
-  const ran = history.findIndex((e, i) => i > built && e.step === 'PCA' && (e.status ?? 'success') === 'success');
-  const saved = last((e) => e.step === PC_STEPS.pc_subset && Array.isArray(e.params?.pcs) && pcsRanges(e.params.pcs as number[]) === pcsRanges(pcs));
+  const ran = history.findIndex((e, i) => i > built && e.step === 'PCA' && succeeded(e));
+  const saved = history.findLastIndex((e) => saves(e, pcs));
   return built >= 0 && ran >= 0 && saved > ran;
 }
 

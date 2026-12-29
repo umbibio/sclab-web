@@ -616,8 +616,8 @@ export interface PcaEnrichment {
   /** uns key of the table (an Enrichment result) */
   key: string;
   history_id: number;
-  /** "+" then "-"; `n` significant terms, `terms` the lowest q of them */
-  poles: { sign: '+' | '-'; n: number; terms: { set_id: string; set_name: string; q: number | null; genes: string[] }[] }[];
+  /** "+" then "-"; `tested`: the pole had genes to test; `n` significant terms, `terms` the lowest q of them */
+  poles: { sign: '+' | '-'; tested: boolean; n: number; terms: { set_id: string; set_name: string; q: number | null; genes: string[] }[] }[];
 }
 
 /** The Periodic genes result (docs/contracts/periodic-genes.md). */

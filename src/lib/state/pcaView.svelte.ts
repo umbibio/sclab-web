@@ -61,6 +61,8 @@ class PcaViews {
   alpha = $state('0.05');
   /** collections ticked by id; null: the GO BP ones */
   coll = $state<Record<string, boolean> | null>(null);
+  /** the PCA panel lists every saved subset ("Show all 5") */
+  allSaved = $state(false);
   /** a term row open: "<sign>|<set_id>" */
   open = $state('');
   /** the Enrich job running (its start, ms), or how long a stopped one ran (s) */
@@ -251,6 +253,7 @@ class PcaViews {
     this.error = '';
     this.coll = null;
     this.open = '';
+    this.allSaved = false;
     this.choice = 'one';
     this.running = null;
     this.stopped = null;

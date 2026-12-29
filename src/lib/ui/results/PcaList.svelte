@@ -43,7 +43,7 @@
           {/if}
         </span>
         {#if r.column}
-          <span class="col" title="{r.column.key} · {r.column.value}"><span class="name">{r.column.key}</span><span class="sc-num">{r.column.value}</span></span>
+          <span class="col" title="{r.column.key} · {r.column.value}"><span class="name">{r.column.key}</span><span class="mono sc-num">{r.column.value}</span></span>
         {:else}
           <span class="col">—</span>
         {/if}

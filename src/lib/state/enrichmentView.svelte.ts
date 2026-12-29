@@ -206,7 +206,7 @@ export function openEnrichment(key: string, opts?: { list?: string; expand?: { c
     const open = opts.expand && list !== 'all' ? rowId({ list, ...opts.expand }) : '';
     enrichmentViews.reset(key, { list, open });
   }
-  plots.openEnrichment(key, info.name, results.tabTitle(info));
+  plots.openEnrichment(key, info.name, results.shortTitle(info));
   // the inspector's Results tab follows
   results.pick(key);
   ui.section = 'analyze';

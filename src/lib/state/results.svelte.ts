@@ -5,7 +5,7 @@
 import type { DotPlotData, DotRows, PeriodicPeaks, PeriodicProfile, ResultInfo, ResultTable } from '../backend';
 import { PE_TEXT } from '../periodic';
 import { baseName, saveText } from '../download';
-import { nameEnrichmentResults, speciesName, tabTitle } from '../enrichmentNames';
+import { nameEnrichmentResults, shortTitle, speciesName, type ShortName } from '../enrichmentNames';
 import { dataset } from './dataset.svelte';
 import { genomeStore } from './genomes.svelte';
 import { plots } from './plots.svelte';
@@ -241,15 +241,15 @@ class Results {
     for (const t of plots.tabs) {
       const info = t.kind === 'enrichment' ? list.find((r) => r.key === t.key) : undefined;
       if (t.kind !== 'enrichment' || !info) continue;
-      const title = this.tabTitle(info);
+      const short = this.shortTitle(info);
       if (t.name !== info.name) t.name = info.name;
-      if (t.title !== title) t.title = title;
+      if (JSON.stringify(t.short) !== JSON.stringify(short)) t.short = short;
     }
   }
 
-  /** An Enrichment result's tab title. */
-  tabTitle(info: ResultInfo): string {
-    return tabTitle(info, (id) => speciesName(genomeStore.reg, id));
+  /** An Enrichment result's counted title, for its tab and heading; null: its name. */
+  shortTitle(info: ResultInfo): ShortName | null {
+    return shortTitle(info, (id) => speciesName(genomeStore.reg, id));
   }
 
   reset() {

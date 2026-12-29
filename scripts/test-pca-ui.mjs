@@ -9,7 +9,7 @@
 //   - the step panels' lines: none, "6 of 30 components", "Neighbors on PCA · …", older PCA, changed.
 //
 //   node scripts/test-pca-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -179,7 +179,7 @@ const show = (C, props = {}) => text(render(C, { props }).body);
 let t = show(PcaView);
 for (const s of ['30 components', 'PC', 'Variance', 'Top column', '12.4%', 'leiden', 'R² 0.82', 'PC subset · none', 'Save subset']) has(t, s, `the view: ${s}`);
 ok(!t.includes('Top genes leave') && !t.includes('G1, G2, G3') && !t.includes('PCs 1–10 · Expand for all'), 'no top genes in the list, no cap line in the full view');
-const heads = (C) => [...render(C, { props: {} }).body.matchAll(/data-head="\d+"[^>]*>(?:<!--[^>]*-->)*([^<]*)/g)].map((m) => m[1]);
+const heads = (C) => [...render(C, { props: {} }).body.matchAll(/data-head="\d+"[^>]*><span class="pct[^"]*">(?:<!--[^>]*-->)*([^<]*)/g)].map((m) => m[1]);
 eq(heads(PcaView), Array.from({ length: 20 }, (_, i) => (i === 0 || (i + 1) % 5 === 0 ? String(i + 1) : '')), 'grid header: every 5th PC of 20');
 for (const s of ['PC 1 · 12.4% of variance', 'Top', '+ genes', '− genes', 'Copy genes', '0.210', '−0.190']) has(t, s, `loadings: ${s}`);
 ok(!t.includes('No genes'), 'both poles have genes');
@@ -207,14 +207,32 @@ found = {
   key: 'pc_enrichment',
   pcs: [1],
   poles: [
-    { sign: '+', n: 1, terms: [{ set_id: 's1', set_name: 'glycolysis', q: 1.2e-6, genes: ['G1', 'G2'] }] },
-    { sign: '-', n: 0, terms: [] },
+    { sign: '+', tested: true, n: 1, terms: [{ set_id: 's1', set_name: 'glycolysis', q: 1.2e-6, genes: ['G1', 'G2'] }] },
+    { sign: '-', tested: true, n: 0, terms: [] },
   ],
 };
 pcaViews.reset();
 await pcaViews.load();
 t = show(PcaGeneSetsBlock);
-for (const s of ['+ genes', '− genes', 'glycolysis · q 1.2e-6 · 2 genes', 'No significant terms', 'Open enrichment']) has(t, s, `enrichment: ${s}`);
+for (const s of ['+ genes', '− genes', 'glycolysis q 1.2e-6 · 2 genes', 'No significant terms', 'Open enrichment']) has(t, s, `enrichment: ${s}`);
+ok(!t.includes('No genes'), 'a pole with genes and no term says so, not "No genes"');
+const termRow = (props) => render(PcaGeneSetsBlock, { props }).body;
+has(termRow({}), 'title="glycolysis · q 1.2e-6 · 2 genes"', 'the whole row in the tooltip');
+ok(/class="ttext[^"]*">glycolysis<\/span>\s*(<!--[^>]*-->)*\s*<span class="nums[^"]*">q 1\.2e-6 · 2 genes<\/span>/.test(termRow({})), 'the name and the numbers apart');
+ok(/class="nums[^"]*">q 1\.2e-6<\/span>/.test(termRow({ compact: true })), 'compact: the q value alone');
+has(termRow({ compact: true }), 'title="glycolysis · q 1.2e-6 · 2 genes"', 'compact: the count in the tooltip');
+pcaViews.open = '+|s1';
+has(text(termRow({ compact: true })), '2 genes', 'compact: the count in the opened row');
+pcaViews.open = '';
+const style = (file) => readFileSync(join(root, 'src/lib/ui/results', file), 'utf8');
+ok(/\.nums \{[^}]*flex: 0 0 auto;/.test(style('PcaGeneSetsBlock.svelte')) && /\.ttext \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/.test(style('PcaGeneSetsBlock.svelte')), 'the name is cut, never the numbers');
+const first = found;
+found = { ...first, poles: [first.poles[0], { sign: '-', tested: false, n: 0, terms: [] }] };
+pcaViews.found = found;
+t = show(PcaGeneSetsBlock);
+ok(t.includes('No genes') && !t.includes('No significant terms'), 'a pole without genes to test');
+found = first;
+pcaViews.found = found;
 ok(!t.includes('No enrichment of top genes yet'), 'no empty line with a result');
 eq(
   nameEnrichmentResults(
@@ -256,6 +274,60 @@ eq(subsets.map((s) => s.key), [KEY], 'gone');
 ui.viewOnly = true;
 eq(writeLock(), 'Not available in view only', 'view only');
 ui.viewOnly = false;
+
+// ================================================================ the panel's list of saved subsets
+const one = subsets;
+const five = [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]].map((pcs) => ({ key: `X_pca_pcs_${pcs[0]}-${pcs[1]}`, pcs, stale: false, used_by: [] }));
+const savedAs = (s) => ({ step: 'PC subset', params: { pcs: s.pcs }, status: 'success' });
+const before = history;
+// as a file may list them: not in the order saved
+subsets = five;
+history = [1, 0, 3, 4, 2].map((i) => savedAs(five[i]));
+dataset.summary = now();
+const names = (html) => [...html.matchAll(/class="name[^"]*" title="([^"]*)"/g)].map((m) => m[1]);
+let panel = render(PcStepNotes, { props: { at: 'pca' } }).body;
+eq(names(panel), ['PCs 7–8', 'PCs 9–10', 'PCs 5–6'], 'the 3 saved last');
+has(text(panel), 'Show all 5', 'then the link');
+pcaViews.allSaved = true;
+panel = render(PcStepNotes, { props: { at: 'pca' } }).body;
+eq(names(panel), ['PCs 3–4', 'PCs 1–2', 'PCs 7–8', 'PCs 9–10', 'PCs 5–6'], 'expanded in place: every one');
+ok(!text(panel).includes('Show all'), 'no link then');
+pcaViews.allSaved = false;
+eq(names(render(PcaView).body).length, 5, 'the PCA view lists them all');
+subsets = five.slice(0, 3);
+dataset.summary = now();
+ok(!show(PcStepNotes, { at: 'pca' }).includes('Show all'), '3 or fewer: all shown');
+ok(/li \{[^}]*height: 26px;/.test(style('PcSubsets.svelte')), 'rows of 26 px');
+subsets = one;
+history = before;
+dataset.summary = now();
+
+// ================================================================ the subset bar's one line
+pcaViews.setText('1-3');
+has(show(PcaView), 'Not applied', 'edited');
+subsets = [{ ...one[0], stale: true }];
+dataset.summary = now();
+t = show(PcaView);
+ok(t.includes('PC subset is from an older PCA · choose again') && !t.includes('Not applied'), 'older PCA: that line alone');
+eq((render(PcaView).body.match(/class="msg[ "]/g) ?? []).length, 1, 'one slot');
+subsets = one;
+dataset.summary = now();
+pcaViews.setText('1-5, 7');
+
+// ================================================================ the app's own columns
+const own = ['drawn_path', 'pseudotime_path_residue', 'X_exact'];
+numbers = { ...summaryRpc, columns: [...summaryRpc.columns, ...own.map((key) => ({ key, kind: 'numeric', values: Array(N).fill(0.99) }))], left_out: [...summaryRpc.left_out, 'drawn_path_residue'] };
+dataset.summary = now();
+await results.reload();
+pcaViews.summary = numbers;
+const whole = render(PcaView).body;
+for (const key of [...own, 'drawn_path_residue']) ok(!whole.includes(key), `not in Top column, the grid, the table or the left-out names: ${key}`);
+has(text(whole), '3 columns left out', 'the count without them');
+has(text(whole), 'total_counts', 'QC sums are kept');
+ok(/<span class="mono sc-num[^"]*">R² 0\.82<\/span>/.test(whole), "Top column's value in the mono face");
+ok(/data-head=\{pc\} onpointerenter=\{\(\) => \(hover = pc\)\}/.test(style('PcaColumnsBlock.svelte')), 'the header row highlights its column too');
+numbers = summaryRpc;
+pcaViews.summary = summaryRpc;
 
 // ================================================================ the step panels' lines
 const notes = (props) => show(PcStepNotes, props);

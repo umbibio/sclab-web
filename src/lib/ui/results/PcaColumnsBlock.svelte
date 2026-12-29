@@ -3,6 +3,7 @@
      focus; then the selected component's table, strongest first, and the columns without a number. A square selects its
      component and colors the cell plot by its column. -->
 <script lang="ts">
+  import { isInternalColumn } from '../../internalColumns';
   import { PCA_TEXT, statValue, strength } from '../../pcs';
   import { pcaViews } from '../../state/pcaView.svelte';
   import { pickEntity, type Origin } from './actions';
@@ -10,13 +11,16 @@
   let { from = 'inspector', compact = false }: { from?: Origin; compact?: boolean } = $props();
 
   const s = $derived(pcaViews.summary);
+  // the app's own columns are not listed
+  const columns = $derived((s?.columns ?? []).filter((c) => !isInternalColumn(c.key)));
+  const leftOut = $derived((s?.left_out ?? []).filter((c) => !isInternalColumn(c)));
   const across = $derived(Array.from({ length: Math.min(compact ? 10 : 20, s?.n ?? 0) }, (_, i) => i + 1));
   /** the component whose column is under the pointer or focus; 0: none */
   let hover = $state(0);
   const headText = (pc: number) => (hover ? (pc === hover ? PCA_TEXT.gridPc(pc) : '') : pc === 1 || pc % 5 === 0 ? String(pc) : '');
   const table = $derived.by(() => {
     const i = pcaViews.pc - 1;
-    return [...(s?.columns ?? [])].sort((a, b) => strength(b.kind, b.values[i]) - strength(a.kind, a.values[i]));
+    return [...columns].sort((a, b) => strength(b.kind, b.values[i]) - strength(a.kind, a.values[i]));
   });
 
   const stat = (kind: 'numeric' | 'categorical', v: number | null) => `${kind === 'numeric' ? PCA_TEXT.r : PCA_TEXT.r2} ${statValue(v)}`;
@@ -25,7 +29,7 @@
 
 <section aria-label={PCA_TEXT.columnsHead}>
   <h3>{PCA_TEXT.columnsHead}</h3>
-  {#if s?.columns.length}
+  {#if s && columns.length}
     <div class="scroll">
       <div
         class="matrix"
@@ -37,8 +41,9 @@
         onfocusout={() => (hover = 0)}
       >
         <span class="corner">{PCA_TEXT.grid}</span>
-        {#each across as pc (pc)}<span class="pcn sc-num" class:on={pc === pcaViews.pc} class:hl={pc === hover} data-head={pc}>{headText(pc)}</span>{/each}
-        {#each s.columns as c (c.key)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        {#each across as pc (pc)}<span class="pcn sc-num" class:on={pc === pcaViews.pc} class:hl={pc === hover} data-head={pc} onpointerenter={() => (hover = pc)}><span class="pct">{headText(pc)}</span></span>{/each}
+        {#each columns as c (c.key)}
           <span class="rowname" title={c.key}>{c.key}</span>
           {#each across as pc (pc)}
             <button
@@ -77,7 +82,7 @@
       </tbody>
     </table>
   {/if}
-  {#if s?.left_out.length}<p class="muted" title={s.left_out.join(', ')}>{PCA_TEXT.leftOut(s.left_out.length)}</p>{/if}
+  {#if leftOut.length}<p class="muted" title={leftOut.join(', ')}>{PCA_TEXT.leftOut(leftOut.length)}</p>{/if}
 </section>
 
 <style>
@@ -120,8 +125,13 @@
   .pcn {
     font-size: var(--sc-fs-sm);
     min-height: 1lh;
+    display: flex;
+    justify-content: center;
+  }
+  /* wider than its column: the pointer goes through to the column under it */
+  .pct {
     white-space: nowrap;
-    justify-self: center;
+    pointer-events: none;
   }
   .pcn.hl,
   .pcn.on {

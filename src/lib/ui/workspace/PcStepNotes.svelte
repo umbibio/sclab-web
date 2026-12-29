@@ -42,7 +42,7 @@
       </p>
     {:else}
       <p class="muted">{PCA_TEXT.subset}</p>
-      <PcSubsets />
+      <PcSubsets cap />
       {#if older}<p class="warn">{PCA_TEXT.older}</p>{/if}
       <p>
         <button

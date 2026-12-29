@@ -108,14 +108,18 @@ const named = U.N.nameEnrichmentResults([
 eq(named, ['Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'Enrichment · ORA · GO BP + Bradyzoite markers', 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers (2)', 'mine', 'DE · leiden'], 'names: collide with species, no collision short, repeats (2), typed Name and other kinds kept');
 eq(U.N.defaultName('gsea', E1.collections, SP), 'Enrichment · GSEA · GO BP + Bradyzoite markers', 'default name: no collision');
 eq(U.N.defaultName('ora', E.collections, SP), 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'default name: collision');
+const titled = (r) => {
+  const t = U.N.shortTitle(r, SP);
+  return t && [t.lead, t.name, t.tail];
+};
 eq(
   [
-    U.N.tabTitle(RI(E, 'Enrichment · ORA · GO BP + x'), SP),
-    U.N.tabTitle(RI(E, 'PCA enrichment · GO BP + x (2)'), SP),
-    U.N.tabTitle(RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers'), SP),
-    U.N.tabTitle(RI(E, 'mine', { name: 'mine' }), SP),
+    titled(RI(E, 'Enrichment · ORA · GO BP + x')),
+    titled(RI(E, 'PCA enrichment · GO BP + x (2)')),
+    titled(RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers')),
+    titled(RI(E, 'mine', { name: 'mine' })),
   ],
-  ['Enrichment · GO BP · Human + 2 more', 'Enrichment · GO BP · Human + 2 more (2)', 'Enrichment · ORA · GO BP + Bradyzoite markers', 'mine'],
+  [['Enrichment · ', 'GO BP · Human', ' + 2 more'], ['Enrichment · ', 'GO BP · Human', ' + 2 more (2)'], null, null],
   'tab titles: three or more collections are counted, a typed Name kept',
 );
 eq(U.enrichmentMeta(E), '3 lists · 2,416 tests · 42 significant', 'meta');
@@ -192,6 +196,23 @@ openEnrichment('enrichment');
 eq(plots.tabs.length, tabs0, 'tab: opening again focuses it');
 const pa = clean(render(PlotArea, { props: {} }).body);
 has(pa, 'aria-label="Close Enrichment · ORA · GO BP · Human + GO BP · T. gondii"', 'tab: ×');
+// the narrow case: a long first name over six collections, a repeat. Only that name can be cut
+{
+  const LONG = 'Hallmark and curated signatures of the tumor microenvironment';
+  const own = info();
+  const many = { ...own, name: `${own.name} (2)`, enrichment: { ...own.enrichment, collections: [LONG, 'b', 'c', 'd', 'e', 'f'].map((short) => ({ id: short, short })) } };
+  const short = results.shortTitle(many);
+  plots.openEnrichment(own.key, many.name, short);
+  eq([plots.label(plots.active), plots.tip(plots.active)], [`Enrichment · ${LONG} + 5 more (2)`, many.name], 'counted tab: the full name in its tooltip');
+  const parts = new RegExp(`<span class="lead[^"]*">Enrichment · </span><span class="first[^"]*">${LONG}</span><span class="tail[^"]*"> \\+ 5 more \\(2\\)</span>`);
+  const strip = clean(render(PlotArea, { props: {} }).body);
+  eq([parts.test(strip), /class="tabwrap[^"]* counted[ "]/.test(strip)], [true, true], 'counted tab: the name apart from what follows it');
+  const head = clean(render(EnrichmentView, { props: { info: many } }).body);
+  eq([parts.test(/<h2 [^>]*>([\s\S]*?)<\/h2>/.exec(head)?.[1] ?? ''), head.includes(`<h2 class="name`), /<h2 [^>]*title="([^"]*)"/.exec(head)?.[1]], [true, true, many.name], "the view's heading: the same, the full name in its tooltip");
+  const css = (await import('node:fs')).readFileSync(new URL('../src/lib/ui/results/ShortTitle.svelte', import.meta.url), 'utf8');
+  eq([/\.lead,\s*\.tail \{\s*flex: 0 0 auto;/.test(css), /\.first \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/.test(css)], [true, true], 'narrow: the name shrinks, the count does not');
+  openEnrichment('enrichment');
+}
 
 await enrichmentViews.load('enrichment');
 const view = () => clean(render(EnrichmentView, { props: { info: info() } }).body);

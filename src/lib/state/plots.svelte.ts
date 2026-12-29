@@ -7,6 +7,7 @@
 // A cell plot's state is a PlotControls under the control names pinned views store (requirements §4.3 and §4.8; sclab
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
+import type { ShortName } from '../enrichmentNames';
 import { fmtCount } from '../nb';
 import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
@@ -231,8 +232,8 @@ export interface EnrichmentTab {
   key: string;
   /** the result's name ("Enrichment · ORA · GO BP"), the tab's tooltip; kept in step with results.list */
   name: string;
-  /** the tab's label: the name, shortened over many collections (enrichmentNames tabTitle) */
-  title: string;
+  /** the counted title the tab shows over many collections (enrichmentNames shortTitle); null: the name */
+  short: ShortName | null;
 }
 
 /** Periodic genes' Profile or Peak times, expanded: one of each per result; Profile draws the result's picked gene. */
@@ -736,7 +737,7 @@ class Plots {
     if (t.kind === 'variance') return 'PCA · variance ratio';
     if (t.kind === 'pca') return PCA_TEXT.tab;
     if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
-    if (t.kind === 'enrichment') return t.title;
+    if (t.kind === 'enrichment') return t.short ? `${t.short.lead}${t.short.name}${t.short.tail}` : t.name;
     if (t.kind === 'peaks') return PE_TEXT.peaks;
     if (t.kind === 'profile') {
       const gene = this.profileGene(t.key);
@@ -988,10 +989,10 @@ class Plots {
 
   /** An Enrichment result's view in its own tab, shown (the open one focused). Use enrichmentView's openEnrichment,
    *  which also sets the view's filters. */
-  openEnrichment(key: string, name: string, title: string): string {
-    const id = this.open({ kind: 'enrichment', key, name, title }, false);
+  openEnrichment(key: string, name: string, short: ShortName | null): string {
+    const id = this.open({ kind: 'enrichment', key, name, short }, false);
     const t = this.tabs.find((x) => x.id === id);
-    if (t?.kind === 'enrichment') Object.assign(t, { name, title });
+    if (t?.kind === 'enrichment') Object.assign(t, { name, short });
     return id;
   }
 

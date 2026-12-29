@@ -33,7 +33,7 @@ generated code has the sclab calls.
 | --- | --- | --- |
 | `pca.summary` | | `n`, `ratio`, `loadings` (whether `pca.loadings` answers), `columns` (`key`, `kind`, `values`: Pearson's r of a number, R² of a category), `left_out` |
 | `pca.loadings` | `pc`, `n` = 20 | `plus`, `minus`: `[[gene, loading]]` |
-| `pca.enrichment` | `pc` | null, or per pole the number of significant terms and the 5 of lowest q; from the newest "PCA enrichment" after the last PCA that covers the component |
+| `pca.enrichment` | `pc` | null, or per pole `tested` (it had genes to test), the number of significant terms and the 5 of lowest q; from the newest "PCA enrichment" after the last PCA that covers the component |
 
 All three are computed on demand, write nothing and are allowed in view only. `dataset.summary` carries
 `pc_subsets: [{key, pcs, stale, used_by}]` and `graph_rep` (the neighbors graph's representation). `results.list` has

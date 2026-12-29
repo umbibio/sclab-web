@@ -317,10 +317,14 @@ def _enrichment_of(adata, e: dict, pc: int) -> dict | None:
     names = table["list"].astype(str)
     poles = []
     for sign in ("+", "-"):
-        rows = table[(names == f"PC{pc}{sign}") & table["significant"].astype(bool)]
+        listed = names == f"PC{pc}{sign}"
+        # sclab leaves a list without a gene to test out of the table; an empty table says nothing: the loadings do
+        tested = bool(listed.any()) if len(table) else bool(loadings(adata, pc, 1)["plus" if sign == "+" else "minus"])
+        rows = table[listed & table["significant"].astype(bool)]
         rows = rows.sort_values("q_global", kind="stable")
         poles.append({
             "sign": sign,
+            "tested": tested,
             "n": int(len(rows)),
             "terms": [{"set_id": str(r.set_id), "set_name": str(r.set_name), "q": _q(r.q_global),
                        "genes": [g for g in str(r.genes).split(";") if g]}

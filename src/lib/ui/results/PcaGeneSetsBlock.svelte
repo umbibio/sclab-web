@@ -1,5 +1,6 @@
 <!-- Enrichment of the selected component's top genes (docs/contracts/pca-tools.md): per pole the lowest-q terms (a row
-     opens its genes), Open enrichment, and the fields of the next run (Enrichment's collections and staging). -->
+     opens its genes), Open enrichment, and the fields of the next run (Enrichment's collections and staging). A row's name
+     is cut before its numbers; `compact` leaves the gene count to the tooltip and the opened row. -->
 <script lang="ts">
   import type { PcaEnrichment } from '../../backend';
   import { EN_TEXT, GS_TEXT } from '../../geneSetSteps';
@@ -12,6 +13,8 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import CheckGroups from '../workspace/CheckGroups.svelte';
+
+  let { compact = false }: { compact?: boolean } = $props();
 
   const ctx = $derived(refContext());
   const groups = $derived(pcaViews.collections());
@@ -44,16 +47,18 @@
     {#each found.poles as pole (pole.sign)}
       <div class="pole">
         <div class="phead">{pole.sign === '+' ? PCA_TEXT.plus : PCA_TEXT.minus}</div>
-        {#if !pole.terms.length}<p class="muted">{PCA_TEXT.noTerms}</p>{/if}
+        {#if !pole.terms.length}<p class="muted">{pole.tested ? PCA_TEXT.noTerms : PCA_TEXT.noGenes}</p>{/if}
         {#each pole.terms as t (t.set_id)}
           {@const id = rowId(pole.sign, t.set_id)}
           {@const text = PCA_TEXT.term(t.set_name, q(t.q), t.genes.length)}
           <button type="button" class="term" data-sc="row" aria-expanded={pcaViews.open === id} title={text} onclick={() => (pcaViews.open = pcaViews.open === id ? '' : id)}>
             <Icon name={pcaViews.open === id ? 'chevron-down' : 'chevron-right'} size={14} />
-            <span class="ttext">{text}</span>
+            <span class="ttext">{t.set_name}</span>
+            <span class="nums sc-num">{compact ? PCA_TEXT.termQ(q(t.q)) : `${PCA_TEXT.termQ(q(t.q))} · ${PCA_TEXT.termGenes(t.genes.length)}`}</span>
           </button>
           {#if pcaViews.open === id}
             <div class="genes">
+              {#if compact}<span class="muted">{PCA_TEXT.termGenes(t.genes.length)}</span>{/if}
               {#each t.genes as g (g)}<span class="chip" title={g}>{geneLabels.short(g)}</span>{/each}
               <button type="button" class="link" data-sc="link" onclick={() => void enrichmentViews.copyGenes(t.genes)}>{PCA_TEXT.copy}</button>
             </div>
@@ -153,7 +158,13 @@
     text-align: left;
     cursor: pointer;
   }
+  .nums {
+    flex: 0 0 auto;
+    margin-left: auto;
+    white-space: nowrap;
+  }
   .ttext {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

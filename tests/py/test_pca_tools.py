@@ -72,6 +72,25 @@ def history():
     return call("dataset.summary")["history"]
 
 
+def test_a_pole_without_genes_to_test(tmp_path):
+    run_pca(tmp_path)
+
+    def poles(pc):
+        return [(p["tested"], bool(p["terms"])) for p in call("pca.enrichment", pc=pc)["poles"]]
+
+    # PC 2's top genes are in no set: sclab leaves both its lists out of the table
+    enrich(pcs=[1, 2], n=5)
+    assert poles(1) == [(True, True), (True, True)]
+    assert poles(2) == [(False, False), (False, False)]
+    # genes to test and nothing under q
+    enrich(pcs=[1], n=5, alpha=1e-300)
+    assert poles(1) == [(True, False), (True, False)]
+    # a table without any row: the loadings say
+    table = rpc.S.adata.uns["pc_enrichment_2"]["table"]
+    rpc.S.adata.uns["pc_enrichment_2"]["table"] = table.iloc[:0] if hasattr(table, "iloc") else {k: v[:0] for k, v in table.items()}
+    assert poles(1) == [(True, False), (True, False)]
+
+
 def test_a_small_q_is_not_zero(tmp_path):
     run_pca(tmp_path)
     enrich(pcs=[1], n=5)

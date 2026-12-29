@@ -1,5 +1,6 @@
 <!-- The PCA view's subset bar (docs/contracts/pca-tools.md): "PC subset · 6 of 30", the field ("1–5, 7", the same value
-     as the list's checkboxes) with Save subset, a line kept for its error or "Not applied", then the saved subsets. -->
+     as the list's checkboxes) with Save subset, one line kept for "older PCA", an error or "Not applied" (the first
+     that holds), then the saved subsets. -->
 <script lang="ts">
   import { PCA_TEXT } from '../../pcs';
   import { pcaViews, pcSubsets, writeLock } from '../../state/pcaView.svelte';
@@ -38,9 +39,14 @@
     >
   </div>
   <p class="msg">
-    {#if parsed.error}<span class="err" role="alert">{parsed.error}</span>{:else if pcaViews.notApplied}<span class="muted">{PCA_TEXT.notApplied}</span>{/if}
+    {#if stale}
+      <span class="warn" title={PCA_TEXT.older}>{PCA_TEXT.older}</span>
+    {:else if parsed.error}
+      <span class="err" role="alert">{parsed.error}</span>
+    {:else if pcaViews.notApplied}
+      <span class="muted">{PCA_TEXT.notApplied}</span>
+    {/if}
   </p>
-  {#if stale}<p class="warn">{PCA_TEXT.older}</p>{/if}
   <PcSubsets />
 </div>
 
@@ -83,6 +89,9 @@
   }
   .msg {
     min-height: 1lh;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .err,
   .warn {
