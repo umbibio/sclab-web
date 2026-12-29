@@ -20,11 +20,19 @@
   import Icon from '../Icon.svelte';
   import DatasetView from './DatasetView.svelte';
   import ColumnPicker from './ColumnPicker.svelte';
+  import PlaceBand from './PlaceBand.svelte';
+  import PlaceStrip from './PlaceStrip.svelte';
+  import { PLACE_TEXT, storagePlace } from '../../state/storagePlace.svelte';
 
   onMount(() => {
     void datasets.checkBacking();
     void dp.refresh();
+    void storagePlace.recheck();
   });
+  // changes made outside sclab (a file dropped in the folder, deleted, edited): read again when the window is back
+  function focused() {
+    void storagePlace.recheck().then(() => dp.refresh());
+  }
   // storage changed (a copy written or deleted): read it again
   $effect(() => {
     void datasets.stored;
@@ -92,7 +100,7 @@
   const warnStatus = (s: EntryStatus) => s === 'copy-lost' || s === 'source-missing';
 </script>
 
-<svelte:window onpointerdown={winDown} onkeydowncapture={winKey} />
+<svelte:window onpointerdown={winDown} onkeydowncapture={winKey} onfocus={focused} />
 
 {#snippet menuList(items: (MenuItem | 'sep')[], label: string)}
   <div class="menu" role="menu" aria-label={label}>
@@ -114,6 +122,13 @@
       <span class="ell">{t.short}</span>
     </span>
   {/each}
+  {#if row.placeTag}
+    <!-- a folder copy: its folder not readable, or its file changed outside sclab -->
+    <span class={tagClass(row.placeTag === PLACE_TEXT.notConnected ? 'muted' : 'warn')} data-dsp-place-tag>
+      {#if row.placeTag !== PLACE_TEXT.notConnected}<Icon name="triangle-alert" size={14} />{/if}
+      <span class="ell">{row.placeTag}</span>
+    </span>
+  {/if}
 {/snippet}
 
 {#if dp.view && dp.shown}
@@ -150,11 +165,24 @@
           {/each}
         </div>
         <span class="grow"></span>
-        <span class="store" title={store.atRisk ? T.atRiskTip : T.keptTip} data-dsp-store>
-          <span class="sc-num">{store.text}</span>
-          {#if store.atRisk}<span>· {T.atRisk}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>{/if}
-        </span>
+        {#if store.lines}
+          <!-- a folder connected: a line per place that holds data -->
+          <span class="store lines" data-dsp-store>
+            {#each store.lines as l (l)}<span class="sc-num">{l}</span>{/each}
+          </span>
+        {:else}
+          <span class="store" title={store.atRisk ? T.atRiskTip : T.keptTip} data-dsp-store>
+            <span class="sc-num">{store.text}</span>
+            {#if store.atRisk}<span>· {T.atRisk}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>{/if}
+          </span>
+        {/if}
       </div>
+      {#if storagePlace.band || storagePlace.strip || storagePlace.failure}
+        <div class="place-band">
+          <PlaceBand />
+          <PlaceStrip />
+        </div>
+      {/if}
 
       {#if dp.nothingShown}
         {@const n = dp.nothingShown}
@@ -197,14 +225,16 @@
                     {@const act = dp.action(row)}
                     {@const ld = row.r && datasets.rowLoad?.id === row.r.id ? datasets.rowLoad : null}
                     {@const err = row.r && datasets.rowError?.id === row.r.id ? datasets.rowError.text : ''}
+                    {@const gone = !err && act.label === T.load && row.placeTag === PLACE_TEXT.folderNotFound}
                     <div class="tr row" class:menu-open={dp.menu === row.id} class:failed={!!err} role="row" tabindex="0" aria-label={row.name} data-dsp-row={row.id} onclick={() => dp.show(row.id)} onkeydown={(e) => rowKey(e, row)}>
                       <span class="td name" role="cell">
                         <span class="name-line"><span class="name-txt" title={row.name}>{row.name}</span>{#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}</span>
                         {#if row.line}<span class="lin" title={row.line}>{row.line}</span>{/if}
-                        {#if row.src || !row.reference.muted}
-                          {@const sub = [row.src, ...(row.reference.muted ? [] : [row.reference.text])].join(' · ')}
-                          <!-- the Reference column joins this line where it is hidden (narrow) -->
-                          <span class="sub" class:ref-only={!row.src} title={sub}>{row.src}{#if !row.reference.muted}<span class="subref">{row.src ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
+                        {#if row.src || !row.reference.muted || row.placeNote}
+                          {@const sub = [row.src, row.placeNote, ...(row.reference.muted ? [] : [row.reference.text])].filter(Boolean).join(' · ')}
+                          <!-- where its copy is (both places holding data: "in this browser", "in <folder>"); the Reference
+                               column joins this line where it is hidden (narrow) -->
+                          <span class="sub" class:ref-only={!row.src && !row.placeNote} title={sub}>{row.src}{#if row.placeNote}<span data-dsp-place>{row.src ? ' · ' : ''}{row.placeNote}</span>{/if}{#if !row.reference.muted}<span class="subref">{row.src || row.placeNote ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
                         {/if}
                         {#if err}<span class="row-err" role="alert" title={err} data-dsp-row-error>{err}</span>{/if}
                       </span>
@@ -218,7 +248,15 @@
                       {/if}
                       <span class="td when sc-num" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>
-                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={err ? undefined : (act.label === T.load || act.label === T.switchTo) && datasets.loadingNow ? datasets.loadingNow : act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{err ? START_TEXT.retry : act.short}</button>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          data-sc="btn-secondary"
+                          data-dsp-act
+                          disabled={gone}
+                          title={gone ? PLACE_TEXT.folderNotFound : err ? undefined : (act.label === T.load || act.label === T.switchTo) && datasets.loadingNow ? datasets.loadingNow : act.short !== act.label ? act.label : undefined}
+                          onclick={(e) => (e.stopPropagation(), act.run())}>{err ? START_TEXT.retry : act.short}</button
+                        >
                         <span class="rel">
                           <button type="button" class="more" data-sc="btn-icon" aria-label={T.rowMenu(row.name)} title={T.moreActions} aria-haspopup="menu" aria-expanded={dp.menu === row.id} onclick={(e) => (e.stopPropagation(), dp.toggleMenu(row.id))}>
                             <Icon name="ellipsis" size={16} />
@@ -399,6 +437,17 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .store.lines {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .place-band {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    padding: 0 var(--sc-s-5) var(--sc-s-2);
   }
   .store {
     display: inline-flex;

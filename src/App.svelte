@@ -35,6 +35,14 @@
   import { troubleshoot } from './lib/state/troubleshoot.svelte';
   import TroubleshootDialog from './lib/ui/settings/TroubleshootDialog.svelte';
   import { datasets } from './lib/state/datasets.svelte';
+  import { storagePlace } from './lib/state/storagePlace.svelte';
+  import PlaceDialogs from './lib/ui/datasets/PlaceDialogs.svelte';
+
+  // the stored-data place goes to every backend this page starts (a switch makes a new one)
+  $effect(() => {
+    void runtime.backend;
+    if (storagePlace.ready) storagePlace.push();
+  });
 
   // nothing open once the work is over: the start page (rail on)
   $effect(() => {
@@ -55,6 +63,8 @@
     void examples.start();
     // a view link in the address (#v=1&view=…): read once, the address bar cleaned; again on hashchange
     viewLinks.start();
+    // the folder kept from the last visit (storage/place.ts): its access read without a prompt, given to the worker
+    void storagePlace.init();
     runtime
       .boot()
       .catch(() => {
@@ -64,6 +74,8 @@
       .finally(() => storagePersist.request());
   });
 </script>
+
+<PlaceDialogs />
 
 {#if ui.screen === 'boot'}
   <BootScreen />

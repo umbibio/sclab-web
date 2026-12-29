@@ -7,6 +7,7 @@
      use Add files"; none passing the filters: "No files match · Clear filters". State: state/filesPage.svelte.ts. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { storagePlace } from '../../state/storagePlace.svelte';
   import { fmtSize } from '../../nb';
   import { PANEL_TEXT as P, shortSha } from '../../files';
   import { tagText, tagTip, ORG_TEXT } from '../../organisms';
@@ -251,7 +252,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="root" class:over data-files-page ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
   <header class="head">
-    <h1>{T.title}</h1>
+    <h1>{T.title}{#if storagePlace.filesHead}<span class="where" data-fp-where>{storagePlace.filesHead}</span>{/if}</h1>
     {#if bulk}
       <div class="bar bulk" role="toolbar" aria-label={T.selected(pg.checked.length)} data-fp-bulk>
         <span class="count sc-num">{T.selected(pg.checked.length)}</span>
@@ -558,6 +559,12 @@
     gap: var(--sc-s-2);
     padding: var(--sc-s-4) var(--sc-s-5) var(--sc-s-3);
     border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .where {
+    margin-left: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-regular);
+    color: var(--sc-muted);
   }
   h1 {
     margin: 0;

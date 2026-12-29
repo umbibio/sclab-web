@@ -7,6 +7,7 @@ export interface MemFS {
   stat(path: string): { size: number; mode: number };
   open(path: string, flags: string): unknown;
   read(stream: unknown, buf: Uint8Array, offset: number, length: number, position: number): number;
+  write(stream: unknown, buf: Uint8Array, offset: number, length: number, position: number): number;
   close(stream: unknown): void;
   readdir(path: string): string[];
   isDir(mode: number): boolean;
@@ -47,4 +48,20 @@ export function walkFiles(FS: MemFS, root: string): TreeFile[] {
   };
   walk(root, '');
   return out.sort((a, b) => Number(!a.rel.endsWith('zarr.json')) - Number(!b.rel.endsWith('zarr.json')) || (a.rel < b.rel ? -1 : 1));
+}
+
+/** A Blob (a folder's file) written into a MEMFS file a slice at a time (storage in a folder, storage/place.ts): never
+ *  the whole file as one buffer. */
+export async function blobToMemfs(FS: MemFS, blob: Blob, path: string, slice = 16 * 2 ** 20): Promise<void> {
+  const st = FS.open(path, 'w');
+  try {
+    for (let at = 0; at < blob.size; ) {
+      const buf = new Uint8Array(await blob.slice(at, at + slice).arrayBuffer());
+      if (!buf.byteLength) throw Object.assign(new Error(`Read ${at} of ${blob.size} bytes`), { name: 'NotReadableError' });
+      FS.write(st, buf, 0, buf.byteLength, at);
+      at += buf.byteLength;
+    }
+  } finally {
+    FS.close(st);
+  }
 }

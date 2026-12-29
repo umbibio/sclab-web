@@ -5,7 +5,7 @@ import { fmtInt } from './state/clock.svelte';
 import { fmtSize, sizePair } from './nb';
 
 export const START_TEXT = {
-  stored: 'Stored in this browser',
+  stored: 'Stored datasets',
   load: 'Load',
   retry: 'Retry',
   /** the footer link: more Stored entries than shown */
