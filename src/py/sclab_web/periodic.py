@@ -215,9 +215,8 @@ def _estimate_bytes(params: dict, n_obs: int, n_vars: int) -> int:
 def _step_classes():
     """The step class (built lazily: sclab is imported on first use)."""
     from sclab.dataset.processor import schema
-    from sclab.dataset.processor._codegen import ADATA, call
+    from sclab.dataset.processor.codegen import ADATA, call
     from sclab.dataset.processor.step import Step
-    from sclab.dataset.processor.step._step import declare, layer_slot
 
     def history(step):
         return step.parent.step_history
@@ -273,8 +272,12 @@ def _step_classes():
 
         @staticmethod
         def inputs(params, adata):
-            return declare(obs=params.get("time_key"), uns=params.get("time_key")) + declare(
-                **layer_slot(params.get("layer")))
+            # sclab's location records: the time's column and record, the matrix
+            key, layer = params.get("time_key"), params.get("layer")
+            out = [{"location": {"obs": key, "uns": key}}] if key else []
+            if layer:
+                out.append({"location": {"X": "X"} if layer == "X" else {"layers": [layer]}})
+            return out
 
         @staticmethod
         def outputs(params, adata):
