@@ -22,7 +22,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Integration's Genes offers periodic genes and other gene tags.
 
 ### Changed
-- Uses sclab 0.5.0.dev108; kernel backends need that version or newer.
+- Uses sclab 0.5.0.dev110; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
