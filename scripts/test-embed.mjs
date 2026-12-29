@@ -1185,54 +1185,102 @@ function hostScript(code) {
             ok(f > 0.8 && f < 0.88, `${name}, ${dname}, ${w} × ${h}: the default camera fills ${(f * 100).toFixed(1)}% of the short side (about 85)`);
             r.destroy();
           }
-      // at home the projected box is centred in the usable area, no dot (with its radius) leaves it, and with a legend
-      // kept free on the right (the app's 2D `right`) the data is framed in the rest
+      // at home the full drawn extent (every dot with its radius) is centred in the usable area (the view less a legend
+      // kept free on the right, the app's 2D `right`, and a strip for the gizmo when the data would reach it), every
+      // dot at least the pad inside it, none in the gizmo's box, and the percentile box at most about 85% (less where
+      // the extent is what binds)
       const q = (a, f) => [...a].sort((u, v) => u - v)[Math.floor(f * (a.length - 1))];
+      const cube = (n) => Array.from({ length: 3 }, () => Float32Array.from({ length: n }, () => rnd() * 2 - 1));
+      // a square sheet facing the camera at the reference angles: its corners reach the view's corners
+      const sheet = (n, ang) => {
+        const { right: R, up: U, fwd: F } = E.basis({ ...ang, dist: 1, target: [0, 0, 0] });
+        const P = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * 2 - 1;
+          const b = rnd() * 2 - 1;
+          const c = (rnd() - 0.5) * 0.1;
+          for (let k = 0; k < 3; k++) P[k][i] = a * R[k] + b * U[k] + c * F[k];
+        }
+        return P;
+      };
+      const embedAngles = (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1));
+      let strips = 0;
       for (const [dname, data, n] of [
-        ['round data', pts(2000), 2000],
-        ['clustered data', clusters(2000), 2000],
+        ['round data', () => pts(2000), 2000],
+        ['clustered data', () => clusters(2000), 2000],
+        ['cube data', () => cube(3000), 3000],
+        ['a sheet facing the camera', (ang) => sheet(3000, ang), 3000],
+        // more points than the fit's sample, and far outliers off it: the extent is checked on every point
+        [
+          '40k points with outliers off the sample',
+          () => {
+            const P = clusters(40_000);
+            for (const i of [7, 1013, 22_221, 39_999]) for (let k = 0; k < 3; k++) P[k][i] *= 2.5;
+            return P;
+          },
+          40_000,
+        ],
       ])
-        for (const [name, opts] of [
-          ['the app', {}],
-          ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) }],
+        for (const [name, opts, ang] of [
+          ['the app', {}, E.HOME_ANGLES],
+          ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true, fitAngles: embedAngles }, embedAngles],
         ])
           for (const [w, h, inset] of [
             [720, 480, 0],
             [1000, 760, 0],
             [1000, 760, 180],
+            [1440, 900, 200],
+            [600, 600, 0],
             [390, 844, 0],
           ]) {
             const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), ...opts });
             r.resize(w, h, 1);
-            r.setPoints(...data);
-            r.setStyle({ size: 7, theme, labels: ['1', '2', '3'], cue: 0.4 });
+            r.setPoints(...data(ang));
+            r.setStyle({ size: 7, theme, labels: ['UMAP1', 'UMAP2', 'UMAP3'], cue: 0.4 });
             r.setInset(inset);
-            const W = w - inset;
+            const A = r.usableArea();
+            if (A.x0 > 0 || A.y1 < h) strips++;
+            const W = A.x1 - A.x0;
+            const H = A.y1 - A.y0;
+            const short = Math.min(W, H);
+            const pad = E.fitPad(short);
+            const g = r.gizmoRect();
             const xs = [];
             const ys = [];
-            let out = 0;
-            // the largest a dot is drawn (nearest): its radius
-            const rad = r.drawnSize(0, r.getCamera().dist - r.radius) / 2;
+            const ext = [Infinity, -Infinity, Infinity, -Infinity];
+            let lost = 0;
+            let inBox = 0;
             for (let i = 0; i < n; i++) {
               const p = r.screenOf(i);
               if (!p) {
-                out++;
+                lost++;
                 continue;
               }
               xs.push(p.x);
               ys.push(p.y);
-              if (p.x - rad < 0 || p.x + rad > W || p.y - rad < 0 || p.y + rad > h) out++;
+              const d = r.drawnSize(i, r.getCamera().dist) / 2;
+              // the nearest a dot can be drawn: its largest radius
+              const rad = r.drawnSize(i, r.getCamera().dist - r.radius) / 2;
+              ext[0] = Math.min(ext[0], p.x - rad);
+              ext[1] = Math.max(ext[1], p.x + rad);
+              ext[2] = Math.min(ext[2], p.y - rad);
+              ext[3] = Math.max(ext[3], p.y + rad);
+              if (p.x + d > g.x0 && p.x - d < g.x1 && p.y + d > g.y0 && p.y - d < g.y1) inBox++;
             }
-            const short = Math.min(W, h);
-            const cx = (q(xs, 0.005) + q(xs, 0.995)) / 2;
-            const cy = (q(ys, 0.005) + q(ys, 0.995)) / 2;
-            const tag = `${name}, ${dname}, ${w} × ${h}${inset ? `, legend ${inset} px` : ''}`;
-            ok(Math.abs(cx - W / 2) / short < 0.03 && Math.abs(cy - h / 2) / short < 0.03, `${tag}: the box centred (${(cx - W / 2).toFixed(1)}, ${(cy - h / 2).toFixed(1)} px off)`);
-            ok(out === 0, `${tag}: every dot with its radius inside the ${inset ? 'area left of the legend' : 'canvas'} (${out} out)`);
+            const margins = [ext[0] - A.x0, A.x1 - ext[1], ext[2] - A.y0, A.y1 - ext[3]];
+            const cx = (ext[0] + ext[1]) / 2 - (A.x0 + A.x1) / 2;
+            const cy = (ext[2] + ext[3]) / 2 - (A.y0 + A.y1) / 2;
+            const tag = `${name}, ${dname}, ${w} × ${h}${inset ? `, legend ${inset} px` : ''}${A.x0 ? `, gizmo strip left ${A.x0.toFixed(0)}` : ''}${A.y1 < h ? `, gizmo strip bottom ${(h - A.y1).toFixed(0)}` : ''}`;
+            ok(Math.abs(cx) / W < 0.02 && Math.abs(cy) / H < 0.02, `${tag}: the full extent centred (${cx.toFixed(1)}, ${cy.toFixed(1)} px off)`);
+            ok(lost === 0 && Math.min(...margins) >= pad - 0.5, `${tag}: every dot at least the pad (${pad.toFixed(1)} px) inside (margins ${margins.map((m) => m.toFixed(1)).join(' / ')})`);
+            ok(inBox === 0, `${tag}: no dot in the gizmo's box (${inBox})`);
             const f = Math.max(q(xs, 0.995) - q(xs, 0.005), q(ys, 0.995) - q(ys, 0.005)) / short;
-            ok(f > 0.78 && f < 0.88, `${tag}: fills ${(f * 100).toFixed(1)}% of the usable short side (about 85)`);
+            // the extent binds: it reaches the pad on both sides of an axis (the radius taken nearest: a little more)
+            const binds = (margins[0] + margins[1]) / 2 < pad + 3 || (margins[2] + margins[3]) / 2 < pad + 3;
+            ok(f < 0.88 && (f > 0.8 || binds), `${tag}: fills ${(f * 100).toFixed(1)}% of the usable short side (about 85, less where the extent binds)`);
             r.destroy();
           }
+      ok(strips > 0, `a gizmo strip kept free where the data would reach the gizmo (${strips} cases)`);
       // zoom 1 is the fit: cam written back and read again opens the same view; reset goes back to it
       const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), home: (fit) => E.toCamera({ az: 120, el: -30, zoom: 1.7 }, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) });
       r.resize(720, 480, 1);

@@ -12,6 +12,8 @@ import { drawLabels, LABEL_BOX_H, labelFont, type Placed } from './catLabels';
 import {
   type CameraState,
   FAR,
+  type FitBox,
+  type Framing,
   type Normalization,
   type Vec3,
   DIST_MAX,
@@ -220,7 +222,7 @@ export class Scatter3D {
   /** the largest size factor in use (the pick window) */
   private maxFactor = 1;
   /** zoom 1 (fitView), kept while the data, the area, the inset and the dot size stay */
-  private fitMemo: { key: string; dist: number; target: Vec3 } | null = null;
+  private fitMemo: (Framing & { key: string }) | null = null;
   /** bumped by new positions (the fit's key) */
   private dataVer = 0;
   /** px kept free on the right (the app's legend): the fit uses the rest, and the view's centre is its centre */
@@ -462,22 +464,50 @@ export class Scatter3D {
     this.render();
   }
 
-  /** Zoom 1 (camera3d fitView): the data at 85% of the usable area's short side, centred, every dot inside, seen from
-   *  the reference angles (`fitAngles`, else the home angles). Kept until the data, the area or the dot size change. */
-  private fit(): { dist: number; target: Vec3 } {
+  /** Zoom 1 (camera3d fitView): the data centred in the usable area, its percentile box at most 85% of the short side
+   *  and every dot a pad inside, clear of the gizmo, seen from the reference angles (`fitAngles`, else the home
+   *  angles). Kept until the data, the area, the dot size or the gizmo's labels change. */
+  private fit(): Framing {
     const dot = Math.max(MIN_DOT_PX, (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR);
-    const key = `${this.dataVer}|${this.w}|${this.h}|${this.right}|${dot.toFixed(3)}`;
+    const gz = this.gizmoPlace();
+    const key = `${this.dataVer}|${this.w}|${this.h}|${this.right}|${dot.toFixed(3)}|${gz ? `${gz.fs}|${gz.widths.join(',')}` : ''}`;
     if (this.fitMemo?.key !== key) {
       const fa = this.opts.fitAngles ?? HOME_ANGLES;
-      const f = this.n ? fitView(this.pos.subarray(0, 3 * this.n), fa.yaw, fa.pitch, { w: this.w, h: this.h, right: this.right, dot }) : null;
-      this.fitMemo = { key, dist: f?.dist ?? homeCamera(this.radius, this.w / this.h).dist, target: f?.target ?? [0, 0, 0] };
+      // the gizmo as drawn at those angles
+      const avoid = gz ? gizmoBox({ ...fa, dist: 1, target: [0, 0, 0] }, gz.widths, gz.x, gz.y, GIZMO_LEN, gz.fs) : undefined;
+      const f = this.n ? fitView(this.pos.subarray(0, 3 * this.n), fa.yaw, fa.pitch, { w: this.w, h: this.h, right: this.right, dot, avoid }) : null;
+      this.fitMemo = { key, ...(f ?? { dist: homeCamera(this.radius, this.w / this.h).dist, target: [0, 0, 0], left: 0, bottom: 0 }) };
     }
     return this.fitMemo;
+  }
+
+  /** Where the gizmo sits (its origin leaves room for a label on any side: the axis plus the widest label) and its
+   *  labels' widths, CSS px; null before a style (no gizmo). */
+  private gizmoPlace(): { x: number; y: number; widths: number[]; fs: number } | null {
+    const st = this.style;
+    if (!st) return null;
+    const fs = st.theme.fsSm;
+    this.ctx.font = `${fs}px ${st.theme.font}`;
+    const widths = [0, 1, 2].map((i) => (st.labels[i] ? this.ctx.measureText(st.labels[i]).width : 0));
+    const room = GIZMO_LEN + 10 + Math.max(0, ...widths);
+    return { x: room, y: this.h - room, widths, fs };
   }
 
   /** The distance of zoom 1 (fit). */
   fitDistance(): number {
     return this.fit().dist;
+  }
+
+  /** The usable area at zoom 1 (CSS px): the view less the legend's inset and the gizmo's strip. */
+  usableArea(): FitBox {
+    const { left, bottom } = this.fit();
+    return { x0: left, y0: 0, x1: this.w - this.right, y1: this.h - bottom };
+  }
+
+  /** The box the gizmo covers now (CSS px); null before a style. */
+  gizmoRect(): FitBox | null {
+    const gz = this.gizmoPlace();
+    return gz ? gizmoBox(this.cam, gz.widths, gz.x, gz.y, GIZMO_LEN, gz.fs) : null;
   }
 
   /** The home camera: the data's framing from the default angles, or what the `home` option makes of it (`fit` carries
@@ -488,16 +518,20 @@ export class Scatter3D {
     return this.opts.home ? this.opts.home(fit) : fit;
   }
 
-  /** The view-projection matrix, its centre moved to the middle of the area left of the inset (a lens shift: the
-   *  camera turns about the target, which stays in that middle). */
+  /** The view-projection matrix, its centre moved to the middle of the usable area (the view less the legend's inset
+   *  and the gizmo's strip; a lens shift: the camera turns about the target, which stays in that middle). */
   private vp(c: CameraState = this.cam): Float32Array {
     const m = viewProj(c, this.w, this.h);
-    const sx = -this.right / this.w;
-    if (sx) {
-      m[0] += sx * m[3];
-      m[4] += sx * m[7];
-      m[8] += sx * m[11];
-      m[12] += sx * m[15];
+    const { left, bottom } = this.fit();
+    // NDC: x across 2 per w px; the centre moves up by bottom / 2 px
+    const sx = (left - this.right) / this.w;
+    const sy = bottom / this.h;
+    for (const [s, row] of [[sx, 0], [sy, 1]]) {
+      if (!s) continue;
+      m[row] += s * m[3];
+      m[4 + row] += s * m[7];
+      m[8 + row] += s * m[11];
+      m[12 + row] += s * m[15];
     }
     return m;
   }
@@ -744,10 +778,8 @@ export class Scatter3D {
       }
       drawLabels(ctx, placed, st.theme);
     }
-    // the origin leaves room for a label on any side: the axis (30) plus the widest label
-    ctx.font = `${st.theme.fsSm}px ${st.theme.font}`;
-    const room = 30 + 10 + Math.max(0, ...st.labels.map((l) => ctx.measureText(l).width));
-    drawGizmo(ctx, this.cam, st.labels, st.theme, room, this.h - room, 30);
+    const gz = this.gizmoPlace();
+    if (gz) drawGizmo(ctx, this.cam, st.labels, st.theme, gz.x, gz.y, GIZMO_LEN);
   }
 
   /** The view drawn now at `scale` device px per CSS px (the PNG export): the points and the gizmo on the background,
@@ -1004,20 +1036,51 @@ export class Scatter3D {
   }
 }
 
+/** the gizmo's axes, px at most */
+const GIZMO_LEN = 30;
+
+/** The gizmo's axes from (x, y) CSS px, each `len` px at most: tips, and the labels' centres (past the tip; an axis
+ *  pointing at the viewer has no direction, so its label goes up-right) for labels `widths` px wide. */
+function gizmoLayout(cam: CameraState, widths: number[], x: number, y: number, len: number) {
+  return gizmoAxes(cam).map((a, i) => {
+    const ex = x + a.x * len;
+    const ey = y + a.y * len;
+    const m = Math.hypot(a.x, a.y);
+    const ux = m > 0.15 ? a.x / m : 0.7;
+    const uy = m > 0.15 ? a.y / m : -0.7;
+    const half = (widths[i] ?? 0) / 2;
+    return { ...a, i, ex, ey, half, lx: ex + ux * 5 + ux * half, ly: ey + uy * 5 + uy * 6 };
+  });
+}
+
+/** The box the gizmo covers (its axes with their halo, its labels with theirs), CSS px; labels of `fs` px. */
+export function gizmoBox(cam: CameraState, widths: number[], x: number, y: number, len: number, fs: number): FitBox {
+  const b = { x0: x, y0: y, x1: x, y1: y };
+  const add = (x0: number, y0: number, x1: number, y1: number) => {
+    b.x0 = Math.min(b.x0, x0);
+    b.y0 = Math.min(b.y0, y0);
+    b.x1 = Math.max(b.x1, x1);
+    b.y1 = Math.max(b.y1, y1);
+  };
+  for (const a of gizmoLayout(cam, widths, x, y, len)) {
+    add(Math.min(x, a.ex) - 2.25, Math.min(y, a.ey) - 2.25, Math.max(x, a.ex) + 2.25, Math.max(y, a.ey) + 2.25);
+    if (a.half > 0) add(a.lx - a.half - 1.5, a.ly - fs / 2 - 1.5, a.lx + a.half + 1.5, a.ly + fs / 2 + 1.5);
+  }
+  return b;
+}
+
 /** The orientation gizmo: the three axes as the camera sees them, from (x, y) CSS px, each `len` px at most. Axes
  *  pointing away are fainter and drawn first. */
 export function drawGizmo(ctx: CanvasRenderingContext2D, cam: CameraState, labels: string[], theme: PlotTheme, x: number, y: number, len: number) {
-  const axes = gizmoAxes(cam)
-    .map((a, i) => ({ ...a, i }))
-    .sort((a, b) => b.depth - a.depth);
   ctx.save();
-  ctx.lineCap = 'round';
   ctx.font = `${theme.fsSm}px ${theme.font}`;
+  const widths = [0, 1, 2].map((i) => (labels[i] ? ctx.measureText(labels[i]).width : 0));
+  const axes = gizmoLayout(cam, widths, x, y, len).sort((a, b) => b.depth - a.depth);
+  ctx.lineCap = 'round';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   for (const a of axes) {
-    const ex = x + a.x * len;
-    const ey = y + a.y * len;
+    const { ex, ey } = a;
     ctx.globalAlpha = a.depth > 0.2 ? 0.45 : 1;
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -1029,20 +1092,11 @@ export function drawGizmo(ctx: CanvasRenderingContext2D, cam: CameraState, label
     ctx.lineWidth = 2;
     ctx.stroke();
     if (labels[a.i]) {
-      // the label sits past the tip; an axis pointing at the viewer has no direction, so it goes up-right
-      const m = Math.hypot(a.x, a.y);
-      const ux = m > 0.15 ? a.x / m : 0.7;
-      const uy = m > 0.15 ? a.y / m : -0.7;
-      const tx = ex + ux * 5;
-      const ty = ey + uy * 5;
-      const half = ctx.measureText(labels[a.i]).width / 2;
-      const lx = tx + ux * half;
-      const ly = ty + uy * 6;
       ctx.lineWidth = 3;
       ctx.strokeStyle = theme.halo;
-      ctx.strokeText(labels[a.i], lx, ly);
+      ctx.strokeText(labels[a.i], a.lx, a.ly);
       ctx.fillStyle = theme.muted;
-      ctx.fillText(labels[a.i], lx, ly);
+      ctx.fillText(labels[a.i], a.lx, a.ly);
     }
   }
   ctx.restore();

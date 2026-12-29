@@ -123,103 +123,270 @@ export function homeDist(radius: number, aspect: number): number {
 
 /** The share of the view's short side the data fills at zoom 1, as 2D fills its plot. */
 export const FIT_FILL = 0.85;
-/** the points fitView looks at, at most (evenly spread) */
+/** the points fitView sorts for the percentile box, at most; the full extent is checked on every point */
 const FIT_SAMPLE = 2_000;
 
-/** The usable area of the view (CSS px): w × h less `right` px kept for a legend; `dot` the largest dot's diameter. */
+/** The least room (CSS px) between a dot's edge and the usable area's edges, or the gizmo's box, at zoom 1. */
+export const fitPad = (short: number): number => Math.max(8, 0.02 * short);
+
+/** A box in CSS px from the view's top left. */
+export interface FitBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The view (CSS px): w × h less `right` px kept for a legend; `dot` the largest dot's diameter; `avoid` a box in the
+ *  bottom-left corner no dot may enter at zoom 1 (the axis gizmo). */
 export interface FitArea {
   w: number;
   h: number;
   right?: number;
   dot?: number;
+  avoid?: FitBox;
+}
+
+/** Zoom 1: the camera's distance and target, and the strip kept free for the gizmo (`left` or `bottom` px; the
+ *  usable area is the view less these and the legend, and its centre is the view's centre). */
+export interface Framing {
+  dist: number;
+  target: Vec3;
+  left: number;
+  bottom: number;
 }
 
 /**
- * Zoom 1, as 2D frames its plot: the distance and target from which the data, seen from (yaw, pitch), fills `fill` of
- * the usable area's short side. The 0.5–99.5th percentile box of the projected points (the robust bounds `normalize`
- * keeps) is at most `fill` of that side on each axis and centred in the area (the target moves to the box's middle,
- * so the plot turns about the data's centre as seen), and every point with its dot's radius stays inside the area.
- * Perspective included; on at most FIT_SAMPLE points. null without points. The view's centre is the area's centre
- * (gl3d shifts the projection by `right`).
+ * Zoom 1, as 2D frames its plot: the distance and target from which the data, seen from (yaw, pitch), is centred in
+ * the usable area and as large as two rules allow, whichever is tighter: the 0.5–99.5th percentile box of the
+ * projected points (the robust bounds `normalize` keeps) at most `fill` of the usable short side on each axis, and
+ * every dot (point and radius) at least `fitPad` inside the area. The full drawn extent is centred: the target moves
+ * to its middle, so the plot turns about the data's centre as seen. If a dot would enter `avoid` (the gizmo), a strip
+ * on the left or at the bottom is kept free as well, whichever leaves the data larger (the left one on a tie).
+ * Perspective included; the percentiles on at most FIT_SAMPLE points, the extent on every point. null without points.
  */
-export function fitView(pos: Float32Array, yaw: number, pitch: number, area: FitArea, fill = FIT_FILL): { dist: number; target: Vec3 } | null {
+export function fitView(pos: Float32Array, yaw: number, pitch: number, area: FitArea, fill = FIT_FILL): Framing | null {
   const n = Math.floor(pos.length / 3);
-  const { right, up, fwd } = basis({ yaw, pitch, dist: 1, target: [0, 0, 0] });
-  const step = Math.max(1, Math.ceil(n / FIT_SAMPLE));
-  const P: number[] = [];
-  for (let i = 0; i < n; i += step) {
+  const { right: R, up: U, fwd: F } = basis({ yaw, pitch, dist: 1, target: [0, 0, 0] });
+  // not drawn: the OFF sentinel
+  const drawn = (i: number) => Math.abs(pos[3 * i]) < 1e29 && Math.abs(pos[3 * i + 1]) < 1e29 && Math.abs(pos[3 * i + 2]) < 1e29;
+  // all points, or FIT_SAMPLE spread over them by the golden ratio (a fixed stride would alias with ordered data)
+  const sample: number[] = [];
+  if (n <= FIT_SAMPLE) {
+    for (let i = 0; i < n; i++) if (drawn(i)) sample.push(i);
+  } else {
+    const seen = new Set<number>();
+    for (let j = 0; j < FIT_SAMPLE; j++) {
+      const i = Math.floor(((j * 0.6180339887498949) % 1) * n);
+      if (!seen.has(i) && drawn(i)) seen.add(i), sample.push(i);
+    }
+  }
+  if (!sample.length) {
+    for (let i = 0; i < n && sample.length < FIT_SAMPLE; i++) if (drawn(i)) sample.push(i);
+    if (!sample.length) return null;
+  }
+  const ends = extentEnds(pos, n, R, U, F, drawn);
+  const w = Math.max(1, area.w);
+  const h = Math.max(1, area.h);
+  const inset = Math.max(0, area.right ?? 0);
+  // px per unit of (offset / depth): the view's short side spans ±TAN_HALF
+  const f = Math.min(w, h) / 2 / TAN_HALF;
+  const r = (area.dot ?? 0) / 2;
+  // a point's offset on screen (px from the usable area's centre) from its offset `a` and depth toward the eye `t`
+  const px = (a: number, t: number, d: number) => {
+    const depth = d - t;
+    return depth > 1e-6 ? (f * a) / depth : a >= 0 ? Infinity : -Infinity;
+  };
+  // point i about `target`: [right, up, toward the eye]
+  const rel = (i: number, target: Vec3): [number, number, number] => {
+    const x = pos[3 * i] - target[0];
+    const y = pos[3 * i + 1] - target[1];
+    const z = pos[3 * i + 2] - target[2];
+    return [x * R[0] + y * R[1] + z * R[2], x * U[0] + y * U[1] + z * U[2], -(x * F[0] + y * F[1] + z * F[2])];
+  };
+
+  const frame = (left: number, bottom: number): Framing => {
+    const W = Math.max(1, w - inset - left);
+    const H = Math.max(1, h - bottom);
+    const short = Math.min(W, H);
+    const pad = fitPad(short);
+    const span = fill * short;
+    const half = [Math.max(1, W / 2 - pad - r), Math.max(1, H / 2 - pad - r)];
+    const target: Vec3 = [0, 0, 0];
+    // the points looked at: the sample first (its percentiles), then every point that can be an end of the extent
+    const C = sample.concat(ends);
+    const k = sample.length;
+    const lo = Math.floor(0.005 * (k - 1));
+    const hi = Math.ceil(0.995 * (k - 1));
+    let ar = new Float64Array(0);
+    let au = new Float64Array(0);
+    let te = new Float64Array(0);
+    const relative = () => {
+      ar = new Float64Array(C.length);
+      au = new Float64Array(C.length);
+      te = new Float64Array(C.length);
+      for (let j = 0; j < C.length; j++) [ar[j], au[j], te[j]] = rel(C[j], target);
+    };
+    const s = new Float64Array(k);
+    const box = (a: Float64Array, d: number) => {
+      for (let j = 0; j < k; j++) s[j] = px(a[j], te[j], d);
+      s.sort();
+      return s[hi] - s[lo];
+    };
+    // the extent on one axis at distance d, and the points at its ends
+    const extent = (a: Float64Array, d: number): [number, number, number, number] => {
+      let mn = Infinity;
+      let mx = -Infinity;
+      let jn = 0;
+      let jx = 0;
+      for (let j = 0; j < a.length; j++) {
+        const v = px(a[j], te[j], d);
+        if (v < mn) (mn = v), (jn = j);
+        if (v > mx) (mx = v), (jx = j);
+      }
+      return [mn, mx, jn, jx];
+    };
+    // the move of the target along one axis (world units) that puts the extent's ends at equal distances from the
+    // centre: (a1 - m) / D1 + (a2 - m) / D2 = 0, D the ends' depths
+    const middle = (a: Float64Array, d: number) => {
+      const [, , jn, jx] = extent(a, d);
+      const g1 = 1 / Math.max(1e-6, d - te[jn]);
+      const g2 = 1 / Math.max(1e-6, d - te[jx]);
+      return (a[jn] * g1 + a[jx] * g2) / (g1 + g2);
+    };
+    const fits = (d: number) =>
+      [ar, au].every((a, j) => {
+        if (box(a, d) > span) return false;
+        const [mn, mx] = extent(a, d);
+        return mx - mn <= 2 * half[j];
+      });
+    const solve = () => {
+      // a distance that surely fits: every point within the smaller of fill / 2 and the edge
+      const g = Math.min(span / 2, half[0], half[1]) / f;
+      let b = DIST_MIN;
+      for (let j = 0; j < C.length; j++) b = Math.max(b, te[j] + Math.max(Math.abs(ar[j]), Math.abs(au[j])) / g);
+      b = Math.min(b, DIST_MAX);
+      if (!fits(b)) return b;
+      let a = DIST_MIN;
+      for (let it = 0; it < 18; it++) {
+        const mid = Math.sqrt(a * b);
+        if (fits(mid)) b = mid;
+        else a = mid;
+      }
+      return b;
+    };
+    relative();
+    let dist = solve();
+    // centre the full extent: move the target (across the view, so no depth changes) to its middle
+    for (let pass = 0; pass < 6; pass++) {
+      const [x0, x1] = extent(ar, dist);
+      const [y0, y1] = extent(au, dist);
+      if (!Number.isFinite(x0 + x1 + y0 + y1) || (Math.abs(x0 + x1) < 0.2 && Math.abs(y0 + y1) < 0.2)) break;
+      const mx = middle(ar, dist);
+      const my = middle(au, dist);
+      for (let j = 0; j < 3; j++) target[j] += R[j] * mx + U[j] * my;
+      relative();
+      dist = solve();
+    }
+    return { dist, target, left, bottom };
+  };
+
+  const plain = frame(0, 0);
+  const a = area.avoid;
+  if (!a) return plain;
+  // does a dot come within the pad of the box at the plain framing?
+  const m = r + fitPad(Math.min(Math.max(1, w - inset), h));
+  const cx = (w - inset) / 2;
+  const cy = h / 2;
+  let enters = false;
+  for (let i = 0; i < n && !enters; i++) {
+    if (!drawn(i)) continue;
+    const [u, v, t] = rel(i, plain.target);
+    const X = cx + px(u, t, plain.dist);
+    const Y = cy - px(v, t, plain.dist);
+    enters = X + m > a.x0 && X - m < a.x1 && Y + m > a.y0 && Y - m < a.y1;
+  }
+  if (!enters) return plain;
+  const byLeft = frame(Math.max(0, a.x1), 0);
+  const byBottom = frame(0, Math.max(0, h - a.y0));
+  return byBottom.dist < byLeft.dist * 0.995 ? byBottom : byLeft;
+}
+
+/**
+ * Every point that can be an end of the projected extent across the view (left, right, bottom or top), whatever the
+ * distance and wherever the target moves across the view: on screen a point is offset by a / (d - t) (a its offset
+ * across, t its depth toward the eye), so one with both a larger offset and a larger t is always farther out. Points
+ * bucketed by offset (1024 per side) are kept only where no bucket nearer that side holds a point nearer the eye: a
+ * superset of those not outdone (the Pareto front), in three passes over the points.
+ */
+function extentEnds(pos: Float32Array, n: number, R: Vec3, U: Vec3, F: Vec3, drawn: (i: number) => boolean): number[] {
+  const B = 1024;
+  // each point's offsets across (right, up) and depth toward the eye
+  const ax = new Float32Array(n);
+  const ay = new Float32Array(n);
+  const at = new Float32Array(n);
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    if (!drawn(i)) {
+      at[i] = NaN;
+      continue;
+    }
     const x = pos[3 * i];
     const y = pos[3 * i + 1];
     const z = pos[3 * i + 2];
-    // not drawn (the OFF sentinel)
-    if (Math.abs(x) < 1e29 && Math.abs(y) < 1e29 && Math.abs(z) < 1e29) P.push(x, y, z);
+    ax[i] = x * R[0] + y * R[1] + z * R[2];
+    ay[i] = x * U[0] + y * U[1] + z * U[2];
+    at[i] = -(x * F[0] + y * F[1] + z * F[2]);
+    // as stored (float32)
+    const a = ax[i];
+    const u = ay[i];
+    if (a < x0) x0 = a;
+    if (a > x1) x1 = a;
+    if (u < y0) y0 = u;
+    if (u > y1) y1 = u;
+    m++;
   }
-  const k = P.length / 3;
-  if (!k) return null;
-  const W = Math.max(1, area.w - (area.right ?? 0));
-  const H = Math.max(1, area.h);
-  // px per unit of (offset / depth): the view's short side spans ±TAN_HALF
-  const f = Math.min(Math.max(1, area.w), H) / 2 / TAN_HALF;
-  const r = (area.dot ?? 0) / 2;
-  const span = fill * Math.min(W, H);
-  const halfs = [Math.max(1, W / 2 - r), Math.max(1, H / 2 - r)];
-  const ar = new Float64Array(k);
-  const au = new Float64Array(k);
-  const toEye = new Float64Array(k);
-  const s = new Float64Array(k);
-  const lo = Math.floor(0.005 * (k - 1));
-  const hi = Math.ceil(0.995 * (k - 1));
-  const target: Vec3 = [0, 0, 0];
-  const relative = () => {
-    for (let i = 0; i < k; i++) {
-      const x = P[3 * i] - target[0];
-      const y = P[3 * i + 1] - target[1];
-      const z = P[3 * i + 2] - target[2];
-      ar[i] = x * right[0] + y * right[1] + z * right[2];
-      au[i] = x * up[0] + y * up[1] + z * up[2];
-      toEye[i] = -(x * fwd[0] + y * fwd[1] + z * fwd[2]);
-    }
+  if (!m) return [];
+  const kx = (B - 1) / Math.max(1e-12, x1 - x0);
+  const ky = (B - 1) / Math.max(1e-12, y1 - y0);
+  // per side (right, left, top, bottom) and bucket counted from that side: the nearest depth, then the nearest of
+  // all buckets nearer the side
+  const near = new Float64Array(4 * (B + 1)).fill(-Infinity);
+  const cap = (v: number) => Math.min(B - 1, Math.max(0, Math.floor(v)));
+  const buckets = (i: number, b: Int32Array) => {
+    b[0] = cap((x1 - ax[i]) * kx);
+    b[1] = B + 1 + cap((ax[i] - x0) * kx);
+    b[2] = 2 * (B + 1) + cap((y1 - ay[i]) * ky);
+    b[3] = 3 * (B + 1) + cap((ay[i] - y0) * ky);
   };
-  // the projected offsets (px from the area's centre) on one axis at distance d, sorted
-  const proj = (a: Float64Array, d: number) => {
-    for (let i = 0; i < k; i++) {
-      const depth = d - toEye[i];
-      s[i] = depth > 1e-6 ? (f * a[i]) / depth : a[i] >= 0 ? Infinity : -Infinity;
-    }
-    return s.sort();
-  };
-  const fits = (d: number) =>
-    [ar, au].every((a, j) => {
-      const q = proj(a, d);
-      return q[hi] - q[lo] <= span && Math.max(-q[0], q[k - 1]) <= halfs[j];
-    });
-  const solve = () => {
-    // a distance that surely fits: every point within the smaller of fill / 2 and the edge
-    const g = Math.min(span / 2, halfs[0], halfs[1]) / f;
-    let b = DIST_MIN;
-    for (let i = 0; i < k; i++) b = Math.max(b, toEye[i] + Math.max(Math.abs(ar[i]), Math.abs(au[i])) / g);
-    b = Math.min(b, DIST_MAX);
-    if (!fits(b)) return b;
-    let a = DIST_MIN;
-    for (let it = 0; it < 16; it++) {
-      const mid = Math.sqrt(a * b);
-      if (fits(mid)) b = mid;
-      else a = mid;
-    }
-    return b;
-  };
-  relative();
-  let dist = solve();
-  // centre the box: move the target by the box's middle (px back to world units at the target's depth)
-  for (let pass = 0; pass < 3; pass++) {
-    const cx = ((q) => (q[lo] + q[hi]) / 2)(proj(ar, dist));
-    const cy = ((q) => (q[lo] + q[hi]) / 2)(proj(au, dist));
-    if (Math.abs(cx) < 0.5 && Math.abs(cy) < 0.5) break;
-    for (let j = 0; j < 3; j++) target[j] += ((right[j] * cx + up[j] * cy) / f) * dist;
-    relative();
-    dist = solve();
+  const b = new Int32Array(4);
+  for (let i = 0; i < n; i++) {
+    const t = at[i];
+    if (t !== t) continue;
+    buckets(i, b);
+    for (let q = 0; q < 4; q++) if (t > near[b[q]]) near[b[q]] = t;
   }
-  return { dist, target };
+  // bucket 0 is nearest its side: a running max from there, shifted by one (strictly nearer buckets)
+  for (let q = 0; q < 4; q++) {
+    let run = -Infinity;
+    for (let j = 0; j <= B; j++) {
+      const v = near[q * (B + 1) + j];
+      near[q * (B + 1) + j] = run;
+      if (v > run) run = v;
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = at[i];
+    if (t !== t) continue;
+    buckets(i, b);
+    if (t >= near[b[0]] || t >= near[b[1]] || t >= near[b[2]] || t >= near[b[3]]) out.push(i);
+  }
+  return out;
 }
 
 export function homeCamera(radius: number, aspect: number): CameraState {
