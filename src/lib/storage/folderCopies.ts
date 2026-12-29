@@ -5,14 +5,19 @@
 // record's: "Changed outside sclab" (Load allowed, the record updated).
 //
 // Writes go through createWritable (atomic: a swap file, the old file kept on failure) a slice at a time; nothing is
-// deleted without a record of sclab's naming that id. Shared by the worker, the page (listing, moves) and the tests.
+// deleted without a record of sclab's naming that id. A file dropped there by hand is "adopted" (no record, or a record
+// with `adopted: true` once loaded): sclab never deletes or overwrites it (Remove drops its record only; a move copies
+// it and leaves it). Records are read as untrusted (types, lengths; 1 MB at most): a bad one is skipped and named.
+// Shared by the worker, the page (listing, moves) and the tests.
 import { copyStem, makeRecord, type CopyMeta, type CopyRecord, type CopySource, type StoredCopy } from './copies';
-import { readJson, safeName, writeJson, type PlaceError } from './place';
+import { nameKey, readJson, safeName, writeFileSafe, writeJson, type PlaceError } from './place';
 import type { ByteSource } from './s3upload';
 
-/** A folder copy's record: the copy's record plus the file's modified time (ms). */
+/** A folder copy's record: the copy's record plus the file's modified time (ms); `adopted`: the file was dropped there
+ *  by hand (never deleted or overwritten by sclab). */
 export interface FolderRecord extends CopyRecord {
   mtime?: number;
+  adopted?: true;
 }
 
 export interface FolderItem {
@@ -20,19 +25,51 @@ export interface FolderItem {
   /** the file name without .h5ad (the record's too) */
   stem: string;
   handle: FileSystemFileHandle;
-  /** null: none, or not one this version reads */
+  /** null: none (a file dropped there) */
   record: FolderRecord | null;
+  /** dropped there by hand: no record, or one marked adopted */
+  adopted: boolean;
 }
 
 /** Bytes written per createWritable write. */
 export const CHUNK = 16 * 2 ** 20;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const isRecord = (r: any): r is FolderRecord => !!r && r.v === 1 && typeof r.id === 'string' && !!r.id && typeof r.name === 'string';
+const str = (v: unknown, max: number, min = 0): v is string => typeof v === 'string' && v.length >= min && v.length <= max && !/[\u0000-\u001f]/.test(v);
+const count = (v: unknown) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2 ** 40);
 
-/** The copies in a datasets folder by id. A record naming an id met already (a copied pair): that file is listed by its
- *  stem instead. */
-export async function scanFolder(dir: FileSystemDirectoryHandle): Promise<Map<string, FolderItem>> {
+/** A record as this version reads it: every field of the right type and length; null: not one (skipped). */
+export function checkRecord(r: any): FolderRecord | null {
+  if (!r || typeof r !== 'object' || Array.isArray(r) || r.v !== 1) return null;
+  if (!str(r.id, 300, 1) || !str(r.name, 1000) || !count(r.n_obs) || !count(r.n_vars)) return null;
+  if (typeof r.bytes !== 'number' || !Number.isFinite(r.bytes) || r.bytes < 0) return null;
+  if (!str(r.saved_at, 64, 1) || !Number.isFinite(Date.parse(r.saved_at))) return null;
+  if (r.mtime !== undefined && (typeof r.mtime !== 'number' || !Number.isFinite(r.mtime))) return null;
+  if (r.adopted !== undefined && r.adopted !== true) return null;
+  let source: CopySource | undefined;
+  if (r.source != null) {
+    const x = r.source;
+    if (typeof x !== 'object' || !str(x.kind, 32, 1) || !str(x.label, 1000) || (x.format !== undefined && x.format !== 'zarr')) return null;
+    source = { kind: x.kind, label: x.label, ...(x.format === 'zarr' ? { format: 'zarr' as const } : {}) };
+  }
+  return {
+    v: 1,
+    id: r.id,
+    name: r.name,
+    n_obs: r.n_obs,
+    n_vars: r.n_vars,
+    bytes: r.bytes,
+    saved_at: r.saved_at,
+    ...(source ? { source } : {}),
+    ...(r.mtime !== undefined ? { mtime: r.mtime } : {}),
+    ...(r.adopted ? { adopted: true as const } : {}),
+  };
+}
+
+/** The copies in a datasets folder by id, and the files skipped (`bad`: a .h5ad whose record can't be read: never
+ *  listed, deleted or written; its name for "<name> couldn't be read"). A record naming an id met already (a copied
+ *  pair): that file is listed as dropped (by its stem). */
+export async function scanFolderAll(dir: FileSystemDirectoryHandle): Promise<{ items: Map<string, FolderItem>; bad: string[] }> {
   const h5 = new Map<string, FileSystemFileHandle>();
   const js = new Set<string>();
   for await (const [name, h] of (dir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
@@ -40,25 +77,38 @@ export async function scanFolder(dir: FileSystemDirectoryHandle): Promise<Map<st
     if (name.endsWith('.h5ad')) h5.set(name.slice(0, -5), h as FileSystemFileHandle);
     else if (name.endsWith('.json')) js.add(name.slice(0, -5));
   }
-  const out = new Map<string, FolderItem>();
+  const items = new Map<string, FolderItem>();
+  const bad: string[] = [];
   for (const [stem, handle] of [...h5].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     let record: FolderRecord | null = null;
     if (js.has(stem)) {
       try {
-        const r = await readJson(dir, `${stem}.json`);
-        record = isRecord(r) ? r : null;
+        record = checkRecord(await readJson(dir, `${stem}.json`));
       } catch {
         record = null;
       }
+      if (!record) {
+        bad.push(`${stem}.h5ad`);
+        continue;
+      }
     }
     let id = record?.id ?? `file-${stem}`;
-    if (out.has(id)) {
+    if (items.has(id)) {
       id = `file-${stem}`;
       record = null;
     }
-    out.set(id, { id, stem, handle, record });
+    if (items.has(id)) {
+      bad.push(`${stem}.h5ad`);
+      continue;
+    }
+    items.set(id, { id, stem, handle, record, adopted: !record || !!record.adopted });
   }
-  return out;
+  return { items, bad };
+}
+
+/** The copies in a datasets folder by id (scanFolderAll without the skipped ones). */
+export async function scanFolder(dir: FileSystemDirectoryHandle): Promise<Map<string, FolderItem>> {
+  return (await scanFolderAll(dir)).items;
 }
 
 /** The short id in a copy's file name: "d1" of "ds-k3f9qa-d1" (the page-local part), else the id without "ds-". */
@@ -72,6 +122,7 @@ export function shortIds(id: string): string[] {
 export function stemFor(id: string, name: string, taken: (stem: string) => boolean): string {
   const base = safeName(name);
   const ids = shortIds(safeName(id, 60, 'copy'));
+  // `taken` compares as the OS does (stemTaken: any case)
   for (const s of ids) if (!taken(`${base} (${s})`)) return `${base} (${s})`;
   for (let i = 2; ; i++) {
     const s = `${base} (${ids.at(-1)}) ${i}`;
@@ -79,19 +130,27 @@ export function stemFor(id: string, name: string, taken: (stem: string) => boole
   }
 }
 
+/** The names in a folder as an OS that ignores case compares them (place.ts nameKey). */
 async function namesIn(dir: FileSystemDirectoryHandle): Promise<Set<string>> {
   const out = new Set<string>();
-  for await (const k of (dir as any).keys() as AsyncIterable<string>) out.add(k);
+  for await (const k of (dir as any).keys() as AsyncIterable<string>) out.add(nameKey(k));
   return out;
 }
 
-const stemTaken = (names: Set<string>) => (s: string) => names.has(`${s}.h5ad`) || names.has(`${s}.json`);
+/** A stem taken: its .h5ad or .json there, in any case. */
+export const stemTaken = (names: Set<string>) => (s: string) => names.has(nameKey(`${s}.h5ad`)) || names.has(nameKey(`${s}.json`));
 
 /** Copies as listed (copies.ts StoredCopy, `place: 'folder'`), the newest first; `changed`: size or modified time
- *  differ from the record. */
+ *  differ from the record; `adopted`: dropped there by hand. */
 export async function listFolderCopies(dir: FileSystemDirectoryHandle): Promise<StoredCopy[]> {
+  return (await listFolderCopiesAll(dir)).copies;
+}
+
+/** listFolderCopies and the files skipped (scanFolderAll's `bad`). */
+export async function listFolderCopiesAll(dir: FileSystemDirectoryHandle): Promise<{ copies: StoredCopy[]; bad: string[] }> {
   const out: StoredCopy[] = [];
-  for (const it of (await scanFolder(dir)).values()) {
+  const { items, bad } = await scanFolderAll(dir);
+  for (const it of items.values()) {
     let file: File;
     try {
       file = await it.handle.getFile();
@@ -111,9 +170,10 @@ export async function listFolderCopies(dir: FileSystemDirectoryHandle): Promise<
       place: 'folder',
       file: `${it.stem}.h5ad`,
       ...(changed ? { changed: true } : {}),
+      ...(it.adopted ? { adopted: true } : {}),
     });
   }
-  return out.sort((a, b) => b.saved_at.localeCompare(a.saved_at));
+  return { copies: out.sort((a, b) => b.saved_at.localeCompare(a.saved_at)), bad };
 }
 
 /** A Blob read a slice at a time. */
@@ -142,6 +202,7 @@ export async function writeStream(fh: FileSystemFileHandle, src: ByteSource, onP
 }
 
 const lost = (): PlaceError => ({ type: 'CopyLost', message: 'its stored copy is gone' });
+const notOurs = (stem: string): PlaceError => ({ type: 'NotOurs', message: `${stem}.h5ad wasn't stored by sclab · it stays in the folder` });
 
 /** A copy's file; CopyLost when it isn't there. */
 export async function folderCopyFile(dir: FileSystemDirectoryHandle, id: string): Promise<File> {
@@ -155,9 +216,10 @@ export async function folderCopyFile(dir: FileSystemDirectoryHandle, id: string)
   }
 }
 
-/** Write copy `id` (replacing it: same file name; new: a free one named after `meta.name`), then its record. The old
- *  record goes first, so it never describes other bytes; a failed write puts it back (the old file is untouched) and
- *  leaves no file of a new copy. Returns the bytes written and the file name. */
+/** Write copy `id` (replacing it: same file name; new: a free one named after `meta.name`), then its record. The
+ *  write is atomic (createWritable's swap file): the old file and its record stay until it commits, the new record is
+ *  written after it; a failed write leaves no file of a new copy. An adopted file (dropped there by hand) is never
+ *  overwritten (NotOurs: the page saves it as a new copy). Returns the bytes written and the file name. */
 export async function writeFolderCopy(
   dir: FileSystemDirectoryHandle,
   id: string,
@@ -166,19 +228,20 @@ export async function writeFolderCopy(
   onProgress?: (done: number, total: number) => void,
   now = new Date(),
 ): Promise<{ bytes: number; file: string }> {
-  const items = await scanFolder(dir);
+  const { items, bad } = await scanFolderAll(dir);
   const cur = items.get(id);
+  if (cur?.adopted) throw notOurs(cur.stem);
   const stem = cur?.stem ?? stemFor(id, meta?.name ?? id, stemTaken(await namesIn(dir)));
+  // a file whose record can't be read is never written over
+  if (!cur && bad.some((b) => nameKey(b) === nameKey(`${stem}.h5ad`))) throw notOurs(stem);
   const old = cur?.record ?? null;
-  if (old) await dir.removeEntry(`${stem}.json`).catch(() => {});
-  const fh = cur?.handle ?? (await dir.getFileHandle(`${stem}.h5ad`, { create: true }));
-  try {
-    await writeStream(fh, src, onProgress);
-  } catch (e) {
-    if (old) await writeJson(dir, `${stem}.json`, old).catch(() => {});
-    if (!cur) await dir.removeEntry(`${stem}.h5ad`).catch(() => {});
-    throw e;
-  }
+  let fh: FileSystemFileHandle = cur?.handle as FileSystemFileHandle;
+  if (cur) await writeStream(cur.handle, src, onProgress);
+  else
+    await writeFileSafe(dir, `${stem}.h5ad`, async (h) => {
+      fh = h;
+      await writeStream(h, src, onProgress);
+    });
   const f = await fh.getFile();
   const m: CopyMeta | null = meta ?? (old ? { name: old.name, n_obs: old.n_obs, n_vars: old.n_vars, source: old.source ?? null } : null);
   if (m) {
@@ -189,7 +252,7 @@ export async function writeFolderCopy(
 }
 
 /** After a read of copy `id`: a record that no longer matches its file (changed outside sclab) learns its size and
- *  time; one without a record (dropped there) gets one from `meta`. */
+ *  time; one without a record (dropped there) gets one from `meta`, marked adopted. */
 export async function touchFolderRecord(dir: FileSystemDirectoryHandle, id: string, meta?: CopyMeta): Promise<void> {
   const it = (await scanFolder(dir)).get(id);
   if (!it) return;
@@ -197,7 +260,7 @@ export async function touchFolderRecord(dir: FileSystemDirectoryHandle, id: stri
   let r = it.record;
   if (!r) {
     if (!meta) return;
-    r = { ...makeRecord(id, meta, f.size, new Date(f.lastModified)), mtime: f.lastModified };
+    r = { ...makeRecord(id, meta, f.size, new Date(f.lastModified)), mtime: f.lastModified, adopted: true };
   } else if (r.bytes === f.size && r.mtime === f.lastModified) return;
   else r = { ...r, bytes: f.size, mtime: f.lastModified };
   await writeJson(dir, `${it.stem}.json`, r);
@@ -213,7 +276,7 @@ export async function annotateFolderCopy(dir: FileSystemDirectoryHandle, id: str
   if (!r) {
     if (!meta) return;
     const f = await it.handle.getFile();
-    r = { ...makeRecord(id, meta, f.size, new Date(f.lastModified)), mtime: f.lastModified };
+    r = { ...makeRecord(id, meta, f.size, new Date(f.lastModified)), mtime: f.lastModified, adopted: true };
   }
   const renamed = patch.name !== undefined && patch.name !== r.name;
   if (patch.name !== undefined) r.name = patch.name;
@@ -222,7 +285,8 @@ export async function annotateFolderCopy(dir: FileSystemDirectoryHandle, id: str
     else delete r.source;
   }
   let stem = it.stem;
-  if (renamed && it.record && typeof (it.handle as any).move === 'function') {
+  // an adopted file keeps its own name (the record only)
+  if (renamed && it.record && !it.adopted && typeof (it.handle as any).move === 'function') {
     const names = await namesIn(dir);
     const next = stemFor(id, r.name, (s) => s !== it.stem && stemTaken(names)(s));
     if (next !== it.stem) {
@@ -238,11 +302,17 @@ export async function annotateFolderCopy(dir: FileSystemDirectoryHandle, id: str
   await writeJson(dir, `${stem}.json`, r);
 }
 
-/** Delete copy `id`: only one whose record (sclab's) names it; a file without one is refused (NotOurs). */
-export async function deleteFolderCopy(dir: FileSystemDirectoryHandle, id: string): Promise<boolean> {
+/** Delete copy `id`: only one whose record (sclab's, not adopted) names it. An adopted file (dropped there by hand):
+ *  `recordOnly` (Remove from list) drops its record and leaves the file; else refused (NotOurs). Never recursive. */
+export async function deleteFolderCopy(dir: FileSystemDirectoryHandle, id: string, recordOnly = false): Promise<boolean> {
   const it = (await scanFolder(dir)).get(id);
   if (!it) return false;
-  if (!it.record || it.record.id !== id) throw { type: 'NotOurs', message: `${it.stem}.h5ad wasn't stored by sclab · delete it in the folder` } satisfies PlaceError;
+  if (it.adopted) {
+    if (!recordOnly) throw notOurs(it.stem);
+    if (it.record) await dir.removeEntry(`${it.stem}.json`).catch(() => {});
+    return false;
+  }
+  if (!it.record || it.record.id !== id) throw notOurs(it.stem);
   await dir.removeEntry(`${it.stem}.h5ad`);
   await dir.removeEntry(`${it.stem}.json`).catch(() => {});
   return true;

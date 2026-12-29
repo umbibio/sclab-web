@@ -1290,12 +1290,17 @@ export interface SnapshotStatus {
 export interface SnapshotInfo {
   id: string;
   bytes: number;
+  /** a dataset copy in the folder on this computer (snapshot.list; absent: browser storage) */
+  place?: 'folder';
   /** seconds: Python write + OPFS copy */
   seconds?: number;
 }
 
 /** Where a snapshot lives (OPFS): restore points (only the latest is kept) or the copies of datasets left by a switch. */
 export type SnapshotDir = 'restore' | 'datasets';
+/** Where a dataset copy is (storage/place.ts): its entry says; a call without it finds it (the folder first). A call
+ *  that names the folder never falls back to browser storage. */
+export type CopyPlace = 'browser' | 'folder';
 
 /** memory.report (Settings › Memory): what holds memory and what can be freed. Bytes; null when unknown. */
 export interface MemoryReport {
@@ -2311,13 +2316,13 @@ export interface Methods {
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest
    *  is kept: older restore points are deleted once this one is saved. */
   /** `meta` (dir "datasets"): what the copy's record says (storage/copies.ts; docs/contracts/browser-storage.md). */
-  'snapshot.save': { params: { id: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
+  'snapshot.save': { params: { id: string; dir?: SnapshotDir; meta?: CopyMeta; place?: CopyPlace }; result: SnapshotInfo };
   /** Replace the open dataset with restore point `id`, with `workflow` (the one chosen in the app; see dataset.open). */
   /** A dataset's browser copy (dir "datasets") gives its own `name`, `source` (what the generated code reads; null for a
    *  merge), `source_format` ('zarr' for a Zarr store; a `source` without it: none) and `max_barcodes`; a restore point
    *  keeps the open dataset's. */
   'snapshot.restore': {
-    params: { id: string; workflow?: string | null; dir?: SnapshotDir; name?: string; source?: string | null; source_format?: 'zarr' | null; max_barcodes?: number | null };
+    params: { id: string; workflow?: string | null; dir?: SnapshotDir; place?: CopyPlace; name?: string; source?: string | null; source_format?: 'zarr' | null; max_barcodes?: number | null };
     result: DatasetSummary;
   };
   /** The open dataset's name (summaries, the export file name). */
@@ -2326,15 +2331,16 @@ export interface Methods {
   'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
   /** Copy snapshot `from` (a dataset's browser copy) to `to` in the same folder (Duplicate of a dataset that isn't the
    *  open one). Browser only. */
-  'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
+  'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir; meta?: CopyMeta; from_place?: CopyPlace; place?: CopyPlace }; result: SnapshotInfo };
   /** A dataset copy's record changed without its data: a rename, a new source; `meta` writes the record of a copy that has
    *  none (opened from storage). Browser only. */
-  'snapshot.annotate': { params: { id: string; name?: string; source?: CopySource | null; meta?: CopyMeta }; result: Record<string, never> };
-  /** Delete one restore point, or all with no id. */
-  'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
+  'snapshot.annotate': { params: { id: string; name?: string; source?: CopySource | null; meta?: CopyMeta; place?: CopyPlace }; result: Record<string, never> };
+  /** Delete one restore point, or all with no id. A dataset copy: in `place` only; `record_only` (Remove from list): a
+   *  file dropped in the folder by hand keeps its file (its record goes). */
+  'snapshot.delete': { params: { id?: string; dir?: SnapshotDir; place?: CopyPlace; record_only?: boolean }; result: { deleted: number } };
   /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset
    *  kept in browser storage. Python recompresses the copy array by array (rpc snapshot.compress); interruptible. */
-  'snapshot.export': { params: { id: string; dir?: SnapshotDir }; result: { bytes: Uint8Array } };
+  'snapshot.export': { params: { id: string; dir?: SnapshotDir; place?: CopyPlace }; result: { bytes: Uint8Array } };
   /** Save to S3 (JS + Python): the open dataset (or a dataset's browser copy, `copy`; .h5ad only) written by Python into
    *  MEMFS as gzip .h5ad (dataset.export_h5ad) or a web .zarr folder (dataset.export_zarr), then uploaded by the worker
    *  from MEMFS in parts to `url`, a plain object URL (the worker's fetch signs it; no credential in the params). Progress:
@@ -2342,7 +2348,7 @@ export interface Methods {
    *  a resumable one keeps the file and the upload under `job` for s3.resume, until s3.discard. `replace`: an existing
    *  .zarr there is replaced (its old chunks are deleted after the upload). */
   's3.save': {
-    params: { job: string; target: S3Target; fmt: 'h5ad' | 'zarr'; copy?: { id: string; dir?: SnapshotDir }; replace?: boolean; partSize?: number };
+    params: { job: string; target: S3Target; fmt: 'h5ad' | 'zarr'; copy?: { id: string; dir?: SnapshotDir; place?: CopyPlace }; replace?: boolean; partSize?: number };
     result: { bytes: number; files: number };
   };
   /** Retry after "Network lost" or a reconnect: continues the kept upload from its last part. */
@@ -2355,7 +2361,7 @@ export interface Methods {
    *  (`snapshot`, an id in the datasets folder) or its `source` (with the barcode cap it was opened with). Progress
    *  "Reading <name>". Kept until merge.create or merge.release. */
   'merge.stage': {
-    params: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null };
+    params: { key: string; name: string; snapshot?: string; snapshot_place?: CopyPlace; source?: DatasetSource; max_barcodes?: number | null };
     result: { key: string; n_obs: number; n_vars: number; bytes: number };
   };
   /** Python's half of merge.stage: read the input staged at `path` (the kernel backend calls it after staging). */

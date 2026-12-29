@@ -417,7 +417,9 @@ export function freeName(name: string, taken: { name: string }[]): string {
   const stem = name.slice(0, name.length - ext.length);
   let n = 1;
   let out = name;
-  while (taken.some((t) => t.name === out)) out = `${stem} (${++n})${ext}`;
+  // in any case: "Markers.csv" takes "markers.csv" (an OS that ignores case would open the other)
+  const key = (x: string) => x.normalize('NFC').toLowerCase();
+  while (taken.some((t) => key(t.name) === key(out))) out = `${stem} (${++n})${ext}`;
   return out;
 }
 

@@ -90,6 +90,10 @@ export function safeName(name: string, maxBytes = 150, fallback = 'dataset'): st
   return s;
 }
 
+/** A name as an OS that ignores case compares it (macOS, Windows): NFC, lower case. Names are compared this way before
+ *  any write, so "Markers.csv" never opens "markers.csv". */
+export const nameKey = (name: string) => String(name ?? '').normalize('NFC').toLowerCase();
+
 /** `name`, or "name (2)", "name (3)" … before the extension, the first not in `taken`. */
 export function freeFileName(name: string, taken: (n: string) => boolean): string {
   if (!taken(name)) return name;
@@ -105,19 +109,45 @@ export function freeFileName(name: string, taken: (n: string) => boolean): strin
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export async function writeJson(dir: FileSystemDirectoryHandle, name: string, value: unknown): Promise<void> {
-  const fh = await dir.getFileHandle(name, { create: true });
-  const w = await (fh as any).createWritable();
-  try {
-    await w.write(new TextEncoder().encode(JSON.stringify(value)));
-    await w.close();
-  } catch (e) {
-    await w.abort?.().catch(() => {});
-    throw e;
-  }
+  await writeFileSafe(dir, name, async (fh) => {
+    const w = await (fh as any).createWritable();
+    try {
+      await w.write(new TextEncoder().encode(JSON.stringify(value)));
+      await w.close();
+    } catch (e) {
+      await w.abort?.().catch(() => {});
+      throw e;
+    }
+  });
 }
 
+/** The most bytes a .json of the folder is read for (a record, files.json, the marker): a larger one isn't read. */
+export const MAX_JSON = 2 ** 20;
+
+/** A .json of the folder (its contents untrusted: the caller checks them). Over MAX_JSON: NotReadableError. */
 export async function readJson(dir: FileSystemDirectoryHandle, name: string): Promise<unknown> {
-  return JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+  const f = await (await dir.getFileHandle(name)).getFile();
+  if (f.size > MAX_JSON) throw Object.assign(new Error(`${name} is over 1 MB`), { name: 'NotReadableError' });
+  return JSON.parse(await f.text());
+}
+
+/** A file written whole through createWritable; a file made for it is removed again when the write fails (no empty
+ *  or partial file left). */
+export async function writeFileSafe(dir: FileSystemDirectoryHandle, name: string, write: (fh: FileSystemFileHandle) => Promise<void>): Promise<void> {
+  let had = true;
+  try {
+    await dir.getFileHandle(name);
+  } catch (e) {
+    if ((e as Error)?.name !== 'NotFoundError') throw e;
+    had = false;
+  }
+  const fh = await dir.getFileHandle(name, { create: true });
+  try {
+    await write(fh);
+  } catch (e) {
+    if (!had) await dir.removeEntry(name).catch(() => {});
+    throw e;
+  }
 }
 
 /** The folder's marker; null: none (or not one this version reads). Throws when the folder can't be read. */
@@ -127,7 +157,7 @@ export async function readMarker(dir: FileSystemDirectoryHandle): Promise<Marker
     v = await readJson(dir, MARKER);
   } catch (e) {
     const n = (e as Error)?.name;
-    if (n === 'NotFoundError' || n === 'TypeMismatchError' || e instanceof SyntaxError) return null;
+    if (n === 'NotFoundError' || n === 'TypeMismatchError' || n === 'NotReadableError' || e instanceof SyntaxError) return null;
     throw e;
   }
   return v && v.v === 1 && typeof v.created === 'string' ? { v: 1, created: v.created } : null;

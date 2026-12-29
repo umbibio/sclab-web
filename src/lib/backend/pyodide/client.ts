@@ -2,6 +2,7 @@
 // Cancel: SharedArrayBuffer interrupt buffer -> KeyboardInterrupt in Python (needs
 // crossOriginIsolated, provided by coi-serviceworker). Stop: terminate the worker and boot a
 // fresh one; the caller restores the dataset.
+import { storageLock, usesStorage } from '../../storage/lock';
 import type { Backend, CallOptions } from '../backend';
 import type { S3Auth } from '../../storage/s3auth';
 import {
@@ -80,6 +81,12 @@ export class PyodideBackend implements Backend {
   }
 
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    // stored data: one writer at a time (a move between browser storage and the folder holds the lock)
+    if (usesStorage(method)) return storageLock.call(() => this.send(method, params, opts));
+    return this.send(method, params, opts);
+  }
+
+  private send<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.worker) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
     const res = new Promise<ResultOf<M>>((resolve, reject) => {

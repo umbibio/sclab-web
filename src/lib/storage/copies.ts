@@ -54,6 +54,8 @@ export interface StoredCopy {
   file?: string;
   /** a folder copy whose size or modified time differ from its record ("Changed outside sclab") */
   changed?: true;
+  /** a folder copy dropped there by hand: never deleted or overwritten by sclab */
+  adopted?: true;
 }
 
 export interface StoredCopies {
