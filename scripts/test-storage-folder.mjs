@@ -974,7 +974,7 @@ eq(sp.moveOff, '', 'the step ends: moves on');
 ok((await sp.moveAll('folder', 'move')) && !opfsDs3.kids.has('ds-step-d1.h5ad'), 'then it moves');
 section('a step running: no move');
 
-// a worker crash outside stop(): every pending call rejects, the lock frees
+// a worker failing before boot completes: every pending call rejects, the lock frees
 const realWorker = globalThis.Worker;
 let fakeW;
 globalThis.Worker = class {
@@ -996,6 +996,25 @@ const [e1, e2, e3] = await Promise.all([rejects(hung(pend), 'crash'), rejects(hu
 eq([e1.type ?? toErrorInfo(e1).type, toErrorInfo(e2).type, toErrorInfo(e3).type, storageLock.busy], ['WorkerError', 'WorkerError', 'WorkerError', false], 'the worker fails: the save, other calls and boot reject; the lock frees');
 const holdAfter = storageLock.exclusive(async () => 'ran');
 eq(await holdAfter, 'ran', 'a move after the crash runs at once');
+// booted: an uncaught error leaves the worker running (and its calls waiting), logged without URLs
+const pb2 = new PyodideBackend('/');
+const booted2 = pb2.boot(() => {});
+fakeW.onmessage({ data: { kind: 'booted', env: {} } });
+await booted2;
+let settled = false;
+const pend2 = pb2.call('snapshot.save', { id: 'y' }).finally(() => (settled = true));
+const plot2 = pb2.call('plot.data', {});
+const warned = [];
+const realWarn = console.warn;
+console.warn = (...a) => warned.push(a.join(' '));
+fakeW.onerror({ message: 'Uncaught TypeError at https://bucket.example/x.h5ad?X-Amz-Signature=abc123' });
+console.warn = realWarn;
+await tick();
+eq([settled, storageLock.busy, warned.length, warned.some((w) => w.includes('X-Amz-Signature') || w.includes('bucket.example'))], [false, true, 1, false], 'an uncaught error after boot: logged (no URL), the save still waiting, the lock held');
+// Pyodide's fatal error: the worker says so, every call waiting fails, the lock frees
+fakeW.onmessage({ data: { kind: 'fatal' } });
+const [f1, f2] = await Promise.all([rejects(hung(pend2), 'fatal'), rejects(hung(plot2), 'fatal')]);
+eq([toErrorInfo(f1).type, toErrorInfo(f2).type, f1.message, storageLock.busy], ['WorkerError', 'WorkerError', 'Python stopped · reload the page', false], "Pyodide's fatal error: the save and other calls reject; the lock frees");
 globalThis.Worker = realWorker;
 section('a worker crash frees the lock');
 

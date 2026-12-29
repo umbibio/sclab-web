@@ -30,6 +30,9 @@ interface Pending {
   opts?: CallOptions;
 }
 
+/** a log line without URLs (a presigned URL's signature, a server's token) */
+const redactUrls = (s: string) => s.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>');
+
 export class PyodideBackend implements Backend {
   readonly kind = 'pyodide' as const;
   readonly label = 'Pyodide';
@@ -61,9 +64,13 @@ export class PyodideBackend implements Backend {
     onEvent({ type: 'boot', phase: 'isolation', status: this.canInterrupt ? 'ok' : 'skipped' });
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent<WireFromWorker>) => this.onMessage(ev.data);
-    // the worker failed outside a call (a crash, out of memory): every call waiting on it fails now, so nothing (the
-    // storage lock's queue, a move) waits for an answer that never comes
-    this.worker.onerror = (ev) => this.failAll(new BackendError({ type: 'WorkerError', message: ev.message || (this.bootWait ? 'Python failed to start · reload the page' : 'Python stopped · reload the page') }));
+    // An uncaught error in the worker doesn't end it (Python keeps running and answering): only one before boot
+    // completes fails the calls waiting; later ones are logged. A dead worker: Pyodide's fatal error ('fatal' below),
+    // stop(), dispose().
+    this.worker.onerror = (ev) => {
+      if (this.bootWait) this.failAll(new BackendError({ type: 'WorkerError', message: ev.message || 'Python failed to start · reload the page' }));
+      else console.warn('sclab: an uncaught error in the Python worker (ignored):', redactUrls(ev.message || ''));
+    };
     let buffer: SharedArrayBuffer | undefined;
     if (this.canInterrupt) {
       buffer = new SharedArrayBuffer(1);
@@ -172,6 +179,10 @@ export class PyodideBackend implements Backend {
       case 'boot-failed':
         this.bootWait?.reject(new BackendError(m.error));
         this.bootWait = null;
+        break;
+      case 'fatal':
+        // Pyodide can't run anything any more: no answer comes for the calls waiting (Stop starts a new one)
+        this.failAll(new BackendError({ type: 'WorkerError', message: 'Python stopped · reload the page' }));
         break;
       case 'response': {
         const p = this.pending.get(m.id);

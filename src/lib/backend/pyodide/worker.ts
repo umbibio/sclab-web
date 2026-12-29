@@ -1451,7 +1451,20 @@ async function handle(id: number, method: string, params: unknown) {
   }
 }
 
+/** Pyodide's fatal error (it marks the error `pyodide_fatal_error`; nothing runs after it): the page is told once,
+ *  after the answer under way, so the calls still waiting fail and the storage lock frees. */
+let fatalSent = false;
+function fatalCheck(e: unknown) {
+  if (fatalSent || !(e && typeof e === 'object' && (e as { pyodide_fatal_error?: boolean }).pyodide_fatal_error)) return;
+  fatalSent = true;
+  queueMicrotask(() => post({ kind: 'fatal' }));
+}
+// a fatal error outside a request (a callback, the warm-up); any other uncaught error leaves the worker running
+self.addEventListener('error', (ev) => fatalCheck((ev as ErrorEvent).error));
+self.addEventListener('unhandledrejection', (ev) => fatalCheck((ev as PromiseRejectionEvent).reason));
+
 function toError(e: unknown): BackendErrorInfo {
+  fatalCheck(e);
   if (e && typeof e === 'object' && 'type' in e && 'message' in e) return e as BackendErrorInfo;
   const err = e as Error;
   return { type: err?.name === 'PythonError' ? 'PythonError' : 'BackendError', message: String(err?.message ?? e), traceback: err?.stack };

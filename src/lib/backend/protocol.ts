@@ -2648,4 +2648,6 @@ export type WireFromWorker =
   | { kind: 'response'; id: number; ok: false; error: BackendErrorInfo }
   | { kind: 'booted'; env: EnvInfo }
   | { kind: 'boot-failed'; error: BackendErrorInfo }
+  /** Pyodide failed fatally (it can't run anything any more): every call waiting fails (client.ts failAll) */
+  | { kind: 'fatal' }
   | { kind: 'event'; id: number | null; event: BackendEvent };
