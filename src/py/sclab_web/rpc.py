@@ -3577,8 +3577,11 @@ def _find_results() -> list[dict]:
         })
     out.extend(_enrichment_results(hist, keys))
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
-    if (found := periodic.result_info(S.adata, hist)) is not None:
-        out.append(found)
+    try:
+        if (found := periodic.result_info(S.adata, hist)) is not None:
+            out.append(found)
+    except Exception as e:  # noqa: BLE001 - a malformed entry must not hide the other results
+        print(f"Could not read the result {periodic.KEY!r}: {type(e).__name__}: {e}", file=sys.stderr)
     return out
 
 

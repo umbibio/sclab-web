@@ -4,12 +4,14 @@ raw counts), which sclab does not register yet; the time records and gene tags t
 
 The result is what sclab writes: ``var["periodic"]``, ``var["cosinor_*"]``, ``varm["profile"]``,
 ``varm["cosinor_fit"]``, ``varm["harmonic_amplitudes"]`` and ``uns["periodic_genes"]``. The step adds one key to the
-last, ``time_record``: a digest of the time's record, so a result made before the time was fitted again is marked."""
+last, ``time_record``, ``time_values`` and ``time_cells``: digests of the time's record and values and the cells at the
+run, so a result made before the time was fitted again is marked."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import sys
 
 STEP = "periodic_genes"
 TITLE = "Periodic genes"
@@ -22,6 +24,7 @@ NEEDS_TIME = "Needs a pseudotime · see Guided Pseudotime"
 NEEDS_PERIODIC = "Needs a periodic pseudotime · fit a closed path in Guided Pseudotime"
 TIME_REASONS = (NEEDS_TIME, NEEDS_PERIODIC)
 NO_BIN = "No bin has 30 cells · use fewer bins"
+SAME_NAMES = "Too many bins for this time range · use fewer bins"
 
 # columns of obs that are not a time though they have a record: Guided Pseudotime's preview order
 _NOT_TIMES = ("drawn_path",)
@@ -44,14 +47,32 @@ def too_few_bins(harmonics: int, bins: int) -> str:
 
 
 def _record(adata, column):
+    """``uns[column]`` when it is a time record with a usable ``t_range``, else None."""
     rec = adata.uns.get(column)
     if not isinstance(rec, dict) or rec.get("t_range") is None:
         return None
     try:
         lo, hi = (float(x) for x in rec["t_range"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return rec if hi > lo else None
+    return rec if -float("inf") < lo < hi < float("inf") else None
+
+
+def _time(adata, column: str) -> dict | None:
+    """One obs column's time record as the summary carries it, None without one."""
+    import numpy as np
+
+    rec = _record(adata, column)
+    if rec is None:
+        return None
+    periodic, units = rec.get("periodic", False), rec.get("t_units")
+    return {
+        "column": column,
+        "t_range": [float(x) for x in rec["t_range"]],
+        # a true boolean only: the text "False" is not one
+        "periodic": isinstance(periodic, (bool, np.bool_)) and bool(periodic),
+        "t_units": None if units is None else str(units),
+    }
 
 
 def time_records(adata, history=()) -> list[dict]:
@@ -71,16 +92,13 @@ def time_records(adata, history=()) -> list[dict]:
         column = str(column)
         if column in _NOT_TIMES or not pd.api.types.is_numeric_dtype(adata.obs[column].dtype):
             continue
-        rec = _record(adata, column)
-        if rec is None:
+        try:
+            found = _time(adata, column)
+        except Exception as e:  # noqa: BLE001 - a malformed record must not stop the file opening
+            print(f"Could not read the time record {column!r}: {type(e).__name__}: {e}", file=sys.stderr)
             continue
-        units = rec.get("t_units")
-        out.append({
-            "column": column,
-            "t_range": [float(x) for x in rec["t_range"]],
-            "periodic": bool(rec.get("periodic", False)),
-            "t_units": None if units is None else str(units),
-        })
+        if found is not None:
+            out.append(found)
     out.sort(key=lambda t: wrote.get(t["column"], -1))  # stable: the others keep the obs order, before them
     return out
 
@@ -128,6 +146,15 @@ def bin_counts(values, tmin: float, tmax: float, n: int):
     return np.bincount(idx, minlength=n)
 
 
+def same_names(tmin: float, tmax: float, n: int) -> bool:
+    """sclab names each bin by its centre to 2 decimals (``_binned_log_profiles``) and fails on a name used twice."""
+    import numpy as np
+
+    w = (tmax - tmin) / n
+    edges = np.linspace(tmin - w / 2, tmax - w / 2, n + 1)
+    return len({f"{x:.2f}" for x in edges[:-1] + w / 2}) < n
+
+
 def _int(v) -> int | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
@@ -169,6 +196,8 @@ def reason(adata, params: dict, history=()) -> str | None:
     h = _int(params.get("n_harmonics"))
     if h is None or not 1 <= h <= max_harmonics(n):
         return check("Harmonics")
+    if same_names(*(float(x) for x in _record(adata, params["time_key"])["t_range"]), n):
+        return SAME_NAMES
     info = bins_info(adata, params)
     left = info["bins"] - info["under"]
     if not left:
@@ -204,6 +233,31 @@ def record_digest(adata, column: str) -> str | None:
 
     part = {k: plain(rec.get(k)) for k in ("t_range", "periodic", "snr", "density_bspline_tck")}
     return hashlib.sha1(json.dumps(part, sort_keys=True).encode()).hexdigest()
+
+
+def values_digest(adata, column: str) -> str | None:
+    """A digest of the time ``column``'s values (to 1e-9): another start shifts them and leaves the record as it was."""
+    import numpy as np
+
+    try:
+        v = np.round(np.asarray(adata.obs[column], dtype=float), 9) + 0.0  # + 0.0: -0.0 is 0.0
+    except (KeyError, TypeError, ValueError):
+        return None
+    v[np.isnan(v)] = np.nan
+    return hashlib.sha1(v.tobytes()).hexdigest()
+
+
+def _stale(adata, e: dict, column: str) -> bool:
+    """The time was fitted again since the run that wrote ``e``."""
+    record = e.get("time_record")
+    if record is None:  # a run of sclab's function outside the app: nothing to compare
+        return False
+    if str(record) != record_digest(adata, column):
+        return True
+    # the values are compared while there are as many cells as at the run: Keep / Drop alone is not another fit
+    values, cells = e.get("time_values"), e.get("time_cells")
+    return (values is not None and cells is not None and int(cells) == adata.n_obs
+            and str(values) != values_digest(adata, column))
 
 
 def _estimate_bytes(params: dict, n_obs: int, n_vars: int) -> int:
@@ -265,6 +319,8 @@ def _step_classes():
             entry = adata.uns.get(KEY)
             if isinstance(entry, dict):
                 entry["time_record"] = record_digest(adata, time_key)
+                entry["time_values"] = values_digest(adata, time_key)
+                entry["time_cells"] = adata.n_obs
 
         def to_code(self, params):
             kwargs = {k: params[k] for k in ("n", "layer", "n_harmonics", "alpha") if k in params}
@@ -317,6 +373,9 @@ def entry(adata) -> dict | None:
     e = adata.uns.get(KEY) if adata is not None else None
     if not isinstance(e, dict) or not isinstance(e.get("params"), dict):
         return None
+    method = e["params"].get("method")
+    if not isinstance(method, str) or method != "cosinor":  # a periodogram run leaves older cosinor columns behind
+        return None
     var = adata.var
     if "periodic" not in var.columns or any(c not in var.columns for c in _COLUMNS):
         return None
@@ -344,7 +403,6 @@ def result_info(adata, history=()) -> dict | None:
             hid = i
     rec = _record(adata, time_key) if time_key in adata.obs else None
     units = None if rec is None or rec.get("t_units") is None else str(rec.get("t_units"))
-    stored = e.get("time_record")
     return {
         "key": KEY,
         "kind": "periodic_genes",
@@ -365,7 +423,7 @@ def result_info(adata, history=()) -> dict | None:
             "n_genes": int(adata.n_vars),
             "bins": n,
             "dropped": max(0, n - int(profile.shape[1])),
-            "stale": stored is not None and str(stored) != record_digest(adata, time_key),
+            "stale": _stale(adata, e, time_key),
         },
     }
 
