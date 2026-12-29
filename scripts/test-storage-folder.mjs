@@ -17,6 +17,8 @@
 //      failed fingerprint read, a destination holding the id, dropped files never deleted, the storage lock, both
 //      copies of an id listed and acted on in their place, a folder copy's save with browser storage active, the
 //      strip (dataset counts, files, restore points), the Storage tab and the Start page wording, sizes in B.
+//   9. the re-review's fixes: a move waiting for a save (its strip, Stop cancels it), no move while a step runs, a
+//      worker crash freeing the lock, a same-looking save checked byte for byte, Settings' browser files.
 //
 //   node scripts/test-storage-folder.mjs
 import { mkdtempSync } from 'node:fs';
@@ -877,6 +879,151 @@ h = text(html(StoredDatasets));
 ok(h.includes('Stored datasets') && !h.includes('Stored in this browser'), 'the Start page: "Stored datasets"');
 section('sizes, Settings, the Storage tab, the Start page');
 
+
+// ---------------------------------------------------------------- 9. the re-review's fixes
+const { storageLock, steps, files: activeFiles, browserLibFiles, PyodideBackend, StorageSection } = U;
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+// the lock: a move waiting for a save gives up its place on Stop
+const L2 = new StorageLock();
+let hold2;
+const save2 = L2.call(() => new Promise((r) => (hold2 = r)));
+const ac = new AbortController();
+let ran2 = false;
+let waited2 = false;
+const mv2 = L2.exclusive(
+  async () => (ran2 = true),
+  () => (waited2 = true),
+  ac.signal,
+);
+await tick();
+let loaded2 = false;
+const load2 = L2.call(async () => (loaded2 = true));
+await tick();
+eq([waited2, L2.held, L2.waiting, loaded2], [true, true, 1, false], 'a move waiting for a save holds the queue');
+ac.abort();
+const ab = await rejects(mv2, 'aborted');
+await load2;
+eq([ab.name, ran2, L2.held, loaded2, L2.busy], ['AbortError', false, false, true, true], 'Stop: the move never runs, its place released, the calls held go on (the save still under way)');
+hold2();
+await save2;
+eq([ran2, L2.busy, L2.held], [false, false, false], 'the save ends: nothing runs late');
+section('the lock: a waiting move given up');
+
+// the state: a move waiting for a save shows "Waiting to move · saving", Stop cancels it, nothing moved
+await put(opfsDs3, 'ds-wait-d1.h5ad', bytes(30, 120));
+await writeRecord(opfsDs3, makeRecord('ds-wait-d1', meta('waiting'), 120, new Date(Date.UTC(2026, 11, 25))));
+const inFolder = async () => (await FC.listFolderCopies(ds3)).some((c) => c.id === 'ds-wait-d1');
+let holdSave;
+const saving = storageLock.call(() => new Promise((r) => (holdSave = r)));
+const mvW = sp.moveAll('folder', 'move');
+await until(() => sp.waiting, 'the move waiting');
+eq([sp.strip, sp.moving, sp.movingNow, sp.stoppable], ['Waiting to move · saving', null, null, true], 'waiting: its strip, no progress, Stop offered; moving set only once the lock is held');
+h = html(PlaceStrip);
+ok(text(h).includes('Waiting to move · saving') && h.includes('data-place-stop-move') && !h.includes('class="bar"'), 'the strip: the waiting line and Stop, no bar');
+const t9 = toasts.msgs.length;
+sp.stopMove();
+eq(await mvW, false, 'Stop while waiting: the move ends');
+eq([toasts.msgs.length - t9, lastToast(), sp.waiting, sp.strip, sp.failure, storageLock.held], [1, 'Move canceled', false, '', null, false], 'only "Move canceled"; the strip gone, the lock free');
+ok(opfsDs3.kids.has('ds-wait-d1.h5ad') && !(await inFolder()), 'nothing moved');
+holdSave();
+await saving;
+// waiting, then the save ends: the move runs
+const saving2 = storageLock.call(() => new Promise((r) => (holdSave = r)));
+const mvW2 = sp.moveAll('folder', 'move');
+await until(() => sp.waiting, 'the move waiting again');
+holdSave();
+await saving2;
+eq(await mvW2, true, 'the save ends: the move runs');
+ok(!opfsDs3.kids.has('ds-wait-d1.h5ad') && (await inFolder()), 'moved');
+section('a move waiting for a save');
+
+// a step running: no move starts ("Wait for the running step")
+Object.defineProperty(steps, 'busy', { get: () => true, configurable: true });
+eq(sp.moveOff, 'Wait for the running step', 'a step running: moves off');
+await put(opfsDs3, 'ds-step-d1.h5ad', bytes(31, 110));
+await writeRecord(opfsDs3, makeRecord('ds-step-d1', meta('stepping'), 110, new Date(Date.UTC(2026, 11, 26))));
+const t10 = toasts.msgs.length;
+eq([await sp.moveAll('folder', 'move'), sp.moving, sp.waiting, toasts.msgs.length - t10], [false, null, false, 0], 'moveAll refused at once (no wait, no strip, no toast)');
+ok(opfsDs3.kids.has('ds-step-d1.h5ad'), 'nothing moved');
+await dp.refresh();
+const stepRow = dp.rows.find((r) => r.e.copy?.id === 'ds-step-d1');
+eq(await dp.moveCopy(stepRow, 'folder').then(() => opfsDs3.kids.has('ds-step-d1.h5ad')), true, 'Move to folder refused');
+eq(dp.placeOf(stepRow).move.block, 'Wait for the running step', "the Storage tab's Move: its reason");
+dp.show(stepRow.id, 'storage');
+h = html(DatasetView);
+ok(/<button[^>]*data-dsv-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'Move to folder off with the tooltip');
+sp.moveAsk = { count: 1, bytes: 110 };
+h = html(PlaceDialogs);
+ok(/data-place-copy[^>]*disabled[^>]*title="Wait for the running step"/.test(h) && /data-place-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'the first-time dialog: Copy and Move off with the tooltip');
+sp.answerMove('move');
+ok(sp.moveAsk && !sp.moving && !sp.waiting, 'Move in the dialog: nothing starts, the dialog stays');
+sp.moveAsk = null;
+sp.stopAsk = { moveFirst: true, block: '' };
+h = html(PlaceDialogs);
+ok(/name="place-move-first"[^>]*disabled/.test(h) && text(h).includes('Wait for the running step'), 'Stop using: "move first" off with the reason');
+await sp.confirmStop();
+eq([sp.active, sp.moving], ['folder', null], 'Stop using with "move first" while a step runs: nothing moved, still connected');
+sp.stopAsk = null;
+sp.failure = { text: 'Moved 0 of 1 · the disk is full', retry: async () => {} };
+h = html(PlaceStrip);
+ok(/data-place-retry[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'Retry off while a step runs');
+sp.failure = null;
+delete steps.busy;
+eq(sp.moveOff, '', 'the step ends: moves on');
+ok((await sp.moveAll('folder', 'move')) && !opfsDs3.kids.has('ds-step-d1.h5ad'), 'then it moves');
+section('a step running: no move');
+
+// a worker crash outside stop(): every pending call rejects, the lock frees
+const realWorker = globalThis.Worker;
+let fakeW;
+globalThis.Worker = class {
+  constructor() {
+    fakeW = this;
+  }
+  postMessage() {}
+  terminate() {}
+};
+const pb = new PyodideBackend('/');
+const booting = pb.boot(() => {});
+const pend = pb.call('snapshot.save', { id: 'x' });
+const plotCall = pb.call('plot.data', {});
+await tick();
+ok(storageLock.busy, 'a save under way');
+fakeW.onerror({ message: 'out of memory' });
+const hung = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('FAILED: a call still pending after the worker failed')), 2000))]);
+const [e1, e2, e3] = await Promise.all([rejects(hung(pend), 'crash'), rejects(hung(plotCall), 'crash'), rejects(hung(booting), 'crash')]);
+eq([e1.type ?? toErrorInfo(e1).type, toErrorInfo(e2).type, toErrorInfo(e3).type, storageLock.busy], ['WorkerError', 'WorkerError', 'WorkerError', false], 'the worker fails: the save, other calls and boot reject; the lock frees');
+const holdAfter = storageLock.exclusive(async () => 'ran');
+eq(await holdAfter, 'ran', 'a move after the crash runs at once');
+globalThis.Worker = realWorker;
+section('a worker crash frees the lock');
+
+// a same-looking save with other bytes: kept (Low 3)
+const D = new Date(Date.UTC(2026, 11, 27));
+await FC.writeFolderCopy(ds3, 'ds-look-d1', src(40, 500), meta('look'), undefined, D);
+await put(opfsDs3, 'ds-look-d1.h5ad', bytes(41, 500));
+await writeRecord(opfsDs3, makeRecord('ds-look-d1', meta('look'), 500, D));
+eq(await MV.moveItem(R3, { kind: 'dataset', id: 'ds-look-d1', name: 'look', bytes: 500 }, 'browser', 'folder', 'move'), { kind: 'differs', name: 'look' }, 'browser to folder: same size and time, other bytes: a note');
+ok(opfsDs3.kids.has('ds-look-d1.h5ad') && (await fold3('ds-look-d1')).bytes === 500, 'the source kept');
+await FC.writeFolderCopy(ds3, 'ds-look2-d1', src(42, 400), meta('look2'), undefined, D);
+await put(opfsDs3, 'ds-look2-d1.h5ad', bytes(43, 400));
+await writeRecord(opfsDs3, makeRecord('ds-look2-d1', meta('look2'), 400, D));
+eq(await MV.moveItem(R3, { kind: 'dataset', id: 'ds-look2-d1', name: 'look2', bytes: 400 }, 'folder', 'browser', 'move'), { kind: 'differs', name: 'look2' }, 'folder to browser: the same');
+ok(await fold3('ds-look2-d1'), 'the folder source kept');
+section('the same save checked byte for byte');
+
+// Settings "Browser files": browser storage's library, with the folder active
+const listed = [];
+const realCall2 = runtime.backend.call.bind(runtime.backend);
+runtime.backend.call = (m, p, o) => (m === 'files.list' && listed.push(p), realCall2(m, p, o));
+await browserLibFiles.load();
+await activeFiles.load();
+runtime.backend.call = realCall2;
+eq(listed, [{ place: 'browser' }, {}], "Settings lists browser storage's library; the Files panel the active one");
+eq(sp.active, 'folder', '(the folder active)');
+ok(text(html(StorageSection)).includes('Browser files'), 'Settings renders its line');
+section('Settings: browser files');
 
 // ---------------------------------------------------------------- 7. never outside sclab/
 

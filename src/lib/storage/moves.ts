@@ -107,6 +107,12 @@ async function fileOrNull(dir: FileSystemDirectoryHandle, name: string): Promise
 
 /** Two copies of one id are the same save: same size and saved time. */
 const sameSave = (a: { bytes: number; saved_at: string }, b: { bytes: number; saved_at: string }) => a.bytes === b.bytes && Date.parse(a.saved_at) === Date.parse(b.saved_at);
+/** The same bytes (size and fingerprint; one that can't be read: not the same). */
+const sameBytes = (a: Blob, b: Blob) =>
+  same(a, b, '').then(
+    () => true,
+    () => false,
+  );
 
 /** A source read for the move ("<name> couldn't be read" when it can't be). */
 async function readSrc<T>(name: string, fn: () => Promise<T>): Promise<T> {
@@ -146,7 +152,8 @@ async function moveOne(root: StorageRoot, it: MoveItem, from: Place, to: Place, 
       const there = (await scanFolder(dst)).get(it.id);
       if (there) {
         const f = await there.handle.getFile();
-        const same_ = !there.adopted && sameSave(here, { bytes: f.size, saved_at: there.record?.saved_at ?? '' });
+        // the same save, checked byte for byte before the source goes
+        const same_ = !there.adopted && sameSave(here, { bytes: f.size, saved_at: there.record?.saved_at ?? '' }) && (await sameBytes(file, f));
         if (!same_) return { kind: 'differs', name: it.name };
         if (mode === 'move') {
           await src.removeEntry(stem);
@@ -172,7 +179,7 @@ async function moveOne(root: StorageRoot, it: MoveItem, from: Place, to: Place, 
     const had = await fileOrNull(dst, stem);
     if (had) {
       const theirs = await readRecord(dst, it.id);
-      if (!sameSave(here, { bytes: had.size, saved_at: theirs?.saved_at ?? new Date(had.lastModified).toISOString() })) return { kind: 'differs', name: it.name };
+      if (!sameSave(here, { bytes: had.size, saved_at: theirs?.saved_at ?? new Date(had.lastModified).toISOString() }) || !(await sameBytes(file, had))) return { kind: 'differs', name: it.name };
     } else {
       const copied = await writeTo(dst, stem, file, onProgress);
       await same(file, copied, it.name);

@@ -61,11 +61,9 @@ export class PyodideBackend implements Backend {
     onEvent({ type: 'boot', phase: 'isolation', status: this.canInterrupt ? 'ok' : 'skipped' });
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent<WireFromWorker>) => this.onMessage(ev.data);
-    this.worker.onerror = (ev) => {
-      const err = new BackendError({ type: 'WorkerError', message: ev.message || 'Python failed to start · reload the page' });
-      this.bootWait?.reject(err);
-      this.bootWait = null;
-    };
+    // the worker failed outside a call (a crash, out of memory): every call waiting on it fails now, so nothing (the
+    // storage lock's queue, a move) waits for an answer that never comes
+    this.worker.onerror = (ev) => this.failAll(new BackendError({ type: 'WorkerError', message: ev.message || (this.bootWait ? 'Python failed to start · reload the page' : 'Python stopped · reload the page') }));
     let buffer: SharedArrayBuffer | undefined;
     if (this.canInterrupt) {
       buffer = new SharedArrayBuffer(1);
@@ -146,6 +144,14 @@ export class PyodideBackend implements Backend {
     this.bootWait?.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
     this.bootWait = null;
     for (const p of this.pending.values()) p.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
+    this.pending.clear();
+  }
+
+  /** Boot and every pending call fail with `err` (their answers can't come any more). */
+  failAll(err: BackendError) {
+    this.bootWait?.reject(err);
+    this.bootWait = null;
+    for (const p of this.pending.values()) p.reject(err);
     this.pending.clear();
   }
 

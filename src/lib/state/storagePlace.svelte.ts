@@ -73,6 +73,9 @@ export const PLACE_TEXT = {
   rowInFolder: (folder: string) => `in ${folder}`,
   movingFiles: (name: string) => `Moving files · ${name}`,
   movingRestore: 'Moving restore points',
+  waitingToMove: 'Waiting to move · saving',
+  moveCanceled: 'Move canceled',
+  waitStep: 'Wait for the running step',
   /** a file dropped in the folder by hand: copied, left there */
   leftIn: (name: string, where: string) => `${name} left in ${where}`,
   /** invented: the other place holds another copy of the same dataset (both kept) */
@@ -193,6 +196,11 @@ class StoragePlace {
   moving = $state.raw<Moving | null>(null);
   /** the item moving and its bytes done */
   movingNow = $state.raw<{ item: MoveItem; done: number } | null>(null);
+  /** a move waiting for the storage calls under way (a save) before it starts: the strip "Waiting to move · saving" */
+  waiting = $state(false);
+  /** why no move can start now ('' it can): a step running (set by steps.svelte.ts) */
+  moveBlock: () => string = () => '';
+  private abortWait: AbortController | null = null;
   /** a move that stopped on a failure: "Moved 2 of 4 · the disk is full" and Retry; a restore point not saved (Retry
    *  null: nothing to retry now) */
   failure = $state.raw<{ text: string; retry: (() => Promise<unknown>) | null } | null>(null);
@@ -453,12 +461,20 @@ class StoragePlace {
 
   /** The first-time dialog's buttons. */
   answerMove(choice: 'not-now' | 'copy' | 'move') {
+    // Copy and Move are off while a step runs (the dialog stays)
+    if (choice !== 'not-now' && this.moveOff) return;
     this.moveAsk = null;
     if (choice !== 'not-now') void this.moveAll('folder', choice);
   }
 
+  /** Why Move / Copy / Move to folder are off now ('' on): a step running ("Wait for the running step"). */
+  get moveOff(): string {
+    return this.moveBlock();
+  }
+
   /** Everything in the other place to `to` (Move or Copy), item by item. */
   async moveAll(to: Place, mode: 'copy' | 'move' = 'move'): Promise<boolean> {
+    if (this.moveOff) return false;
     const from: Place = to === 'folder' ? 'browser' : 'folder';
     let items: MoveItem[];
     try {
@@ -473,6 +489,7 @@ class StoragePlace {
   /** One dataset copy to the other place (an entry's Storage tab: Move to folder · Move to browser): the copy in the
    *  row's place (`to`'s other). */
   async moveCopy(id: string, to: Place): Promise<boolean> {
+    if (this.moveOff) return false;
     if (to === 'folder' && !(await this.ensure('folder'))) return false;
     const from: Place = to === 'folder' ? 'browser' : 'folder';
     const it = (await itemsIn(this.root, from).catch(() => [] as MoveItem[])).find((i) => i.kind === 'dataset' && i.id === id);
@@ -493,7 +510,7 @@ class StoragePlace {
   }
 
   private async run(items: MoveItem[], from: Place, to: Place, mode: 'copy' | 'move', retry: () => Promise<unknown>): Promise<boolean> {
-    if (this.moving) return false;
+    if (this.moving || this.waiting || this.moveOff) return false;
     this.failure = null;
     this.notes = [];
     if (!items.length) return true;
@@ -508,38 +525,55 @@ class StoragePlace {
     const datasets = items.filter((i) => i.kind === 'dataset').length || items.length;
     const m: Moving = { to, mode, items, done: 0, doneDatasets: 0, datasets };
     this.stopReq = false;
-    this.moving = m;
-    this.movingNow = { item: items[0], done: 0 };
+    const abort = (this.abortWait = new AbortController());
     const notes: string[] = [];
+    let started = false;
     try {
-      // one writer of stored data: Python's storage calls wait for the move, the move for a save under way
-      return await storageLock.exclusive(async () => {
-        for (const it of items) {
-          if (this.stopReq) {
-            toasts.push('info', T.stopped(m.doneDatasets, datasets));
-            return false;
+      // one writer of stored data: Python's storage calls wait for the move, the move for a save under way (the strip
+      // "Waiting to move · saving"; Stop gives up the wait: nothing moved, "Move canceled")
+      return await storageLock.exclusive(
+        async () => {
+          this.waiting = false;
+          started = true;
+          this.moving = m;
+          this.movingNow = { item: items[0], done: 0 };
+          for (const it of items) {
+            if (this.stopReq) {
+              toasts.push('info', T.stopped(m.doneDatasets, datasets));
+              return false;
+            }
+            this.movingNow = { item: it, done: 0 };
+            let note: MoveNote | null;
+            try {
+              note = await moveItem(this.root, it, from, to, mode, (done) => (this.movingNow = { item: it, done }));
+            } catch (e) {
+              this.fail(m.doneDatasets, datasets, e, retry, it);
+              return false;
+            }
+            if (note) notes.push(this.noteText(note, from, to));
+            m.done++;
+            if (it.kind === 'dataset' || datasets === items.length) m.doneDatasets++;
+            this.moving = { ...m };
           }
-          this.movingNow = { item: it, done: 0 };
-          let note: MoveNote | null;
-          try {
-            note = await moveItem(this.root, it, from, to, mode, (done) => (this.movingNow = { item: it, done }));
-          } catch (e) {
-            this.fail(m.doneDatasets, datasets, e, retry, it);
-            return false;
-          }
-          if (note) notes.push(this.noteText(note, from, to));
-          m.done++;
-          if (it.kind === 'dataset' || datasets === items.length) m.doneDatasets++;
-          this.moving = { ...m };
-        }
-        return true;
-      });
+          return true;
+        },
+        () => (this.waiting = true),
+        abort.signal,
+      );
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') throw e;
+      toasts.push('info', T.moveCanceled);
+      return false;
     } finally {
+      this.abortWait = null;
+      this.waiting = false;
       this.notes = notes;
       this.moving = null;
       this.movingNow = null;
-      this.push(); // the worker opens its Files library again
-      this.changed();
+      if (started) {
+        this.push(); // the worker opens its Files library again
+        this.changed();
+      }
     }
   }
 
@@ -562,8 +596,10 @@ class StoragePlace {
   }
 
   /** Stop: the move ends after the item in progress. */
+  /** Stop: a move ends after the item in progress; one still waiting for a save gives up (nothing moved). */
   stopMove() {
     if (this.moving) this.stopReq = true;
+    else if (this.waiting) this.abortWait?.abort();
   }
   private stopReq = false;
 
@@ -572,6 +608,7 @@ class StoragePlace {
   get strip(): string {
     const m = this.moving;
     const now = this.movingNow;
+    if (this.waiting) return T.waitingToMove;
     if (!m || !now) return this.saving;
     const it = now.item;
     if (it.kind === 'file') return T.movingFiles(it.name);
@@ -581,7 +618,7 @@ class StoragePlace {
 
   /** Stop shows (a move; a restore point being saved has none). */
   get stoppable(): boolean {
-    return !!this.moving;
+    return !!this.moving || this.waiting;
   }
 
   /** The strip's share done (0–1). */
@@ -634,7 +671,7 @@ class StoragePlace {
     const ask = this.stopAsk;
     this.stopAsk = null;
     if (!ask) return;
-    if (ask.moveFirst && !ask.block && !(await this.moveAll('browser', 'move'))) return;
+    if (ask.moveFirst && !ask.block && (this.moveOff || !(await this.moveAll('browser', 'move')))) return;
     await this.useBrowser();
   }
 

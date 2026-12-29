@@ -634,8 +634,11 @@ async function localize(params: unknown): Promise<unknown> {
 async function filesCall(id: number, method: string, p: any): Promise<unknown> {
   const l = await lib();
   switch (method) {
-    case 'files.list':
-      return { files: await l.list(), dir: 'browser', bytes: await l.bytes() };
+    case 'files.list': {
+      // Settings' "Browser files": browser storage's library (what Clear browser files clears), whichever is active
+      const at = p?.place === 'browser' ? await browserLib(l) : l;
+      return { files: await at.list(), dir: 'browser', bytes: await at.bytes() };
+    }
     case 'files.add': {
       if ('server' in p) throw { type: 'Unsupported', message: 'Server files need a Jupyter kernel' } satisfies BackendErrorInfo;
       const data: Blob = 'file' in p ? p.file : new Blob([(await downloadTable(id, p.url)) as Uint8Array<ArrayBuffer>]);

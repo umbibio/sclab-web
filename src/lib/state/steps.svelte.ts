@@ -29,7 +29,7 @@ import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
-import { storagePlace } from './storagePlace.svelte';
+import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { log } from './log.svelte';
 import { packages, type InstallChoice } from './packages.svelte';
 import { kernelRestart } from './kernelRestart.svelte';
@@ -2657,6 +2657,8 @@ export function mb(bytes: number): string {
 }
 
 export const steps = new Steps();
+// no move between browser storage and the folder starts while a step runs
+storagePlace.moveBlock = () => (steps.busy ? PLACE_TEXT.waitStep : '');
 
 // R methods turned on or off (sclab dev76): the steps' lists and panels change (Doublet detection's Backend)
 rMethods.onChange(() => (dataset.summary ? steps.load() : undefined));

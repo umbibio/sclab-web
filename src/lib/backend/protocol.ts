@@ -2415,7 +2415,9 @@ export interface Methods {
   // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
   /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
    *  "data/.sclab/files"); `bytes`: their total size. */
-  'files.list': { params: Record<string, never>; result: { files: LibraryFile[]; dir: string; bytes: number } };
+  /** `place: 'browser'`: browser storage's library whichever place is active (Settings' "Browser files", what Clear
+   *  browser files clears) */
+  'files.list': { params: { place?: 'browser' }; result: { files: LibraryFile[]; dir: string; bytes: number } };
   /** Add a file of this browser, a URL (downloaded: progress "Downloading"), or a server file (kernel only: copied in).
    *  The same fingerprint already there: nothing added, `existing`; a file of that name with other contents is never
    *  replaced silently: the new one gets a free name ("markers (2).csv"), unless `replace` (then `replaced`). */

@@ -58,17 +58,36 @@ export class StorageLock {
     }
   }
 
-  /** A move: new storage calls wait from now; it starts once the calls under way have ended (`onWait` meanwhile). */
-  async exclusive<T>(fn: () => Promise<T>, onWait?: () => void): Promise<T> {
-    while (this.gate) await this.gate;
+  /** A move: new storage calls wait from now; it starts once the calls under way have ended (`onWait` meanwhile).
+   *  `signal` aborted while it waits (Stop): it gives up its place, the calls held go on, `fn` never runs, and it
+   *  rejects with an AbortError. */
+  async exclusive<T>(fn: () => Promise<T>, onWait?: () => void, signal?: AbortSignal): Promise<T> {
+    const aborted = () => Object.assign(new Error('Canceled'), { name: 'AbortError' });
+    while (this.gate) {
+      if (signal?.aborted) throw aborted();
+      await this.gate;
+    }
+    if (signal?.aborted) throw aborted();
     let release!: () => void;
     this.gate = new Promise<void>((r) => (release = r));
     this.onChange();
     try {
       if (this.inflight) {
         onWait?.();
-        await new Promise<void>((r) => this.idle.push(r));
+        await new Promise<void>((resolve, reject) => {
+          const done = () => {
+            signal?.removeEventListener('abort', stop);
+            resolve();
+          };
+          const stop = () => {
+            this.idle = this.idle.filter((r) => r !== done);
+            reject(aborted());
+          };
+          this.idle.push(done);
+          signal?.addEventListener('abort', stop, { once: true });
+        });
       }
+      if (signal?.aborted) throw aborted();
       return await fn();
     } finally {
       this.gate = null;

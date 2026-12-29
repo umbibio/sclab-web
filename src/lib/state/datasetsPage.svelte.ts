@@ -315,10 +315,11 @@ class DatasetsPage {
     const folder = this.inFolder(e);
     const to = folder ? 'browser' : 'folder';
     // off while a move runs (no tooltip: the strip says it) and for a folder that isn't found
-    const block = folder && storagePlace.access === 'not-found' ? PLACE_TEXT.folderNotFound : '';
+    // a step running: no move ("Wait for the running step")
+    const block = folder && storagePlace.access === 'not-found' ? PLACE_TEXT.folderNotFound : storagePlace.moveOff;
     return {
       text: folder ? PLACE_TEXT.storedIn(storagePlace.name) : PLACE_TEXT.storedInBrowser,
-      move: { label: folder ? PLACE_TEXT.moveToBrowser : PLACE_TEXT.moveToFolder, block, busy: !!storagePlace.moving, run: () => void this.moveCopy(row, to) },
+      move: { label: folder ? PLACE_TEXT.moveToBrowser : PLACE_TEXT.moveToFolder, block, busy: !!storagePlace.moving || storagePlace.waiting, run: () => void this.moveCopy(row, to) },
     };
   }
 

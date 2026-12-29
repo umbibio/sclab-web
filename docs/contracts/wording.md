@@ -160,6 +160,8 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | a restore point written to the folder (over 2 s) | `Saving restore point · 1.2 GB` (no Stop) |
 | a restore point not written | `Restore point not saved · <reason>` · `Retry` |
 | stopped (toast) | `Stopped · moved 2 of 4` (datasets) |
+| a move waiting for a save under way | strip `Waiting to move · saving` (no progress) · `Stop`; stopped while waiting: toast `Move canceled` (nothing moved) |
+| a step running | `Move` · `Copy` · `Move to folder` · `Move to browser` · `Retry` off, tooltip `Wait for the running step`; Stop using's `Move its data to this browser first` off with the same line under it |
 | a failed move | `Moved 2 of 4 · <reason>` · `Retry`; reasons `the disk is full`, `access to <folder> was lost`, `<name> couldn't be read` |
 | moving back without room | `Not enough browser storage · needs 2.9 GB · 1.1 GB free` |
 | Stop using | `Stop using <folder>?` · `Its data stays in the folder · new data goes to browser storage` · `Move its data to this browser first` · `Cancel` · `Stop using` |

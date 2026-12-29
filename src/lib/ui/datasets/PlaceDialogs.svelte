@@ -30,8 +30,8 @@
       <p class="dbody sc-num">{T.moveBody(sp.moveAsk.n, placeSize(sp.moveAsk.bytes))}</p>
       <div class="dfoot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => sp.answerMove('not-now')}>{T.notNow}</button>
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => sp.answerMove('copy')}>{T.copy}</button>
-        <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => sp.answerMove('move')}>{T.move}</button>
+        <button type="button" class="btn" data-sc="btn-secondary" data-place-copy disabled={!!sp.moveOff} title={sp.moveOff || undefined} onclick={() => sp.answerMove('copy')}>{T.copy}</button>
+        <button type="button" class="btn" data-sc="btn-primary" data-place-move bind:this={primary} disabled={!!sp.moveOff} title={sp.moveOff || undefined} onclick={() => sp.answerMove('move')}>{T.move}</button>
       </div>
     </div>
   </div>
@@ -44,11 +44,11 @@
         <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => (sp.stopAsk = null)}><Icon name="x" size={16} /></button>
       </div>
       <p class="dbody">{T.stopBody}</p>
-      <label class="opt" class:off={!!ask.block}>
-        <input type="checkbox" name="place-move-first" checked={ask.moveFirst} disabled={!!ask.block} onchange={(e) => (sp.stopAsk = { ...ask, moveFirst: e.currentTarget.checked })} />
+      <label class="opt" class:off={!!(ask.block || sp.moveOff)}>
+        <input type="checkbox" name="place-move-first" checked={ask.moveFirst && !sp.moveOff} disabled={!!(ask.block || sp.moveOff)} onchange={(e) => (sp.stopAsk = { ...ask, moveFirst: e.currentTarget.checked })} />
         <span>{T.moveFirst}</span>
       </label>
-      {#if ask.block}<p class="why sc-num">{ask.block}</p>{/if}
+      {#if ask.block || sp.moveOff}<p class="why sc-num">{ask.block || sp.moveOff}</p>{/if}
       <div class="dfoot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (sp.stopAsk = null)}>{T.cancel}</button>
         <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => void sp.confirmStop()}>{T.stopUsing}</button>
