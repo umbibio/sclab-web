@@ -469,10 +469,21 @@ export function colorColumns(s: DatasetSummary | null): string[] {
   return (s?.obs ?? []).map((c) => c.name);
 }
 
-/** The data the main plot shows by default: a 2D UMAP, else any UMAP, else PCA, else another embedding, else metadata. */
+/** The embedding the dataset info's `default_embedding` names (`summary.default_embedding`, uns), when it is one of 2 or
+ *  more components: the key itself, or the same name with or without CELLxGENE's `X_` prefix; else undefined. */
+export function defaultEmbedding(s: DatasetSummary | null): string | undefined {
+  const d = s?.default_embedding;
+  if (typeof d !== 'string' || !d) return undefined;
+  const e = embeddings(s);
+  return (e.find((o) => o.key === d) ?? e.find((o) => o.key === `X_${d}` || `X_${o.key}` === d))?.key;
+}
+
+/** The data the main plot shows by default: the dataset info's default embedding, else a 2D UMAP, else any UMAP, else
+ *  PCA, else another embedding, else metadata. */
 export function autoDataKey(s: DatasetSummary | null): string {
   const e = embeddings(s);
   const pick =
+    e.find((o) => o.key === defaultEmbedding(s)) ??
     e.find((o) => /^X_(2D)?umap$/i.test(o.key)) ??
     e.find((o) => /umap/i.test(o.key)) ??
     e.find((o) => o.key === 'X_pca') ??

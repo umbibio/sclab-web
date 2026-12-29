@@ -663,5 +663,23 @@ await runtime.boot();
   section('?open of a Zarr store at an address without .zarr: opens (format "zarr")');
 }
 
+// ================================================================ the first plot: the dataset info's default embedding
+{
+  const { autoDataKey, defaultEmbedding } = U;
+  const sum = (obsm, d) => ({ obsm: obsm.map(([key, width]) => ({ key, width })), ...(d !== undefined ? { default_embedding: d } : {}) });
+  // the portal's case: a 3D UMAP key next to a 2D default
+  const both = [['X_3d_umap_harmony_integration', 3], ['X_2d_projection', 2]];
+  eq(autoDataKey(sum(both)), 'X_3d_umap_harmony_integration', 'no default: any "umap" key, as before');
+  eq(autoDataKey(sum(both, 'X_2d_projection')), 'X_2d_projection', 'the default embedding first');
+  eq([autoDataKey(sum(both, '2d_projection')), defaultEmbedding(sum(both, '2d_projection'))], ['X_2d_projection', 'X_2d_projection'], 'named without the X_ prefix');
+  eq(autoDataKey(sum([['2d_projection', 2], ['X_umap', 2]], 'X_2d_projection')), '2d_projection', 'a key without the prefix, named with it');
+  eq(autoDataKey(sum([['X_umap', 2], ['X_pca', 50]], 'X_pca')), 'X_pca', 'PCA when it is the default');
+  eq(autoDataKey(sum([['X_umap', 2], ['X_line', 1]], 'X_line')), 'X_umap', 'a 1-component default: the usual rule');
+  eq(autoDataKey(sum([['X_umap', 2]], 'X_tsne')), 'X_umap', 'a default not in obsm: the usual rule');
+  eq(autoDataKey(sum([['X_umap', 2]], '')), 'X_umap', 'an empty default: the usual rule');
+  eq(autoDataKey(sum([], 'X_umap')), 'metadata', 'no embedding: metadata');
+  section('the first plot: the dataset info\'s default embedding');
+}
+
 console.log(`url args UI: ${n} checks passed`);
 process.exit(0);

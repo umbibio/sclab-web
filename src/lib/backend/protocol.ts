@@ -116,6 +116,9 @@ export interface DatasetSummary {
   obsm: ObsmEntry[];
   obsp: string[];
   uns_keys: string[];
+  /** the dataset info field `default_embedding` (top-level uns, a CELLxGENE field): the obsm key shown first, when it is
+   *  a non-empty string (plots.autoDataKey checks it names an embedding of 2 or more components) */
+  default_embedding?: string;
   history: HistoryEntry[];
   /** opened lazily (a Zarr through `dataset.view`, sclab's lazy Session): everything read but X and the layers (view
    *  only until `dataset.load`); absent or false for a dataset read whole */

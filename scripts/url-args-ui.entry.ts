@@ -8,7 +8,7 @@ export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
-export { plots } from '../src/lib/state/plots.svelte';
+export { plots, autoDataKey, defaultEmbedding } from '../src/lib/state/plots.svelte';
 export { picker } from '../src/lib/state/picker.svelte';
 export { kernelUi, REMEMBER_KEY } from '../src/lib/state/kernel.svelte';
 export { openPending } from '../src/lib/state/session';
