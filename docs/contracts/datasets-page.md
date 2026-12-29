@@ -120,7 +120,7 @@ here (by id).
 
 On the page's storage read (`browserCopies.refresh`), every browser copy with no entry becomes a Stored entry (name,
 shape, source label, saved time from its `.json` record). The dataset info inside the copies is unchanged; the entry
-reads it on its next load. An entry whose copy is gone is marked "Browser copy lost".
+reads it on its next load. An entry whose copy is gone is marked "Stored copy lost".
 
 ## Lineage (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`, sclab 0.5.0.dev97)
 

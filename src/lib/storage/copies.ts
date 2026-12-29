@@ -48,6 +48,12 @@ export interface StoredCopy {
   bytes: number;
   saved_at: string;
   source?: CopySource;
+  /** where it is stored (absent: browser storage) */
+  place?: 'folder';
+  /** a folder copy's file name in datasets/ */
+  file?: string;
+  /** a folder copy whose size or modified time differ from its record ("Changed outside sclab") */
+  changed?: true;
 }
 
 export interface StoredCopies {

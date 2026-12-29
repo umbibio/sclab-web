@@ -152,8 +152,8 @@ eq(map('NotFoundError', 'copy', 'merge'), "Can't merge · pbmc's browser copy is
 eq(map('SourceMissing', 'source', 'merge'), "Can't merge · pbmc's source file isn't found", 'merge, source');
 eq(map('BackendError', 'copy', 'load', 'A requested file or directory could not be found at the time an operation was processed.'), "Can't load pbmc · its browser copy is gone", "the browser's text alone is recognized");
 eq(map('ValueError', 'copy', 'load'), null, 'another failure: not mapped');
-eq([B.backingTag('copy-lost'), B.backingTag('source-missing'), B.backingTag('ok')], ['Browser copy lost', 'Source file not found', ''], 'tags');
-eq([B.backingStatus('copy-lost'), B.backingStatus('source-missing')], ['Browser copy lost · open the source again', 'Source file not found · locate it'], 'status lines');
+eq([B.backingTag('copy-lost'), B.backingTag('source-missing'), B.backingTag('ok')], ['Stored copy lost', 'Source file not found', ''], 'tags');
+eq([B.backingStatus('copy-lost'), B.backingStatus('source-missing')], ['Stored copy lost · open the source again', 'Source file not found · locate it'], 'status lines');
 
 // ---------- fingerprint ----------
 const fp = await B.fingerprint(file);

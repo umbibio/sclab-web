@@ -2617,7 +2617,9 @@ export type WireToWorker =
   /** abort the running s3.save upload (it rejects with type 'Cancelled', nothing written) */
   | { kind: 'cancel-upload' }
   /** abort the running table.upload download (it rejects with type 'Cancelled'); sent by Cancel with the interrupt */
-  | { kind: 'cancel-table' };
+  | { kind: 'cancel-table' }
+  /** where stored data goes (storage/place.ts): the connected folder's sclab folder (access granted) and its name */
+  | { kind: 'storage-root'; folder: FileSystemDirectoryHandle | null; active: 'browser' | 'folder'; name: string };
 
 export type WireFromWorker =
   | { kind: 'response'; id: number; ok: true; result: unknown }

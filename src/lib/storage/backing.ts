@@ -8,9 +8,9 @@ export type Backing = 'ok' | 'copy-lost' | 'source-missing';
 
 /** The designer's words (verbatim). */
 export const BACKING_TEXT = {
-  copyTag: 'Browser copy lost',
+  copyTag: 'Stored copy lost',
   sourceTag: 'Source file not found',
-  copyStatus: 'Browser copy lost · open the source again',
+  copyStatus: 'Stored copy lost · open the source again',
   sourceStatus: 'Source file not found · locate it',
   openSource: 'Open source again',
   open: 'Open…',

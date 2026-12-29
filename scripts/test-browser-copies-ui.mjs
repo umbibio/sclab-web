@@ -189,7 +189,7 @@ const rowFor = (r) => dp.rowOf(records.ensure(r), r);
   const P = rec('pbmc');
   let row = rowFor(P);
   eq([row.status, dp.action(row).label], ['copy-lost', 'Open source again'], 'the status, the action');
-  has(text(html(DatasetsPage)), 'Browser copy lost', 'the amber tag');
+  has(text(html(DatasetsPage)), 'Stored copy lost', 'the amber tag');
   calls.length = 0;
   dp.action(row).run();
   await until(() => idle() && datasets.currentId === P.id, 'loaded from its source');

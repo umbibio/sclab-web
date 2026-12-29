@@ -46,6 +46,8 @@ export class PyodideBackend implements Backend {
   private tables = new Map<string, ParamsOf<'table.upload'>>();
   /** credentialed S3 buckets, sent again to a restarted worker */
   private s3Auth: S3Auth[] = [];
+  /** where stored data goes (storage/place.ts), sent again to a restarted worker */
+  private root: Extract<WireToWorker, { kind: 'storage-root' }> | null = null;
 
   constructor(private readonly base: string) {}
 
@@ -70,6 +72,7 @@ export class PyodideBackend implements Backend {
     }
     this.bootEvents = onEvent;
     if (this.s3Auth.length) this.worker.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
+    if (this.root) this.worker.postMessage(this.root);
     return new Promise<EnvInfo>((resolve, reject) => {
       this.bootWait = { resolve, reject };
       this.worker!.postMessage({ kind: 'boot', base: this.base, interruptBuffer: buffer });
@@ -104,6 +107,12 @@ export class PyodideBackend implements Backend {
   setS3Auth(list: S3Auth[]) {
     this.s3Auth = list.map((a) => ({ ...a, credentials: { ...a.credentials } }));
     this.worker?.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
+  }
+
+  /** The folder (its sclab folder's handle, access granted; structured-cloned) and the active place. */
+  setStorageRoot(folder: FileSystemDirectoryHandle | null, active: 'browser' | 'folder', name: string) {
+    this.root = { kind: 'storage-root', folder, active, name };
+    this.worker?.postMessage(this.root);
   }
 
   cancelUpload() {

@@ -4,6 +4,10 @@
 // `name` is the current name (a rename only changes the index); `stored` the name inside the folder. The last removed
 // file waits in `trash` (its folder kept) for Undo (restore) until the next remove or add. Used by the Pyodide worker
 // and, over an in-memory folder, by the mock backend; tests run it over a fake OPFS (scripts/test-files.mjs).
+// In a folder on this computer (storage/place.ts, layout 'flat'): the root is the sclab folder, the index is files.json
+// and the files sit in files/ under their own names (a name taken there gets " (2)"; `stored` is that name, relative,
+// so a copied folder reads the same). Only files the index names are ever removed there.
+import { safeName } from './place';
 import { freeName, type FileKind, type FileMeta, type FileUse, type LibraryFile } from '../files';
 
 /** The folder operations the library needs (an OPFS directory: opfsDir; tests: a fake). */
@@ -85,7 +89,7 @@ export function memoryDir(): LibDir {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-interface Entry {
+export interface Entry {
   name: string;
   kind: FileKind;
   size: number;
@@ -128,20 +132,67 @@ export async function sha256Hex(data: Uint8Array): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** A file name in files/ not taken: "markers (2).csv" (files.ts freeName's rule). */
+function freeStored(name: string, taken: (n: string) => boolean): string {
+  const ext = /(\.(csv|tsv|txt)\.gz|\.[^.]+)$/i.exec(name)?.[0] ?? '';
+  const stem = name.slice(0, name.length - ext.length);
+  let out = name;
+  for (let n = 2; taken(out); n++) out = `${stem} (${n})${ext}`;
+  return out;
+}
+
 /** A file name as the library keeps it: no folders, trimmed. */
 export function cleanName(name: string): string {
   return String(name ?? '').replace(/[/\\]/g, '_').trim();
 }
 
+/** Where the files are kept: one folder per fingerprint (browser storage), or by name in files/ (a folder). */
+export type LibLayout = 'sha' | 'flat';
+const FLAT_INDEX = 'files.json';
+const FLAT_DIR = 'files';
+
 export class FileLibrary {
   private lock: Promise<unknown> = Promise.resolve();
+  private readonly index: string;
 
   constructor(
     private readonly root: LibDir,
     /** where Python reads a file (the step's param) */
     private readonly pathOf: (sha256: string, name: string) => string,
     private readonly now: () => string = () => new Date().toISOString(),
-  ) {}
+    readonly layout: LibLayout = 'sha',
+  ) {
+    this.index = layout === 'flat' ? FLAT_INDEX : INDEX;
+  }
+
+  private filesDir(create = false): Promise<LibDir> {
+    return this.root.dir(FLAT_DIR, create);
+  }
+
+  /** A file's bytes as kept. */
+  private async blobOf(e: Entry): Promise<Blob> {
+    return this.layout === 'flat' ? (await this.filesDir()).file(e.stored) : (await this.root.dir(e.sha256)).file(e.stored);
+  }
+
+  /** Keep a new file's bytes; the name it is kept under. */
+  private async put(sha: string, name: string, bytes: Uint8Array | Blob, ix: Index): Promise<string> {
+    if (this.layout === 'sha') {
+      await (await this.root.dir(sha, true)).write(name, bytes);
+      return name;
+    }
+    const dir = await this.filesDir(true);
+    const names = new Set(await dir.names());
+    const mine = new Set([...ix.files, ...ix.trash].map((e) => e.stored));
+    const stored = freeStored(safeName(name, 200, 'file'), (n) => names.has(n) || mine.has(n));
+    await dir.write(stored, bytes);
+    return stored;
+  }
+
+  /** Free a file's bytes (sha: its folder; flat: its file, named in the index). */
+  private async drop(e: Entry): Promise<void> {
+    if (this.layout === 'sha') await this.root.remove(e.sha256);
+    else await (await this.filesDir(true)).remove(e.stored);
+  }
 
   /** One change at a time (the index is read, changed and written whole). */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -152,7 +203,7 @@ export class FileLibrary {
 
   private async read(): Promise<Index> {
     try {
-      const v = JSON.parse(await (await this.root.file(INDEX)).text()) as Partial<Index>;
+      const v = JSON.parse(await (await this.root.file(this.index)).text()) as Partial<Index>;
       return { version: 1, files: Array.isArray(v.files) ? v.files : [], trash: Array.isArray(v.trash) ? v.trash : [] };
     } catch {
       return { version: 1, files: [], trash: [] };
@@ -160,7 +211,7 @@ export class FileLibrary {
   }
 
   private write(ix: Index): Promise<void> {
-    return this.root.write(INDEX, new TextEncoder().encode(JSON.stringify(ix)));
+    return this.root.write(this.index, new TextEncoder().encode(JSON.stringify(ix)));
   }
 
   private out(e: Entry): LibraryFile {
@@ -172,7 +223,7 @@ export class FileLibrary {
 
   /** Free the trash's folders (unless a file of the library has the same fingerprint). */
   private async purge(ix: Index) {
-    for (const t of ix.trash) if (!ix.files.some((f) => f.sha256 === t.sha256)) await this.root.remove(t.sha256);
+    for (const t of ix.trash) if (this.layout === 'flat' || !ix.files.some((f) => f.sha256 === t.sha256)) await this.drop(t);
     ix.trash = [];
   }
 
@@ -191,7 +242,7 @@ export class FileLibrary {
   async blob(sha256: string): Promise<{ file: LibraryFile; blob: Blob }> {
     const e = (await this.read()).files.find((f) => f.sha256 === sha256);
     if (!e) throw new LibraryError('FileNotFoundError', 'Not in Files');
-    return { file: this.out(e), blob: await (await this.root.dir(e.sha256)).file(e.stored) };
+    return { file: this.out(e), blob: await this.blobOf(e) };
   }
 
   /** Add a file. The same fingerprint already there: nothing added (`existing`). A file of the same name with other
@@ -212,10 +263,10 @@ export class FileLibrary {
       const old = ix.files.find((f) => f.name === name);
       if (old) {
         ix.files = ix.files.filter((f) => f !== old);
-        await this.root.remove(old.sha256);
+        await this.drop(old);
       }
-      await (await this.root.dir(sha, true)).write(name, bytes);
-      const e: Entry = { name, kind, size: bytes.byteLength, sha256: sha, added: this.now(), used_by: [], stored: name };
+      const stored = await this.put(sha, name, bytes, ix);
+      const e: Entry = { name, kind, size: bytes.byteLength, sha256: sha, added: this.now(), used_by: [], stored };
       if (Array.isArray(p.organisms)) e.organisms = cleanTags(p.organisms);
       ix.files.push(e);
       await this.write(ix);
@@ -322,13 +373,47 @@ export class FileLibrary {
     return { text: await blob.slice(0, Math.max(0, Math.min(n, HEAD_BYTES))).text() };
   }
 
-  /** Remove every file and the trash (Settings › Storage, "Clear browser files"). */
+  /** Remove every file and the trash (Settings › Storage, "Clear browser files"). A folder: only the files the index
+   *  names (nothing else there is sclab's). */
   clear(): Promise<{ removed: number }> {
     return this.serial(async () => {
       const ix = await this.read();
-      for (const name of await this.root.names()) if (name !== INDEX) await this.root.remove(name);
+      if (this.layout === 'flat') for (const e of [...ix.files, ...ix.trash]) await this.drop(e);
+      else for (const name of await this.root.names()) if (name !== INDEX) await this.root.remove(name);
       await this.write({ version: 1, files: [], trash: [] });
       return { removed: ix.files.length };
+    });
+  }
+
+  /** Every file with its index entry as kept (a move to another place: `adopt` there, then `forget` here). */
+  async entries(): Promise<{ entry: Entry; blob: () => Promise<Blob> }[]> {
+    const ix = await this.read();
+    return ix.files.map((entry) => ({ entry: JSON.parse(JSON.stringify(entry)) as Entry, blob: () => this.blobOf(entry) }));
+  }
+
+  /** Take a file of another library as it is (its name, kind, tags, uses, added): its bytes kept here. The same
+   *  fingerprint here already: nothing added. A name taken here: a free one. */
+  adopt(entry: Entry, data: Blob): Promise<{ added: boolean }> {
+    return this.serial(async () => {
+      const ix = await this.read();
+      if (ix.files.some((f) => f.sha256 === entry.sha256)) return { added: false };
+      const name = freeName(entry.name, ix.files);
+      const stored = await this.put(entry.sha256, name, data, ix);
+      ix.files.push({ ...JSON.parse(JSON.stringify(entry)), name, stored });
+      await this.write(ix);
+      return { added: true };
+    });
+  }
+
+  /** A file gone to another place: out of the index and its bytes freed here (no trash). */
+  forget(sha256: string): Promise<void> {
+    return this.serial(async () => {
+      const ix = await this.read();
+      const e = ix.files.find((f) => f.sha256 === sha256);
+      if (!e) return;
+      ix.files = ix.files.filter((f) => f !== e);
+      await this.write(ix);
+      await this.drop(e);
     });
   }
 

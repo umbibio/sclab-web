@@ -41,7 +41,7 @@ profile after the first copy is saved (`sclab.persistAskedOnSave`), besides the 
 | State | Meaning | Tag · status line · action |
 | --- | --- | --- |
 | `ok` | in memory, in storage, or readable | |
-| `copy-lost` | its browser copy is gone | "Browser copy lost" · "Browser copy lost · open the source again" · "Open source again" (no source: "Open…") |
+| `copy-lost` | its browser copy is gone | "Stored copy lost" · "Stored copy lost · open the source again" · "Open source again" (no source: "Open…") |
 | `source-missing` | a picked file or folder can't be read (moved, deleted, rewritten) | "Source file not found" · "Source file not found · locate it" · "Locate file…" (a folder: "Open…") |
 
 Checked when Python starts or restarts, when the Datasets page opens, and for the dataset concerned on Open, Load and

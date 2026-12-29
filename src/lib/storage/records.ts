@@ -490,7 +490,7 @@ export const DSP_TEXT = {
   availableS3: 'Not stored · source in S3',
   availableS3Cell: 'Source in S3',
   recordOnly: 'No data · record only',
-  copyLost: 'Browser copy lost',
+  copyLost: 'Stored copy lost',
   sourceMissing: 'Source file not found',
   notSet: 'Not set',
   noSpecies: 'No species set',
