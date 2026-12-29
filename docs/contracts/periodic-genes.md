@@ -5,9 +5,10 @@ Texts: wording.md. Code: src/py/sclab_web/periodic.py, src/lib/periodic.ts, src/
 
 ## Step
 
-The app's step subclasses sclab's `PeriodicGenes` (dev107) and takes its place (its instance leaves the event broker):
-same name `periodic_genes`, description `Periodic Genes` (the History entry's `step`; shown as "Periodic genes"), so
-History replays both ways. Params, `to_code`, `inputs` and `outputs` are sclab's, but for Time (periodic times only,
+The app's step subclasses sclab's `PeriodicGenes` (dev107) and takes its place in sclab's registry before a Session is
+built (`register_step("Analysis", replace=True)`, sclab dev109; process-wide, so a notebook on the app's kernel gets it
+too): same name `periodic_genes`, description `Periodic Genes` (the History entry's `step`; shown as "Periodic genes"),
+so History replays both ways. Params, `to_code`, `inputs` and `outputs` are sclab's, but for Time (periodic times only,
 the newest first) and `alpha`'s label (`Adjusted p below`) and bounds (none, so the workflow editor keeps a number
 field; above 0, up to 1 is checked for a new run). The app's adds the panel's checks and the time digests. The
 panel runs `cosinor` (`steps.list` leaves out `method` and `min_pct_power_below`); a replayed `periodogram` entry runs,
@@ -31,8 +32,8 @@ refuses only what sclab's step refuses (Bins above 100, `alpha` 0 and a time wit
 sclab writes replays (sclab's params declare Bins from 4 and `alpha` 0 to 1; a replay does not check them). sclab's
 refusals read in the app's words (wording.md), one without them in sclab's. An error of the run itself reads as one of the app's reasons, by sclab's `code`: `not_periodic`,
 `too_few_bins`, and `too_few_cells_per_bin` (`No bin has 30 cells · use fewer bins`, or, when only some are short, which
-a periodogram refuses, `Some bins have fewer than 30 cells · use fewer bins`); not raw counts, which has no code, as
-`Needs raw counts · see Layer roles`. `step.panel_state` adds
+a periodogram refuses, `Some bins have fewer than 30 cells · use fewer bins`); `not_raw_counts` (sclab dev109
+`NotRawCountsError`) as `Needs raw counts · see Layer roles`. `step.panel_state` adds
 `periodic: {bins, smallest, under}` (cells per bin, counted as sclab bins them) for the line under Bins.
 
 ## Time records and gene tags

@@ -348,10 +348,18 @@ def test_fine_bins_over_a_short_range_run(tmp_path):
 
 
 def plain_session(adata):
-    """sclab's own Session, with its registered PeriodicGenes step."""
+    """A Session as plain sclab builds it: sclab's own PeriodicGenes step, back in the registry while it is built."""
+    from sclab.examples.processor_steps import PeriodicGenes
+    from sclab.methods import register_step
     from sclab.session import Session
 
-    return Session(adata)
+    register_step("Analysis", replace=True)(PeriodicGenes)
+    try:
+        session = Session(adata)
+    finally:
+        periodic.register()
+    assert type(session.processor.steps[periodic.ENTRY]) is PeriodicGenes
+    return session
 
 
 def read(path):
@@ -399,7 +407,31 @@ def test_the_apps_step_is_sclabs_with_the_panels_checks(tmp_path):
     assert ours["layer"].options.name == PeriodicGenes.params[3].options.name
 
 
-def test_sclabs_instance_leaves_the_event_broker(tmp_path):
+def test_registering_again_is_harmless(tmp_path):
+    from sclab.methods import registered_steps
+
+    def listed():
+        return [(c, m) for c, ms in registered_steps().items() for m in ms if m.name == periodic.STEP]
+
+    periodic.register()
+    order = [m.name for m in registered_steps()["Analysis"]]
+    periodic.register()
+    assert listed() == [("Analysis", periodic.step_class())]
+    assert [m.name for m in registered_steps()["Analysis"]] == order
+    open_(make(), tmp_path)
+    open_(make(), tmp_path, name="again.h5ad")
+    assert [s["name"] for s in call("steps.list")].count(periodic.STEP) == 1
+
+
+def test_a_run_on_a_layer_that_is_not_raw_counts(tmp_path):
+    a = make()
+    a.layers["halved"] = a.layers["counts"] * 0.5
+    open_(a, tmp_path)
+    assert periodic.NEEDS_COUNTS in fail("step.run", step="periodic_genes", params={"layer": "halved"})
+    assert "periodic" not in rpc.S.adata.var
+
+
+def test_one_periodic_step_on_the_event_broker(tmp_path):
     open_(make(), tmp_path)
     session = rpc.S.session
     step = session.processor.steps[periodic.ENTRY]
@@ -556,7 +588,7 @@ def test_a_refusal_without_the_apps_words_keeps_sclabs(tmp_path, monkeypatch):
 
 
 def test_sclabs_errors_by_code(tmp_path):
-    from sclab.tools.cellflow import NotPeriodicError, TooFewBinsError, TooFewCellsPerBinError
+    from sclab.tools.cellflow import NotPeriodicError, NotRawCountsError, TooFewBinsError, TooFewCellsPerBinError
 
     a = make()
     params = {"time_key": "pseudotime", "n": 10, "n_harmonics": 2}
@@ -566,8 +598,8 @@ def test_sclabs_errors_by_code(tmp_path):
     assert periodic.error_reason(TooFewBinsError("x"), a, params) == periodic.too_few_bins(2, 10)
     assert periodic.error_reason(TooFewBinsError("x"), a, {**params, "n": 120}) == periodic.too_few_bins(2, 0)
     assert periodic.error_reason(ValueError("is not periodic"), a, params) is None
-    raw = ValueError("layer 'X' does not look like raw counts (expected non-negative integers).")
-    assert periodic.error_reason(raw, a, params) == periodic.NEEDS_COUNTS
+    assert periodic.error_reason(NotRawCountsError("x"), a, params) == periodic.NEEDS_COUNTS
+    assert periodic.error_reason(ValueError("layer 'X' does not look like raw counts"), a, params) is None
 
 
 @pytest.mark.parametrize("n, reason", [(10, periodic.SOME_BINS), (100, periodic.NO_BIN)])

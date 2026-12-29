@@ -255,10 +255,9 @@ def _filled_bins(adata, params: dict) -> int | None:
 
 
 def error_reason(error: Exception, adata, params: dict) -> str | None:
-    """sclab's error of a run as the app's reason, by its ``code`` (not raw counts, which has none: by its text); None
-    for any other error."""
+    """sclab's error of a run as the app's reason, by its ``code``; None for any other error."""
     code = getattr(error, "code", None)
-    if code is None and "does not look like raw counts" in str(error):
+    if code == "not_raw_counts":  # sclab.utils.NotRawCountsError
         return NEEDS_COUNTS
     if code == "not_periodic":
         return NEEDS_PERIODIC
@@ -417,20 +416,12 @@ def step_class():
     return _CLASS
 
 
-def add_steps(session) -> None:
-    """Periodic genes in a Session (under Analysis). It takes the place of sclab's own step (its subclass: same name,
-    description and History params)."""
-    from sclab.dataset.processor.step import Step
+def register() -> None:
+    """Periodic genes in sclab's registry, in the place of sclab's own step (its subclass: same name, description and
+    History params), for the Sessions built from then on. Process-wide; safe to repeat."""
+    from sclab.methods import register_step
 
-    cls = step_class()
-    steps = session.processor.steps
-    if cls.description in steps:
-        # sclab's instance off the event broker first (that drops the step's events, which ours registers again)
-        if isinstance(old := steps[cls.description], Step):
-            session.broker.unregister_client(old)
-        steps[cls.description] = cls(session.processor)  # in sclab's place in the order
-    else:
-        session.processor.add_steps({"Analysis": [cls]})
+    register_step("Analysis", replace=True)(step_class())
 
 
 # ---------------------------------------------------------------- the result

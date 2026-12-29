@@ -221,21 +221,25 @@ the other changed packages the kernel had imported already, and a plugin's own w
 `plugins.reload` (no params; kernel only) loads the plugins again without restarting:
 
 1. takes out what each registered with sclab (steps, workflows, readers, citations, resources, plot presets, viewers,
-   code generators);
+   and the code generators of its steps), with sclab's public `unregister` calls;
 2. drops its modules from `sys.modules`: the packages its distribution installed, the entry point's, and, for an
    editable install, whatever was imported from its folder. Never sclab's, sclab-web's or the standard library's; of a
    package other distributions share (a namespace), only its own files; compiled modules stay;
 3. discovers the entry points again (new installs show up, uninstalled ones are gone) and loads them;
-4. rebuilds the steps of every dataset in memory. Data and History stay; a dataset on a plugin's workflow takes its
-   new version.
+4. rebuilds every step of every dataset in memory (`Session.refresh_steps`, sclab dev110): panel values go back to
+   their defaults (the app sends the open dataset's changed ones again). Data and History stay; a dataset on a
+   plugin's workflow takes its new version.
 
 Result: `{plugins, n_plugins, n_steps, n_failed, failed: [{name, package, error}], steps_added, steps_removed,
 steps_changed, readers}`, each step `{name, title, category, description, plugin, package}`; changed means another
 schema, version or source. It fails with type `Busy` while a step or an install runs. The kernel's interrupt is held off
 and dropped while it runs (a half-done reload would leave steps half built): a plugin whose import hangs needs a kernel
 restart. With an sclab whose registries can't be read, plugins still load and reload, but their readers, workflows and
-other registrations are not taken out first. History keeps the runs of a
+other registrations (but steps and code generators) are not taken out first. History keeps the runs of a
 removed step; replaying one fails ("not a step of this dashboard", nothing applied).
+
+Left until a restart: a code generator registered for a name that is not one of the plugin's steps, and a citation
+registered after the plugin loaded (on a first run, say).
 
 What a reload does not renew: a library your plugin imports (edit your plugin's own modules, or restart), objects a
 notebook in the kernel holds, a package installed by a custom `.pth` mechanism other than `pip install -e`'s. Keep
@@ -317,3 +321,6 @@ All done in sclab 0.5.0.dev65 (the pin is dev66); sclab-web dropped its workarou
 5. ~~Estimate hook~~: `Step.estimate(params, n_obs, n_vars)`.
 6. ~~`Missing` public~~: `sclab.Missing`.
 7. ~~Import hoisting~~: the `import` lines a block starts with move to the script's top.
+
+Open (pin dev110): a public list of the registered result viewers, for reload (it reads `viewers._registered`, the one
+private name left: tests/py/test_sclab_public.py).

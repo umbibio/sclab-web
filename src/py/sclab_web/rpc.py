@@ -151,6 +151,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     from . import plugins
 
     plugins.load()  # before sclab builds the steps (once per process)
+    periodic.register()  # likewise
     expression.check_x(adata, lazy)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
@@ -165,7 +166,6 @@ def _new_session(adata, workflow=None, lazy: bool = False):
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
-    periodic.add_steps(S.session)
     pcs.add_steps(S.session)
 
 
@@ -2101,10 +2101,10 @@ def reload_plugins() -> dict:
 
     sessions = list({id(s): s for s in [S.session, *(slot.session for slot in S.datasets.values())] if s is not None}.values())
     workflows = plugin_workflows()
-    removed, changes = plugins.reload()
+    changes = plugins.reload()
     new = plugin_workflows()
     for session in sessions:
-        _rebuild_steps(session, removed)
+        _rebuild_steps(session)
         # an open dataset on a plugin's workflow takes its new version
         if session.workflow is not None:
             toml = session.workflow.to_toml()
@@ -2127,51 +2127,15 @@ def reload_plugins() -> dict:
     }
 
 
-def _rebuild_steps(session, removed: list) -> None:
-    """``session``'s steps after a plugin reload: those of the ``removed`` classes dropped (and unsubscribed from the
-    broker), the plugins' built anew, the others kept (unavailable ones are checked again); data and History stay."""
-    from sclab.dataset.processor.step import BasicProcessorStep
-    from sclab.methods import registered_steps
-
-    from . import plugins
-
-    processor, broker = session.processor, session.broker
-    steps = processor.steps
-    old_names = set()
-    for description, step in list(steps.items()):
-        built = getattr(step, "step", None)  # an unavailable step holds its class
-        cls = built if isinstance(built, type) else type(step)
-        if cls not in removed:
-            continue
-        old_names.add(step.name)
-        del steps[description]
-        for event, callback in getattr(step, "subscriptions", {}).items():
-            broker.unsubscribe(event, callback)
-        if step in broker.clients:
-            broker.clients.remove(step)
-    wf = session.workflow
-    if wf is not None:  # the values kept for a further slot of a removed step
-        for sid, slot in zip(wf.ids(), wf.steps):
-            if slot.step in old_names:
-                session._slot_values.pop(sid, None)
-    mine = plugins.classes()
-    registry = registered_steps(load=False)
-    new = {
-        category: found
-        for category, methods in registry.items()
-        if (found := [m for m in methods if m in mine and m.description not in steps])
-    }
-    if new:
-        processor.add_steps(new)
-    session.refresh()  # a package a step misses may be installed now
-    # a new session's order: the built-in edits, sclab's registry, then the steps sclab-web adds
-    registered = [m.description for methods in registry.values() for m in methods]
-    head = [d for d in steps if isinstance(steps[d], BasicProcessorStep)]
-    middle = [d for d in registered if d in steps]
-    order = [*head, *middle, *(d for d in steps if d not in head and d not in middle)]
-    ordered = {d: steps[d] for d in order}
-    steps.clear()
-    steps.update(ordered)
+def _rebuild_steps(session) -> None:
+    """``session``'s steps after a plugin reload, all built anew from sclab's registry (``Session.refresh_steps``:
+    panel values go back to their defaults; data and History stay), then the ones sclab-web adds, in a new Session's
+    order."""
+    for cls in (*expression.step_classes(), *pcs.step_classes()):
+        session.processor.steps.pop(cls.description, None)  # not the registry's: added again after its steps
+    session.refresh_steps()
+    expression.add_steps(session)
+    pcs.add_steps(session)
 
 
 @method("packages.offer")

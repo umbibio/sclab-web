@@ -57,7 +57,8 @@ INSTALL_HINT = "install it in Settings → Packages"
 _plugins: list[dict] | None = None  # the plugins loaded, once per process (see load)
 _classes: dict[str, list] = {}  # "<package>:<entry point>" -> the step classes it registered
 # the same keys -> what a reload undoes: {"prefixes": its module names, "dirs": an editable install's folder,
-# "registered": [(registry, key, the entry before, its entry)], "digest": of its sources when loaded}
+# "registered": [(registry, key, the entry before, its entry)], "descriptions": of its steps (their code generators),
+# "digest": of its sources when loaded}
 _records: dict[str, dict] = {}
 _MISSING = object()
 
@@ -147,11 +148,11 @@ def _module_of(step) -> str:
 
 
 def _registries() -> dict[str, dict]:
-    """sclab's registries (besides the steps') a plugin writes to on import: name -> {key: entry}. Readers, resources
-    and plot presets are copies from sclab's public listings; citations, workflows, viewers and code generators have no
-    public listing: sclab's own dicts, live."""
+    """sclab's registries (besides the steps') a plugin writes to on import: name -> {key: entry}, copies, from sclab's
+    public listings. Result viewers have none: sclab's own dict, only read. Code generators have none either: a reload
+    takes out those of the plugin's steps (:func:`_unregister_codegen`)."""
     from sclab import citations, plot_presets, resources, workflows
-    from sclab.dataset.processor import _codegen, viewers
+    from sclab.dataset.processor import viewers
     from sclab.io import readers
 
     def registered(kind: str) -> dict:
@@ -162,10 +163,9 @@ def _registries() -> dict[str, dict]:
         "table_reader": registered("table"),
         "resource": {r["name"]: r for r in resources.available()},
         "plot_preset": {p["name"]: p for p in plot_presets.available()},
-        "citation": citations._registered,
-        "workflow": workflows._registered,
-        "viewer": viewers._registered,
-        "codegen": _codegen._CODEGEN,
+        "citation": citations.registered(),
+        "workflow": {k: (wf.to_toml(), wf.plugin) for k, wf in workflows.builtin().items() if wf.plugin},
+        "viewer": dict(viewers._registered),
     }
 
 
@@ -177,16 +177,15 @@ def _owner(registry: str, value) -> str:
         out = value[1]
     elif registry == "viewer":
         out = getattr(value.fn, "__module__", "")
-    elif registry == "codegen":
-        out = getattr(value, "__module__", "")
-    else:  # citation: the registering package
-        out = value
+    else:  # citation: sclab's listing doesn't say
+        out = ""
     return out if isinstance(out, str) else ""
 
 
 def _delete(registry: str, key) -> None:
-    from sclab import citations, plot_presets, resources
+    from sclab import citations, plot_presets, resources, workflows
     from sclab.io import unregister_reader
+    from sclab.methods import unregister_viewer
 
     if registry in ("reader", "table_reader"):
         unregister_reader(key, kind="adata" if registry == "reader" else "table")
@@ -196,8 +195,21 @@ def _delete(registry: str, key) -> None:
         plot_presets.unregister(key)
     elif registry == "citation":
         citations.unregister(key)  # the reference too
-    else:  # workflow, viewer, codegen: sclab has no public way
-        del _registries()[registry][key]
+    elif registry == "workflow":
+        workflows.unregister(key)
+    else:  # viewer: (step, name)
+        unregister_viewer(*key)
+
+
+def _unregister_codegen(descriptions) -> None:
+    """Take out the code generators registered for the steps ``descriptions`` (sclab's own stay, or come back)."""
+    from sclab.dataset.processor.codegen import unregister_step_codegen
+
+    for description in descriptions:
+        try:
+            unregister_step_codegen(description)
+        except KeyError:  # none, or sclab's
+            pass
 
 
 def _protected(module: str) -> bool:
@@ -328,10 +340,10 @@ def _digest(record: dict) -> str:
 
 
 def _snapshot() -> dict | None:
-    """Copies of the registries, or None when this sclab's can't be read: the plugins load all the same, and a reload
-    then leaves their other registrations in place."""
+    """The registries (:func:`_registries`), or None when this sclab's can't be read: the plugins load all the same,
+    and a reload then leaves their other registrations in place."""
     try:
-        return {kind: dict(registry) for kind, registry in _registries().items()}
+        return _registries()
     except Exception as e:  # noqa: BLE001 - sclab's internals changed
         print(f"Plugin reload: registrations not tracked · {_first_line(e)}", file=sys.stderr)
         return None
@@ -373,7 +385,7 @@ def _load_one(ep, providers: dict) -> dict:
         # what loading it registered; and the steps of its package registered before (imported earlier, e.g. in a
         # notebook in the kernel): theirs too
         root = ep.module.split(".")[0]
-        root = None if root == "sclab" else root  # never sclab's own steps
+        root = None if _protected(root) else root  # never sclab's own steps, nor sclab-web's
         claimed = {id(s) for steps in _classes.values() for s in steps}
         new = [
             s
@@ -390,11 +402,13 @@ def _load_one(ep, providers: dict) -> dict:
         out["steps"] = [_step_info(s) for s in new]
         _classes[f"{label}:{ep.name}"] = new
     except (Exception, SystemExit) as e:  # noqa: BLE001 - any failure of a third-party package is reported, not raised
-        _unregister(new or [s for s in _registered() if id(s) not in ids])
+        new = new or [s for s in _registered() if id(s) not in ids]
+        _unregister(new)
         out["error"] = _first_line(e)
         print(f"Plugin {label} failed · {out['error']}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
-    _records[f"{label}:{ep.name}"] = _record(ep, providers, before)
+    record = _records[f"{label}:{ep.name}"] = _record(ep, providers, before)
+    record["descriptions"] = {d for s in new if isinstance(d := getattr(s, "description", None), str)}
     return out
 
 
@@ -463,14 +477,17 @@ def _unregister_others(record: dict) -> None:
     """Take a plugin's registrations besides its steps out of sclab (its readers, workflows, …)."""
     try:
         for kind, k, previous, value in reversed(record["registered"]):
-            registry = _registries()[kind]
-            if k in registry and registry[k] == value:
-                if previous is _MISSING:  # always, for a copy: sclab refuses to replace those
+            current = _registries()[kind]
+            if k in current and current[k] == value:
+                if previous is _MISSING:
                     _delete(kind, k)
-                else:
-                    registry[k] = previous
+                elif kind == "viewer":  # it took another's place (the others refuse that): give it back
+                    from sclab.methods import register_viewer
+
+                    register_viewer(previous.step, previous.fn, name=previous.name, label=previous.label,
+                                    plugin=previous.plugin)
         for kind, registry in _registries().items():
-            for k, value in list(registry.items()):
+            for k, value in registry.items():
                 owner = _owner(kind, value)
                 if owner and not _protected(owner) and _under(owner, record["prefixes"]):
                     _delete(kind, k)
@@ -478,11 +495,10 @@ def _unregister_others(record: dict) -> None:
         print(f"Plugin reload: registrations not taken out · {_first_line(e)}", file=sys.stderr)
 
 
-def _unload() -> tuple[list, list[str]]:
+def _unload() -> list[str]:
     """Take every plugin out: its steps and other registrations out of sclab, its modules out of ``sys.modules``
-    (compiled ones stay: Python can't load them twice). Returns ``(the step classes, the modules kept)``."""
+    (compiled ones stay: Python can't load them twice). Returns the modules kept."""
     global _plugins
-    classes: list = []
     kept: set[str] = set()
     extensions = tuple(importlib.machinery.EXTENSION_SUFFIXES)
     for key in reversed(list(_records)):
@@ -491,12 +507,7 @@ def _unload() -> tuple[list, list[str]]:
         # steps registered after the plugin loaded (on a first run, say)
         steps += [s for s in _registered() if s not in steps and not _protected(_module_of(s)) and _under(_module_of(s), record["prefixes"])]
         _unregister(steps)
-        # a LazyStep a Session built is its imported class
-        classes += steps
-        for step in steps:
-            module, _, attr = str(getattr(step, "path", "")).partition(":")
-            if cls := getattr(sys.modules.get(module), attr, None):
-                classes.append(cls)
+        _unregister_codegen(record["descriptions"] | {s.description for s in steps})
         _unregister_others(record)
     names = set()
     for record in _records.values():
@@ -519,12 +530,7 @@ def _unload() -> tuple[list, list[str]]:
     _classes.clear()
     _records.clear()
     _plugins = None
-    return classes, sorted(kept)
-
-
-def classes() -> list:
-    """The step classes of the plugins loaded."""
-    return [c for steps in _classes.values() for c in steps]
+    return sorted(kept)
 
 
 def _step_refs() -> dict[str, tuple[dict, tuple]]:
@@ -544,12 +550,12 @@ def _step_refs() -> dict[str, tuple[dict, tuple]]:
     return out
 
 
-def reload() -> tuple[list, dict]:
-    """Load the plugins again (module doc). Returns the step classes unregistered (a Session's steps of those are
-    stale: rpc rebuilds them) and ``{steps_added, steps_removed, steps_changed}``, each ``[{name, title, category,
-    description, plugin, package}]``."""
+def reload() -> dict:
+    """Load the plugins again (module doc; a Session built before keeps its steps until rpc refreshes them). Returns
+    ``{steps_added, steps_removed, steps_changed}``, each ``[{name, title, category, description, plugin,
+    package}]``."""
     before = _step_refs()
-    removed, kept = _unload()
+    kept = _unload()
     importlib.invalidate_caches()  # packages installed since
     linecache.checkcache()  # tracebacks show the sources as they are now
     load()
@@ -558,7 +564,7 @@ def reload() -> tuple[list, dict]:
         if (p := sys.modules.get(parent)) is not None and child not in vars(p) and name in sys.modules:
             setattr(p, child, sys.modules[name])
     after = _step_refs()
-    return removed, {
+    return {
         "steps_added": [ref for name, (ref, _) in after.items() if name not in before],
         "steps_removed": [ref for name, (ref, _) in before.items() if name not in after],
         "steps_changed": [ref for name, (ref, mark) in after.items() if name in before and before[name][1] != mark],

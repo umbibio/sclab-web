@@ -543,35 +543,88 @@ def test_reload_add_edit_remove(site, tmp_path):
     assert "not a step of this dashboard" in fail("session.replay", entries=history)["message"]
 
 
-def test_reload_every_registry(site, tmp_path):
+def extras_registered():
+    """Which of EXTRAS' registrations sclab has."""
     from sclab import citations, plot_presets, resources, workflows
     from sclab.dataset.processor import _codegen, viewers
     from sclab.io import readers
 
-    def registered():
-        return (
-            "zr_flow" in workflows._registered, ".zrtab" in [r["suffix"] for r in readers("table")],
-            "zr_res" in [r["name"] for r in resources.available()], "zr_preset" in [p["name"] for p in plot_presets.available()],
-            "zr2030" in citations._registered, ("zr_a", "view") in viewers._registered, "Zr A" in _codegen._CODEGEN,
-        )
+    return (
+        "zr_flow" in workflows.builtin(), ".zrtab" in [r["suffix"] for r in readers("table")],
+        "zr_res" in [r["name"] for r in resources.available()], "zr_preset" in [p["name"] for p in plot_presets.available()],
+        "zr2030" in citations.registered(), ("zr_a", "view") in viewers._registered, "Zr A" in _codegen._CODEGEN,
+    )
+
+
+def test_reload_every_registry(site, tmp_path):
+    from sclab import plot_presets
 
     files = {"zra/__init__.py": step("A") + EXTRAS.format(value="first")}
     site.install("zr-a", files, "zra")
     call("plugins.reload")
-    assert all(registered())
+    assert all(extras_registered())
     open_data(tmp_path, workflow="zr_flow")
     assert rpc.S.session.workflow.description == "first"
 
     site.install("zr-a", {"zra/__init__.py": step("A") + EXTRAS.format(value="changed one")}, "zra")
     r = call("plugins.reload")
-    assert r["failed"] == [] and all(registered())  # no clash with its own earlier registrations
+    assert r["failed"] == [] and all(extras_registered())  # no clash with its own earlier registrations
     assert [p["label"] for p in plot_presets.available() if p["name"] == "zr_preset"] == ["changed one"]
     assert rpc.S.session.workflow.description == "changed one"  # the open dataset takes the new version
 
     site.uninstall("zr-a")
     call("plugins.reload")
-    assert not any(registered())
+    assert not any(extras_registered())
     assert steps()["zr_a"]["unavailable"] == "Not installed"  # the workflow set keeps its slot
+
+
+def test_reload_takes_out_a_failed_plugins_registrations(site):
+    body = step("A") + EXTRAS.format(value="late") + "\nraise ImportError('late')\n"
+    site.install("zr-a", {"zra/__init__.py": body}, "zra")
+    assert call("plugins.reload")["failed"][0]["error"] == "ImportError: late"
+    site.uninstall("zr-a")
+    call("plugins.reload")
+    assert not any(extras_registered())
+
+
+def test_reload_gives_back_a_viewer_the_plugin_replaced(site):
+    from sclab.dataset.processor import viewers
+    from sclab.methods import register_viewer, unregister_viewer
+
+    def mine(adata, result):
+        return None
+
+    register_viewer("zr_a", mine, name="view", plugin="notebook")
+    try:
+        site.install("zr-a", {"zra/__init__.py": step("A") + EXTRAS.format(value="first")}, "zra")
+        call("plugins.reload")
+        assert viewers._registered["zr_a", "view"].fn is not mine
+        site.uninstall("zr-a")
+        call("plugins.reload")
+        assert viewers._registered["zr_a", "view"].fn is mine
+    finally:
+        unregister_viewer("zr_a", "view")
+
+
+def test_reload_rebuilds_every_step_as_a_new_dataset_has_them(site, tmp_path):
+    from sclab.dataset.processor.step import Step
+
+    open_data(tmp_path)
+    site.install("zr-a", {"zra/__init__.py": step("A")}, "zra")
+    call("plugins.reload")
+    session = rpc.S.session
+    session.panel_state("zr_a", {"flag": True})
+    before = dict(session.processor.steps)
+
+    call("plugins.reload")
+    after = session.processor.steps
+    assert list(after) == list(before)
+    assert session.panel_state("zr_a")["params"]["flag"]["value"] is False  # sclab's refresh_steps: the defaults
+    assert not [d for d, s in after.items() if isinstance(s, Step) and s is before[d] and s.name]
+    assert not [c for c in session.broker.clients if isinstance(c, Step) and c not in after.values()]
+    assert "resolved_params" in vars(after["Neighbors"])  # the PC subsets' widening, on the new step
+    open_data(tmp_path)
+    assert rpc.S.session is not session and list(rpc.S.session.processor.steps) == list(after)
 
 
 def test_reload_failing_plugin(site, tmp_path):
