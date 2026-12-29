@@ -297,20 +297,52 @@ export class LinkRedirectError extends Error {
   }
 }
 
+/** `fetch`, as far as a link's requests use it. */
+export type LinkAsk = (url: string, init: RequestInit) => Promise<Response>;
+
+/** One request for a link's address (`?open`'s Python reads; `#src=`, the embed's and the viewer's) under the redirect
+ *  rule, whatever `init` asks: followed for a listed host (then followedResponse on the answer), `redirect: 'error'`
+ *  for any other (an answer that says it was redirected there all the same is refused). */
+export async function linkRequest(f: LinkAsk, url: string, init: RequestInit, blocked: readonly string[] = []): Promise<Response> {
+  const follow = mayRedirect(url);
+  const res = await f(url, { ...init, redirect: follow ? 'follow' : 'error' });
+  if (!follow && res.redirected) {
+    void res.body?.cancel().catch(() => {});
+    throw new LinkRedirectError(URL_ARGS_TEXT.redirects);
+  }
+  return followedResponse(res, url, blocked);
+}
+
+/** `f` under linkRequest, and an unlisted host's failed request asked once more, nothing followed (answersRedirect),
+ *  to say a redirect in its words (LinkRedirectError). `#src=`'s fetch: the embed's and the viewer's reader, the
+ *  `.h5ad` size check, the viewer's worker guard. `blocked`: the deploy's hosts, for the final address too. */
+export function redirectFetch(f: LinkAsk, blocked: readonly string[] = []): LinkAsk {
+  return async (url, init) => {
+    try {
+      return await linkRequest(f, url, init, blocked);
+    } catch (e) {
+      // a timeout or a view left (the signal): not asked again
+      if (e instanceof LinkRedirectError || mayRedirect(url) || init.signal?.aborted) throw e;
+      if (await answersRedirect(() => f(url, { ...init, redirect: 'manual' }))) throw new LinkRedirectError(URL_ARGS_TEXT.redirects);
+      throw e;
+    }
+  };
+}
+
 /** The answer to a link's request for `url`, as the app and Python see it. A listed host's answer must be of type
  *  "cors", the browser's own: one a service worker built anew (an older one, still in control right after an update)
  *  reads as not redirected wherever it came from, so it is refused unread. Redirected (a listed host): the final
  *  address must be https and pass the host check, else the body is canceled unread and LinkRedirectError; the answer
  *  is then given under `url`, so the final address (a signed CDN query) reaches no message, record or log. The browser
  *  shows only the final address: an earlier hop can't be checked. */
-export function followedResponse(res: Response, url: string): Response {
+export function followedResponse(res: Response, url: string, blocked: readonly string[] = []): Response {
   const refuse = (why?: string): never => {
     void res.body?.cancel().catch(() => {});
     throw new LinkRedirectError(why);
   };
   if (mayRedirect(url) && res.type !== 'cors') refuse(URL_ARGS_TEXT.blocked);
   if (!res.redirected) return res;
-  if (linkHostRefusal(res.url) !== null) refuse();
+  if (linkHostRefusal(res.url, blocked) !== null) refuse();
   const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
   Object.defineProperties(out, { url: { value: url }, type: { value: res.type } });
   return out;

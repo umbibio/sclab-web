@@ -29,6 +29,7 @@ export * as fetchGuard from '../src/lib/viewer/fetchGuard';
 export { memoryNeed, ANALYZE_MAX_BYTES } from '../src/lib/viewer/analyze.svelte';
 export { pySource } from '../src/lib/viewer/viewer.svelte';
 export { headSize } from '../src/lib/viewer/source';
+export { URL_ARGS_TEXT } from '../src/lib/urlArgs';
 export { logParts } from '../src/lib/ui/history/bugReport';
 export { log } from '../src/lib/state/log.svelte';
 export { dim3Reason } from '../src/lib/state/plots.svelte';

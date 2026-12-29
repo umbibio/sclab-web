@@ -38,21 +38,24 @@ if (process.env.URL === '1') {
   const gout = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-guard-'));
   await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: gout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/viewer/fetchGuard.ts'), formats: ['es'], fileName: 'guard' } } });
   G = await import(pathToFileURL(join(gout, 'guard.js')).href);
-  G.installGuard(globalThis, () => guards);
-  // under it, a listed host that redirects (huggingface.co, played by this process): as a browser answers a followed
+  // as the network, a listed host that redirects (huggingface.co, played by this process): as a browser answers a followed
   // fetch, its url the signed CDN address
-  const under = globalThis.fetch.bind(globalThis);
+  const net = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : (input.url ?? String(input));
-    if (!url.startsWith(HF)) return under(input, init);
+    if (!url.startsWith(HF)) return net(input, init);
     hfAsked.push([url, init?.redirect, init?.credentials, init?.referrerPolicy]);
     if (init?.redirect !== 'follow') throw new TypeError('Failed to fetch');
     const rest = url.slice(HF.length);
-    const res = await under(`${hfHost}/${rest}`, { method: init?.method, headers: init?.headers, signal: init?.signal });
-    const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    const res = await net(`${hfHost}/${rest}`, { method: init?.method, headers: init?.headers, signal: init?.signal });
+    // the bytes read here: node cancels a fetched answer's unread stream once that answer is collected, and the answer
+    // below would read as used
+    const bytes = init?.method === 'HEAD' ? null : await res.arrayBuffer();
+    const out = new Response(bytes, { status: res.status, statusText: res.statusText, headers: res.headers });
     Object.defineProperties(out, { redirected: { value: true }, url: { value: `${hfTo}/${rest}?${SIG}` }, type: { value: 'cors' } });
     return out;
   };
+  G.installGuard(globalThis, () => guards);
   // a link's addresses (?open): no cookies, referrer or redirect for Python's reads under them (worker.ts linkFetch)
   const lout = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-link-'));
   await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: lout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/backend/pyodide/linkFetch.ts'), formats: ['es'], fileName: 'link' } } });
@@ -612,6 +615,22 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     }
     linkBases.length = 0;
     lap('a link on a listed host: redirects followed');
+    // the viewer tier's #src on a listed host: the guard follows the same redirects for pyfetch
+    hfTo = 'https://cdn-lfs.example.com/blobs';
+    hfAsked.length = 0;
+    guards = [G.stageGuard(hfStore, true, { meta: META })];
+    const gi = await call('dataset.inspect', { path: hfStore, format: 'zarr' });
+    const gv = await call('dataset.view', { path: hfStore, name: 'synth.zarr', workflow: 'standard', replace: true, format: 'zarr' });
+    await call('plot.color', { gene, layer: 'lognorm' });
+    assert(gi.n_obs === 4000 && buffers().values.length === 4000 && hfAsked.length > 0 && hfAsked.every(([, rd]) => rd === 'follow'), `guard redirect: a listed host’s store read through redirects (${hfAsked.length} requests)`);
+    assert(!secret.test(JSON.stringify([gi, gv, await call('session.code', {}), events])), 'guard redirect: nothing has the final address');
+    for (const bad of ['https://169.254.169.254', 'http://cdn-lfs.example.com']) {
+      hfTo = bad;
+      const err = await readAll(hfStore);
+      assert(err !== null && !secret.test(err) && !err.includes('169.254'), `guard redirect: to ${bad} refused, the address not shown (${String(err).split('\n')[0].slice(0, 120)})`);
+    }
+    guards = [];
+    lap('viewer tier: redirects followed for a listed host');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;

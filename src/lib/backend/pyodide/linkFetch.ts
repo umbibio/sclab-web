@@ -3,14 +3,14 @@
 // `https://h/bucket/?list-type=2&prefix=…`, outside the store's path) goes without cookies or a referrer and refuses a
 // redirect (LINK_GET without its cache rule: a Zarr's chunks may be cached), except from the listed hosts (urlArgs
 // REDIRECT_HOSTS): followed, the final address checked, the answer given under the address asked
-// (followedResponse: Python never sees the final one). Keyed on the origin, as the viewer's
+// (urlArgs linkRequest: Python never sees the final one). Keyed on the origin, as the viewer's
 // fetchGuard is. The app's own origin is never touched (Pyodide's own loads). Nothing is refused here (the address was
 // checked before any request, urlArgs linkHostRefusal); other requests pass as they are. Pure: tested in node by
 // scripts/test-url-args.mjs.
 
-import { followedResponse, mayRedirect } from '../../urlArgs';
+import { linkRequest } from '../../urlArgs';
 
-/** What a link's request gets (`redirect: 'follow'` instead for a listed host). */
+/** What a link's request gets (`redirect: 'follow'` instead for a listed host: urlArgs linkRequest). */
 export const LINK_INIT = { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' } as const satisfies RequestInit;
 
 /** The address a link's requests are under: a Zarr's base (no query, no trailing slash: its keys), else the file's
@@ -40,8 +40,7 @@ export function linkFetch(f: typeof fetch, bases: () => readonly string[], own?:
     const url = urlOf(input);
     if (!underLink(url, bases(), own)) return f(input, init);
     const req = typeof input === 'string' || input instanceof URL ? undefined : input;
-    const link = { ...LINK_INIT, ...(mayRedirect(url) ? { redirect: 'follow' as const } : {}) };
-    return f(url, { method: req?.method, headers: req?.headers, signal: req?.signal, ...init, ...link }).then((res) => followedResponse(res, url));
+    return linkRequest(f, url, { method: req?.method, headers: req?.headers, signal: req?.signal, ...init, ...LINK_INIT });
   };
 }
 

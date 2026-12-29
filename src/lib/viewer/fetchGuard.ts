@@ -1,7 +1,8 @@
 // The viewer tier's guard on the worker's fetch (security reviews, 2026-12-28): Python's reads of a dataset by address
 // (sclab's FetchStore through pyfetch, which calls the worker's fetch) and the worker's .h5ad download follow the rules
-// the embed's reader follows: no redirect (a redirect to a private host would get past the address check), no cookies,
-// no referrer, and a cap on the bytes of each response.
+// the embed's reader follows: redirects as a link's (urlArgs redirectFetch: followed only from a listed host, the final
+// address checked and never given to Python; refused from any other, since a redirect to a private host would get past
+// the address check), no cookies, no referrer, and a cap on the bytes of each response.
 //
 // A guard is keyed on the address's origin: every request to that host is guarded, and only the dataset's own requests
 // are let through (a Zarr's keys under its address, without a query of their own; an .h5ad's one address). Anything
@@ -20,6 +21,7 @@
 // files, the app's) passes as it is. Pure: tested in node by scripts/test-viewer-tier.mjs and, with Python's reads, by
 // scripts/smoke-zarr.mjs (URL=1).
 import { DEFAULT_LIMITS } from '../../../packages/anndata-zarr/src/limits';
+import { redirectFetch } from '../urlArgs';
 import { H5AD_MAX_BYTES } from './limits';
 import { addQuery, withoutQuery } from './signed';
 
@@ -45,13 +47,16 @@ export interface Guard {
   query: string;
   /** bytes one response may carry */
   maxBytes: number;
+  /** the deploy's blocked hosts: a followed redirect's final address is checked against them too */
+  blocked: readonly string[];
   /** a Zarr's validated metadata (null: metadata keys go to the host, guarded; the tier always sends it) */
   meta: ZarrMeta | null;
   /** the consolidated metadata by key ("X/zarr.json", "obs/.zattrs"), read from `meta` once */
   keys: Map<string, string> | null;
 }
 
-/** The request options every guarded request gets (the reader's own, anndata-zarr http.ts REQUEST_INIT). */
+/** The request options every guarded request gets (the reader's own, anndata-zarr http.ts REQUEST_INIT); `redirect:
+ *  'follow'` instead for a listed host (urlArgs linkRequest). */
 export const GUARD_INIT = { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' } as const satisfies RequestInit;
 
 /** The embed reader's cap on one response (anndata-zarr limits.ts maxRequestBytes, 64 MB) × 4: Python reads whole
@@ -120,7 +125,7 @@ function metaKeys(meta: ZarrMeta): Map<string, string> {
  *  the worker's own (keyed on the path there). */
 export function guardOf(
   address: string,
-  o: { zarr?: boolean; maxBytes?: number; query?: string; meta?: ZarrMeta | null; selfOrigin?: string } = {},
+  o: { zarr?: boolean; maxBytes?: number; query?: string; meta?: ZarrMeta | null; selfOrigin?: string; blocked?: readonly string[] } = {},
 ): Guard {
   const zarr = o.zarr ?? true;
   const base = trim(zarr ? address : withoutQuery(address));
@@ -134,6 +139,7 @@ export function guardOf(
     exact: zarr ? '' : address,
     query: o.query ?? '',
     maxBytes: o.maxBytes ?? (zarr ? PY_RESPONSE_MAX_BYTES : H5AD_MAX_BYTES),
+    blocked: o.blocked ?? [],
     meta,
     keys: meta ? metaKeys(meta) : null,
   };
@@ -213,7 +219,9 @@ export function guardedFetch(f: typeof fetch, guards: () => readonly Guard[]): t
     }
     const req = typeof input === 'string' || input instanceof URL ? undefined : input;
     const opts: RequestInit = { method: req?.method, headers: req?.headers, signal: req?.signal, ...init, ...GUARD_INIT };
-    const res = await f(g.zarr ? addQuery(url, g.query) : url, opts);
+    // the query is added under the rule: a followed answer is given under the address without it
+    const ask = redirectFetch((u, i) => f(g.zarr ? addQuery(u, g.query) : u, i), g.blocked);
+    const res = await ask(url, opts);
     return capBody(res, g.maxBytes, url);
   };
 }
@@ -331,7 +339,10 @@ export function captureMeta(f: Fetcher, base: string, max = DEFAULT_LIMITS.maxMe
         },
       }),
     );
-    return new Response(copied, { status: res.status, statusText: res.statusText, headers: res.headers });
+    const out = new Response(copied, { status: res.status, statusText: res.statusText, headers: res.headers });
+    // the answer's own: the redirect rule reads them above this (urlArgs followedResponse checks where it ended)
+    Object.defineProperties(out, { url: { value: res.url }, type: { value: res.type }, redirected: { value: res.redirected } });
+    return out;
   };
   const meta = (): ZarrMeta | null => {
     if (got.v3 !== null) {
@@ -352,6 +363,7 @@ export interface ViewerStage {
   query?: string;
   maxBytes?: number;
   meta?: ZarrMeta | null;
+  blocked?: readonly string[];
 }
 
 /** The guard dataset.stage registers for the tier's dataset (a source with `viewer`): a Zarr must come with the
@@ -361,7 +373,7 @@ export interface ViewerStage {
 export function stageGuard(url: string, zarr: boolean, v: ViewerStage, own: readonly string[] = []): Guard {
   const cap = (n: number) => (v.maxBytes && v.maxBytes > 0 ? Math.min(v.maxBytes, n) : n);
   const selfOrigin = own.find((o) => o === originOf(url));
-  if (!zarr) return guardOf(url, { zarr: false, maxBytes: cap(H5AD_MAX_BYTES), selfOrigin });
+  if (!zarr) return guardOf(url, { zarr: false, maxBytes: cap(H5AD_MAX_BYTES), selfOrigin, blocked: v.blocked });
   if (!v.meta) throw new Error('No consolidated metadata · the viewer reads consolidated stores only');
   let why: string;
   try {
@@ -370,5 +382,5 @@ export function stageGuard(url: string, zarr: boolean, v: ViewerStage, own: read
     why = e instanceof Error ? e.message : 'metadata not readable';
   }
   if (why) throw new Error(`Can't read in the browser · ${why}`);
-  return guardOf(url, { maxBytes: cap(PY_RESPONSE_MAX_BYTES), query: v.query ?? '', meta: v.meta, selfOrigin });
+  return guardOf(url, { maxBytes: cap(PY_RESPONSE_MAX_BYTES), query: v.query ?? '', meta: v.meta, selfOrigin, blocked: v.blocked });
 }

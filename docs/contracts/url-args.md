@@ -83,6 +83,32 @@ Cancel drops it (nothing opens). Then:
 | neither key (or not Zarr JSON) | an address without `.zarr`: checked as a file (below); refused when it isn't one either: "Not a Zarr store · no zarr.json or .zmetadata at this address" |
 | another HTTP status, blocked, no answer in 8 s | the same check as a file for an address without `.zarr`; refused when it isn't one either: "Can't reach <host> · <status>", "… · Blocked or no answer · server must allow this site (CORS)", "… · No answer" |
 
+### The same rule for `#src=` (the embed and the viewer)
+
+A `#src=` dataset (`embed.html`, and the viewer's tier, [viewer.md](viewer.md)) follows redirects by the same rule,
+through the same functions (`urlArgs.ts` `linkRequest`, `redirectFetch`, `followedResponse`):
+
+| Request | Where it goes through the rule |
+| --- | --- |
+| the reader's: metadata, chunk, shard index and Range reads, its HEAD for a shard's size (the embed, and the viewer's JavaScript reader) | `src/embed/session.ts` `openDataset` (`readerFetch`) |
+| the viewer's `.h5ad` size check (HEAD, or a one-byte Range) | `src/lib/viewer/source.ts` `headSize` |
+| the viewer's `.h5ad` download and Python's Zarr reads (worker) | `src/lib/viewer/fetchGuard.ts` `guardedFetch` |
+
+- The final address must also pass the deploy's blocked hosts (`VITE_SCLAB_EMBED_BLOCKED`, `viewer.json`
+  `blocked_hosts`), for every request: each chunk that redirects is checked.
+- A listed host's failed HEAD (a refusal or no answer) is asked again as a one-byte Range: a signed CDN address may take
+  GET only.
+- An unlisted host's failed request is asked once more with `redirect: 'manual'` (nothing followed) to tell a redirect.
+- Messages: `Can't reach <host> · Redirects elsewhere · use the direct address` or `… · Redirects to a blocked address`,
+  `<host>` the link's. The embed shows them as its reach state (no Retry; `error` posts `unreachable`), and in its band
+  after the first plot `Can't load <name> · <why>` (no Retry). The viewer shows them on its plain page (no Retry).
+- The final address is in nothing the app shows or records (Copy link, Explore, History, Code, errors, the bug report):
+  only the link is, and a signed link without its query. The browser's own developer console may name it.
+- The browser itself may stop a redirect first (`http` from an https page, the embed's CSP `connect-src https:`): then
+  the message is the plain "no answer" one.
+- Neither tier ships the COOP/COEP service worker, so `response.url` and `redirected` are the browser's own; the
+  `cors` type check above holds all the same.
+
 ### An address without a file type (an API's download link)
 
 Zenodo's `https://zenodo.org/api/records/<id>/files/<name>/content` and the like: maybe a Zarr store, and when the
