@@ -93,7 +93,7 @@
       follows,
       free,
       suggest: free ? [...new Set(x?.suggest ?? [])] : [],
-      text: CONTROLS.has(shown.type) ? null : set ? valueText(step.name, p, value, values) : '',
+      text: CONTROLS.has(shown.type) || !set ? null : valueText(step.name, p, value, values),
       error: errors[p.name] ?? '',
       reset: set && !readOnly ? { tip: follows ? 'Follow dataset' : `Step default: ${fmt(def)}`, run: () => onparam(p.name, undefined) } : null,
     };
@@ -115,7 +115,8 @@
 
   // Keep / Drop's defaults are filters and a choice, not schema controls
   const keepDrop = $derived(step.name === KEEP_DROP_STEP);
-  const views = $derived(keepDrop ? [] : step.params.map(view).filter((v) => v.text !== ''));
+  // a param with no control has a row only when set, however its value reads
+  const views = $derived(keepDrop ? [] : step.params.map(view).filter((v) => CONTROLS.has(v.shown.type) || has(v.p.name)));
 </script>
 
 <div class="form">

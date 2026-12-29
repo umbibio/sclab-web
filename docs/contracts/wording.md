@@ -176,7 +176,7 @@ periodic-genes.md.
 | catalog row greyed | `Needs a periodic pseudotime` |
 | Run off | `Needs a pseudotime · see Guided Pseudotime` · `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · `Needs raw counts · see Layer roles` · `No bin has 30 cells · use fewer bins` · `Too few bins for 2 harmonics · needs 6, has 5` · `Check Bins` · `Check Adjusted p below` · `Check Harmonics` |
 | a run that fails for bins only some of which are short (a replayed periodogram) | `Some bins have fewer than 30 cells · use fewer bins` (new) |
-| a replayed entry refused (sclab's reasons in these words; any other stays sclab's) | time column gone `No column 'pseudotime' in this dataset` (the gene shortcuts' words) · no time recorded `Needs a pseudotime · see Guided Pseudotime` · not periodic `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · layer gone, or not raw counts `Needs raw counts · see Layer roles` · bins as under Run off |
+| a replayed entry refused (sclab's reasons in these words; any other stays sclab's) | time column gone `No column '<key>' in this dataset` (not new: the gene shortcuts already use it, `genes.ts:350`) · no time recorded `Needs a pseudotime · see Guided Pseudotime` · not periodic `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · layer gone, or not raw counts `Needs raw counts · see Layer roles` · bins as under Run off |
 | settings | `Time` · `Bins` · `Adjusted p below` · `More options · 1 set` · `Harmonics` · `Layer` |
 | a Time option | `pseudotime · periodic` · `pseudotime_2` · `real_time · 24 h · periodic` |
 | Time with no column to choose (off) | `No periodic time yet` (new) · a field that takes any time: `No time yet` (new) |

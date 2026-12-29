@@ -35,8 +35,13 @@ function pathText(g: { path?: unknown; basis?: unknown; dims?: unknown }): strin
   return ['Drawn', fmtCount(parsePath(g.path).flat().length, 'point'), axes].filter(Boolean).join(' · ');
 }
 
-/** `value` of `step`'s param `p` as words; `values`: the slot's other settings (the components' embedding). */
+/** `value` of `step`'s param `p` as words, "None" when they come out empty; `values`: the slot's other settings (the
+ *  components' embedding). */
 export function valueText(step: string, p: ParamSchema, value: unknown, values: Record<string, unknown>): string {
+  return words(step, p, value, values) || 'None';
+}
+
+function words(step: string, p: ParamSchema, value: unknown, values: Record<string, unknown>): string {
   if (p.type === 'File' && typeof value === 'string' && value) return value.split('/').pop() || value;
   if ((p.name === 'cells_selection' || p.name === 'order_fit_selection') && isActive(value)) return selParamText(value, basisName);
   if (p.name === 'guide' && value && typeof value === 'object') return pathText(value);

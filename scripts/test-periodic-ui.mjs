@@ -420,6 +420,9 @@ eq(
 );
 eq(editorText('set_layer_roles', [data('roles', 'Roles')], { roles: { X: 'lognorm', counts: 'counts' } }), 'Roles X: log-normalized · counts: raw counts', 'layer roles');
 eq(editorText('gene_set_scores', [data('sets', 'Gene sets')], { sets: [] }), 'Gene sets None', 'set, and empty');
+eq(editorText('enrichment', [data('background', 'Background')], { background: [''] }), 'Background None', 'a set value whose text is empty keeps its row');
+const blank = render(SlotDefaults, { props: { step: { name: 'enrichment', label: 'Enrichment', params: [data('background', 'Background')] }, inst: 'e', values: { background: [''] }, errors: {}, readOnly: false, onparam: () => {} } }).body;
+eq(blank.includes('Reset Background'), true, 'and its reset');
 const set = (readOnly) => render(SlotDefaults, { props: { step: { name: 'sctype', label: 'scType', params: [data('markers_path', 'Markers file', 'File')] }, inst: 's', values: { markers_path: 'm.csv' }, errors: {}, readOnly, onparam: () => {} } }).body;
 eq([set(false).includes('Reset Markers file'), set(true).includes('Reset Markers file')], [true, false], 'a set value has its reset');
 
