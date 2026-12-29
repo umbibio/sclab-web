@@ -2,15 +2,15 @@
 // (OPFS), or a local file the user picked. Pure: the states, their words, the error mapping, the source probe.
 import type { DatasetSource } from '../backend';
 
-/** 'copy-lost': its browser copy is gone (site data cleared, another tab); 'source-missing': a picked local file or
+/** 'copy-lost': its stored copy is gone (site data cleared, another tab); 'source-missing': a picked local file or
  *  folder can't be read any more (moved, deleted, rewritten). */
 export type Backing = 'ok' | 'copy-lost' | 'source-missing';
 
 /** The designer's words (verbatim). */
 export const BACKING_TEXT = {
-  copyTag: 'Browser copy lost',
+  copyTag: 'Stored copy lost',
   sourceTag: 'Source file not found',
-  copyStatus: 'Browser copy lost · open the source again',
+  copyStatus: 'Stored copy lost · open the source again',
   sourceStatus: 'Source file not found · locate it',
   openSource: 'Open source again',
   open: 'Open…',
@@ -18,9 +18,9 @@ export const BACKING_TEXT = {
   linked: (file: string) => `Linked ${file}`,
   differs: 'This file differs from the original · use it anyway?',
   useIt: 'Use it',
-  loadCopy: (name: string) => `Can't load ${name} · its browser copy is gone`,
+  loadCopy: (name: string) => `Can't load ${name} · its stored copy is gone`,
   loadSource: (name: string) => `Can't load ${name} · source file not found`,
-  mergeCopy: (name: string) => `Can't merge · ${name}'s browser copy is gone`,
+  mergeCopy: (name: string) => `Can't merge · ${name}'s stored copy is gone`,
   mergeSource: (name: string) => `Can't merge · ${name}'s source file isn't found`,
 };
 

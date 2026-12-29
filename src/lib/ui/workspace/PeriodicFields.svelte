@@ -59,7 +59,7 @@
 {/snippet}
 
 <div class="pe">
-  <TimeField id="p-{key}-time" {times} value={val('time_key')} disabled={locked} onchange={(c) => steps.setValue(key, 'time_key', c)} />
+  <TimeField id="p-{key}-time" {times} value={val('time_key')} disabled={locked} none={PE_TEXT.noTime} onchange={(c) => steps.setValue(key, 'time_key', c)} />
   <div class="fld">
     {@render numf('n', PE_TEXT.bins, binsErr, 'numeric')}
     {#if bins && !binsErr}

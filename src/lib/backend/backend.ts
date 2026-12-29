@@ -15,6 +15,9 @@ export interface Backend {
   readonly kind: BackendKind;
   /** The mock's browser copies, in place of this origin's storage (storage/copies.ts listStoredCopies). */
   storedCopies?(): Promise<StoredCopies>;
+  /** Where stored data goes (storage/place.ts): the connected folder's sclab folder and the active place. The browser
+   *  backend's worker gets the handle; others keep their own storage. */
+  setStorageRoot?(folder: FileSystemDirectoryHandle | null, active: 'browser' | 'folder', name: string): void;
   /** Shown in the top bar: "Pyodide" or "Kernel · host:port". */
   readonly label: string;
   /** True when Cancel can interrupt running Python (needs cross-origin isolation). */

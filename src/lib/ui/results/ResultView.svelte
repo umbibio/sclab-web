@@ -12,6 +12,7 @@
   import { dotLayerText } from '../../plot/dotFigure';
   import { expandFigure, pickEntity, pickGroup, pickPeriodicGene, selectCategory, type Origin } from './actions';
   import { PE_TEXT } from '../../periodic';
+  import PeakChip from './PeakChip.svelte';
   import PeakTimes from './PeakTimes.svelte';
   import ProfileFigure from './ProfileFigure.svelte';
   import { opOf } from '../../plot/selKeys';
@@ -113,6 +114,10 @@
             </button>
           </div>
           {#if periodic}
+            <!-- the range filtering the table stays in sight over Profile (Peak times draws its own) -->
+            {#if fig.id !== 'peaks' && view.peak}
+              <div class="peakrow"><PeakChip resultKey={info.key} range={view.peak} units={periodic.t_units} /></div>
+            {/if}
             <div class="canvas periodic" class:full>
               {#if fig.id === 'peaks'}
                 <PeakTimes {info} size={full ? 'full' : 'mini'} />
@@ -350,6 +355,9 @@
   /* the mini dot plot keeps its 160 px, its caption under it */
   .canvas.captioned {
     height: 180px;
+  }
+  .peakrow {
+    display: flex;
   }
   /* Profile and Peak times carry their own caption and note */
   .canvas.periodic {

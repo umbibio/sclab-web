@@ -277,6 +277,13 @@ class Results {
   setGroup(key: string, group: string) {
     const v = this.views[key];
     if (v) Object.assign(v, { group, offset: 0 });
+    this.dropGene(key);
+  }
+
+  /** Periodic genes: a Periodic list with no genes keeps none picked (Profile and its tab's name). */
+  private dropGene(key: string) {
+    const v = this.views[key];
+    if (v?.group === 'periodic' && this.list.find((r) => r.key === key)?.periodic?.n_periodic === 0) v.gene = null;
   }
 
   /** The figure the result view shows. */

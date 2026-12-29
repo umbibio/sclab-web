@@ -2,6 +2,7 @@
 // Cancel: SharedArrayBuffer interrupt buffer -> KeyboardInterrupt in Python (needs
 // crossOriginIsolated, provided by coi-serviceworker). Stop: terminate the worker and boot a
 // fresh one; the caller restores the dataset.
+import { storageLock, usesStorage } from '../../storage/lock';
 import type { Backend, CallOptions } from '../backend';
 import type { S3Auth } from '../../storage/s3auth';
 import {
@@ -29,6 +30,9 @@ interface Pending {
   opts?: CallOptions;
 }
 
+/** a log line without URLs (a presigned URL's signature, a server's token) */
+const redactUrls = (s: string) => s.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>');
+
 export class PyodideBackend implements Backend {
   readonly kind = 'pyodide' as const;
   readonly label = 'Pyodide';
@@ -46,6 +50,8 @@ export class PyodideBackend implements Backend {
   private tables = new Map<string, ParamsOf<'table.upload'>>();
   /** credentialed S3 buckets, sent again to a restarted worker */
   private s3Auth: S3Auth[] = [];
+  /** where stored data goes (storage/place.ts), sent again to a restarted worker */
+  private root: Extract<WireToWorker, { kind: 'storage-root' }> | null = null;
 
   constructor(private readonly base: string) {}
 
@@ -58,10 +64,12 @@ export class PyodideBackend implements Backend {
     onEvent({ type: 'boot', phase: 'isolation', status: this.canInterrupt ? 'ok' : 'skipped' });
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent<WireFromWorker>) => this.onMessage(ev.data);
+    // An uncaught error in the worker doesn't end it (Python keeps running and answering): only one before boot
+    // completes fails the calls waiting; later ones are logged. A dead worker: Pyodide's fatal error ('fatal' below),
+    // stop(), dispose().
     this.worker.onerror = (ev) => {
-      const err = new BackendError({ type: 'WorkerError', message: ev.message || 'Python failed to start · reload the page' });
-      this.bootWait?.reject(err);
-      this.bootWait = null;
+      if (this.bootWait) this.failAll(new BackendError({ type: 'WorkerError', message: ev.message || 'Python failed to start · reload the page' }));
+      else console.warn('sclab: an uncaught error in the Python worker (ignored):', redactUrls(ev.message || ''));
     };
     let buffer: SharedArrayBuffer | undefined;
     if (this.canInterrupt) {
@@ -70,6 +78,7 @@ export class PyodideBackend implements Backend {
     }
     this.bootEvents = onEvent;
     if (this.s3Auth.length) this.worker.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
+    if (this.root) this.worker.postMessage(this.root);
     return new Promise<EnvInfo>((resolve, reject) => {
       this.bootWait = { resolve, reject };
       this.worker!.postMessage({ kind: 'boot', base: this.base, interruptBuffer: buffer });
@@ -77,6 +86,12 @@ export class PyodideBackend implements Backend {
   }
 
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    // stored data: one writer at a time (a move between browser storage and the folder holds the lock)
+    if (usesStorage(method)) return storageLock.call(() => this.send(method, params, opts));
+    return this.send(method, params, opts);
+  }
+
+  private send<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.worker) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
     const res = new Promise<ResultOf<M>>((resolve, reject) => {
@@ -106,6 +121,12 @@ export class PyodideBackend implements Backend {
     this.worker?.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
   }
 
+  /** The folder (its sclab folder's handle, access granted; structured-cloned) and the active place. */
+  setStorageRoot(folder: FileSystemDirectoryHandle | null, active: 'browser' | 'folder', name: string) {
+    this.root = { kind: 'storage-root', folder, active, name };
+    this.worker?.postMessage(this.root);
+  }
+
   cancelUpload() {
     this.worker?.postMessage({ kind: 'cancel-upload' } satisfies WireToWorker);
   }
@@ -133,6 +154,14 @@ export class PyodideBackend implements Backend {
     this.pending.clear();
   }
 
+  /** Boot and every pending call fail with `err` (their answers can't come any more). */
+  failAll(err: BackendError) {
+    this.bootWait?.reject(err);
+    this.bootWait = null;
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
+  }
+
   private onMessage(m: WireFromWorker) {
     switch (m.kind) {
       case 'event': {
@@ -150,6 +179,10 @@ export class PyodideBackend implements Backend {
       case 'boot-failed':
         this.bootWait?.reject(new BackendError(m.error));
         this.bootWait = null;
+        break;
+      case 'fatal':
+        // Pyodide can't run anything any more: no answer comes for the calls waiting (Stop starts a new one)
+        this.failAll(new BackendError({ type: 'WorkerError', message: 'Python stopped · reload the page' }));
         break;
       case 'response': {
         const p = this.pending.get(m.id);

@@ -7,8 +7,8 @@
   import { steps } from '../../state/steps.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { PE_TEXT, peakBands, peakRange } from '../../periodic';
-  import { fmtTime, fmtTimeRange } from '../../timeGenes';
-  import Icon from '../Icon.svelte';
+  import { fmtTime } from '../../timeGenes';
+  import PeakChip from './PeakChip.svelte';
 
   let { info, size }: { info: ResultInfo; size: 'mini' | 'full' } = $props();
 
@@ -80,14 +80,7 @@
 
 <div class="pk" data-peaks>
   <div class="cap1">
-    {#if range}
-      <span class="chip">
-        <span class="chiplabel sc-num">{fmtTimeRange(range[0], range[1], units)}</span>
-        <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear time range" title="Clear" onclick={() => results.setPeak(info.key, null)}>
-          <Icon name="x" size={14} />
-        </button>
-      </span>
-    {/if}
+    {#if range}<PeakChip resultKey={info.key} {range} {units} />{/if}
   </div>
   <div class="area" bind:clientWidth={w} bind:clientHeight={h}>
     {#if error}
@@ -145,35 +138,6 @@
   }
   .band {
     fill: var(--sc-accent-soft);
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sc-s-1);
-    height: var(--sc-h-sm);
-    padding: 0 var(--sc-s-1) 0 var(--sc-s-2);
-    border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-sm);
-    background: var(--sc-surface);
-  }
-  .chiplabel {
-    font-size: var(--sc-fs-md);
-    font-weight: var(--sc-fw-medium);
-    white-space: nowrap;
-  }
-  .chipx {
-    flex: 0 0 auto;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--sc-r-sm);
-    background: transparent;
-    color: var(--sc-muted);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
   .err {
     color: var(--sc-danger);

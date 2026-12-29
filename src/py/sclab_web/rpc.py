@@ -558,6 +558,7 @@ def summary(adata=None, name=None) -> dict:
         "obsm": [{"key": str(k), "width": int(v.shape[1]) if getattr(v, "ndim", 1) > 1 else 1} for k, v in adata.obsm.items()],
         "obsp": [str(k) for k in adata.obsp.keys()],
         "uns_keys": [str(k) for k in adata.uns.keys()],
+        **_default_embedding(adata),
         "history": hist,
         "pc_subsets": pcs.subsets(adata, hist),
         "graph_rep": pcs.graph_rep(adata),
@@ -594,6 +595,25 @@ def summary(adata=None, name=None) -> dict:
         x_dtype, x_sparse = _store_x(store, _view_name("X"))
         out.update(x_dtype=x_dtype, x_sparse=x_sparse, lazy=True, load_bytes=_load_bytes())
     return out
+
+
+_DEFAULT_EMBEDDING_MAX = 256
+
+
+def _default_embedding(adata) -> dict:
+    """``{"default_embedding": key}``: the dataset info field (top-level ``uns``, CELLxGENE's) when it is a non-empty
+    string of at most ``_DEFAULT_EMBEDDING_MAX`` characters (an obsm key; anything longer is not one); the app shows
+    that obsm key first when it is an embedding of 2 or more components (plots.autoDataKey)."""
+    try:
+        v = adata.uns.get("default_embedding")
+        if hasattr(v, "item") and getattr(v, "ndim", 1) == 0:  # a 0-d array (h5ad / zarr scalar)
+            v = v.item()
+        if isinstance(v, bytes):
+            v = v.decode()
+        ok = isinstance(v, str) and v.strip() and len(v) <= _DEFAULT_EMBEDDING_MAX
+        return {"default_embedding": v} if ok else {}
+    except Exception:  # noqa: BLE001 - a summary without it
+        return {}
 
 
 def _gene_set_columns(adata) -> dict:
@@ -3587,8 +3607,11 @@ def _find_results() -> list[dict]:
     if (found := pcs.result_info(S.adata, hist)) is not None:
         out.append(found)
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
-    if (found := periodic.result_info(S.adata, hist)) is not None:
-        out.append(found)
+    try:
+        if (found := periodic.result_info(S.adata, hist)) is not None:
+            out.append(found)
+    except Exception as e:  # noqa: BLE001 - a malformed entry must not hide the other results
+        print(f"Could not read the result {periodic.KEY!r}: {type(e).__name__}: {e}", file=sys.stderr)
     return out
 
 

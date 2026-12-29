@@ -260,3 +260,77 @@ def test_genes_table_and_export_limited_to_a_tag(tmp_path):
                   barcodes="merged", tag="periodic")
     assert call("table.export_csv", rows="shown", **params)["rows"] == len(tagged)
     assert call("table.export_csv", rows="all", **params)["rows"] == N_GENES
+
+
+def listed():
+    return {r["kind"]: r for r in call("results.list")}
+
+
+def test_stale_after_another_start(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    before = str(tmp_path / "before.h5ad")
+    rpc.S.adata.write_h5ad(before)
+    everything = rpc.S.adata
+    # Keep / Drop: fewer cells, the same fit
+    assert periodic.result_info(everything[:800].copy())["periodic"]["stale"] is False
+    # only Start changed: the same record, every value shifted
+    everything.obs["pseudotime"] = (everything.obs["pseudotime"] + 0.3) % 1
+    assert listed()["periodic_genes"]["periodic"]["stale"] is True
+    after = str(tmp_path / "after.h5ad")
+    everything.write_h5ad(after)
+    for path, stale in ((before, False), (after, True)):
+        call("dataset.close")
+        call("dataset.open", path=path, name="d.h5ad")
+        assert listed()["periodic_genes"]["periodic"]["stale"] is stale, path
+
+
+def test_malformed_time_records(tmp_path):
+    a = make()
+    records = {
+        "array": {"t_range": [0.0, 1.0], "periodic": np.array([1, 2])},
+        "text": {"t_range": [0.0, 1.0], "periodic": "False"},
+        "no_range": {"periodic": True},
+        "endless": {"t_range": [0.0, np.inf], "periodic": True},
+    }
+    for column, rec in records.items():
+        a.obs[column] = a.obs["pseudotime"]
+        a.uns[column] = rec
+    s = open_(a, tmp_path)
+    assert {t["column"]: t["periodic"] for t in s["times"]} == {"pseudotime": True, "array": False, "text": False}
+    assert panel()["params"]["time_key"]["options"] == [["pseudotime", "pseudotime"]]
+
+
+def test_a_malformed_entry_leaves_the_other_results(tmp_path):
+    a = make()
+    a.obs["grp"] = pd.Categorical(np.where(np.arange(N_CELLS) % 2, "a", "b"))
+    open_(a, tmp_path)
+    call("step.run", step="preprocess", params={})
+    call("step.run", step="differential_expression", params={"groupby": "grp", "method": "wilcoxon"})
+    call("step.run", step="periodic_genes", params={})
+    assert set(listed()) == {"de", "periodic_genes"}
+    params = rpc.S.adata.uns["periodic_genes"]["params"]
+    good = dict(params)
+    del params["tmin"]
+    assert set(listed()) == {"de"}
+    params.update(good, n="abc")
+    assert set(listed()) == {"de"}
+    params.update(good)
+    assert set(listed()) == {"de", "periodic_genes"}
+    # a periodogram run leaves the older cosinor columns: not this result
+    params["method"] = "periodogram"
+    assert set(listed()) == {"de"}
+
+
+def test_bins_with_one_name_are_refused(tmp_path):
+    from sclab.tools.cellflow import periodic_genes
+
+    a = make()
+    a.obs["pseudotime"] *= 0.4
+    a.uns["pseudotime"] = {"t_range": [0.0, 0.4], "periodic": True}
+    with pytest.raises(ValueError):  # sclab itself: the categories are not unique
+        periodic_genes(a.copy(), "pseudotime", n=50, layer="counts")
+    open_(a, tmp_path)
+    assert panel(n=50)["reason"] == periodic.SAME_NAMES
+    assert periodic.SAME_NAMES in fail("step.run", step="periodic_genes", params={"n": 50})
+    assert panel(n=20)["reason"] is None

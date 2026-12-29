@@ -16,8 +16,9 @@ has no step of its own for it.
 | `n_harmonics` | 1 | 1 to (n − 2) / 2 |
 | `layer` | the Raw counts layer (`CountsLayer`) | layers |
 
-Run is off with, in order: no time record; no periodic one; no raw counts; a field out of range (`Check <field>`); no
-bin with 30 cells; fewer filled bins than 2 × harmonics + 2. `step.panel_state` adds `periodic: {bins, smallest, under}`
+Run is off with, in order: no time record; no periodic one; no raw counts; a field out of range (`Check <field>`); two
+bins with one name (sclab names a bin by its centre to 2 decimals); no bin with 30 cells; fewer filled bins than
+2 × harmonics + 2. `step.panel_state` adds `periodic: {bins, smallest, under}`
 (cells per bin, counted as sclab bins them) for the line under Bins.
 
 ## Time records and gene tags
@@ -25,7 +26,8 @@ bin with 30 cells; fewer filled bins than 2 × harmonics + 2. `step.panel_state`
 `dataset.summary` carries:
 
 - `times`: `[{column, t_range, periodic, t_units}]`, oldest first (History's last writer of a column is newest): each
-  obs column with a record `uns[column]` holding `t_range`. Preview order's `drawn_path` is not one.
+  obs column with a record `uns[column]` holding a finite, increasing `t_range`. `periodic` is true only for a boolean
+  true. A record that can't be read is left out. Preview order's `drawn_path` is not one.
 - `gene_tags`: `[{column, n}]`: every true/false var column and how many genes it marks.
 
 The Time field reads `times`; so does the Genes tab's Cyclic period (a periodic time's length). The Genes choice reads
@@ -35,7 +37,16 @@ The Time field reads `times`; so does the Genes tab's Cyclic period (a periodic 
 
 var `periodic`, `cosinor_amplitude`, `cosinor_peak_time`, `cosinor_phase`, `cosinor_padj`, `cosinor_pvalue`,
 `cosinor_r_squared`, `cosinor_intercept`; varm `profile`, `cosinor_fit`, `harmonic_amplitudes`; uns `periodic_genes`,
-with `time_record`, a digest of the time's record at the run. A record that no longer matches it marks the result stale.
+with `time_record` and `time_values`, digests of the time's record and of its column (to 1e-9) at the run, and
+`time_cells`. The result is stale when the record no longer matches, or the values no longer do while there are as many
+cells as at the run (Keep / Drop alone leaves fewer).
+
+A result is listed only for `uns["periodic_genes"]` with `params.method` "cosinor"; one that can't be read is left out.
+
+## The result view
+
+A dragged peak time range keeps its chip (with ×) over Profile as over Peak times, as long as the table is filtered.
+With no periodic genes and Periodic chosen, Profile draws no gene.
 
 ## RPC
 

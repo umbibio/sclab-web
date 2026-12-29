@@ -15,7 +15,7 @@ start mode), `src/lib/ui/workspace/Rail.svelte`, `src/App.svelte`, `src/lib/stat
 - Nothing open is the start page (`ui.screen` 'picker'), drawn in the workspace's frame: the start header (the logo and
   the links only, no page name: Back to <dataset>, Startup details, Third-party notices, Report a problem,
   Troubleshoot) in place of the top bar, then the same rail. The page's title ("Open data") stays below. Analyze is current and shows the start page (Open data: the Backend and Browser runtime
-  cards, the sources, Selected data, Stored in this browser, Example datasets).
+  cards, the sources, Selected data, Stored datasets, Example datasets).
 - Datasets, Files, Genomes, Workflows and Settings work as in the workspace.
 - History & tables is disabled, tooltip "Open a dataset first" (in the workspace too, after Close). Workflows stays
   enabled: its page already works without a dataset (confirmed by Mockups).
@@ -27,15 +27,16 @@ start mode), `src/lib/ui/workspace/Rail.svelte`, `src/App.svelte`, `src/lib/stat
 - From the start page, Open… / Open data… (the Datasets page) and a Load that needs the size check go to Analyze, the
   start page itself, with the full-page size check over it: the loader over the Datasets page is the workspace's only.
 
-## 2. Stored in this browser
+## 2. Stored datasets
 
 - In the right column under Selected data, a card of the column's width. Example datasets sits in the main column under
   the source card (the embedded loader too), so a tall Stored list doesn't push it down.
   Hairline rows. Only Stored entries (a browser copy, not loaded: the Datasets page's Stored section); Not stored
   records stay on the Datasets page. Not in the embedded loader.
 - Two lines a row. Line 1: the name, "Load" on the right. Line 2, muted: "18,518 × 8,799 · 120 MB · Dec 26" (shape,
-  browser copy size, last opened day; `.sc-num` on these, not on the name; the day's tooltip is the full time). The
-  whole row loads too.
+  stored copy size, last opened day; `.sc-num` on these, not on the name; the day's tooltip is the full time). The
+  whole row loads too. While both places hold data (a folder connected), line 2 ends with the row's place:
+  "· in this browser" or "· in <folder>" (Mockups, 2026-12-28: one list, heading "Stored datasets").
 - Up to 5 rows, most recently opened first (the same day: by name).
 - Footer link "All 12 datasets →" (12: the Stored entries) when more than 5, else "Datasets →"; it opens the Datasets
   page.

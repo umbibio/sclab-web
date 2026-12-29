@@ -336,12 +336,12 @@ async function fetchGenes(f: GenesFig): Promise<GenesByGroup | GenesTrend | { mi
 function genesCanvas(r: GenesByGroup | GenesTrend, f: GenesFig, w: number, h: number, scale: number, el: Element): HTMLCanvasElement | null {
   const th = genesTheme(el);
   const m = genesModel(r, th, logByDefault(f.x), f.o.yscale);
-  const fw = genesFigureWidth(m, w, h);
   const cv = document.createElement('canvas');
-  cv.width = Math.max(1, Math.round(fw * scale));
-  cv.height = Math.max(1, Math.round(h * scale));
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
+  const fw = genesFigureWidth(ctx, th, m, w, h);
+  cv.width = Math.max(1, Math.round(fw * scale));
+  cv.height = Math.max(1, Math.round(h * scale));
   drawGenesFigure(ctx, th, readTheme(el).bg, m, { ...f, label: geneLabels.short(f.gene) }, r.layer_label, w, h, scale);
   return cv;
 }

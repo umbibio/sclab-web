@@ -21,14 +21,16 @@
   import { browserCopies } from '../../state/browserCopies.svelte';
   import { BROWSER_TEXT } from '../../storage/copies';
   import BrowserUsage from '../datasets/BrowserUsage.svelte';
-  import { browserFiles } from '../../state/files.svelte';
+  import { browserFiles, browserLibFiles, files } from '../../state/files.svelte';
   import { PANEL_TEXT as P } from '../../files';
   import { toasts } from '../../state/toasts.svelte';
+  import StoragePlaceRow from './StoragePlaceRow.svelte';
 
   const rows = $derived(s3conn.list);
 
   // the browser's Files library: its usage, Clear browser files
-  const lib = $derived(browserFiles());
+  // (Pyodide: browser storage's library even with a folder active, what Clear browser files clears)
+  const lib = $derived(runtime.isKernel ? browserFiles() : browserLibFiles);
   $effect(() => {
     void lib.load();
   });
@@ -38,6 +40,8 @@
   async function doClear() {
     clearAsk = false;
     const n = await lib.clear();
+    // the Files page's list (the active library) reads again: it was this one when browser storage is active
+    if (lib !== files) void files.load();
     if (n) toasts.push('success', P.cleared(n));
   }
 
@@ -106,6 +110,8 @@
 
 <section aria-labelledby="set-storage">
   <h3 id="set-storage">Storage</h3>
+  <!-- first: where new data goes (browser storage or a folder on this computer) -->
+  <StoragePlaceRow />
   <h4 id="set-rt">Python runtime</h4>
   <div class="rt" aria-labelledby="set-rt" role="group">
     <div class="rt-text">

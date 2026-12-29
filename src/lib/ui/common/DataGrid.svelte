@@ -221,6 +221,15 @@
     z-index: 1;
     background: inherit;
   }
+  /* it reaches the row's edge and carries the row's left padding itself, so that stays while scrolled */
+  .tbl .row > :first-child {
+    margin-left: calc(-1 * var(--sc-s-2));
+    padding-left: var(--sc-s-2);
+  }
+  .tbl.full .row > :first-child {
+    margin-left: calc(-1 * var(--sc-s-4));
+    padding-left: var(--sc-s-4);
+  }
   .row.body {
     min-height: var(--sc-h-row);
     border: 0;

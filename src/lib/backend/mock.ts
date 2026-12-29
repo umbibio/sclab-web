@@ -396,7 +396,8 @@ const LOGCOUNTS_EXACT = { ...LOGCOUNTS_PARTIAL, reversible_fraction: 1, n_exact:
 const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other', negative: true } as const;
 /** dataset.inspect's expression facts of the mock's files, by name: "nox" (no X: logcounts 6,505 of 8,057 exact, scaled),
  *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled),
- *  "unnamed" (no X: "lc" reversible, "c" integer counts: names that hint nothing), "rawother" (X log-normalized, a
+ *  "unnamed" (no X: "lc" reversible, "c" integer counts: names that hint nothing), "linkroles" (X log-normalized,
+ *  adata.raw integer counts, nothing prefilled: a CELLxGENE-style file), "rawother" (X log-normalized, a
  *  "counts" layer that isn't whole numbers, adata.raw with 18,000 other genes); any other file: none (it has X and
  *  counts). Roles and Analyze with as rpc infers them (infer_roles: names and content agree; X never, next to others). */
 function mockExpression(name: string): ExpressionInfo | undefined {
@@ -410,6 +411,13 @@ function mockExpression(name: string): ExpressionInfo | undefined {
     return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, named(SCALED)], roles: { scaled: 'scaled' }, analyze: null };
   if (/unnamed/i.test(name))
     return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_EXACT, name: 'lc' }, { name: 'c', kind: 'counts', label: 'Integer counts' }], roles: {}, analyze: null };
+  if (/xonly/i.test(name))
+    // X alone as raw counts (no Layer roles section): a link's roles that fit it still say so (state/urlArgs)
+    return { from_sclab: false, show: false, has_x: true, layers: [{ name: 'X', kind: 'counts', label: 'Integer counts', hint: 'content' }], roles: { X: 'counts' }, analyze: 'X' };
+  if (/linkroles/i.test(name))
+    // a CELLxGENE-style file for ?open's roles (state/urlArgs): X log-normalized, adata.raw integer counts; no roles
+    // prefilled here (rpc now suggests these two from content), so the link's roles do the work
+    return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: null }, { name: 'raw', kind: 'counts', label: 'Integer counts', raw: true }], roles: {}, analyze: null };
   if (/rawother/i.test(name))
     return {
       ...base,
@@ -1161,8 +1169,8 @@ export class MockBackend implements Backend {
       const analyze = p.analyze !== undefined ? p.analyze : defaultAnalyze(names, roles, info.has_x);
       const note = mockNote(roles, analyze);
       this.expr = { ...at, note: { ...note, open: { roles, analyze, text: note.text } } };
-    } else if (Object.keys(info.roles).length && (info.analyze ?? (info.has_x ? 'X' : null)) !== null) {
-      // no dialog, nothing recorded: the confident roles (rpc plan)
+    } else if (Object.keys(info.roles).length && !(info.layers.length === 1 && info.layers[0].name === 'X') && (info.analyze ?? (info.has_x ? 'X' : null)) !== null) {
+      // no dialog, nothing recorded: the confident roles (rpc plan; X alone: sclab's way, none)
       const roles = { ...info.roles };
       const analyze = info.analyze ?? 'X';
       const note = mockNote(roles, analyze);
@@ -1481,14 +1489,15 @@ export class MockBackend implements Backend {
     const counts = Object.keys(roles).filter((k) => roles[k] === 'counts');
     const reason = counts.length > 1 ? 'Only one matrix can be Raw counts' : null;
     const rec = this.expr?.note?.roles ?? {};
-    const matrices = info.layers.map(({ name, kind, label, raw, hint, conflict }) => ({
+    const matrices = info.layers.map(({ name, kind, label, raw, hint, conflict, negative }) => ({
       name,
       kind,
       label,
       ...(raw ? { raw } : {}),
+      ...(negative !== undefined ? { negative } : {}),
       ...(name in rec ? {} : { ...(hint ? { hint } : {}), ...(conflict ? { conflict } : {}) }),
     }));
-    return { ...panel, reason, tool: 'Python · anndata', layer_roles: { matrices, pending: this.rolesPending(), ...(info.raw_other ? { raw_other: info.raw_other } : {}) } };
+    return { ...panel, reason, tool: 'Python · anndata', layer_roles: { matrices, pending: this.rolesPending(), has_x: info.has_x, recorded: !!this.expr?.note, ...(info.raw_other ? { raw_other: info.raw_other } : {}) } };
   }
 
   /** The Transform layer panel as rpc gives it: Source (each matrix with its role), Operation (Rebuild counts off unless
@@ -2970,7 +2979,8 @@ export class MockBackend implements Backend {
           this.lazyBytes = x * 8 + 4 * (n_obs + 1);
           result = { format: 'zarr', format_label: 'Zarr store (v3)', bytes: big ? 14.8e9 : 1.1e9, n_obs, n_vars: 36_601,
             matrices: [{ name: 'X', nnz: x, dtype: 'float32', sparse: true }], obsm: ['X_pca', 'X_umap'], can_cap_barcodes: false,
-            load_bytes: this.lazyBytes, gene_columns: true };
+            // a store at an address: no matrix read (rpc: a request per sampled block), as rpc's _zarr_inspect
+            load_bytes: this.lazyBytes, gene_columns: true, ...(mockExpression(name) && !/^https?:/i.test(p.path) ? { expression: mockExpression(name) } : {}) };
         } else if (/mtx/i.test(name) && !/\.(h5ad|h5)$/i.test(name)) {
           // a staged 10x mtx folder: shape from the headers, readable ("missing" empty)
           result = { format: 'mtx', format_label: '10x mtx folder', bytes: 24_000_000, n_obs: 9_000, n_vars: 33_538,
@@ -3044,7 +3054,9 @@ export class MockBackend implements Backend {
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS;
-        this.expr = null;
+        // the store's matrices (the step Layer roles reads them, as rpc's lazy panel), nothing recorded
+        const info = mockExpression(name);
+        this.expr = info ? { info: { ...info, layers: [...info.layers] }, note: null, warn: false } : null;
         // the store's content key: the staged file's (as dataset.open), else none
         const viewed = p.staged ? this.stagedFiles.get(p.staged.path) : p.source?.kind === 'file' ? p.source.file : undefined;
         if (viewed) await this.readContentKey(viewed);

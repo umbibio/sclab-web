@@ -1,5 +1,7 @@
 // The embed's strings, verbatim from the build spec (sclab-web-mockups/embed-viewer/SPEC.md §4); the ones marked
 // "invented" are not in it. A number and its unit are joined by a no-break space.
+import { GROUP_LABELS_TEXT } from '../lib/plot/cutLabel';
+
 const NB = '\u00a0';
 /** the app's number formatting (clock.svelte.ts fmtInt): thousands separators */
 const fmtInt = (n: number) => n.toLocaleString('en-US');
@@ -106,4 +108,7 @@ export const EMBED_TEXT = {
   fitFew: 'Fit needs 50 or more cells · showing bins only',
   /** invented: the plot's accessible name */
   plotLabel: (what: string) => `Plot · ${what}`,
+  /** Mockups' (HANDOFF "Group labels …"): the plot's accessible description, the group names in full, 50 at most then
+   *  "and 12 more" (the app's text: cutLabel.ts) */
+  groupNames: GROUP_LABELS_TEXT.groups,
 } as const;

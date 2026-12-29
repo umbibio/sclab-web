@@ -131,6 +131,66 @@ if (data) {
     await call('snapshot.write', { path: '/snap/p.h5ad' });
     const back = await call('snapshot.read', { path: '/snap/p.h5ad' });
     console.log(`snapshot round trip: ${back.n_obs} x ${back.n_vars}, history ${back.history.map((h) => h.step).join(' → ')}`);
+    // a stored copy in a folder on this computer (mirrors the worker's folder path, storage/place.ts): snapshot.write's
+    // MEMFS file read a slice at a time into a createWritable (never one buffer), then back from the File a slice at a
+    // time into MEMFS and read by Python
+    {
+      const { mkdtempSync } = await import('node:fs');
+      const { tmpdir } = await import('node:os');
+      const { build } = await import('vite');
+      const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'folder-smoke-'));
+      await build({ configFile: false, root, logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/folder-smoke.entry.ts'), formats: ['es'], fileName: 'mods' } } });
+      const FC = await import(pathToFileURL(join(out, 'mods.js')).href);
+      let slices = 0;
+      /** a folder's file handle as the worker uses it: getFile, createWritable (the data replaced on close) */
+      const fileHandle = (name) => ({
+        kind: 'file',
+        name,
+        data: new Uint8Array(),
+        mtime: 1,
+        async getFile() {
+          return new File([this.data], this.name, { lastModified: this.mtime });
+        },
+        async createWritable() {
+          const parts = [];
+          return {
+            write: async (b) => (slices++, parts.push(new Uint8Array(b))),
+            close: async () => ((this.data = new Uint8Array(Buffer.concat(parts))), this.mtime++),
+            abort: async () => {},
+          };
+        },
+      });
+      const dirH = {
+        kind: 'directory',
+        kids: new Map(),
+        async getFileHandle(n, o = {}) {
+          if (!this.kids.has(n) && !o.create) throw Object.assign(new Error('not found'), { name: 'NotFoundError' });
+          if (!this.kids.has(n)) this.kids.set(n, fileHandle(n));
+          return this.kids.get(n);
+        },
+        async removeEntry(n) {
+          this.kids.delete(n);
+        },
+        async *entries() {
+          yield* this.kids.entries();
+        },
+        async *keys() {
+          yield* this.kids.keys();
+        },
+      };
+      const w = await FC.writeFolderCopy(dirH, 'ds-smoke-d1', FC.memfsSource(py.FS, '/snap/p.h5ad'), { name: 'smoke: copy', n_obs: back.n_obs, n_vars: back.n_vars, source: null });
+      const copy = await FC.folderCopyFile(dirH, 'ds-smoke-d1');
+      const want = createHash('sha256').update(py.FS.readFile('/snap/p.h5ad')).digest('hex');
+      const got = createHash('sha256').update(new Uint8Array(await copy.arrayBuffer())).digest('hex');
+      if (got !== want || w.file !== 'smoke- copy (d1).h5ad') throw new Error(`folder copy differs: ${w.file} ${got} ${want}`);
+      const listed = await FC.listFolderCopies(dirH);
+      if (listed.length !== 1 || listed[0].name !== 'smoke: copy' || listed[0].changed) throw new Error(`folder listing: ${JSON.stringify(listed)}`);
+      await FC.blobToMemfs(py.FS, copy, '/snap/from-folder.h5ad', 64 * 1024);
+      const fromFolder = await call('snapshot.read', { path: '/snap/from-folder.h5ad' });
+      py.FS.unlink('/snap/from-folder.h5ad');
+      if (fromFolder.n_obs !== back.n_obs || fromFolder.history.length !== back.history.length) throw new Error('folder round trip differs');
+      console.log(`folder copy round trip ok: ${w.file}, ${(copy.size / 2 ** 20).toFixed(2)} MB in ${slices} write(s), read back in 64 KB slices: ${fromFolder.n_obs} x ${fromFolder.n_vars}`);
+    }
     // .h5ad export (mirrors the worker's datasetExportH5ad): MEMFS file -> bytes -> unlink; then the bytes reopen as the same dataset
     const keys = () =>
       JSON.parse(

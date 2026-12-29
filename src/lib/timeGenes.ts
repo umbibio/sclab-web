@@ -3,7 +3,8 @@
 // Pure: no app state (tests and the embed import it).
 import type { GeneTag, TimeRecord } from './backend';
 
-export const TIME_TEXT = { label: 'Time', periodic: 'periodic' } as const;
+export const TIME_TEXT = {
+  none: 'No time yet', label: 'Time', periodic: 'periodic' } as const;
 
 export const GENES_TEXT = {
   label: 'Genes',
