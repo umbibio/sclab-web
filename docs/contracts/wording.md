@@ -168,6 +168,33 @@ periodic-genes.md.
 | Columns panel (Genes) | `gene tag` · `Written by Periodic genes` |
 | Terms | the §0 rows: glossary.md |
 
+## PCA view and PC subsets
+
+pca-tools.md; `PCA_TEXT` in `src/lib/pcs.ts`. Texts of time-and-pca-steps.md §D unless marked "new" (not in the spec).
+
+| Where | Text |
+| --- | --- |
+| tab, list header | `PCA · components` · `30 components` |
+| list head, while loading | `PC` · `Variance` · `Top genes` · `Top column` · `Computing summaries` |
+| loadings | `Loadings` (new) · `PC 3 · 6.2% of variance` · `Top` · `+ genes` · `− genes` · `Copy genes` · `No loadings in this dataset · run PCA` |
+| columns | `Columns` (new) · `PCs × columns` · `Column` · `Type` · `r` · `R²` · type cell `number` / `category` (new) · `3 columns left out` |
+| strongest column | `leiden · R² 0.82` · `total_counts · r −0.71` |
+| gene sets | `Gene sets` (new) · `PCs` · `PC 3` · `Subset · 6` · `All · 30` · `Top genes` · `Collections` · `Significance (q) below` · `Enrich` · `Under 5 s` · `Running · 0:04` · `Stopped · 0:04` |
+| gene sets, results | `No enrichment of top genes yet` · `term · q 1.2e-6 · 14 genes` · `No significant terms` · `Open enrichment` · toast `PCA enrichment · 14 significant terms` / `PCA enrichment · no significant terms` |
+| subset bar | `PC subset` · placeholder `1–5, 7` · `6 of 30` · `none` · `Save subset` · `Not applied` |
+| subset errors | `Use numbers and ranges from 1 to 30` · `Choose at least 2 PCs` · `Unavailable while a step runs` · `Not available in view only` |
+| toast | `Saved PC subset · PCs 1–5, 7 · choose it in Neighbors, UMAP or Guided Pseudotime` |
+| saved list | `PCs 1–5, 7` · `Delete` · off: `Used by Neighbors` |
+| PCA panel | `PC subset · none` · `Choose` · `New subset` |
+| representation choices | `PCA · all 30` · `PCA · PCs 1–5, 7` |
+| under Use representation | `6 of 30 components` · `Change` |
+| UMAP, Cluster, Transfer Metadata, scType by cells | `Neighbors on PCA · PCs 1–5, 7` |
+| amber | `PC subset changed since Neighbors ran · rerun Neighbors` · `PC subset is from an older PCA · choose again` |
+| History steps | `PC subset` · `Delete PC subset` (new) · `PCA enrichment` |
+| History parameters | `PCs 1–5, 7 · 6 of 30` · `use_rep=PCA · PCs 1–5, 7, n_neighbors=20` · `PC 3 · top 100 · GO BP (1,204 sets)` |
+| Results | `PCA · 30 components` · `PCA enrichment · GO BP` (new) |
+| Terms | the §0 rows: glossary.md |
+
 ## All · None
 
 A checkbox group's label line: a multi-choice field (`ParamField`), each group's heading in the Gene sets and
