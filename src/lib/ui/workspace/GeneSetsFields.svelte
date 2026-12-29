@@ -49,6 +49,7 @@
     groups={groups.map((g) => ({ head: g.comp.head, rows: g.sets.map((s) => ({ id: s.id, name: s.name, meta: T.setMeta(setRule(library.rule(s.id)), s.genes.length), on: geneSetsUi.ticked(key, s.id) })) }))}
     {locked}
     ontoggle={(id) => geneSetsUi.toggle(key, id)}
+    onset={(ids, on) => geneSetsUi.setMany(key, ids, on)}
     {note}
   />
 

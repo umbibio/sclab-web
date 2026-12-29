@@ -3,7 +3,7 @@
      by default). Collapsed, a section shows a one-line status; a section that blocks Run shows its reason there in
      amber, open or not.
      Cells: "Cells from" (sclab's categorical/text obs columns, "(all cells)" first) and "Categories" (checkboxes
-     "<category> · <count>", with All and None).
+     "<category> · <count>"; from 4, the "3 of 12" count and "All · None", as on Fit and Start categories).
      Order: Method Draw | Auto, Embedding, Components (one select per axis, "Component X", "Component Y"; picking one the
      other select holds swaps the two; Auto may add more), Filter by distance, and in Draw the path row ("Draw path",
      "Redraw" once a path exists, and its line). Locked while drawing.
@@ -23,6 +23,7 @@
      note, "Selection changed · Update from selection", then the help line and the reason. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
+  import { CHECK_ALL_FROM, CHECK_ALL_TEXT } from '../../checkAll';
   import type { ParamSchema } from '../../backend';
   import { basisName, componentName, embeddings } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -32,6 +33,7 @@
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+  import AllNone from './AllNone.svelte';
   import ParamField from './ParamField.svelte';
   import StartControls from './StartControls.svelte';
 
@@ -59,6 +61,7 @@
   const columnIndex = $derived(columnOptions.findIndex(([, v]) => v === cellsKey));
   const categories = $derived(((panel?.params.cells_values?.options ?? []) as [string, unknown][]).map(([l, v]) => ({ label: l, value: v })));
   const kept = $derived(pseudotime.cellsValues(key));
+  const checksOf = (cats: { value: unknown }[], on: unknown[], disabled: boolean) => cats.map((c) => ({ on: on.some((k) => same(k, c.value)), disabled }));
   const counts = $derived(pseudotime.countsOf(cellsKey));
   function toggleCat(v: unknown, on: boolean) {
     pseudotime.setCellsValues(
@@ -225,9 +228,7 @@
             <div class="param">
               <div class="lblrow">
                 <span class="lbl" id="gp-cats-{key}">Categories</span>
-                <span class="grow"></span>
-                <button type="button" class="link" data-sc="link" disabled={locked} onclick={() => pseudotime.setCellsAll(key, true)}>All</button>
-                <button type="button" class="link" data-sc="link" disabled={locked} onclick={() => pseudotime.setCellsAll(key, false)}>None</button>
+                {@render bulk('Categories', checksOf(categories, kept, locked), (on) => pseudotime.setCellsAll(key, on))}
               </div>
               <div class="chips" role="group" aria-labelledby="gp-cats-{key}">
                 {#each categories as c (c.label)}
@@ -517,9 +518,7 @@
     <div class="param">
       <div class="lblrow">
         <span class="lbl" id="gp-{s.prefix}-cats-{key}">{s.valsLabel}</span>
-        <span class="grow"></span>
-        <button type="button" class="link" data-sc="link" disabled={orderOff} onclick={() => pseudotime.setSubsetAll(key, s.prefix, true, s.cats.map((c) => c.value))}>All</button>
-        <button type="button" class="link" data-sc="link" disabled={orderOff} onclick={() => pseudotime.setSubsetAll(key, s.prefix, false, [])}>None</button>
+        {@render bulk(s.valsLabel, checksOf(s.cats, s.kept, orderOff), (on) => pseudotime.setSubsetAll(key, s.prefix, on, s.cats.map((c) => c.value)))}
       </div>
       <div class="chips" role="group" aria-labelledby="gp-{s.prefix}-cats-{key}">
         {#each s.cats as c (c.label)}
@@ -534,6 +533,13 @@
       <span class="muted">{s.help}</span>
       {#if s.valsWarn}{@render warnLine(s.valsWarn)}{/if}
     </div>
+  {/if}
+{/snippet}
+
+{#snippet bulk(label: string, checks: { on: boolean; disabled: boolean }[], onset: (on: boolean) => void)}
+  {#if checks.length >= CHECK_ALL_FROM}
+    <span class="count sc-num">{CHECK_ALL_TEXT.count(checks.filter((c) => c.on).length, checks.length)}</span>
+    <AllNone {label} {checks} {onset} />
   {/if}
 {/snippet}
 
@@ -622,8 +628,10 @@
     align-items: center;
     gap: var(--sc-s-1);
   }
-  .grow {
-    flex: 1 1 auto;
+  .count {
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
   }
   .link {
     padding: 0;
@@ -639,9 +647,6 @@
   .link:disabled {
     color: var(--sc-faint);
     cursor: not-allowed;
-  }
-  .lblrow .link + .link {
-    margin-left: var(--sc-s-2);
   }
   .field.locked {
     background: var(--sc-surface-2);

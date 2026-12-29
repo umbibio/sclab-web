@@ -128,10 +128,10 @@
       <CheckGroups
         id="p-{key}-contrasts"
         label={T.contrasts}
-        count={GS_TEXT.of(cOn.length, contrasts.length)}
         groups={[{ head: null, rows: contrasts.map((c) => ({ id: c, name: contrastLabel(groupKey, c), on: cOn.includes(c) })) }]}
         {locked}
         ontoggle={(c) => enrichUi.toggleContrast(key, c)}
+        onset={(ids, on) => enrichUi.setContrasts(key, ids, on)}
       />
       {#if !gsea}
         {@render seg(`p-${key}-dir`, T.direction, T.directions, String(val('direction') ?? 'both'), (v) => steps.setValue(key, 'direction', v))}
@@ -145,6 +145,7 @@
       groups={listGroups.map((g) => ({ head: g.comp.head, rows: g.sets.map((x) => ({ id: x.id, name: x.name, meta: plural(x.genes.length, 'gene'), on: !!s.lists[x.id] })) }))}
       {locked}
       ontoggle={(id) => enrichUi.toggleList(key, id)}
+      onset={(ids, on) => enrichUi.setLists(key, ids, on)}
       hint={listAll.length ? T.listsHint : ''}
     />
     <div class="fld">
@@ -175,6 +176,7 @@
       const c = collAll.find((x) => x.id === id);
       if (c) enrichUi.toggleColl(key, c);
     }}
+    onset={(ids, on) => enrichUi.setColls(key, ids, on)}
     note={noteColl}
   />
 
