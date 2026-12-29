@@ -26,6 +26,7 @@ import type { S3Location } from '../storage/s3';
 import { HEAD_BYTES, shortOf, shortText } from '../storage/hdf5Header';
 import { fmtSize } from './clock.svelte';
 import { runtime } from './runtime.svelte';
+import { LINK_GET, PUBLIC_GET } from '../urlArgs';
 
 /** 'server': Server files, the Local file tab's place with a Jupyter kernel */
 export type SourceTab = 's3' | 'url' | 'local' | 'server';
@@ -209,14 +210,15 @@ function isFolderPath(path: string): boolean {
 }
 
 /** Scheme and suffix, from the text alone; `zarr`: the check found a Zarr store at this URL, whatever its name. */
-function parseUrl(text: string, zarr = false): UrlParts {
+function parseUrl(text: string, zarr = false, file: string | null = null): UrlParts {
   const u = text.trim();
   const https = /^https:\/\//i.test(u);
   const http = /^http:\/\//i.test(u);
   // http:// works only when this page is itself served over http (local development)
   const httpOk = http && location.protocol === 'http:';
   const path = u.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
-  const fmt: Format | '' = zarr ? 'zarr' : formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
+  // `file`: the name a link's address without a file type is read under (`?open`, no Zarr store there): an .h5ad
+  const fmt: Format | '' = zarr ? 'zarr' : file ? formatOf(file) || 'h5ad' : formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
   const checks: Check[] = [
     {
       name: 'Scheme',
@@ -236,11 +238,48 @@ function parseUrl(text: string, zarr = false): UrlParts {
     ok: (https || httpOk) && !!fmt,
     path,
     host: fmt === 'mtx' ? path.replace(/\/+$/, '').split('/').slice(0, -1).join('/') : path.split('/')[0],
-    name: decodeURIComponent(segs.pop() ?? path),
+    name: file ?? decodeURIComponent(segs.pop() ?? path),
     fmt,
     checks,
   };
 }
+
+/** A URL check's request, without cookies or a referrer (PUBLIC_GET; a link's address LINK_GET: no redirect either):
+ *  HEAD; when HEAD fails (not 2xx) or throws (some hosts refuse it, or leave it out of their CORS rules), a GET of the
+ *  first byte (`Range: bytes=0-0`, its size from Content-Range), its body dropped unread (a server ignoring the range
+ *  would send the whole file). Each request has `ms` to answer (as checkZarr's). Throws when both throw. */
+export async function headOrFirstByte(url: string, o: { link?: boolean; ms?: number } = {}): Promise<Response> {
+  const init = o.link ? LINK_GET : PUBLIC_GET;
+  const ms = o.ms ?? HEAD_CHECK_MS;
+  const timed = async (extra: RequestInit, keep = false): Promise<Response> => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const res = await fetch(url, { ...init, ...extra, signal: ctl.signal });
+      if (!keep) ctl.abort(); // the headers are all we need
+      return res;
+    } finally {
+      clearTimeout(t);
+    }
+  };
+  let head: Response | null = null;
+  try {
+    head = await timed({ method: 'HEAD' }, true);
+    if (head.ok) return head;
+  } catch {
+    head = null;
+  }
+  try {
+    const res = await timed({ headers: { Range: 'bytes=0-0' } });
+    return res.ok || !head ? res : head;
+  } catch (e) {
+    if (head) return head;
+    throw e;
+  }
+}
+
+/** headOrFirstByte's time for each request (checkZarr's, ZARR_CHECK_MS). */
+export const HEAD_CHECK_MS = 8000;
 
 interface Probe {
   url: string;
@@ -284,6 +323,8 @@ class Picker {
   urlText = $state('');
   /** the URL a link brought (`?open`, confirmed): its source is `linked` while the URL tab holds that text */
   linkedUrl = '';
+  /** the address a link asked to check (`?open`, before its dialog): checked with LINK_GET */
+  linkProbe = '';
   checking = $state(false);
   /** URL (and typed mtx file names) waiting for the automatic check */
   queued = $state('');
@@ -309,8 +350,13 @@ class Picker {
   /** the URL a check found a Zarr store at, whatever its name (a folder URL's zarr.json; `?open`'s check): while the
    *  URL tab holds it, a Zarr store, opened with sclab's format="zarr" */
   zarrAt = $state('');
+  /** a link's address without a file type where no Zarr store was found (`?open`): while the URL tab holds it, a file
+   *  named `name` (an .h5ad) */
+  fileAt = $state.raw<{ url: string; name: string } | null>(null);
 
-  readonly parts = $derived(parseUrl(this.urlText, !!this.zarrAt && this.zarrAt === this.urlText.trim()));
+  readonly parts = $derived(
+    parseUrl(this.urlText, !!this.zarrAt && this.zarrAt === this.urlText.trim(), this.fileAt && this.fileAt.url === this.urlText.trim() ? this.fileAt.name : null),
+  );
 
   /** The URL and the typed file names a check belongs to. */
   private get key(): string {
@@ -409,7 +455,7 @@ class Picker {
     return this.probe?.url === this.urlText.trim() ? this.probe.bytes : 0;
   }
 
-  /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
+  /** One request: HEAD (GET of the first byte when HEAD fails or throws, headOrFirstByte). A .zarr: GET of its zarr.json (consolidated
    *  metadata, what opening it reads first); its size is not reported (many files). A folder: its zarr.json (a Zarr
    *  store whatever its name: from then on a Zarr, `zarrAt`), else each 10x mtx file by name. */
   async checkUrl() {
@@ -454,8 +500,7 @@ class Picker {
         };
         return;
       }
-      let res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-      if (res.status === 405 || res.status === 501) res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+      const res = await headOrFirstByte(url, { link: url === this.linkProbe });
       const len = Number(res.headers.get('Content-Range')?.split('/')[1] ?? res.headers.get('Content-Length'));
       if (res.ok) {
         this.probe = {

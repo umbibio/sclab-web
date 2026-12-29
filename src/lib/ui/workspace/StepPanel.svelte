@@ -30,6 +30,8 @@
   import { ranLine } from '../../state/ranmarks';
   import { BANNER, BANNER_BUTTON, ROLES_STEP, ROLES_TIP, TRANSFORM_STEP } from '../../state/expression';
   import RolesTable from '../common/RolesTable.svelte';
+  import { datasets } from '../../state/datasets.svelte';
+  import { urlArgs } from '../../state/urlArgs.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { gbNum, memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -407,6 +409,7 @@
       counts={countsCheck.warning}
       keep={countsCheck.tag}
       onkeep={() => countsCheck.keep()}
+      refused={urlArgs.stepRefused?.id === datasets.currentId ? urlArgs.stepRefused.refused : {}}
       prefix="step-roles"
       onchange={(f) => {
         steps.setValue(name, 'roles', f.roles);

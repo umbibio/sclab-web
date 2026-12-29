@@ -471,10 +471,21 @@ export function colorColumns(s: DatasetSummary | null): string[] {
   return (s?.obs ?? []).map((c) => c.name);
 }
 
-/** The data the main plot shows by default: a 2D UMAP, else any UMAP, else PCA, else another embedding, else metadata. */
+/** The embedding the dataset info's `default_embedding` names (`summary.default_embedding`, uns), when it is one of 2 or
+ *  more components: the key itself, or the same name with or without CELLxGENE's `X_` prefix; else undefined. */
+export function defaultEmbedding(s: DatasetSummary | null): string | undefined {
+  const d = s?.default_embedding;
+  if (typeof d !== 'string' || !d) return undefined;
+  const e = embeddings(s);
+  return (e.find((o) => o.key === d) ?? e.find((o) => o.key === `X_${d}` || `X_${o.key}` === d))?.key;
+}
+
+/** The data the main plot shows by default: the dataset info's default embedding, else a 2D UMAP, else any UMAP, else
+ *  PCA, else another embedding, else metadata. */
 export function autoDataKey(s: DatasetSummary | null): string {
   const e = embeddings(s);
   const pick =
+    e.find((o) => o.key === defaultEmbedding(s)) ??
     e.find((o) => /^X_(2D)?umap$/i.test(o.key)) ??
     e.find((o) => /umap/i.test(o.key)) ??
     e.find((o) => o.key === 'X_pca') ??
@@ -1164,12 +1175,37 @@ class Plots {
     if (color && (cur.color !== color || cur.gene)) this.showColumn(color);
   }
 
+  /** A link's first plot (`?open=…&basis=X_umap&color=cell_type`, state/urlArgs): the main plot on that embedding (of 2
+   *  or more components; the same name with or without the `X_` prefix) and colored by that column, each as far as the
+   *  data has it (the default kept for the other). Returns the names the data lacks. */
+  applyLinkPlot(basis: string | null, color: string | null): string[] {
+    const s = dataset.summary;
+    if (!s) return [];
+    const missing: string[] = [];
+    if (basis) {
+      const e = embeddings(s);
+      const key = (e.find((o) => o.key === basis) ?? e.find((o) => o.key === `X_${basis}` || `X_${o.key}` === basis))?.key;
+      if (key) {
+        this.showEmbedding(key);
+        this.followData = false; // the link's pick holds
+      } else missing.push(basis);
+    }
+    if (color) {
+      if (colorColumns(s).includes(color)) {
+        this.showColumn(color);
+        this.followColor = false;
+      } else missing.push(color);
+    }
+    return missing;
+  }
+
   /** The main plot on embedding `key`, in view. */
   private showEmbedding(key: string) {
     const s = dataset.summary;
     this.focus(MAIN);
     const cur = this.mainControls;
-    if (cur.data_key === key) return;
+    // shown and held: nothing to do (shown only because followed, `main` may hold other data: hold this one now)
+    if (cur.data_key === key && this.main.data_key === key) return;
     const axes = defaultAxes(s, key);
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
@@ -1180,7 +1216,7 @@ class Plots {
   private showColumn(col: string) {
     this.focus(MAIN);
     const cur = this.mainControls;
-    if (cur.color === col && !cur.gene) return;
+    if (cur.color === col && !cur.gene && this.main.color === col) return;
     this.mainHighlight = [];
     this.followColor = col === 'leiden'; // the dataset's own pick: follow it again
     this.main = { ...cur, color: col, gene: null };

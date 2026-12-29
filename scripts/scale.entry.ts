@@ -25,5 +25,6 @@ export { unitAt } from '../src/lib/plot/dist1dDraw';
 export { splitOptions } from '../src/lib/state/plots.svelte';
 export { catPick, pickTip } from '../src/lib/plot/select';
 export { selection } from '../src/lib/state/selection.svelte';
-export { drawCat } from '../src/lib/plot/genesDraw';
+export { drawCat, labeledGeometry, hitAt } from '../src/lib/plot/genesDraw';
+export { groupAt } from '../src/lib/plot/dist1dDraw';
 export { viewCode } from '../src/lib/plot/viewCode';

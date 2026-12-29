@@ -32,6 +32,9 @@ per-sample values as `{"from": col, "map": {...}}`, `check()`, `cellxgene_check(
   - "License": a select (CC BY 4.0, CC0 1.0, CC BY-NC 4.0, Other…). Other shows a text field.
   - "People": "Contributors" as repeatable rows (Name, ORCID optional, Role), and "Contact email".
   - "Defaults": "Batch columns" (multi-select of cell columns, key `batch_condition`) and "Default embedding".
+    `default_embedding` (top-level uns) is in every dataset summary (rpc `summary`, any open path: h5ad, view only,
+    Zarr, a kernel) when it is a non-empty string of at most 256 characters; the first plot shows it when it names an obsm key of 2 or more components (the same name with or
+    without `X_`), before the usual pick (a 2D UMAP, any UMAP, PCA; `plots.autoDataKey`).
 - Saving: fields save on blur, with no Save button. A muted "Saved" appears briefly at the top right.
 
 3) Samples tab

@@ -4,5 +4,5 @@ export { TooMany, usedCount, overBounds, checkGroups, readGroups } from '../src/
 export { openDataset, Arrays, readFailure } from '../src/embed/session';
 export { catModel, numModel, geometry, hitAt, tipOf } from '../src/lib/plot/genesDraw';
 export { dotMatrix } from '../src/lib/plot/dotFigure';
-export { AXIS_W, ROT_MAX_PX, SPLIT_MIN_PX, genesPaint, genesLayout, genesHover, dotsData, dotsLayout, drawDots, dotsHover, dotRadius } from '../src/embed/draw';
+export { AXIS_W, BAND_MAX_FRAC, LEVEL_MIN_CHARS, SPLIT_MIN_PX, genesPaint, genesLayout, genesHover, dotsData, dotsLayout, drawDots, dotsHover, dotRadius } from '../src/embed/draw';
 export { dotTarget } from '../src/lib/plot/dotFigure';

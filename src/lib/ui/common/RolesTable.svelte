@@ -10,7 +10,9 @@
      cell amber ("Named counts · not whole numbers"); adata.raw with other genes: a muted row, "Not usable".
      The counts layer's caveat (sclab dev76, `counts`: the step Layer roles only): its row's Detected cell amber with the
      reason ("Scaled or other · not whole numbers"), and "Keep" (`onkeep`) to confirm it while the header's "Check
-     counts" tag shows (`keep`). -->
+     counts" tag shows (`keep`).
+     A link's refused role (`refused`, HANDOFF "?open= with roles…"): the row's amber note, "counts doesn't fit X · not
+     whole numbers", while the row stays unset. -->
 <script lang="ts">
   import type { CountsWarning, LayerRole, RawOther, RoleMatrix } from '../../backend';
   import { COUNTS_TEXT, countsDetected } from '../../state/countsCheck.svelte';
@@ -49,6 +51,7 @@
     counts = null,
     keep = false,
     onkeep,
+    refused = {},
   }: {
     matrices: RoleMatrix[];
     hasX: boolean;
@@ -66,6 +69,8 @@
     /** "Keep" shows in that row (the caveat isn't confirmed yet) */
     keep?: boolean;
     onkeep?: () => void;
+    /** a link's roles the data contradicts (`?open=…&roles=`): the row's warning note while it stays unset */
+    refused?: Record<string, string>;
   } = $props();
 
   const names = $derived(matrices.map((m) => m.name));
@@ -123,6 +128,7 @@
                 >{/if}
             </div>
             {#if notWhole(m.kind, form.roles[m.name])}<span class="amber">{NOT_WHOLE}</span>{/if}
+            {#if Object.hasOwn(refused, m.name) && form.roles[m.name] === undefined}<span class="amber" data-role-refused={m.name}>{refused[m.name]}</span>{/if}
           </td>
         </tr>
       {/each}

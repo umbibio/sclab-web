@@ -39,7 +39,13 @@ if (process.env.URL === '1') {
   await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: gout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/viewer/fetchGuard.ts'), formats: ['es'], fileName: 'guard' } } });
   G = await import(pathToFileURL(join(gout, 'guard.js')).href);
   G.installGuard(globalThis, () => guards);
+  // a link's addresses (?open): no cookies, referrer or redirect for Python's reads under them (worker.ts linkFetch)
+  const lout = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-link-'));
+  await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: lout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/backend/pyodide/linkFetch.ts'), formats: ['es'], fileName: 'link' } } });
+  const L = await import(pathToFileURL(join(lout, 'link.js')).href);
+  L.installLinkFetch(globalThis, () => linkBases);
 }
+const linkBases = [];
 
 const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
 const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
@@ -431,6 +437,9 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     assert(ui.n_obs === 4000 && ui.load_bytes === info.load_bytes && ui.bytes === 0, 'URL: inspect');
     const us = await call('dataset.view', { path: url, name: 'synth.zarr', workflow: 'standard' });
     assert(us.lazy === true, 'URL: view');
+    // a link's roles are checked against the step Layer roles' matrices once open (inspect reads none at an address)
+    const lr = (await call('step.panel_state', { step: 'set_layer_roles' })).layer_roles;
+    assert(!ui.expression && lr && lr.matrices.length > 0 && lr.matrices.every((m) => m.kind) && lr.has_x === true && lr.recorded === false, `URL: the step Layer roles reads the store's matrices (${lr?.matrices.map((m) => `${m.name}:${m.kind}${m.negative ? '-' : ''}`).join(' ')})`);
     await call('plot.color', { gene });
     assert(buffers().values.length === 4000, 'URL: plot.color gene over HTTP');
     const ul = await call('dataset.load', {});
@@ -512,6 +521,11 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     const redirAddr = `${host}/redir`;
     const followed = await call('dataset.inspect', { path: redirAddr, format: 'zarr' });
     assert(followed.n_obs === 4000, 'guard: unguarded, Python follows a redirect to a private host (the premise)');
+    // a link's address (?open, worker linkFetch): Python's reads under it follow no redirect
+    linkBases.push(redirAddr);
+    const linkRedir = await call('dataset.inspect', { path: redirAddr, format: 'zarr' }).then(() => null, (e) => e.message);
+    linkBases.length = 0;
+    assert(linkRedir !== null, `link: a redirect under a link's address refused (${String(linkRedir).slice(0, 80)})`);
     // the root metadata as the reader validated it (the worker is given it with the stage; fetchGuard.ts)
     const META = { format: 3, root: readFileSync(join(out, 'synth.zarr', 'zarr.json'), 'utf8') };
     // what Python reads of a store beyond its metadata (the metadata comes from the reader's copy)

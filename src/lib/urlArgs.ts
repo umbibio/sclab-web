@@ -1,6 +1,17 @@
-// URL arguments `?open=` and `?server=` (docs/contracts/url-args-viewer-ui.md §1a, §1b; docs/contracts/url-args.md): pure
-// parsing, the server allowlist and the precedence between arguments. The app's side (dialogs, the open path, the
+// URL arguments `?open=` (with `roles`, `title`, `basis`, `color`) and `?server=` (docs/contracts/url-args-viewer-ui.md
+// §1a, §1b; docs/contracts/url-args.md): pure parsing, the server allowlist and the precedence between arguments. The app's side (dialogs, the open path, the
 // Kernel connect panel) is state/urlArgs.svelte.ts. Nothing here reads the page or the network.
+
+import { checkAddress } from '../../packages/anndata-zarr/src/address';
+
+/** At most NOTE_NAMES names, each cut to NOTE_NAME_CHARS characters, then "and N more". */
+export const NOTE_NAMES = 5;
+export const NOTE_NAME_CHARS = 40;
+function listed(names: string[]): string {
+  const cut = (n: string) => ([...n].length > NOTE_NAME_CHARS ? `${[...n].slice(0, NOTE_NAME_CHARS - 1).join('')}…` : n);
+  const shown = names.slice(0, NOTE_NAMES).map(cut).join(', ');
+  return names.length > NOTE_NAMES ? `${shown} and ${names.length - NOTE_NAMES} more` : shown;
+}
 
 /** The words (designer's spec, docs/contracts/url-args-viewer-ui.md). */
 export const URL_ARGS_TEXT = {
@@ -13,6 +24,8 @@ export const URL_ARGS_TEXT = {
   close: 'Close',
   onlyHttps: 'Only https addresses can be opened',
   cantReach: (host: string, detail: string) => `Can't reach ${host} · ${detail}`,
+  /** a request refused by the browser (no CORS, a redirect under a link, no answer): the URL tab's check's words */
+  blocked: 'Blocked or no answer · server must allow this site (CORS)',
   /** a Zarr address, after Open: neither key answered (the embed's wording, SPEC §2.6 not-zarr) */
   notZarr: 'Not a Zarr store · no zarr.json or .zmetadata at this address',
   /** a Zarr v3 store without consolidated metadata (the URL tab's words) */
@@ -25,7 +38,29 @@ export const URL_ARGS_TEXT = {
   continue: 'Continue',
   httpsRemote: 'Use an https address for remote servers',
   tokenHint: 'Paste the token or the whole line the server printed',
+  // the link's roles, title, basis and color (designer's spec, HANDOFF "?open= with roles, title, basis, color")
+  /** the dialog's muted line: "Layer roles · X: log-normalized · raw: raw counts" (layer names in monospace, the step's
+   *  role names in lower case) */
+  rolesLead: 'Layer roles',
+  /** after Open, every role of the link accepted and nothing else to choose: the toast and its button */
+  rolesSet: 'Layer roles set from the link',
+  change: 'Change',
+  /** a role the data contradicts: its row's note in the Layer roles table */
+  roleRefused: (role: string, layer: string, reason: string) => `${role} doesn't fit ${layer} · ${reason}`,
+  /** a basis, color or layer the dataset lacks (the view links' note) */
+  notInDataset: (names: string[]) => `Not in this dataset: ${listed(names)}`,
+  /** an address on a host the reader refuses (the viewer's words, viewer/text.ts) */
+  blockedHost: (host: string) => `Can't show data from ${host} · this host is blocked`,
+  /** a link longer than LINK_MAX characters: refused (Close only) */
+  tooLong: 'Link too long · at most 8,000 characters',
+  /** more than one `open` (several datasets in one link come later): the dialog's muted line, n = the `open`s */
+  onlyFirst: (n: number) => `Only the first of ${n} datasets opens for now`,
+  /** `roles`, `basis` or `color` not valid (dropped): one note once the dataset is open, as notInDataset */
+  ignored: (params: string[]) => `Ignored from the link: ${params.join(', ')}`,
 };
+
+/** The dialog's title line: a title longer than this is cut, the whole text in its tooltip (designer's spec). */
+export const TITLE_SHOWN = 80;
 
 // ---------------------------------------------------------------- hosts
 
@@ -135,22 +170,58 @@ export function parseServerArg(value: string, list: readonly string[]): ServerAr
 export type OpenFormat = 'file' | 'zarr' | 'maybe-zarr';
 
 export type OpenArg =
-  | { kind: 'ok'; url: string; name: string; host: string; format: OpenFormat }
+  /** `fileUrl`, `fileName`: a maybe-Zarr address read as a file when no store is found there (the whole address, its
+   *  query kept; its name from the last meaningful segment, `fileNameOf`) */
+  | { kind: 'ok'; url: string; name: string; host: string; format: OpenFormat; fileUrl?: string; fileName?: string }
   | { kind: 'refuse'; text: string };
 
-/** A path's last segment (trailing slashes ignored), decoded when it can be. */
+/** A path's last segment (trailing slashes ignored), decoded when it can be; "/" and "\" (from %2F, %5C) made "_". */
 function lastSegment(path: string): string {
   const seg = path.split('/').filter(Boolean).pop() ?? '';
+  let out = seg;
   try {
-    return decodeURIComponent(seg);
+    out = decodeURIComponent(seg);
   } catch {
-    return seg; // kept as written
+    // kept as written
   }
+  return out.replace(/[\\/]/g, '_');
+}
+
+/** Path segments that say how a file is served, not what it is (Zenodo's `/files/<name>/content`, `/download`, ...):
+ *  skipped when an address without a file type is named. */
+const SERVE_SEGMENTS = new Set(['content', 'download', 'downloads', 'raw', 'view', 'file', 'files', 'dl', 'get', 'media', 'blob', 'data', 'api']);
+
+/** A name with a file type: ends in a dot and 1–10 letters or digits ("abc.h5ad", "x.zip"; not "abc", "v1."). */
+const HAS_TYPE = /\.[A-Za-z0-9]{1,10}$/;
+
+/** The name of a file at an address whose path has no file type (an API's download link): the last segment that names
+ *  an .h5ad or .h5, else the last one that isn't a serving word (`SERVE_SEGMENTS`), else the host; ".h5ad" added when
+ *  it has no file type (the file is read as an .h5ad). */
+export function fileNameOf(u: URL): string {
+  const base = meaningfulSegment(u);
+  return /\.(h5ad|h5)$/i.test(base) ? base : `${base}.h5ad`;
+}
+
+/** The segment that names what an address serves: the last one naming an .h5ad or .h5, else the last one that isn't a
+ *  serving word (`SERVE_SEGMENTS`), else the host. Decoded when it can be; "/" and "\" made "_". */
+function meaningfulSegment(u: URL): string {
+  const segs = u.pathname.split('/').filter(Boolean).map((seg) => {
+    try {
+      return decodeURIComponent(seg);
+    } catch {
+      return seg;
+    }
+  });
+  const rev = [...segs].reverse();
+  const base = rev.find((seg) => /\.(h5ad|h5)$/i.test(seg)) ?? rev.find((seg) => !SERVE_SEGMENTS.has(seg.toLowerCase())) ?? u.hostname;
+  return base.replace(/[\\/]/g, '_');
 }
 
 /** `?open=<https URL>`: an https address, else the refusal's words. An .h5ad or 10x .h5 file keeps its query (a
  *  download link's); a Zarr store (or maybe one) is its origin and path only, every key read under it. Its name: the
- *  path's last segment (the host for a bare host). */
+ *  path's last segment (the host for a bare host); maybe a Zarr store at a path with a serving word, one without a
+ *  file type named as a file (`fileNameOf`: ".h5ad" added). Maybe a Zarr store: also the whole address and a file name, for
+ *  when no store is found there (an API's download link: read as an .h5ad file). */
 export function parseOpenArg(value: string): OpenArg {
   const v = value.trim();
   let u: URL | null = null;
@@ -162,14 +233,187 @@ export function parseOpenArg(value: string): OpenArg {
   if (!u || u.protocol !== 'https:' || !u.hostname) return { kind: 'refuse', text: URL_ARGS_TEXT.onlyHttps };
   if (/\.(h5ad|h5)$/i.test(u.pathname)) return { kind: 'ok', url: u.href, name: lastSegment(u.pathname), host: u.host, format: 'file' };
   const format: OpenFormat = /\.zarr\/*$/i.test(u.pathname) ? 'zarr' : 'maybe-zarr';
-  return { kind: 'ok', url: `${u.origin}${u.pathname}`, name: lastSegment(u.pathname) || u.host, host: u.host, format };
+  const last = lastSegment(u.pathname);
+  // maybe a Zarr store: named by its last segment, unless the path has a serving word ("content", "download"), wherever
+  // it sits ("/abc/download", "/download/abc"), and that segment says how it is served or has no file type: then most
+  // likely an API's download link, a file, named as one (".h5ad" added). "/stores/atlas" keeps "atlas".
+  const served = u.pathname.split('/').some((seg) => SERVE_SEGMENTS.has(seg.toLowerCase()));
+  const name = format === 'maybe-zarr' && served && (SERVE_SEGMENTS.has(last.toLowerCase()) || !HAS_TYPE.test(last)) ? fileNameOf(u) : last || u.host;
+  const base = { kind: 'ok' as const, url: `${u.origin}${u.pathname}`, name, host: u.host, format };
+  return format === 'zarr' ? base : { ...base, fileUrl: u.href, fileName: fileNameOf(u) };
+}
+
+/** A link's download that failed (worker.ts download): in the link check's words, its host only, never the address
+ *  (a signed query, a token in its path). `status`: the HTTP status it answered; none: refused by the browser (a
+ *  redirect under a link, no CORS) or no answer. */
+export function linkDownloadError(url: string, status?: number): { type: 'LinkUnreachable'; message: string } {
+  let host = '';
+  try {
+    host = new URL(url).host;
+  } catch {
+    // not an address: no host to name
+  }
+  return { type: 'LinkUnreachable', message: URL_ARGS_TEXT.cantReach(host || 'the server', status ? `HTTP ${status}` : URL_ARGS_TEXT.blocked) };
+}
+
+// ---------------------------------------------------------------- the link's roles, title, basis, color
+
+/** A user's address (the URL tab; not the deploy's own example files), downloaded by the worker as it was checked
+ *  (picker headOrFirstByte): never with this site's cookies or address, past the cache. */
+export const PUBLIC_GET: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
+
+/** A link's address (`?open`): as PUBLIC_GET, and no redirect (a redirect to a private host would get past
+ *  linkHostRefusal); the checks (headOrFirstByte, checkZarr), the download and a Zarr's reads (the worker). */
+export const LINK_GET: RequestInit = { ...PUBLIC_GET, redirect: 'error' };
+
+/** A link's `.h5ad` download stops past this many bytes (TooLarge), whatever its HEAD said: Pyodide's memory (4 GiB)
+ *  can't hold more. */
+export const LINK_MAX_BYTES = 4 * 1024 ** 3;
+
+/** An `?open` address the reader would refuse (the embed's check: a public host name, not an IP literal, localhost,
+ *  a private-network suffix or a wildcard DNS service, no user or password): the refusal's words, else null. Before
+ *  any request. `blocked`: the deploy's hosts besides the reader's list. */
+export function linkHostRefusal(url: string, blocked: readonly string[] = []): string | null {
+  const c = checkAddress(url, blocked);
+  if (c.ok || c.why === 'not-zarr') return null;
+  return URL_ARGS_TEXT.blockedHost(c.host || url);
+}
+
+/** A whole link longer than this is refused (the portal checks its links against it). */
+export const LINK_MAX = 8000;
+/** A title's characters (more are cut). */
+export const TITLE_MAX = 200;
+/** A layer name's characters in `roles`, a basis's or color's. */
+export const NAME_MAX = 256;
+/** Entries in `roles`. */
+export const ROLES_MAX = 64;
+/** The role names a link may use (the app's: Raw counts, Log-normalized, Scaled, Ignore). */
+export const LINK_ROLES = ['counts', 'lognorm', 'scaled', 'ignore'] as const;
+export type LinkRole = (typeof LINK_ROLES)[number];
+
+/** One dataset of a link: `open` and the `roles` / `title` that follow it (before the next `open`). */
+export interface OpenRequest {
+  open: string;
+  /** `roles=X:lognorm,raw:counts`, in the link's order; null: none, or not valid (`notes` says why) */
+  roles: [string, LinkRole][] | null;
+  /** plain text, at most TITLE_MAX characters; null: none */
+  title: string | null;
+}
+
+/** Plain text: control characters and runs of white space made one space, trimmed. */
+const plain = (v: string) =>
+  v
+    .replace(/\p{Cf}+/gu, '') // format characters: bidi overrides and isolates, zero-width, BOM
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** `roles`: `layer:role` pairs, comma-separated (the layer name is what comes before the last colon). Null when any
+ *  pair is malformed, a role isn't the app's, a layer comes twice, more than one is Raw counts, or there are more than
+ *  ROLES_MAX pairs or a name longer than NAME_MAX. */
+export function parseRoles(value: string): [string, LinkRole][] | null {
+  const out: [string, LinkRole][] = [];
+  const parts = value.split(',');
+  if (parts.length > ROLES_MAX) return null;
+  for (const part of parts) {
+    const i = part.lastIndexOf(':');
+    if (i <= 0) return null;
+    const layer = part.slice(0, i).trim();
+    const role = part.slice(i + 1).trim().toLowerCase();
+    if (!layer || layer.length > NAME_MAX || plain(layer) !== layer || !(LINK_ROLES as readonly string[]).includes(role)) return null;
+    if (out.some(([l]) => l === layer)) return null;
+    out.push([layer, role as LinkRole]);
+  }
+  if (out.filter(([, r]) => r === 'counts').length > 1) return null;
+  return out;
+}
+
+/** `title`: plain text, cut to TITLE_MAX characters; null when empty. Never markup: shown as text. */
+export function parseTitle(value: string): string | null {
+  const t = [...plain(value)].slice(0, TITLE_MAX).join('').trim();
+  return t || null;
+}
+
+/** `basis`, `color`: a plain name of at most NAME_MAX characters, else null (ignored). */
+export function parseName(value: string | null): string | null {
+  if (value === null) return null;
+  const t = value.trim();
+  return t && t.length <= NAME_MAX && plain(t) === t ? t : null;
+}
+
+/** The dataset arguments of a link, read in order: each `open` gathers the `roles` and `title` after it (the first of
+ *  each; before any `open` they are dropped); `basis` and `color` (the first plot) and `then` (a hint for later, e.g.
+ *  `merge`) are the link's. Only the first `open` opens for now (the dialog says how many there were). `refuse`: the
+ *  whole link is refused (longer than LINK_MAX). `ignored`: the parameters dropped for the dataset that opens (not
+ *  valid, or `roles` before any `open`), in the order roles, basis, color: one note once it is open. `notes`: what was
+ *  dropped and why (the log and tests). */
+export interface LinkArgs {
+  opens: OpenRequest[];
+  basis: string | null;
+  color: string | null;
+  then: string | null;
+  refuse: string | null;
+  ignored: string[];
+  notes: string[];
+}
+
+export function readLinkArgs(search: string, linkLength = search.length): LinkArgs {
+  const q = new URLSearchParams(search);
+  const opens: OpenRequest[] = [];
+  const notes: string[] = [];
+  const bad = new Set<string>();
+  let cur: (OpenRequest & { had: Set<string> }) | null = null;
+  for (const [k, v] of q) {
+    if (k === 'open') {
+      cur = { open: v, roles: null, title: null, had: new Set() };
+      opens.push(cur);
+    } else if (k === 'roles' || k === 'title') {
+      if (!cur) {
+        notes.push(`${k} before open: dropped`);
+        if (k === 'roles') bad.add(k);
+        continue;
+      }
+      if (cur.had.has(k)) {
+        notes.push(`${k} twice: the first kept`);
+        continue;
+      }
+      cur.had.add(k);
+      if (k === 'roles') {
+        cur.roles = parseRoles(v);
+        if (!cur.roles) {
+          notes.push('roles not valid: dropped');
+          if (cur === opens[0]) bad.add(k);
+        }
+      } else cur.title = parseTitle(v);
+    }
+  }
+  const basis = parseName(q.get('basis'));
+  const color = parseName(q.get('color'));
+  for (const [k, v] of [['basis', basis], ['color', color]] as const)
+    if (q.has(k) && v === null) {
+      notes.push(`${k} not valid: dropped`);
+      bad.add(k);
+    }
+  if (opens.length > 1) notes.push(`${opens.length} datasets: the first opens`);
+  return {
+    opens: opens.map(({ open, roles, title }) => ({ open, roles, title })),
+    basis,
+    color,
+    then: parseName(q.get('then')),
+    refuse: linkLength > LINK_MAX ? URL_ARGS_TEXT.tooLong : null,
+    ignored: ['roles', 'basis', 'color'].filter((k) => bad.has(k)),
+    notes,
+  };
 }
 
 // ---------------------------------------------------------------- reading the address
 
 export interface AddressArgs {
-  /** `?open=`'s value, null when absent or overruled by `?demo=` */
+  /** `?open=`'s value (the first), null when absent or overruled by `?demo=` */
   open: string | null;
+  /** the dataset arguments (`open` with its `roles` and `title`, `basis`, `color`, `then`); null when `?open` is absent
+   *  or overruled by `?demo=` */
+  link: LinkArgs | null;
   /** `?server=`'s value, null when absent */
   server: string | null;
   /** the query left once the arguments read here are gone ("" or "?…"); `demo` stays for its own reader */
@@ -182,16 +426,18 @@ export interface AddressArgs {
  * comes before `?open`'s; a view link (`#v=1&view=…`) applies after the dataset opens. A top-level `token` goes with
  * `?server` and is never read.
  */
-export function readAddressArgs(search: string): AddressArgs {
+export function readAddressArgs(search: string, linkLength = search.length): AddressArgs {
   const q = new URLSearchParams(search);
   const demo = q.has('demo');
   const open = q.has('open') ? (q.get('open') ?? '') : null;
   const server = q.has('server') ? (q.get('server') ?? '') : null;
-  q.delete('open');
+  const link = open !== null && !demo ? readLinkArgs(search, linkLength) : null;
+  // the dataset arguments go with ?open (read or dropped with it)
+  if (open !== null) for (const k of ['open', 'roles', 'title', 'basis', 'color', 'then']) q.delete(k);
   if (server !== null) {
     q.delete('server');
     q.delete('token');
   }
   const rest = q.toString();
-  return { open: demo ? null : open, server, rest: rest ? `?${rest}` : '' };
+  return { open: demo ? null : open, link, server, rest: rest ? `?${rest}` : '' };
 }

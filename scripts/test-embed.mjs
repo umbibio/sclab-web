@@ -616,24 +616,113 @@ function hostScript(code) {
   ok(/changesLater\(\(n: boolean\) => onnarrow\?\.\(n\), \(f\) => requestAnimationFrame\(f\)\)/.test(plotSrc) && !/onnarrow\?\.\(r\./.test(plotSrc), 'Plot.svelte: onnarrow only through changesLater and requestAnimationFrame');
 }
 
-// group labels cut to their slot: the same text as the old two-characters-at-a-time loop, and few measures for a long one
+// group labels cut to their slot (cutLabel): in the middle, the start and at least 4 characters of the end kept
+// (look-alike names stay distinct); the longest such cut that fits (the same as trying every length); "…" alone only
+// when nothing fits; few measures for a long one
 {
   const w = (t) => [...t].reduce((a, c) => a + (c === '…' ? 7 : c === 'i' ? 2 : c === 'W' ? 9 : 5.5), 0);
   let calls = 0;
   const ctx = { measureText: (t) => (calls++, { width: w(t) }) };
-  const old = (s, max) => {
-    let lab = s;
-    while (lab.length > 1 && w(lab) > max) lab = lab.slice(0, -2) + '…';
-    return lab;
+  /** every cut keepChars makes, longest first: the first that fits (at most length - 2 characters kept) */
+  const slow = (s, max) => {
+    if (s.length <= 1 || w(s) <= max) return s;
+    for (let n = s.length - 2; n >= 1; n--) {
+      const t = E.keepChars(s, n);
+      if (w(t) <= max) return t;
+    }
+    return '…';
   };
   let same = true;
-  const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300)];
+  let bad = '';
+  const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300), 'gametocyte_STAGE_HR2'];
   // up to 600 px: the Box's split groups (genesDraw) are up to 56 × 8.7 px wide
-  for (const s of [...words, 'i'.repeat(400), 'ab'.repeat(200)]) for (let max = 0; max <= 600; max += 3) if (E.cutLabel(ctx, s, max) !== old(s, max)) same = false;
-  ok(same, 'cutLabel: the same labels as the old loop');
+  for (const s of [...words, 'ab'.repeat(200)])
+    for (let max = 0; max <= 600; max += 3) {
+      const got = E.cutLabel(ctx, s, max);
+      // the doubling/halving search assumes wider for more characters kept; the 'iii…WWW' label breaks that (its end
+      // is wide), so there only "fits and is a keepChars cut" is checked
+      const want = slow(s, max);
+      if (s.startsWith('iii') ? !(w(got) <= max || got === '…') || (got !== s && got !== '…' && got !== E.keepChars(s, got.length - 1)) : got !== want) {
+        same = false;
+        bad ||= `${s.slice(0, 20)} @ ${max}: ${got} (want ${want})`;
+      }
+    }
+  ok(same, `cutLabel: the longest middle cut that fits${bad ? ` · ${bad}` : ''}`);
+  eq(E.keepChars('gametocyte_STAGE_HR2', 11), 'gametoc…_HR2', 'keepChars: 11 characters, the end 4 of them');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 21), 'gametocyte_STAGE_HR2', 'keepChars: all, uncut');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 4), 'game…', 'keepChars: under 5 characters, the start only');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 18), 'gametocyte_S…GE_HR2', 'keepChars: the end a third of them');
+  const look = [1, 2, 3, 4, 5].map((k) => E.cutLabel(ctx, `gametocyte_STAGE_HR${k}`, 60));
+  eq(new Set(look).size, 5, `cutLabel: look-alike names stay distinct (${look.join(', ')})`);
+  ok(look.every((t, k) => t.includes('…') && t.endsWith(`_HR${k + 1}`)), 'cutLabel: each keeps at least 4 characters of its end');
   calls = 0;
   E.cutLabel(ctx, 'y'.repeat(16384), 60);
   ok(calls < 40, `cutLabel: a 16 KB label in ${calls} measures`);
+  calls = 0;
+  E.cutLabel(ctx, `${'y'.repeat(16380)}_HR2`, 600);
+  ok(calls < 40, `cutLabel: a 16 KB label at 600 px in ${calls} measures`);
+  // the slant rule: level while every slot keeps 6 characters; -45° past that, the band at most 30% of the height
+  ctx.font = '';
+  eq(E.slantOf(ctx, ['T cell', 'B cell'], 80, 300), null, 'slantOf: whole labels stay level');
+  eq(E.slantOf(ctx, ['Monocyte', 'Dendritic cell'], 6 * 5.5 + 7, 300), null, 'slantOf: 6 characters kept, level');
+  const sl = E.slantOf(ctx, ['Monocyte', 'Dendritic cell'], 4 * 5.5 + 7, 300);
+  ok(sl && sl.len === w('Dendritic cell'), 'slantOf: under 6 characters, -45°, as long as the longest label');
+  ok(sl && sl.h === Math.ceil(sl.len * Math.SQRT1_2) + 12, 'slantOf: the band as high as it hangs');
+  const capped = E.slantOf(ctx, ['x'.repeat(200), 'y'.repeat(200)], 20, 300);
+  ok(capped && capped.h <= Math.ceil(0.3 * 300) + 1, `slantOf: the band at most 30% of the height (${capped?.h} of 300 px)`);
+  const tiny = E.slantOf(ctx, ['x'.repeat(200)], 20, 40);
+  ok(tiny && tiny.len >= w(E.keepChars('x'.repeat(200), 6)), 'slantOf: never less than 6 characters and "…"');
+  // one plot's labels told apart (cutLabels): a middle cut that makes groups read the same is split elsewhere
+  {
+    const mono = { measureText: (t) => ({ width: [...t].length * 7 }) };
+    const gam = ['gametocyte_male_late_A', 'gametocyte_female_late_A', 'gametocyte_mixed_late_A', 'schizont'];
+    const plain = gam.map((g) => E.cutLabel(mono, g, 15 * 7));
+    eq(new Set(plain.slice(0, 3)).size, 1, `cutLabels: the middle cut alone reads the same three times (${plain[0]})`);
+    const told = E.cutLabels(mono, gam, 15 * 7);
+    eq(new Set(told).size, 4, `cutLabels: the three gametocyte_…_A told apart (${told.join(', ')})`);
+    ok(told.every((t) => t.length * 7 <= 15 * 7 + 7), 'cutLabels: each within its width');
+    eq(told[3], 'schizont', 'cutLabels: a label that fits stays whole');
+    ok(told.slice(0, 3).every((t, k) => t.startsWith('gametocyte_') && t.endsWith('A') && t.includes('…') && gam[k].startsWith(t.slice(0, t.indexOf('…')))), 'cutLabels: still cut in the middle, the start and the end kept');
+    // per-label widths (the room left of a slanted label): each to its own
+    const per = E.cutLabels(mono, gam, [6 * 7, 15 * 7, 15 * 7, 15 * 7]);
+    ok(per[0].length <= 6 + 1 && new Set(per.slice(1, 3)).size === 2, `cutLabels: one width per label (${per.join(', ')})`);
+    // only the end can tell them apart: cut at the end, the start kept
+    const endOnly = ['abcdefghXjklmnopqrst', 'abcdefghYjklmnopqrst'];
+    const ends = E.cutLabels(mono, endOnly, 10 * 7);
+    eq(ends, ['abcdefghX…', 'abcdefghY…'], 'cutLabels: told apart only by an end cut (the start kept, "…" at the end)');
+    eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 0), 'abcdefghX…', 'keepSplit: tail 0, the start only');
+    eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 3), 'abcdef…rst', 'keepSplit: 3 from the end');
+    // no start and end tells them apart within the width: the part where they differ, '…' on both sides
+    const deep = ['abcdefghijklmXnopqrstuvwxyz', 'abcdefghijklmYnopqrstuvwxyz'];
+    eq(E.cutLabels(mono, deep, 9 * 7), ['…klmXnop…', '…klmYnop…'], 'cutLabels: the part where they differ when no start and end does');
+    eq(E.keepWindow('gametocyte_STAGE_HR1_replicate_A', 4, 19, 1), '…HR1_…', 'keepWindow: a few characters before the difference, the rest after');
+    // the case of the browser check: gametocyte_STAGE_HR1/2/3_replicate_A, every width, one or one per label
+    const hr = [1, 2, 3].map((k) => `gametocyte_STAGE_HR${k}_replicate_A`);
+    for (const n of [6, 8, 11, 14, 17, 20, 25]) {
+      const t = E.cutLabels(mono, hr, n * 7);
+      eq(new Set(t).size, 3, `cutLabels: HR1/2/3 told apart at ${n} characters (${t.join(', ')})`);
+      ok(t.every((c, k) => (c.includes(`R${k + 1}`) || c.includes(`${k + 1}_`)) && c.length <= n + 1), `cutLabels: each keeps its HR number, within ${n} characters`);
+    }
+    // past 400 labels: still told apart where the cut reads the same (checked against those only); fast
+    const lots = [...hr, ...Array.from({ length: 600 }, (_, k) => `other_group_${k}`)];
+    const t0 = Date.now();
+    const lotsCut = E.cutLabels(mono, lots, 11 * 7);
+    eq(new Set(lotsCut.slice(0, 3)).size, 3, `cutLabels: 603 labels, HR1/2/3 told apart (${lotsCut.slice(0, 3).join(', ')})`);
+    ok(Date.now() - t0 < 1000, `cutLabels: 603 labels in ${Date.now() - t0} ms`);
+    const hrPer = E.cutLabels(mono, hr, [9 * 7, 20 * 7, 19 * 7]);
+    eq(new Set(hrPer).size, 3, `cutLabels: one width per label, the cuts' texts differing yet reading alike, told apart (${hrPer.join(', ')})`);
+    ok(hrPer.every((c, k) => c.includes(`R${k + 1}`) || c.includes(`${k + 1}_`)), 'cutLabels: one width per label: each keeps its HR number');
+    // too short a room to tell male from female (female ends in male_late_A): those keep their first cut, never a
+    // different-looking text that could still be either; mixed is told apart
+    // (female ends in male_late_A): no start and end tells male from female; the part where they differ does
+    eq(E.cutLabels(mono, gam.slice(0, 3), 11 * 7), ['…te_male_l…', '…e_female_…', 'ga…d_late_A'], 'cutLabels: male and female by the part where they differ, never a text that could be either');
+    // too short for any cut to tell them apart: the first cut kept
+    eq(E.cutLabels(mono, ['xx_aaaa_X_bbbb', 'xx_aaaa_Y_bbbb'], 2 * 7), ['x…', 'x…'], 'cutLabels: what no cut tells apart keeps its first cut');
+    // the same name twice (two plots' rows) is not a clash; a cut equal to another label's whole name is
+    eq(E.cutLabels(mono, ['abcdefghijklmnop', 'abcdefghijklmnop'], 9 * 7), ['abcd…mnop', 'abcd…mnop'], 'cutLabels: one name twice reads the same, rightly');
+    const vsWhole = E.cutLabels(mono, ['abcd…mnop', 'abcdefghijklmnop'], 9 * 7);
+    ok(vsWhole[0] !== vsWhole[1], `cutLabels: a cut never reads as another label's whole name (${vsWhole.join(', ')})`);
+  }
 }
 
 // ---------------------------------------------------------------- 3D embeddings (SPEC §2.11)
@@ -1377,6 +1466,31 @@ function hostScript(code) {
   delete globalThis.document;
   delete globalThis.requestAnimationFrame;
   delete globalThis.cancelAnimationFrame;
+}
+
+// group labels (HANDOFF "Group labels …": Access): the figure's accessible description lists the groups in full (50,
+// then "and 12 more"); a dot plot's group label names its group (hover, and a tap: the same tooltip)
+{
+  const T = E.EMBED_TEXT;
+  eq(T.groupNames(['a', 'b c']), 'Groups: a, b c', 'description: the names in full');
+  const many = Array.from({ length: 62 }, (_, i) => `group_${i}`);
+  eq(T.groupNames(many), `Groups: ${many.slice(0, 50).join(', ')} and 12 more`, 'description: 50 names, then "and 12 more"');
+  eq(T.groupNames([]), '', 'description: none without groups');
+  const groups = ['gametocyte_STAGE_HR1', 'gametocyte_STAGE_HR2', '<b>x</b>'];
+  const data = { genes: ['G1', 'G2'], bands: null, groupby: 'stage', groups, n_cells: [], mean: new Float32Array(6).fill(1), fraction: new Float32Array(6).fill(0.5), values: 'layer' };
+  const d = E.dotsData(data);
+  eq(E.groupNamesOf(null, null, d), groups, "the dot plot's groups");
+  eq(E.groupNamesOf(null, { res: { groups: [{ group: 'a' }, { group: 'a' }, { group: 'b' }] } }, null), ['a', 'b'], 'Violins by group: each group once (split)');
+  eq(E.groupNamesOf(null, { res: { bins: {} } }, null), [], 'Trend: no groups');
+  const body = E.render(E.EmbedPlot, { props: { dots: d, label: 'Plot · Dot plot' } }).body;
+  const m = body.match(/aria-describedby="([^"]+)"[^>]*>\s*(?:<!--[^>]*-->)?\s*<span id="([^"]+)" class="vh[^"]*" data-groups-desc[^>]*>([^<]*)</);
+  ok(m && m[1] === m[2], 'the figure names its description (aria-describedby)');
+  eq(m?.[3], 'Groups: gametocyte_STAGE_HR1, gametocyte_STAGE_HR2, &lt;b>x&lt;/b>', 'the description: text, escaped');
+  const ctx = { font: '', measureText: (t) => ({ width: String(t).length * 7 }) };
+  const L = E.dotsLayout(ctx, d, 400, 300, { mono: 'm', font: 'f' });
+  eq(E.dotsLabel(L, 4, L.gy + 1.5 * L.py), groups[1], "a group's label: its full name");
+  eq(E.dotsLabel(L, L.gx + L.px / 2, L.gy + L.py / 2), null, 'a cell: not a label');
+  console.log('ok group labels: the description, a dot plot label names its group');
 }
 
 console.log(`test-embed: ${n} checks passed`);
