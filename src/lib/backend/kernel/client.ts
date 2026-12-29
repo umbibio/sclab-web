@@ -106,6 +106,14 @@ const urlName = (url: string) => {
   }
 };
 
+/** plugins.reload is refused while one of these calls is pending (the kernel would only run it after them). */
+const HOLDS_RELOAD: Record<string, string> = {
+  'step.run': 'Unavailable while a step runs',
+  'step.action': 'Unavailable while a step runs',
+  'session.replay': 'Unavailable while a step runs',
+  'packages.install': 'Waiting for the install',
+};
+
 const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `Not available with a kernel yet: ${what}` });
 
 const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'No browser storage with a kernel' };
@@ -609,6 +617,10 @@ export class KernelBackend implements Backend {
     const what = UNSUPPORTED[method];
     const p = params as Record<string, unknown>;
     if (what) return Promise.reject(unsupported(what));
+    if (method === 'plugins.reload') {
+      const held = [...this.pending.values()].map((c) => HOLDS_RELOAD[c.method ?? '']).find(Boolean);
+      if (held) return Promise.reject(new BackendError({ type: 'Busy', message: held }));
+    }
     // Save to S3: the kernel writes and uploads, this browser signs
     if (method === 's3.save') return this.s3Save(params as ParamsOf<'s3.save'>, opts) as Promise<ResultOf<M>>;
     if (method === 's3.resume') return this.s3Resume((params as ParamsOf<'s3.resume'>).job, opts) as Promise<ResultOf<M>>;

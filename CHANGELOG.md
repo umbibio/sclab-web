@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Self-hosted builds: `npm run build:pyodide` takes extra local wheels (`--extra-wheel`, `SCLAB_EXTRA_WHEELS`), so plugins load in the browser at boot.
 - Periodic genes step: cosinor fits along a periodic pseudotime, with Profile, Peak times and gene tags you can use wherever genes are chosen.
 - PCA tools: component variance, loadings, column associations and enrichment per pole.
 - PC subsets: save sets of components and use them in Neighbors, Integration and Guided Pseudotime.

@@ -42,6 +42,8 @@ UNSUPPORTED = frozenset(
         "dataset.export_h5ad",
         "dataset.export_zarr",
         "dataset.stage",
+        # the browser host's: in a kernel it would replace the features packages.install may install (pkginstall)
+        "packages.offer",
         "result.xlsx_write",
     }
 )

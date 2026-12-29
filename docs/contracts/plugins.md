@@ -170,10 +170,89 @@ counts layer arrives as the variable name `counts_layer`, which the script defin
 
 | Backend | |
 |---|---|
-| Jupyter kernel | `pip install` your package into the kernel's environment and restart the kernel |
-| Browser (Pyodide) | only if your package and all its dependencies have Pyodide (wasm) builds, and the build bundles it: not available to users today |
+| Jupyter kernel | install your package into the kernel's environment (from a terminal, or the app: below), then reload the plugins or restart the kernel |
+| Browser (Pyodide) | only if your package and all its dependencies have Pyodide (wasm) builds or are pure Python, and the build bundles it (below): the hosted app bundles none |
 
 CellTypist is kernel only: it needs scanpy (numba, llvmlite) and leidenalg, which have no Pyodide 314 builds.
+
+### Installing on a kernel from the app
+
+`packages.plan` / `packages.install` with `{packages: [requirement]}` (the protocol; the UI is not built yet), into the
+kernel's environment with its own package manager (kernel-backends.md, "Package installs"). One requirement per call:
+
+| Form | |
+|---|---|
+| `name`, `name>=1,<2`, `name[extra]` | PEP 508; `name @ url` with an `https:`, `git+https:` or `file:` URL |
+| `git+https://host/repo[@ref][#egg=name&subdirectory=dir]` | |
+| `https://…/x-1.0-py3-none-any.whl`, `…/x-1.0.tar.gz` | a wheel or source archive (`.zip`, `.tar.bz2` … too) |
+| `./folder`, `/abs/folder`, `~/folder`, `file:///…`, a local wheel or archive | relative paths start at the server's root folder |
+| `-e ./folder` | editable: you edit the folder, then reload |
+
+`-e` (before a folder) is the only option: no `--index-url`, no other flag, no `http:` or `git+ssh:`. A URL has no
+spaces, quotes, backticks, `<`, `>` or backslashes (percent-encode them), and `#egg=` is a package name. The same URL
+rule holds for a requirement one of sclab's features names. pixi takes names and `name @ url` only: a path's name comes
+from its `pyproject.toml` or file name, a URL's from a wheel or `name-version` file name or `#egg=`; otherwise the plan
+refuses (`unsupported`).
+
+**Redacted**: in a URL, the `user:password@` part shows as `***@` and the query string as `?***`, in the plan's
+`command` and `packages`, the progress label, the log lines and error messages (a query the manager prints without its
+host too). Nothing else is: not the host, the path, the revision or the `#fragment`, so don't put a secret there. The
+manager gets the URL as typed, and may record it (pixi in its manifest, pip and uv in the installed package's
+`direct_url.json`).
+
+git, when the manager runs it, fetches over `https` only, submodules included (a local path only where the manager
+names it itself, never as a submodule): `GIT_CONFIG_PARAMETERS` sets `protocol.*.allow` (replacing an inherited one),
+and `GIT_ALLOW_PROTOCOL` and `GIT_CONFIG_COUNT` / `KEY_*` / `VALUE_*` are removed from the manager's environment. One
+way to widen this remains: a remote helper the server user's git config allows by name (`protocol.<helper>.allow`, with
+`git-remote-<helper>` on the PATH) can still be used.
+
+A custom requirement runs that package's code with the kernel's rights. A server's admin turns these installs off with
+`SCLAB_WEB_NO_CUSTOM_INSTALLS=1` in the kernels' environment (a JupyterHub: the spawner's environment): `env.info`
+says `custom_installs: false`, plan refuses with `disabled`, nothing runs. sclab's own features still install (a kernel
+takes their packages from sclab itself: `packages.offer`, the browser host's, fails there with `Unsupported`), and
+reload still works. It is not a security boundary: whoever can run code in the kernel can run pip there.
+
+A successful custom install reloads the plugins, and its result says what arrived: `dist: {name, version, editable,
+entry_points, steps, error}` (`entry_points` [] means the package has no plugin) and `reload` (below). `restart` lists
+the other changed packages the kernel had imported already, and a plugin's own when it has compiled modules.
+
+### Reloading on a kernel
+
+`plugins.reload` (no params; kernel only) loads the plugins again without restarting:
+
+1. takes out what each registered with sclab (steps, workflows, readers, citations, resources, plot presets, viewers,
+   code generators);
+2. drops its modules from `sys.modules`: the packages its distribution installed, the entry point's, and, for an
+   editable install, whatever was imported from its folder. Never sclab's, sclab-web's or the standard library's; of a
+   package other distributions share (a namespace), only its own files; compiled modules stay;
+3. discovers the entry points again (new installs show up, uninstalled ones are gone) and loads them;
+4. rebuilds the steps of every dataset in memory. Data and History stay; a dataset on a plugin's workflow takes its
+   new version.
+
+Result: `{plugins, n_plugins, n_steps, n_failed, failed: [{name, package, error}], steps_added, steps_removed,
+steps_changed, readers}`, each step `{name, title, category, description, plugin, package}`; changed means another
+schema, version or source. It fails with type `Busy` while a step or an install runs. The kernel's interrupt is held off
+and dropped while it runs (a half-done reload would leave steps half built): a plugin whose import hangs needs a kernel
+restart. With an sclab whose registries can't be read, plugins still load and reload, but their readers, workflows and
+other registrations are not taken out first. History keeps the runs of a
+removed step; replaying one fails ("not a step of this dashboard", nothing applied).
+
+What a reload does not renew: a library your plugin imports (edit your plugin's own modules, or restart), objects a
+notebook in the kernel holds, a package installed by a custom `.pth` mechanism other than `pip install -e`'s. Keep
+state in your modules (not in another package's globals) so that a reload starts it over.
+
+### Extra wheels in a self-hosted browser build
+
+```bash
+npm run build:pyodide -- --extra-wheel dist/my_plugin-1.0-py3-none-any.whl     # repeat for more
+SCLAB_EXTRA_WHEELS=/path/a.whl,/path/b.whl npm run build:pyodide
+```
+
+The wheels are copied into `public/pyodide/`, listed with their sha256 in `sclab-lock.json` (and in `manifest.json`
+`extra_wheels`) and loaded at boot, so their plugins are found like any installed one. Only `py3-none-any` wheels and
+Pyodide / Emscripten wasm ones are accepted. Their dependencies come from the Pyodide distribution or PyPI (pure
+Python) at build time; don't depend on sclab-web. To check the bundle: `npm run smoke:plugins` (another folder:
+`SCLAB_PYODIDE_DIR=…`).
 
 Settings → Packages → Plugins lists every plugin found: its steps, its version, Loaded or Failed with the error, and
 the packages its steps miss (`needs`, see section 4). With none installed it reads "No plugins installed".

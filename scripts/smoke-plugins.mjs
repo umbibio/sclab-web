@@ -10,13 +10,16 @@
 // type (env.info readers.labels), staged into MEMFS as the worker does, inspected and opened in full. Synthetic data only.
 //
 //   node scripts/smoke-plugins.mjs
+//
+// SCLAB_PYODIDE_DIR: another bundle than public/pyodide/, e.g. one built with --extra-wheel: each extra wheel is then
+// checked as a plugin found and loaded.
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rpcReply } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const base = join(root, 'public/pyodide') + '/';
+const base = resolve(process.env.SCLAB_PYODIDE_DIR ?? join(root, 'public/pyodide')) + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
 const check = (ok, what) => {
   if (!ok) throw new Error(`FAILED: ${what}`);
@@ -162,7 +165,14 @@ check(JSON.stringify(byName.wasmplug.steps.slice(0, 2)) === JSON.stringify([{ na
 check(env.readers?.table.includes('.uppertab') && env.readers.table.includes('.csv') && env.readers.adata.includes('.h5ad'), "env.info readers: sclab's and the plugin's table type");
 check(env.readers.adata.at(-1) === '.fakecsv' && JSON.stringify(env.readers.labels) === JSON.stringify({ '.fakecsv': 'Fake CSV .fakecsv · wasm-plug' }), "env.info readers: the plugin's dataset type, named");
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
-check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
+const extra = manifest.extra_wheels ?? [];
+for (const w of extra) {
+  const p = env.plugins.find((q) => q.package?.toLowerCase().replace(/[-_.]+/g, '-') === w.name);
+  check(p && p.error === null && p.version === w.version && p.steps.length > 0, `the extra wheel ${w.file_name}: a plugin, loaded (${p?.steps.map((s) => s.title).join(', ')})`);
+}
+check((await call('packages.list')).plugins.length === 2 + extra.length, 'packages.list lists them');
+const browserReload = JSON.parse(await rpcReply(py, 'plugins.reload', {}));
+check(!browserReload.ok && browserReload.error.type === 'KernelOnly' && env.custom_installs === undefined, 'plugins.reload in the browser: kernel only');
 
 py.runPython(`
 import anndata as ad, numpy as np, pandas as pd
@@ -255,8 +265,9 @@ const finfo = await call('dataset.inspect', { path: '/data/cells.fakecsv' });
 check(finfo.format === 'plugin' && finfo.format_label === 'Fake CSV .fakecsv · wasm-plug' && finfo.n_obs === null && !finfo.can_cap_barcodes, "dataset.inspect: the plugin's type, named (the size check's Format)");
 const fopen = await call('dataset.open', { path: '/data/cells.fakecsv', name: 'cells.fakecsv', workflow: 'standard' });
 check(fopen.n_obs === 40 && fopen.n_vars === 8 && fopen.lazy === false && fopen.name === 'cells.fakecsv', 'dataset.open: read in full by its reader (not view only)');
-const fqc = await call('step.run', { step: 'qc', params: {} });
-check(fqc.entry.status === 'success', 'a step runs on it');
+// (8 genes: QC's defaults would leave no cell. Cells 0, 5, … have no counts, so 32 of the 40 are kept)
+const fqc = await call('step.run', { step: 'qc', params: { min_counts: 1, min_genes: 1 } });
+check(fqc.entry.status === 'success' && fqc.summary.n_obs === 32, 'a step runs on it');
 check((await call('session.code')).code.includes('cells.fakecsv'), 'the generated code reads it by its name');
 py.FS.writeFile('/data/cells.unknowncsv', new TextEncoder().encode(fcsv));
 const unk = JSON.parse(await rpcReply(py, 'dataset.open', { path: '/data/cells.unknowncsv', name: 'cells.unknowncsv' }));

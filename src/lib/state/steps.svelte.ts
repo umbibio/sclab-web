@@ -1055,10 +1055,12 @@ class Steps {
 
   // ---------------------------------------------------------------- loading
 
-  /** Load steps and every panel for the open dataset, the workflows, and its results. Keeps form values the user changed. */
-  async load() {
+  /** Load steps and every panel for the open dataset, the workflows, and its results. Keeps form values the user changed.
+   *  `changed`: steps a plugin reload changed; the values of params they no longer have are forgotten. */
+  async load(changed: string[] = []) {
     const [list] = await Promise.all([runtime.backend.call('steps.list', {}), workflows.load()]);
     this.setList(list);
+    this.forgetGoneParams(changed);
     void packages.refresh(); // `used_by` follows the open dataset
     this.runs = this.historyRuns();
     await this.refreshAll();
@@ -1069,6 +1071,18 @@ class Steps {
       const row = this.row;
       const next = row.find((i) => this.status(i.key) === 'ready') ?? row[0] ?? this.items[0];
       this.sel = next?.key ?? '';
+    }
+  }
+
+  private forgetGoneParams(steps: string[]) {
+    for (const i of this.items) {
+      if (!steps.includes(i.step.name)) continue;
+      const names = new Set(i.step.params.map((p) => p.name));
+      for (const k of Object.keys(this.values[i.key] ?? {})) {
+        if (names.has(k)) continue;
+        delete this.values[i.key][k];
+        this.touched.get(i.key)?.delete(k);
+      }
     }
   }
 
