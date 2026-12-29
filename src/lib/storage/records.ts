@@ -92,6 +92,9 @@ export interface DatasetEntry {
   copyLost?: boolean;
   /** its source file can't be read any more */
   sourceMissing?: boolean;
+  /** it was first seen as a file dropped by hand into this folder (its name then): its Source while it has none of its
+   *  own, wherever its copy goes */
+  addedOutside?: string;
   /** ms since epoch */
   openedAt: number;
   lineage: LineageRecord;
@@ -121,6 +124,9 @@ export interface DatasetEntry {
   /** the publish checklist as last read (Info shows it while not open) */
   checklist?: import('../datasetInfo').CheckItem[];
 }
+
+/** The longest folder name kept in `addedOutside` (a longer one read back is dropped). */
+const FOLDER_NAME_MAX = 200;
 
 // ------------------------------------------------------------------ sources
 
@@ -368,6 +374,7 @@ export function readEntry(x: unknown): DatasetEntry | null {
     copy: e.copy && typeof e.copy.id === 'string' ? e.copy : null,
     ...(e.copyLost ? { copyLost: true } : {}),
     ...(e.sourceMissing ? { sourceMissing: true } : {}),
+    ...(typeof e.addedOutside === 'string' && e.addedOutside && e.addedOutside.length <= FOLDER_NAME_MAX ? { addedOutside: e.addedOutside } : {}),
     openedAt: Number(e.openedAt) || 0,
     lineage,
     info: e.info && typeof e.info === 'object' ? e.info : null,
@@ -421,13 +428,16 @@ export function mergeRecords(here: DatasetEntry[], incoming: DatasetEntry[], mod
 // ------------------------------------------------------------------ migration
 
 /** Browser copies stored before records (or whose entry is gone) become Stored entries: their record's name, shape,
- *  source label and date; nothing is deleted. `mint`: the lineage record of each (lineage.onLoad). */
-export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: (c: StoredCopy) => LineageRecord, folder = ''): DatasetEntry[] {
+ *  source label and date; nothing is deleted. `mint`: the lineage record of each (lineage.onLoad). A dropped file's
+ *  entry takes `folderName` as `addedOutside`; a copy of one (the same id in the other place) takes the other's. */
+export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: (c: StoredCopy) => LineageRecord, folder = '', folderName = ''): DatasetEntry[] {
   const out: DatasetEntry[] = [];
   for (const c of copies) {
     // an entry of this copy: the same id in the same place (both places may hold a copy of one id: two entries)
     if (here.some((e) => e.copy?.id === c.id && (c.place === 'folder' ? e.copy.place === 'folder' && e.copy.folder === folder : e.copy.place !== 'folder'))) continue;
     const lineage = mint(c);
+    const others = here.filter((e) => e.copy?.id === c.id && e.addedOutside);
+    const addedOutside = c.adopted ? folderName.slice(0, FOLDER_NAME_MAX) : (others.find((e) => e.copy?.folder === folder) ?? others.at(-1))?.addedOutside;
     const src = c.source ? { kind: (['file', 'dir', 'mtx', 'url', 's3', 'server'].includes(c.source.kind) ? c.source.kind : 'file') as EntrySource['kind'], label: c.source.label } : null;
     out.push({
       v: 1,
@@ -435,6 +445,7 @@ export function migrateCopies(here: DatasetEntry[], copies: StoredCopy[], mint: 
       name: c.name ?? DSP_TEXT.unnamed,
       raw: false,
       source: src,
+      ...(addedOutside ? { addedOutside } : {}),
       shape: c.n_obs != null && c.n_vars != null ? [c.n_obs, c.n_vars] : null,
       bytes: null,
       copy: { id: c.id, bytes: c.bytes, saved_at: c.saved_at, ...(c.place === 'folder' ? { place: 'folder' as const, folder, ...(c.changed ? { changed: true as const } : {}), ...(c.adopted ? { adopted: true as const } : {}) } : {}) },

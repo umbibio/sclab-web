@@ -562,9 +562,9 @@ class Records {
    *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). A copy is matched by
    *  its id and its place: both places may hold a copy of one id (Copy), each its own entry. An entry whose copy left
    *  its place for the other one (a move) follows it there when no entry has it; "changed outside sclab" follows the
-   *  listing. `folder`: the connected folder's key and whether it was read; an entry of another folder, or of this one
+   *  listing. `folder`: the connected folder's key, name and whether it was read; an entry of another folder, or of this one
    *  while it can't be read, is left as it is. */
-  syncCopies(copies: StoredCopy[], keep: (copyId: string, place: 'browser' | 'folder') => boolean = () => false, folder: { key: string; read: boolean } = { key: '', read: false }) {
+  syncCopies(copies: StoredCopy[], keep: (copyId: string, place: 'browser' | 'folder') => boolean = () => false, folder: { key: string; read: boolean; name?: string } = { key: '', read: false }) {
     const placeOf = (c: { place?: 'folder' }) => (c.place === 'folder' ? 'folder' : 'browser');
     // no folder (Stop using while it was read): its copies aren't listed under an empty key
     if (!folder.key) copies = copies.filter((c) => c.place !== 'folder');
@@ -572,6 +572,13 @@ class Records {
     const byKey = new Map(copies.map((c) => [keyOf(placeOf(c), c.id), c]));
     // an entry of another folder: not this folder's copies
     const ours = (e: DatasetEntry) => !!e.copy && (e.copy.place !== 'folder' || e.copy.folder === folder.key);
+    // dropped files' entries of this folder without their origin yet (recorded before it was kept)
+    let changed = false;
+    for (const e of this.list) {
+      if (!folder.name || e.addedOutside || !e.copy?.adopted || e.copy.folder !== folder.key) continue;
+      e.addedOutside = folder.name.slice(0, 200);
+      changed = true;
+    }
     const claimed = new Set<string>();
     for (const e of this.list) if (ours(e) && byKey.has(keyOf(placeOf(e.copy!), e.copy!.id))) claimed.add(keyOf(placeOf(e.copy!), e.copy!.id));
     // moved: its copy now in the other place, which no entry has
@@ -588,8 +595,8 @@ class Records {
     }
     // their data not read: a placeholder record each, the data's own on the next load
     const rest = copies.filter((c) => !claimed.has(keyOf(placeOf(c), c.id)));
-    const added = migrateCopies(this.list, rest, (c) => placeholder(c.source?.label ?? null), folder.key);
-    let changed = added.length > 0;
+    const added = migrateCopies(this.list, rest, (c) => placeholder(c.source?.label ?? null), folder.key, folder.name);
+    changed ||= added.length > 0;
     const next = [...this.list, ...added].map((e) => {
       if (!e.copy || !ours(e)) return e;
       const c = byKey.get(moved.get(e.id) ?? keyOf(placeOf(e.copy), e.copy.id));
