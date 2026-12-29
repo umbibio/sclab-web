@@ -26,6 +26,10 @@ export const URL_ARGS_TEXT = {
   cantReach: (host: string, detail: string) => `Can't reach ${host} · ${detail}`,
   /** a request refused by the browser (no CORS, a redirect under a link, no answer): the URL tab's check's words */
   blocked: 'Blocked or no answer · server must allow this site (CORS)',
+  /** a link's address answered with a redirect, from a host not in REDIRECT_HOSTS */
+  redirects: 'Redirects elsewhere · use the direct address',
+  /** a followed redirect ended on an address that isn't https or is a blocked host */
+  redirectBlocked: 'Redirects to a blocked address',
   /** a Zarr address, after Open: neither key answered (the embed's wording, SPEC §2.6 not-zarr) */
   notZarr: 'Not a Zarr store · no zarr.json or .zmetadata at this address',
   /** a Zarr v3 store without consolidated metadata (the URL tab's words) */
@@ -245,15 +249,15 @@ export function parseOpenArg(value: string): OpenArg {
 
 /** A link's download that failed (worker.ts download): in the link check's words, its host only, never the address
  *  (a signed query, a token in its path). `status`: the HTTP status it answered; none: refused by the browser (a
- *  redirect under a link, no CORS) or no answer. */
-export function linkDownloadError(url: string, status?: number): { type: 'LinkUnreachable'; message: string } {
+ *  redirect under a link, no CORS) or no answer. `why`: said instead (a refused redirect's words). */
+export function linkDownloadError(url: string, status?: number, why?: string): { type: 'LinkUnreachable'; message: string } {
   let host = '';
   try {
     host = new URL(url).host;
   } catch {
     // not an address: no host to name
   }
-  return { type: 'LinkUnreachable', message: URL_ARGS_TEXT.cantReach(host || 'the server', status ? `HTTP ${status}` : URL_ARGS_TEXT.blocked) };
+  return { type: 'LinkUnreachable', message: URL_ARGS_TEXT.cantReach(host || 'the server', why ?? (status ? `HTTP ${status}` : URL_ARGS_TEXT.blocked)) };
 }
 
 // ---------------------------------------------------------------- the link's roles, title, basis, color
@@ -263,8 +267,62 @@ export function linkDownloadError(url: string, status?: number): { type: 'LinkUn
 export const PUBLIC_GET: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
 
 /** A link's address (`?open`): as PUBLIC_GET, and no redirect (a redirect to a private host would get past
- *  linkHostRefusal); the checks (headOrFirstByte, checkZarr), the download and a Zarr's reads (the worker). */
+ *  linkHostRefusal), but for the hosts in REDIRECT_HOSTS (linkGet); the checks (headOrFirstByte, checkZarr), the
+ *  download and a Zarr's reads (the worker). */
 export const LINK_GET: RequestInit = { ...PUBLIC_GET, redirect: 'error' };
+
+/** The hosts a link's redirects are followed from (https only; the host itself or a subdomain): their file addresses
+ *  answer with a redirect, to a signed CDN address. The kernel's list is the same (kernel.py REDIRECT_HOSTS;
+ *  tests/py/test_url_redirects.py compares them). */
+export const REDIRECT_HOSTS: readonly string[] = Object.freeze(['huggingface.co', 'figshare.com', 'zenodo.org', 'github.com']);
+
+/** Whether a redirect from `url` is followed. */
+export function mayRedirect(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && REDIRECT_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
+/** LINK_GET for `url`: its redirect followed when the host is listed (then followedResponse on the answer). */
+export const linkGet = (url: string): RequestInit => (mayRedirect(url) ? { ...LINK_GET, redirect: 'follow' } : LINK_GET);
+
+/** A link's redirect refused; `message`: its words (no address in them). */
+export class LinkRedirectError extends Error {
+  constructor(message: string = URL_ARGS_TEXT.redirectBlocked) {
+    super(message);
+    this.name = 'LinkRedirectError';
+  }
+}
+
+/** The answer to a link's request for `url`, as the app and Python see it. Redirected (a listed host): the final
+ *  address must be https and pass the host check, else the body is canceled unread and LinkRedirectError; the answer
+ *  is then given under `url`, so the final address (a signed CDN query) reaches no message, record or log. The browser
+ *  shows only the final address: an earlier hop can't be checked. */
+export function followedResponse(res: Response, url: string): Response {
+  if (!res.redirected) return res;
+  if (linkHostRefusal(res.url) !== null) {
+    void res.body?.cancel().catch(() => {});
+    throw new LinkRedirectError();
+  }
+  const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  Object.defineProperty(out, 'url', { value: url });
+  return out;
+}
+
+/** After a link's request failed: did the address answer with a redirect? `ask` sends it again with
+ *  `redirect: 'manual'` (nothing followed; the browser shows an opaque answer). */
+export async function answersRedirect(ask: () => Promise<Response>): Promise<boolean> {
+  try {
+    const res = await ask();
+    void res.body?.cancel().catch(() => {});
+    return res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400);
+  } catch {
+    return false;
+  }
+}
 
 /** A link's `.h5ad` download stops past this many bytes (TooLarge), whatever its HEAD said: Pyodide's memory (4 GiB)
  *  can't hold more. */

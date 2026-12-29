@@ -234,7 +234,7 @@ eq(A.LINK_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-
   ok(!A.linkDownloadError(url).message.includes('secret') && !A.linkDownloadError(url, 403).message.includes('https://'), 'never the address');
   eq(A.linkDownloadError('not a url').message.startsWith("Can't reach the server · "), true, 'no host: "the server"');
   const w = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
-  ok(/if \(o\.link\) throw linkDownloadError\(url\)/.test(w) && /throw o\.link \? \(linkDownloadError\(url, res\.status\)/.test(w), "the worker's download: a link's errors through linkDownloadError");
+  ok(/if \(o\.link\) throw linkDownloadError\(url, undefined, e instanceof LinkRedirectError \? e\.message : undefined\)/.test(w) && /throw o\.link \? \(linkDownloadError\(url, res\.status\)/.test(w), "the worker's download: a link's errors through linkDownloadError");
   ok(/if \(src\.linked\) return \{[^}]*link: true \}/.test(w), "a link's download: link set");
   const sd = readFileSync(join(root, 'src/lib/ui/picker/SelectedData.svelte'), 'utf8');
   ok(/\{#if err\.type === 'LinkUnreachable'\}\s*<span>\{err\.message\}<\/span>/.test(sd), 'Selected data: a link\'s error shown as its words alone (no "Can\'t open · LinkUnreachable:")');
@@ -274,6 +274,123 @@ eq(A.LINK_MAX_BYTES, 4 * 1024 ** 3, "a link's download: at most 4 GiB");
   eq(A.underLink(`${APP}/data/x.zarr/zarr.json`, [`${APP}/data/x.zarr`], APP), false, 'a link on the app\'s own origin: untouched (Pyodide\'s own loads)');
 }
 section("the worker's download of an address: no cookies, no referrer; a link's: no redirect, capped; its Zarr reads too");
+
+// redirects: followed only from the listed hosts, the final address checked, the answer under the address asked
+{
+  eq(A.REDIRECT_HOSTS, ['huggingface.co', 'figshare.com', 'zenodo.org', 'github.com'], 'the listed hosts');
+  const listed = ['https://huggingface.co/datasets/a/b/resolve/main/x.h5ad', 'https://figshare.com/x', 'https://ndownloader.figshare.com/files/1', 'https://zenodo.org/api/records/1/files/a/content', 'https://sandbox.zenodo.org/x', 'https://github.com/a/b/releases/download/v1/x.h5ad', 'https://HuggingFace.co/x'];
+  const not = ['https://huggingface.co.evil.example/x.h5ad', 'https://evilhuggingface.co/x.h5ad', 'https://huggingface.com/x', 'https://data.example.org/huggingface.co/x', 'https://data.example.org/x?u=https://zenodo.org', 'https://huggingface.co@data.example.org/x', 'http://huggingface.co/x', 'https://raw.githubusercontent.com/x', 'not a url'];
+  eq(listed.filter((u) => !A.mayRedirect(u)), [], 'a listed host or a subdomain of one, https');
+  eq(not.filter((u) => A.mayRedirect(u)), [], 'a lookalike, another host, http: not listed');
+  eq([A.linkGet(listed[0]).redirect, A.linkGet(not[0]).redirect, A.linkGet(not[1]).redirect], ['follow', 'error', 'error'], 'linkGet: followed only for a listed host');
+  eq({ ...A.linkGet(listed[0]), redirect: 'error' }, A.LINK_GET, 'otherwise LINK_GET: no cookies, referrer, never cached');
+
+  const SIG = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=0123secretsignature&X-Amz-Credential=secretcredential';
+  const CDN = `https://cdn-lfs.example.com/repos/blob123?${SIG}`;
+  const secret = /secretsignature|secretcredential|X-Amz|cdn-lfs|blob123/;
+  let canceled = 0;
+  /** what a browser gives for a followed (to: the final address) or a direct answer */
+  const answer = (to, o = {}) => {
+    const body = new ReadableStream({ pull: (c) => (c.enqueue(new TextEncoder().encode('cells')), c.close()), cancel: () => void canceled++ }, { highWaterMark: 0 });
+    const r = new Response(body, { status: o.status ?? 200, headers: { 'content-length': '5' } });
+    Object.defineProperty(r, 'redirected', { value: to !== null });
+    Object.defineProperty(r, 'url', { value: to ?? o.url });
+    return r;
+  };
+  const URL1 = listed[0];
+  const direct = answer(null, { url: URL1 });
+  ok(A.followedResponse(direct, URL1) === direct, 'not redirected: the answer as it is');
+  const sealed = A.followedResponse(answer(CDN, { status: 206 }), URL1);
+  eq([sealed.url, sealed.status, sealed.headers.get('content-length'), await sealed.text()], [URL1, 206, '5', 'cells'], 'followed to an allowed CDN: the bytes, under the address asked');
+  ok(!secret.test(JSON.stringify([sealed.url, [...sealed.headers]])), 'the final address is nowhere in it');
+
+  const refusedFinal = [
+    `https://127.0.0.1/a?${SIG}`, `https://169.254.169.254/latest?${SIG}`, `https://[::1]/a`, `https://192.168.1.4/a`, `https://localhost/a`, `https://10.0.0.1.nip.io/a`, `https://data.internal/a`,
+    `https://user:pw@cdn-lfs.example.com/a`, `http://cdn-lfs.example.com/repos/blob123?${SIG}`, '',
+  ];
+  for (const to of refusedFinal) {
+    canceled = 0;
+    let err = null;
+    let res = null;
+    const r = answer(to);
+    try {
+      res = A.followedResponse(r, URL1);
+    } catch (e) {
+      err = e;
+    }
+    await new Promise((s) => setTimeout(s, 0));
+    eq([res, err?.name, err?.message, canceled, r.bodyUsed], [null, 'LinkRedirectError', T.redirectBlocked, 1, true], `redirected to ${to || '(no address)'}: refused, the body canceled, no bytes used`);
+    ok(!secret.test(`${err.message} ${err.stack}`), 'no address in the error');
+  }
+  eq(
+    A.linkDownloadError(URL1, undefined, T.redirectBlocked).message,
+    "Can't reach huggingface.co · Redirects to a blocked address",
+    "a link's download redirected to a blocked address",
+  );
+  eq([T.redirects, T.redirectBlocked], ['Redirects elsewhere · use the direct address', 'Redirects to a blocked address'], 'the words');
+
+  // the worker's fetch (Python's Zarr reads): followed for a listed host's chunks, checked on each
+  const APP = 'https://app.example.net';
+  const bases = [A.linkBase('https://huggingface.co/datasets/a/b/resolve/main/atlas.zarr', true), A.linkBase('https://data.example.org/s/atlas.zarr', true)];
+  const seen = [];
+  let to = CDN;
+  const fake = async (input, init) => {
+    seen.push([String(input), init.redirect, init.credentials, init.referrerPolicy]);
+    // as a browser does: 'error' on a redirecting server rejects
+    if (init.redirect === 'error') throw new TypeError('Failed to fetch');
+    return answer(to);
+  };
+  const f = A.linkFetch(fake, () => bases, APP);
+  const chunk = 'https://huggingface.co/datasets/a/b/resolve/main/atlas.zarr/X/c/0/0';
+  const res = await f(chunk, { headers: { Range: 'bytes=0-4' }, redirect: 'error' });
+  eq([seen.at(-1), res.url, await res.text()], [[chunk, 'follow', 'omit', 'no-referrer'], chunk, 'cells'], "a listed host's chunk: followed without cookies or a referrer, its url the chunk's");
+  for (const bad of ['https://169.254.169.254/latest/meta-data/', `http://cdn-lfs.example.com/x?${SIG}`]) {
+    to = bad;
+    canceled = 0;
+    const e = await f(chunk).then(() => null, (x) => x);
+    await new Promise((s) => setTimeout(s, 0));
+    eq([e?.name, e?.message, canceled], ['LinkRedirectError', T.redirectBlocked, 1], `a chunk redirected to ${new URL(bad).host} (${new URL(bad).protocol}): refused, unread`);
+  }
+  const other = 'https://data.example.org/s/atlas.zarr/zarr.json';
+  const e = await f(other, { redirect: 'follow' }).then(() => null, (x) => x);
+  eq([seen.at(-1)[1], e?.message], ['error', 'Failed to fetch'], "an unlisted host's chunk: redirect refused, whatever the caller asks");
+
+  // the probe that tells a redirect from another failure (nothing followed)
+  const asked = (status, type = 'basic') => async () => ({ status, type, body: null });
+  eq(
+    await Promise.all([A.answersRedirect(asked(0, 'opaqueredirect')), A.answersRedirect(asked(302)), A.answersRedirect(asked(200)), A.answersRedirect(asked(404)), A.answersRedirect(async () => Promise.reject(new TypeError('x')))]),
+    [true, true, false, false, false],
+    'a redirect (the browser: opaque) told from an answer and from no answer',
+  );
+}
+section('redirects: only from the listed hosts, the final address checked, never shown');
+
+// the coi service worker (static hosts): a followed answer must reach the app with its final url, or nothing is checked
+// (a Response built anew would read as not redirected, at the address asked: seen in Chromium)
+{
+  const { runInNewContext } = await import('node:vm');
+  const APP = 'https://app.example.net';
+  let onFetch = null;
+  let next = null;
+  const self = { addEventListener: (t, f) => void (t === 'fetch' && (onFetch = f)), skipWaiting() {}, clients: { claim() {} }, location: { origin: APP } };
+  runInNewContext(readFileSync(join(root, 'public/coi-serviceworker.min.js'), 'utf8'), { self, fetch: async () => next, Request, Response, Headers, URL, console });
+  const through = async (req, redirectedTo) => {
+    next = new Response('cells');
+    Object.defineProperty(next, 'redirected', { value: !!redirectedTo });
+    Object.defineProperty(next, 'url', { value: redirectedTo ?? req.url });
+    let out = null;
+    onFetch({ request: req, respondWith: (p) => (out = p) });
+    return [(await out) === next, (await out).headers.has('cross-origin-opener-policy')];
+  };
+  const link = { url: 'https://huggingface.co/x', mode: 'cors', credentials: 'omit', cache: 'no-store' };
+  eq(await through(link, 'https://cdn-lfs.example.com/b?sig=1'), [true, false], 'a followed link request: the answer as it is, its final url kept');
+  eq(
+    [await through(link, null), await through({ ...link, url: `${APP}/a` }, `${APP}/b`), await through({ ...link, credentials: 'same-origin' }, 'https://cdn.example.com/b'), await through(link, 'https://cdn.example.com/x.wasm')],
+    [[false, true], [false, true], [false, true], [false, true]],
+    'not redirected, the app\'s own, a request with credentials, a .wasm: rewrapped with the headers, as before',
+  );
+}
+section('the service worker passes a followed answer as it is');
 
 // ?open's host: the embed's check (address.ts) before any request
 {

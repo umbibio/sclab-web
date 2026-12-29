@@ -72,6 +72,10 @@ def network(monkeypatch):
     resolve, public = socket.getaddrinfo, k._public_address
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **kw: resolve(PUBLIC if host in ("a.test", "b.test") else host, *a, **kw))
     monkeypatch.setattr(k, "_public_address", lambda ip: ip == PUBLIC or public(ip))
+    # the redirect checks on plain local servers: without trusted, as from a listed host to a public name (which hosts
+    # are listed and which names are blocked: test_url_redirects.py)
+    monkeypatch.setattr(k, "_may_redirect", lambda url: True)
+    monkeypatch.setattr(k, "_public_name", lambda url: True)
 
 
 @pytest.fixture()

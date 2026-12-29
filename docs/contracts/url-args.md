@@ -29,14 +29,40 @@ bare host; decoded, `/` and `\` in it made `_`); an address without `.zarr` with
 whose last segment has no file type is named as a file (`abc.h5ad`). Its dialog says "Size unknown".
 
 Every request for a link's address (the checks, the download, a Zarr's reads) goes without cookies or a referrer, past
-the cache, and follows no redirect (`LINK_GET`: a redirect to a private host would get past the host check; a host that
-answers with a redirect is refused as unreachable). The file's check (HEAD, then a GET of its first byte) gives up after
+the cache, and follows no redirect (`LINK_GET`: a redirect to a private host would get past the host check), except
+from the hosts below. The file's check (HEAD, then a GET of its first byte) gives up after
 8 s per request (`HEAD_CHECK_MS`, as the Zarr check). In Pyodide the worker's fetch takes the same options for anything
 under a link's address (`backend/pyodide/linkFetch.ts`): the `.h5ad` download and Python's Zarr reads (no Referer on a
 chunk); the download stops past 4 GiB (`LINK_MAX_BYTES`: "Too large · over 4.3 GB · limit 4.3 GB"). A download that
 fails (a redirect refused, no CORS, no answer, an HTTP error) is shown in the check's words, the host only, never the
 address: "Can't reach <host> · Blocked or no answer · server must allow this site (CORS)", "Can't reach <host> · HTTP 404"
 (`linkDownloadError`, type `LinkUnreachable`). A Jupyter kernel reads with its own client (below).
+
+### Redirects
+
+A redirect is followed only when the link's address is https on one of these hosts, the host itself or a subdomain
+(`REDIRECT_HOSTS` in `urlArgs.ts`; `kernel.py` has the same list, compared by `tests/py/test_url_redirects.py`):
+
+- `huggingface.co`
+- `figshare.com` (`ndownloader.figshare.com`, …)
+- `zenodo.org`
+- `github.com`
+
+Their file addresses answer with a redirect to a signed CDN address. A look-alike (`evilhuggingface.co`,
+`huggingface.co.evil.example`) or `http` is not listed.
+
+- Listed: `redirect: 'follow'`, still without cookies or a referrer, the same caps and time limits. The final address
+  (`response.url`) must be https and pass the host check (`checkAddress`), else the body is canceled unread:
+  "Can't reach <host> · Redirects to a blocked address". The browser shows only the final address: a hop in between is
+  requested without being checked.
+- The final address (a signed query) is used by the browser only: the answer is given to the app and to Python under the
+  address asked (`followedResponse`), so History, the script, params, logs, errors and exports have the link.
+- Any other host: `redirect: 'error'`. The browser says only that the request failed; the check then asks once more with
+  `redirect: 'manual'` (nothing followed) to tell a redirect: "Can't reach <host> · Redirects elsewhere · use the direct
+  address".
+- Behind the COOP/COEP service worker (static hosts), a followed answer is passed to the page as it is: rewrapped, it
+  would read as not redirected, at the address asked (`public/coi-serviceworker.min.js`).
+- Each hop must still allow this site (CORS), as any address the browser reads.
 
 A file whose check fails is refused with "Can't reach <host> · <why>". A reachable one asks "Open this dataset?"
 (name, size, host). Open puts the URL in the URL tab and goes through its open path: the dataset is staged, then the
@@ -61,7 +87,7 @@ Zenodo's `https://zenodo.org/api/records/<id>/files/<name>/content` and the like
 check finds none (and not a v3 store without consolidated metadata), the whole address (its query kept) is checked as
 a file, as the URL tab checks one: `HEAD`, and when that fails (not 2xx) or throws, a `GET` with `Range: bytes=0-0`
 (its size from `Content-Range`; a server that ignores the range sends its headers and the body is dropped unread).
-Both without cookies, a referrer or a redirect. When it answers, it opens as an `.h5ad` file through the URL tab's open
+Both without cookies or a referrer, redirects as above. When it answers, it opens as an `.h5ad` file through the URL tab's open
 path and the size check; the worker downloads it the same way (`LINK_GET`). An address typed in the URL tab is
 downloaded with `PUBLIC_GET` (`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`; redirects
 followed); the deploy's own files (same origin: the examples) and a signed bucket object with the defaults. Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
@@ -130,8 +156,8 @@ naming the embedding the first plot shows anyway (the default) is held there too
 the Datasets list, the stored record; `/` and `\` made `-`); a view link in the same address applies first, under the file's
 name.
 
-The source is marked `linked`: a Jupyter kernel reads it without `trusted` (public addresses only, redirects included;
-`kernel-backends.md`). The address appears where any `?open` address does (the URL tab, the dataset's source); nothing
+The source is marked `linked`: a Jupyter kernel reads it without `trusted` (public addresses only; redirects followed
+only from the listed hosts, every hop checked; `kernel-backends.md`). The address appears where any `?open` address does (the URL tab, the dataset's source); nothing
 else keeps it.
 
 ## `?server=<address>`

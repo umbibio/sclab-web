@@ -100,6 +100,10 @@ The error's type (`FileIncomplete`) is not shown.
 | not https | `Only https addresses can be opened` |
 | a host the reader refuses (private, loopback, a wildcard DNS service, the deploy's list; a user name or password), before any request | `Can't show data from <host> · this host is blocked` (the viewer's words) |
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
+| a redirect from a host not listed for redirects (`url-args.md`) | `Can't reach <host> · Redirects elsewhere · use the direct address` (new) |
+| a followed redirect ending on a blocked or http address | `Can't reach <host> · Redirects to a blocked address` (new) |
+| the kernel, a link's redirect from a host not listed | `Could not download <name>: redirect refused · only some hosts may redirect` (new) |
+| the kernel, a hop to a blocked host name | `Could not download <name>: redirect to a blocked address refused` (new) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
 | a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
 

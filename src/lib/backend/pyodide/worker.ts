@@ -29,7 +29,7 @@ import { folderError, StorageRoot, type Place } from '../../storage/place';
 import { annotateFolderCopy, blobSource, deleteFolderCopy, folderCopyFile, isRestoreName, isStartOverName, scanFolder, touchFolderRecord, writeFolderCopy, writeStream } from '../../storage/folderCopies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
-import { LINK_GET, LINK_MAX_BYTES, PUBLIC_GET, linkDownloadError } from '../../urlArgs';
+import { LINK_GET, LINK_MAX_BYTES, LinkRedirectError, PUBLIC_GET, linkDownloadError } from '../../urlArgs';
 import { installLinkFetch, linkBase } from './linkFetch';
 import { capBody, installGuard, RefusedError, stageGuard, TooLargeError, type Guard, type ViewerStage } from '../../viewer/fetchGuard';
 import { H5AD_MAX_BYTES } from '../../viewer/limits';
@@ -47,8 +47,8 @@ installSigner(self, () => s3Auths);
 // Registered by dataset.stage (a source sent with `viewer`); empty in the app.
 let guards: Guard[] = [];
 installGuard(self, () => guards);
-// A link's datasets (`?open`, a source sent `linked`): no cookies, referrer or redirect for anything sent to their
-// addresses' origins (a bucket's listing at its root too), Python's Zarr reads included; this app's own origin exempt
+// A link's datasets (`?open`, a source sent `linked`): no cookies, referrer or redirect (but a listed host's,
+// urlArgs REDIRECT_HOSTS) for anything sent to their addresses' origins (a bucket's listing at its root too), Python's Zarr reads included; this app's own origin exempt
 // (linkFetch.ts). Kept for the page's life: a Zarr opened earlier reads on.
 const linkBases: string[] = [];
 installLinkFetch(self, () => linkBases);
@@ -367,7 +367,7 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
  *  local network access) and what arrives stays in this tab. The viewer tier's address is guarded (fetchGuard.ts: no
  *  redirect, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature.
  *  `o.init`: a user's address (URL tab) goes without cookies or a referrer and past the cache (PUBLIC_GET), a link's
- *  without a redirect either (LINK_GET); the deploy's own files and a bucket's object keep the defaults. `o.maxBytes`:
+ *  without a redirect either (LINK_GET; a listed host's is followed and checked, linkFetch.ts); the deploy's own files and a bucket's object keep the defaults. `o.maxBytes`:
  *  a link's cap (TooLarge past it, whatever the server said). `o.link`: a link's address, its errors in the link check's
  *  words with its host only ("Can't reach <host> · Blocked or no answer · …", LinkUnreachable), never the address. */
 async function download(url: string, progress: (done: number, total: number | undefined) => void, o: DownloadOpts = {}): Promise<Uint8Array> {
@@ -380,7 +380,8 @@ async function download(url: string, progress: (done: number, total: number | un
     if (o.maxBytes) res = capBody(res, o.maxBytes, url);
   } catch (e) {
     if (e instanceof TooLargeError) throw tooLarge(e);
-    if (o.link) throw linkDownloadError(url) satisfies BackendErrorInfo; // a redirect refused, no CORS, no answer
+    // a redirect refused, no CORS, no answer
+    if (o.link) throw linkDownloadError(url, undefined, e instanceof LinkRedirectError ? e.message : undefined) satisfies BackendErrorInfo;
     throw { type: 'HTTPError', message: `Could not download ${shown}: ${e instanceof Error ? e.message : String(e)}` } satisfies BackendErrorInfo;
   }
   if (!res.ok) throw o.link ? (linkDownloadError(url, res.status) satisfies BackendErrorInfo) : ({ type: 'HTTPError', message: `Could not download ${shown}: HTTP ${res.status}` } satisfies BackendErrorInfo);

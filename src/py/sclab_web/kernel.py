@@ -525,6 +525,9 @@ def _check_url(url: str) -> None:
 #  - trusted (the user typed or picked the URL in the app): any address (a MinIO on the LAN or 127.0.0.1), but a
 #    public URL does not redirect to a private one. Never send ``trusted`` for a URL that came in a link.
 # In both: http(s) only, never from https to http, at most MAX_REDIRECTS hops.
+# Strict is what a link's URL gets, and it follows a redirect only when the URL itself is https on a listed host
+# (REDIRECT_HOSTS, as the app's urlArgs.ts); then every hop must be https, name a public host the app's reader doesn't
+# block (address.ts) and resolve to public addresses. A hop's address (a signed CDN query) goes into no message.
 # DNS rebinding: a name is resolved for the check and again to connect, and may answer differently; so the address
 # actually connected to is checked too, before the request is sent. Through the environment's proxy the proxy resolves
 # the name, so only the first check applies.
@@ -532,6 +535,17 @@ def _check_url(url: str) -> None:
 # The browser backend (pyodide/worker.ts download) needs none of this: its fetch runs as the user's own browser.
 
 MAX_REDIRECTS = 5
+# The same lists as the app's (tests/py/test_url_redirects.py compares them): src/lib/urlArgs.ts REDIRECT_HOSTS, and
+# packages/anndata-zarr/src/address.ts PRIVATE_SUFFIXES and DEFAULT_BLOCKED (there: why each is blocked).
+REDIRECT_HOSTS = ("huggingface.co", "figshare.com", "zenodo.org", "github.com")
+_PRIVATE_SUFFIXES = (
+    "localhost", "local", "localdomain", "internal", "intranet", "lan", "home", "home.arpa", "corp", "private", "test",
+    "example", "invalid", "onion", "alt", "arpa",
+)  # fmt: skip
+_BLOCKED_HOSTS = (
+    "nip.io", "sslip.io", "xip.io", "traefik.me", "localtest.me", "lvh.me", "localho.st", "lacolhost.com",
+    "localhost.direct", "local.gd", "backname.io", "1u.ms", "rbndr.us", "svc",
+)  # fmt: skip
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _PRIVATE = "private address refused"
 _PRIVATE_HOP = "redirect to a private address refused"
@@ -560,6 +574,41 @@ def _is_public(url: str) -> bool | None:
     return bool(found) and all(_public_address(i[4][0]) for i in found)
 
 
+def _under(host: str, names: tuple) -> bool:
+    """``host`` is one of ``names``, or a subdomain of one."""
+    return any(host == n or host.endswith("." + n) for n in names)
+
+
+def _may_redirect(url: str) -> bool:
+    """Whether a link's redirect from ``url`` is followed: https on a listed host."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(url)
+        return u.scheme.lower() == "https" and _public_name(url) and _under(u.hostname or "", REDIRECT_HOSTS)
+    except ValueError:
+        return False
+
+
+def _public_name(url: str) -> bool:
+    """address.ts's rule for a host name (no IP literal, localhost, single label, private suffix, blocked service,
+    user or password), on the host as urllib will connect to it."""
+    from urllib.parse import urlsplit
+    from urllib.request import Request
+
+    try:
+        u = urlsplit("//" + Request(url).host)
+        host = (u.hostname or "").removesuffix(".")
+    except ValueError:
+        return False
+    if u.username is not None or u.password is not None or not re.fullmatch(r"[a-z0-9.-]+", host):
+        return False
+    labels = host.split(".")
+    if len(labels) < 2 or not all(labels) or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", labels[-1]):
+        return False
+    return not _under(host, _PRIVATE_SUFFIXES) and not _under(host, _BLOCKED_HOSTS)
+
+
 def _refused(url: str, reason: str) -> HTTPError:
     e = HTTPError(f"Could not download {_url_name(url)}: {reason}")
     e.reason = reason
@@ -569,7 +618,9 @@ def _refused(url: str, reason: str) -> HTTPError:
 def _open(req, timeout: float, trusted: bool):
     """urlopen of ``req`` with the checks above. Raises HTTPError (refused) or Unreachable, else as urlopen."""
     from functools import partial
-    from http.client import HTTPConnection, HTTPSConnection
+    from http.client import HTTPConnection, HTTPException, HTTPSConnection
+    from urllib.error import HTTPError as UrlHTTPError
+    from urllib.error import URLError
     from urllib.parse import urlsplit
     from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, build_opener
 
@@ -584,7 +635,7 @@ def _open(req, timeout: float, trusted: bool):
         if found is False:
             raise _refused(url, reason)
         if found is None and trusted is not True:
-            raise Unreachable(f"The kernel can't reach {_host(target)}")
+            raise Unreachable(f"The kernel can't reach {_host(url if hops else target)}")
 
     def checked(base, proxied: bool):
         class Connection(base):
@@ -626,15 +677,26 @@ def _open(req, timeout: float, trusted: bool):
                 raise _refused(url, "redirect to a non-http(s) URL refused")
             if scheme == "http" and urlsplit(r.full_url).scheme.lower() == "https":
                 raise _refused(url, "redirect from https to http refused")
+            if trusted is not True and not _may_redirect(url):
+                raise _refused(url, "redirect refused · only some hosts may redirect")
             if not public_only:  # trusted: private is refused only for a URL that is public itself
                 public_only = origin_public if origin_public is not None else _is_public(url) is not False
             if public_only:
                 require_public(newurl, _PRIVATE_HOP)
+            if trusted is not True and not _public_name(newurl):  # https: the listed URL is, and no hop downgrades
+                raise _refused(url, "redirect to a blocked address refused")
             return super().redirect_request(r, fp, code, msg, headers, newurl)
 
     if public_only:
         require_public(url, _PRIVATE)
-    return build_opener(Redirects, Plain, Secure).open(req, timeout=timeout)
+    try:
+        return build_opener(Redirects, Plain, Secure).open(req, timeout=timeout)
+    except UrlHTTPError:
+        raise  # an answer's status
+    except (URLError, OSError, ValueError, HTTPException):
+        if hops and trusted is not True:  # its words may quote the hop's address
+            raise Unreachable(f"The kernel can't reach {_host(url)}") from None
+        raise
 
 
 def _refusal(e) -> tuple[int, str | None, bool]:
