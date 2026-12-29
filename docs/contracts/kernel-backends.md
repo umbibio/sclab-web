@@ -258,9 +258,14 @@ As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/conte
   data as it is in the destination; the failed step is a History attempt when it did not run.
 - URLs the kernel reads (`dataset.fetch_url`, `dataset.fetch_files`, `source.probe`): checked on the first request and
   on every redirect (`kernel.py` `_open`). http(s) only, never https → http, at most 5 redirects. Without `trusted`
-  only public addresses, and no `.zarr` (read in place, redirects unchecked). `trusted: true` (the user typed or
+  only public addresses, and no `.zarr` (read in place, redirects unchecked; the refusal offers Python in this browser
+  unless the app sends `browser: false`, on a page served by the Jupyter server). `trusted: true` (the user typed or
   picked the URL in the app): private addresses too, but no redirect from a public URL to a private one. A URL that
-  came in a link is never `trusted`. Refused: `HTTPError` "Could not download <name>: <reason>".
+  came in a link is never `trusted`. Without `trusted` a redirect is followed only from an https URL on a listed host
+  (`url-args.md` Redirects: huggingface.co, figshare.com, zenodo.org, github.com and subdomains); every hop must be a
+  public host the app's reader doesn't block (`address.ts`), over https, resolving to public addresses; no hop's address
+  is in any result or error. Refused: `HTTPError` "Can't download <name> · <detail>" (`wording.md`);
+  the raw text ("Could not download …: <reason>") is in the traceback, so in the app's log only.
 
 ## S3 with a kernel
 

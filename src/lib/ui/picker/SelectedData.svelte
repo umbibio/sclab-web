@@ -304,8 +304,9 @@
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
       <!-- FileIncomplete's message is the whole sentence (hdf5Header.ts); LinkUnreachable's is the link check's words
-           ("Can't reach <host> · …", worker.ts download) -->
-      {#if err.type === 'LinkUnreachable'}
+           ("Can't reach <host> · …", worker.ts download), a kernel's refused download its own ("Can't download <name> ·
+           …", kernel.py) -->
+      {#if err.type === 'LinkUnreachable' || (err.type === 'HTTPError' && err.message.startsWith("Can't download "))}
         <span>{err.message}</span>
       {:else}
         <span><strong>Can't open</strong> · {err.type === 'FileIncomplete' ? '' : `${err.type}: `}{err.message}</span>

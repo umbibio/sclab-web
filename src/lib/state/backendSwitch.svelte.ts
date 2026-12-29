@@ -19,6 +19,7 @@
 // params rewritten). A URL source is probed from the destination first ("Checking source…"; source.probe on the kernel,
 // fetch here; PROBE_SECONDS each). A replay step that fails stops the replay: the data is as of the step before, the
 // failure is a History attempt. No source, or one the destination can't read: Export… or Switch without it.
+import { followedResponse, linkGet } from '../urlArgs';
 import type { Backend, DatasetInfo, DatasetOrigin, DatasetSource, DatasetSummary, HistoryEntry, StagedFile } from '../backend';
 import { BackendError } from '../backend';
 import { KernelBackend } from '../backend/kernel/client';
@@ -171,10 +172,11 @@ export function diffNames(entries: HistoryEntry[]): string[] {
 }
 
 /** A URL the browser can read: HEAD, or a 1-byte GET where HEAD is refused; PROBE_SECONDS each. CORS or network
- *  failures count as not reachable. */
-export async function probeHere(url: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+ *  failures count as not reachable. `link`: a link's address, asked as every link request (linkGet). */
+export async function probeHere(url: string, fetchFn: typeof fetch = fetch, link = false): Promise<boolean> {
   const once = async (init: RequestInit) => {
-    const res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(PROBE_SECONDS * 1000) });
+    let res = await fetchFn(url, { ...(link ? linkGet(url) : {}), ...init, signal: AbortSignal.timeout(PROBE_SECONDS * 1000) });
+    if (link) res = followedResponse(res, url);
     void res.body?.cancel().catch(() => {});
     return res.status;
   };
@@ -426,7 +428,7 @@ class BackendSwitch {
     if (reach !== null || !url) return;
     const seq = ++this.probeSeq;
     const trusted = !(src?.kind === 'url' && src.linked);
-    const probe = toK ? c.to.call('source.probe', { url, timeout: PROBE_SECONDS, trusted }).then((r) => r.ok) : probeHere(url);
+    const probe = toK ? c.to.call('source.probe', { url, timeout: PROBE_SECONDS, trusted }).then((r) => r.ok) : probeHere(url, fetch, !trusted);
     void probe
       .catch(() => false)
       .then((ok) => {

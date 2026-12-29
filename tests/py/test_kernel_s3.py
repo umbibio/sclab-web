@@ -168,7 +168,7 @@ def test_fetch_presigned_and_errors(root, comm, s3):
     # a missing object: the browser path's wording, the URL without its query
     r = comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/none.h5ad"), "name": "none.h5ad"})
     assert r["ok"] is False and r["error"]["type"] == "HTTPError"
-    assert r["error"]["message"] == f"Could not download {base}/b/data/none.h5ad: HTTP 404"
+    assert r["error"]["message"] == "Can't download none.h5ad · HTTP 404"
     assert clean(r)
     # nothing listening: Unreachable names the host and port only
     r = comm.call("dataset.fetch_url", {"trusted": True, "url": f"http://127.0.0.1:9/b/p.h5ad?{SIG}", "name": "p.h5ad"})

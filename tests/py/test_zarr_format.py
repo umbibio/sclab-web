@@ -137,5 +137,5 @@ def test_kernel_fetch_url_keeps_a_store_in_place():
     assert st == {"path": URL, "name": "atlas-v2", "bytes": 0, "format": "zarr"}
     dot = "https://data.example.org/a.zarr"
     assert k.fetch_url(dot, trusted=True) == {"path": dot, "name": "a.zarr", "bytes": 0, "format": "zarr"}
-    with pytest.raises(k.HTTPError, match="Could not download atlas-v2: "):
+    with pytest.raises(k.HTTPError, match="Can't download atlas-v2 · "):
         k.fetch_url(URL, format="zarr")  # a link's store: read in place, its redirects unchecked: refused

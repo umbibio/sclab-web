@@ -19,6 +19,16 @@ import sclab_web.kernel as k
 PUBLIC = "127.0.0.2"
 DATA = b"cells" * 100
 SECRET = "sig=not-for-messages"
+# the raw reason (the log's) → what the app shows
+DETAILS = {
+    "private address refused": "Private address blocked",
+    "redirect to a private address refused": "Redirects to a blocked address",
+    "redirect to a blocked address refused": "Redirects to a blocked address",
+    "redirect from https to http refused": "Redirects to a blocked address",
+    "redirect to a non-http(s) URL refused": "Redirects to a blocked address",
+    "redirect refused · only some hosts may redirect": "Redirects elsewhere · use the direct address",
+    "too many redirects": "Too many redirects",
+}
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -72,6 +82,10 @@ def network(monkeypatch):
     resolve, public = socket.getaddrinfo, k._public_address
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **kw: resolve(PUBLIC if host in ("a.test", "b.test") else host, *a, **kw))
     monkeypatch.setattr(k, "_public_address", lambda ip: ip == PUBLIC or public(ip))
+    # the redirect checks on plain local servers: without trusted, as from a listed host to a public name (which hosts
+    # are listed and which names are blocked: test_url_redirects.py)
+    monkeypatch.setattr(k, "_may_redirect", lambda url: True)
+    monkeypatch.setattr(k, "_public_name", lambda url: True)
 
 
 @pytest.fixture()
@@ -93,7 +107,8 @@ def get(url, tmp_path, trusted=False):
 def refused(url, tmp_path, reason, trusted=False):
     with pytest.raises(k.HTTPError) as e:
         get(url, tmp_path, trusted)
-    assert str(e.value) == f"Could not download {k._url_name(url)}: {reason}"
+    assert str(e.value) == f"Can't download {k._url_name(url)} · {DETAILS[reason]}"
+    assert e.value.__notes__ == [f"Could not download {k._url_name(url)}: {reason}"]  # the log's
     assert SECRET not in str(e.value)
 
 
@@ -213,16 +228,19 @@ def test_probe_and_fetch_url(servers, tmp_path, monkeypatch):
     assert k.source_probe("file:///etc/hostname", trusted=True)["ok"] is False
     assert private.seen == []
     assert k.source_probe(local, trusted=True) == {"ok": True, "status": 200, "bytes": len(DATA), "reason": ""}
-    for url in (local, hop):
-        with pytest.raises(k.HTTPError, match="private address refused"):
+    for url, said in ((local, "Private address blocked"), (hop, "Redirects to a blocked address")):
+        with pytest.raises(k.HTTPError, match=said):
             k.fetch_url(url, key="abcdef12")
-    with pytest.raises(k.HTTPError, match="private address refused"):
+    with pytest.raises(k.HTTPError, match="Private address blocked"):
         k.fetch_files([{"name": "matrix.mtx.gz", "url": local}], "mtx", key="abcdef34")
     assert list((tmp_path / k.TEMP_DIR).iterdir()) == []  # nothing kept
     st = k.fetch_url(local, key="abcdef12", trusted=True)
     assert (tmp_path / st["path"]).read_bytes() == DATA
     # a .zarr is read in place by zarr, which would follow redirects unchecked
     zarr = f"http://a.test:{public.port}/d.zarr"
-    with pytest.raises(k.HTTPError, match="Could not download d.zarr: "):
-        k.fetch_url(zarr)
+    said = "Can't download d.zarr · Zarr links don't open on a Jupyter kernel"
+    for params, message in (({}, f"{said} · use Python in this browser"), ({"browser": False}, said)):
+        with pytest.raises(k.HTTPError) as err:
+            k.fetch_url(zarr, **params)
+        assert str(err.value) == message
     assert k.fetch_url(zarr, trusted=True)["path"] == zarr

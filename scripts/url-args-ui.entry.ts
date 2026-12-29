@@ -3,6 +3,8 @@
 // server (SSR) build over the mock backend.
 export { render } from 'svelte/server';
 export { dataset } from '../src/lib/state/dataset.svelte';
+export { log } from '../src/lib/state/log.svelte';
+export { probeHere } from '../src/lib/state/backendSwitch.svelte';
 export { datasets } from '../src/lib/state/datasets.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';

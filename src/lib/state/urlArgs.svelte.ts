@@ -18,7 +18,7 @@
 import { fmtSize } from '../nb';
 import type { ExpressionInfo, LayerKind, LayerRole, LayerRoles } from '../backend/protocol';
 import { verdict } from '../ui/sizecheck/verdict';
-import { LINK_GET, linkHostRefusal, parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
+import { answersRedirect, followedResponse, LINK_GET, linkGet, linkHostRefusal, LinkRedirectError, mayRedirect, parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
 import { viewerMode } from '../viewer/mode';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
@@ -59,17 +59,18 @@ export const ZARR_CHECK_MS = 8000;
 
 /** What is at a Zarr address: a v3 store (its zarr.json; consolidated or not), a v2 store with consolidated metadata
  *  (.zmetadata), neither (`none`: both missing, or not Zarr JSON), an HTTP error, no answer in time, or a blocked
- *  request (CORS or the host down: the browser hides which). */
+ *  request (CORS or the host down: the browser hides which), or a redirect refused (`detail`: its words). */
 export type ZarrCheck =
   | { st: 'v3'; consolidated: boolean }
   | { st: 'v2' }
   | { st: 'none' }
   | { st: 'http'; detail: string }
   | { st: 'timeout' }
+  | { st: 'redirect'; detail: string }
   | { st: 'blocked' };
 
 /** Look for zarr.json, then (missing) .zmetadata, at `url` (query and fragment dropped). GETs without cookies or a
- *  referrer, never cached, no redirect (LINK_GET). Its host was checked first (check, open: linkHostRefusal). A
+ *  referrer, never cached, no redirect but a listed host's (linkGet, followedResponse). Its host was checked first (check, open: linkHostRefusal). A
  *  missing key: 404, 410, or 403 (anonymous S3 says 403 for a missing key). */
 export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCheck> {
   const base = url.split(/[?#]/)[0].replace(/\/+$/, '');
@@ -82,6 +83,8 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
       return null;
     }
   };
+  /** the address asked last */
+  let asked = '';
   /** one key: its status and, answered, its JSON (the deadline covers the body too) */
   const get = async (key: string): Promise<{ ok: boolean; status: number; detail: string; json: Record<string, unknown> | null } | 'timeout'> => {
     const ctl = new AbortController();
@@ -91,7 +94,8 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
       ctl.abort();
     }, ms);
     try {
-      const r = await fetch(`${base}/${key}`, { ...LINK_GET, signal: ctl.signal });
+      asked = `${base}/${key}`;
+      const r = followedResponse(await fetch(asked, { ...linkGet(asked), signal: ctl.signal }), asked);
       const j = r.ok ? await json(r) : null;
       if (late) return 'timeout';
       return { ok: r.ok, status: r.status, detail: `${r.status} ${r.statusText || 'Error'}`, json: j };
@@ -112,8 +116,10 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
     if (v2.json?.metadata && typeof v2.json.metadata === 'object') return { st: 'v2' };
     if (!v2.ok && !missing(v2.status)) return { st: 'http', detail: v2.detail };
     return { st: 'none' };
-  } catch {
-    return { st: 'blocked' };
+  } catch (e) {
+    if (e instanceof LinkRedirectError) return { st: 'redirect', detail: e.message };
+    const ask = () => fetch(asked, { ...LINK_GET, redirect: 'manual', signal: AbortSignal.timeout(ms) });
+    return !mayRedirect(asked) && (await answersRedirect(ask)) ? { st: 'redirect', detail: T.redirects } : { st: 'blocked' };
   }
 }
 
@@ -125,6 +131,7 @@ function zarrRefusal(c: ZarrCheck, host: string): { text: string; mono: boolean 
       return { text: T.cantReach(host, T.blocked), mono: true };
     case 'timeout':
       return { text: T.cantReach(host, T.noAnswer), mono: true };
+    case 'redirect':
     case 'http':
       return { text: T.cantReach(host, c.detail), mono: true };
     case 'none':
@@ -304,11 +311,14 @@ class UrlArgs {
         this.checking = false;
       }
       if (this.ask !== a) return; // canceled meanwhile
-      const no = zarrRefusal(c, a.host);
+      let no = zarrRefusal(c, a.host);
       // maybe a Zarr store and none found (an API's download link: no file type in its path): read it as a file, when
       // the address answers as one (HEAD, or a GET of its first byte)
       const asFile = !!no && a.format === 'maybe-zarr' && !!a.fileUrl && !(c.st === 'v3' && !c.consolidated) && (await this.fileAnswers(a));
       if (this.ask !== a) return; // canceled meanwhile
+      // not a store, and its file address redirects where it may not: that is why
+      const redirected = picker.probe?.url === a.fileUrl ? picker.probe?.reach.msg : undefined;
+      if (no && !asFile && (redirected === T.redirects || redirected === T.redirectBlocked)) no = { text: T.cantReach(a.host, redirected), mono: true };
       this.next();
       if (no && !asFile) {
         picker.fileAt = null;

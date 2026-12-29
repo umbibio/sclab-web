@@ -242,6 +242,11 @@ try {
   eq(urlEvs.map((e) => e.type === 'progress' && e.label), ['Downloading'], "the kernel's download progress");
   await b.call('dataset.stage', { source: { kind: 'url', url: 'https://x/a.h5ad', name: 'a.h5ad', linked: true } });
   eq(fake.fetches.map((p) => p.trusted), [true, false], 'a typed URL is trusted, one from a link is not');
+  eq(fake.fetches.map((p) => 'browser' in p), [false, false], 'a page with Python in this browser says nothing of it');
+  b.opts.browserPython = false;
+  await b.call('dataset.stage', { source: { kind: 'url', url: 'https://x/a.h5ad', name: 'a.h5ad', linked: true } });
+  eq(fake.fetches.at(-1).browser, false, 'a page served by the Jupyter server: the kernel is told it has none');
+  delete b.opts.browserPython;
   eq(await b.call('dataset.open', { source: srv, max_barcodes: null, workflow: 'standard' }), { received: { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: null, workflow: 'standard' } }, 'dataset.open of a server source: staged, then opened');
 
   // package installs run in the kernel: cancelInstall interrupts only while the install is the call it runs

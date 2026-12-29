@@ -68,6 +68,8 @@ export interface KernelBackendOptions {
   appVersion: string;
   /** the app's Python sources, file name -> text (sources.ts) */
   sources: () => Promise<Record<string, string>>;
+  /** false on a page served by the Jupyter server (no Pyodide in it): the kernel's refusals don't offer the browser */
+  browserPython?: boolean;
   /** browser APIs; defaults to the page's */
   deps?: Partial<KernelDeps>;
   /** ms for the kernel's first answers (kernel_info, the bootstrap, env.info) */
@@ -733,7 +735,7 @@ export class KernelBackend implements Backend {
     const sign = (url: string) => signFor(this.s3Auth, url);
     if (source?.kind === 'url') {
       const zarr = source.format === 'zarr' ? { format: 'zarr' as const } : {};
-      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: !source.linked, ...zarr }, opts) as Promise<StagedFile>;
+      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: !source.linked, ...zarr, ...(this.opts.browserPython === false ? { browser: false } : {}) }, opts) as Promise<StagedFile>;
       if (zarr.format || isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
       const name = source.name ?? urlName(source.url);
       return fetchSigned(rpc, sign, { url: source.url, name, trusted: !source.linked }, opts).catch((e) => {

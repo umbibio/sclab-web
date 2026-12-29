@@ -39,6 +39,20 @@ if (process.env.URL === '1') {
   await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: gout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/viewer/fetchGuard.ts'), formats: ['es'], fileName: 'guard' } } });
   G = await import(pathToFileURL(join(gout, 'guard.js')).href);
   G.installGuard(globalThis, () => guards);
+  // under it, a listed host that redirects (huggingface.co, played by this process): as a browser answers a followed
+  // fetch, its url the signed CDN address
+  const under = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : (input.url ?? String(input));
+    if (!url.startsWith(HF)) return under(input, init);
+    hfAsked.push([url, init?.redirect, init?.credentials, init?.referrerPolicy]);
+    if (init?.redirect !== 'follow') throw new TypeError('Failed to fetch');
+    const rest = url.slice(HF.length);
+    const res = await under(`${hfHost}/${rest}`, { method: init?.method, headers: init?.headers, signal: init?.signal });
+    const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    Object.defineProperties(out, { redirected: { value: true }, url: { value: `${hfTo}/${rest}?${SIG}` }, type: { value: 'cors' } });
+    return out;
+  };
   // a link's addresses (?open): no cookies, referrer or redirect for Python's reads under them (worker.ts linkFetch)
   const lout = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-link-'));
   await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: lout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/backend/pyodide/linkFetch.ts'), formats: ['es'], fileName: 'link' } } });
@@ -46,6 +60,11 @@ if (process.env.URL === '1') {
   L.installLinkFetch(globalThis, () => linkBases);
 }
 const linkBases = [];
+const HF = 'https://huggingface.co/smoke/';
+const SIG = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=0123secretsignature';
+const hfAsked = [];
+let hfHost = '';
+let hfTo = 'https://cdn-lfs.example.com/blobs';
 
 const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
 const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
@@ -569,6 +588,30 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     assert(!(await call('session.code', {})).code.includes('abcd1234'), 'guard: the script (History’s load line) has no signature');
     guards = [];
     lap('viewer tier: the fetch guard on Python’s reads');
+    // a Zarr link on a listed host that redirects every read (urlArgs REDIRECT_HOSTS), through linkFetch and pyfetch:
+    // followed, and the final address (its signature) in nothing Python returns or records
+    hfHost = host;
+    const hfStore = `${HF}synth.zarr`;
+    linkBases.push(hfStore);
+    const secret = /0123secretsignature|X-Amz|cdn-lfs/;
+    const seen = [await call('dataset.inspect', { path: hfStore, format: 'zarr' })];
+    assert(seen[0].n_obs === 4000, 'link redirect: a listed host’s store read through redirects');
+    seen.push(await call('dataset.view', { path: hfStore, name: 'synth.zarr', workflow: 'standard', replace: true, format: 'zarr' }));
+    await call('plot.color', { gene, layer: 'lognorm' });
+    assert(buffers().values.length === 4000, 'link redirect: its chunks read');
+    seen.push(await call('dataset.load', {}), await call('dataset.summary'), await call('session.code', {}), events);
+    assert(hfAsked.length > 3 && hfAsked.every(([, rd, c, r]) => rd === 'follow' && c === 'omit' && r === 'no-referrer'), `link redirect: ${hfAsked.length} requests, followed, no cookies or referrer`);
+    const said = JSON.stringify(seen);
+    assert(!secret.test(said), `link redirect: nothing in the script, History, results or progress has the final address (${said.match(secret)?.[0]})`);
+    console.log('  code:', (await call('session.code', {})).code.split('\n').filter((l) => /read_adata|open_zarr|huggingface|synth/.test(l)).join(' | '));
+    // redirected to a private host, or to http: refused, nothing of the address in the error or its traceback
+    for (const bad of ['https://169.254.169.254', 'http://cdn-lfs.example.com']) {
+      hfTo = bad;
+      const err = await call('dataset.inspect', { path: hfStore, format: 'zarr' }).then(() => null, (e) => `${e.message}\n${e.tb ?? ''}`);
+      assert(err !== null && err.includes('Link redirects') === false && !secret.test(err) && !err.includes('169.254'), `link redirect: to ${bad} refused, the address not shown (${String(err).split('\n')[0].slice(0, 120)})`);
+    }
+    linkBases.length = 0;
+    lap('a link on a listed host: redirects followed');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;

@@ -100,6 +100,12 @@ The error's type (`FileIncomplete`) is not shown.
 | not https | `Only https addresses can be opened` |
 | a host the reader refuses (private, loopback, a wildcard DNS service, the deploy's list; a user name or password), before any request | `Can't show data from <host> · this host is blocked` (the viewer's words) |
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
+| a redirect from a host not listed for redirects (`url-args.md`) | `Can't reach <host> · Redirects elsewhere · use the direct address` |
+| a followed redirect ending on a blocked or http address | `Can't reach <host> · Redirects to a blocked address` |
+| the kernel, a redirect from a host not listed | `Can't download <name> · Redirects elsewhere · use the direct address` |
+| the kernel, a redirect to a private or blocked address, to http or another scheme | `Can't download <name> · Redirects to a blocked address` |
+| the kernel, other refused downloads (the raw text in the log only) | `Can't download <name> · HTTP 404` · `… · Private address blocked` · `… · Too many redirects` |
+| the kernel, a `.zarr` link | `Can't download <name> · Zarr links don't open on a Jupyter kernel · use Python in this browser` (a page served by the Jupyter server has no Python in the browser: ends at `on a Jupyter kernel`) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
 | a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
 

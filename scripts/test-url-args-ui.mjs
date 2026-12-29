@@ -565,7 +565,9 @@ await runtime.boot();
   h = await refusedAfterOpen('https://data.example.org/err.zarr', "Can't reach data.example.org · 500 Internal Server Error", 'an HTTP error', [G('https://data.example.org/err.zarr/zarr.json')]);
   has(h, `<p class="body" data-url-arg-text="">Can't reach <span class="mono">data.example.org</span> · 500 Internal Server Error</p>`, 'the host in monospace');
   answers.set('https://data.example.org/blocked.zarr/zarr.json', 'throw');
-  await refusedAfterOpen('https://data.example.org/blocked.zarr', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked', [G('https://data.example.org/blocked.zarr/zarr.json')]);
+  // the second request: did it answer with a redirect? (redirect: 'manual', nothing followed)
+  await refusedAfterOpen('https://data.example.org/blocked.zarr', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked', [G('https://data.example.org/blocked.zarr/zarr.json'), G('https://data.example.org/blocked.zarr/zarr.json')]);
+  eq(sent.map(([, , rd]) => rd), ['error', 'manual'], 'blocked: asked again only to tell a redirect');
   // no answer in time (a short timeout here; 8 s in the app)
   {
     const f = globalThis.fetch;
@@ -988,11 +990,184 @@ await runtime.boot();
     }
     eq([threw, Date.now() - t0 < 2000], [true, true], 'no answer: given up (HEAD, then GET, each 200 ms here)');
     eq(U.HEAD_CHECK_MS, 8000, "8 s per request by default (checkZarr's)");
+    // a link's: no answer in time is not asked a third time (the redirect probe)
+    const n0 = seen.length;
+    threw = false;
+    try {
+      await headOrFirstByte(`${base}/slow.h5ad`, { ms: 200, link: true });
+    } catch {
+      threw = true;
+    }
+    eq([threw, seen.slice(n0).map(([m]) => m)], [true, ['HEAD', 'GET']], "a link's address that doesn't answer: HEAD, GET, no probe");
   } finally {
     srv.closeAllConnections?.();
     srv.close();
   }
   section('a local server: no store, HEAD refused, a ranged GET; a whole body dropped; no cookies; a link refuses a redirect; a time limit');
+}
+
+// ================================================================ redirects: followed from a listed host; the final address nowhere
+{
+  const { log, toasts, probeHere, checkZarr, headOrFirstByte, Picker } = U;
+  const SIG = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=0123secretsignature&X-Amz-Credential=secretcredential';
+  const CDN = `https://cdn-lfs.example.com/repos/blob123?${SIG}`;
+  const secret = /secretsignature|secretcredential|X-Amz|cdn-lfs|blob123|169\.254/;
+  const printed = [];
+  const real = {};
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
+    real[k] = console[k];
+    console[k] = (...a) => void printed.push(a.map((x) => (x instanceof Error ? `${x.message} ${x.stack}` : typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+  }
+  /** where huggingface.co's redirect ends; its answers */
+  let to = CDN;
+  const STORE = JSON.stringify({ zarr_format: 3, node_type: 'group', attributes: { 'encoding-type': 'anndata' }, consolidated_metadata: { kind: 'inline', must_understand: false, metadata: {} } });
+  const hf = [];
+  const f0 = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('https://moved.example.org/')) {
+      hf.push([init?.method ?? 'GET', u, init?.redirect]);
+      // a browser: 'error' rejects, 'manual' gives an opaque answer
+      if (init?.redirect === 'manual') return { type: 'opaqueredirect', status: 0, ok: false, body: null, redirected: false };
+      throw new TypeError('Failed to fetch');
+    }
+    if (!u.startsWith('https://huggingface.co/')) return f0(url, init);
+    hf.push([init?.method ?? 'GET', u, init?.redirect, init?.credentials, init?.referrerPolicy]);
+    if (init?.redirect !== 'follow') throw new TypeError('Failed to fetch');
+    const zarr = u.endsWith('/zarr.json');
+    const r = new Response(init?.method === 'HEAD' ? null : zarr ? STORE : 'x', { status: 200, statusText: 'OK', headers: zarr ? {} : { 'content-length': '94859278' } });
+    Object.defineProperties(r, { redirected: { value: true }, url: { value: to }, type: { value: 'cors' } });
+    return r;
+  };
+  /** everything the app holds, shows or writes */
+  const everything = () =>
+    JSON.stringify({
+      events: log.events,
+      errors: log.errors,
+      output: log.output,
+      toasts: toasts.msgs,
+      source: dataset.source,
+      pending: dataset.pending,
+      summary: dataset.summary,
+      info: dataset.info,
+      history: steps.history,
+      job: steps.job,
+      records: datasets.liveRecs,
+      current: datasets.current,
+      queue: urlArgs.queue,
+      picker: [picker.urlText, picker.linkedUrl, picker.linkProbe, picker.probe, picker.zarrAt, picker.fileAt],
+      storage: [...store],
+      address: [location.href, ...replaced],
+      html: [html(UrlArgsDialog), html(Picker)],
+      printed,
+    });
+  const enc = encodeURIComponent;
+  const link = async (value) => {
+    urlArgs.queue = [];
+    goTo(`/?backend=mock&open=${enc(value)}`);
+    hf.length = 0;
+    await urlArgs.start();
+    return urlArgs.ask;
+  };
+  const opened = async (prev, what) => {
+    await until(() => datasets.currentId !== prev && ui.screen === 'workspace' && !dataset.pending && !dataset.opening && !steps.busy && !steps.job.dataset, `${what} open`);
+    urlArgs.settle();
+    await urlArgs.finish();
+  };
+  try {
+    // a file
+    const FILE = 'https://huggingface.co/datasets/lab/atlas/resolve/main/redirected.h5ad';
+    let a = await link(FILE);
+    eq([a.kind, a.url, a.host, a.size], ['open', FILE, 'huggingface.co', `95${NB}MB`], 'a listed host that redirects: checked, its size');
+    eq(hf, [['HEAD', FILE, 'follow', 'omit', 'no-referrer']], 'followed, without cookies or a referrer');
+    let prev = datasets.currentId;
+    await urlArgs.open();
+    eq(dataset.pending?.source, { kind: 'url', url: FILE, name: 'redirected.h5ad', linked: true }, 'the source: the link');
+    ok(!secret.test(everything()), 'the size check: no final address anywhere');
+    await openPending(null);
+    await opened(prev, 'a redirected file');
+    ok(!secret.test(everything()), `opened: no final address in History, records, params, log or HTML (${everything().match(secret)?.[0]})`);
+
+    // redirected to a private host, or to http
+    for (const bad of ['https://169.254.169.254/latest/meta-data/', `http://cdn-lfs.example.com/repos/blob123?${SIG}`]) {
+      to = bad;
+      a = await link('https://huggingface.co/datasets/lab/atlas/resolve/main/bad.h5ad');
+      eq([a.kind, a.text], ['open-refused', "Can't reach huggingface.co · Redirects to a blocked address"], `redirected to ${new URL(bad).protocol}//${new URL(bad).host}: refused`);
+      eq(hf.map(([m]) => m), ['HEAD'], 'nothing more asked');
+      ok(!secret.test(everything()), 'the refusal: no final address');
+      urlArgs.dismiss();
+      const z = await checkZarr('https://huggingface.co/datasets/lab/atlas/resolve/main/atlas.zarr');
+      eq(z, { st: 'redirect', detail: T.redirectBlocked }, 'a store redirected there: refused');
+      await link('https://huggingface.co/datasets/lab/atlas/resolve/main/bad.zarr');
+      await urlArgs.open();
+      eq([urlArgs.ask?.kind, urlArgs.ask?.text], ['open-refused', "Can't reach huggingface.co · Redirects to a blocked address"], 'a .zarr link: refused after Open');
+      ok(!secret.test(everything()), 'no final address');
+      urlArgs.dismiss();
+    }
+    to = CDN;
+
+    // a Zarr store: its check and the URL tab's Check of the same link followed
+    const ZARR = 'https://huggingface.co/datasets/lab/atlas/resolve/main/moved.zarr';
+    a = await link(ZARR);
+    eq([a.kind, a.format, hf], ['open', 'zarr', []], 'a .zarr: asked first');
+    prev = datasets.currentId;
+    await urlArgs.open();
+    await opened(prev, 'a redirected store');
+    eq([dataset.source?.url, dataset.source?.linked, !!dataset.lazy], [ZARR, true, true], 'opened in view only, under the link');
+    eq(hf, [['GET', `${ZARR}/zarr.json`, 'follow', 'omit', 'no-referrer']], 'its zarr.json followed');
+    picker.urlText = ZARR;
+    picker.probe = null;
+    hf.length = 0;
+    await picker.checkUrl();
+    eq([hf, picker.probe?.reach.st], [[['GET', `${ZARR}/zarr.json`, 'follow', 'omit', 'no-referrer']], 'ok'], "the URL tab's check of the link: the link's rules");
+    ok(!secret.test(everything()), 'no final address');
+
+    // the backend switch's probe of a link
+    hf.length = 0;
+    eq(await probeHere(FILE, globalThis.fetch, true), true, 'a link probed');
+    eq(hf, [['HEAD', FILE, 'follow', 'omit', 'no-referrer']], 'as a link request');
+    to = 'https://169.254.169.254/x';
+    eq(await probeHere(FILE, globalThis.fetch, true), false, 'redirected to a private host: not reachable');
+    to = CDN;
+
+    // a lookalike and an unlisted host: refused, said as such
+    a = await link('https://moved.example.org/a.h5ad');
+    eq([a.kind, a.text], ['open-refused', "Can't reach moved.example.org · Redirects elsewhere · use the direct address"], 'an unlisted host that redirects');
+    eq(hf.map(([m, , rd]) => [m, rd]), [['HEAD', 'error'], ['GET', 'error'], ['GET', 'manual']], 'never followed');
+    urlArgs.dismiss();
+    await link('https://moved.example.org/a.zarr');
+    await urlArgs.open();
+    eq(urlArgs.ask?.text, "Can't reach moved.example.org · Redirects elsewhere · use the direct address", "an unlisted host's .zarr that redirects");
+    urlArgs.dismiss();
+    // an address without a file type: no store there, and the file's address redirects: said, not "Not a Zarr store"
+    const api = 'https://api.example.org/datafile/7';
+    const f1 = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (!u.startsWith('https://api.example.org/')) return f1(url, init);
+      if (u !== api) return new Response(null, { status: 404 });
+      if (init?.redirect === 'manual') return { type: 'opaqueredirect', status: 0, ok: false, body: null, redirected: false };
+      throw new TypeError('Failed to fetch');
+    };
+    a = await link(api);
+    eq([a.kind, a.format], ['open', 'maybe-zarr'], 'an address without a file type');
+    await urlArgs.open();
+    eq(urlArgs.ask?.text, "Can't reach api.example.org · Redirects elsewhere · use the direct address", 'its redirect said');
+    urlArgs.dismiss();
+    globalThis.fetch = f1;
+    hf.length = 0;
+    let err = null;
+    try {
+      await headOrFirstByte('https://moved.example.org/b.h5ad', { link: true });
+    } catch (e) {
+      err = e;
+    }
+    eq(err?.message, T.redirects, 'headOrFirstByte: the redirect');
+  } finally {
+    globalThis.fetch = f0;
+    Object.assign(console, real);
+  }
+  section('redirects: followed from a listed host, refused to a blocked address or from another host; the final address nowhere');
 }
 
 // the dialog on a phone: the layout viewport is the app's min-width (1280 px), the visible one 390 × 844; the scrim
