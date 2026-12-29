@@ -30,6 +30,7 @@ import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
+import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { log } from './log.svelte';
 import { packages, type InstallChoice } from './packages.svelte';
 import { kernelRestart } from './kernelRestart.svelte';
@@ -247,6 +248,8 @@ export interface DatasetJob {
 export interface H5adCopy {
   id: string;
   dir: SnapshotDir;
+  /** where the copy is (storage/place.ts) */
+  place?: 'browser' | 'folder';
   /** the dataset's name (the file name) */
   name: string;
   /** exported: the switcher marks it Saved */
@@ -1933,7 +1936,7 @@ class Steps {
     };
     try {
       const res = copy
-        ? await runtime.backend.call('snapshot.export', { id: copy.id, dir: copy.dir }, { onEvent })
+        ? await runtime.backend.call('snapshot.export', { id: copy.id, dir: copy.dir, ...(copy.place ? { place: copy.place } : {}) }, { onEvent })
         : await runtime.backend.call('dataset.export_h5ad', {}, { onEvent });
       if (!mine()) return; // stopped, or the dataset was closed
       this.endJob();
@@ -2182,15 +2185,26 @@ class Steps {
     const s = this.schema(ctx.name);
     const id = `before-${ctx.before.length}-${key(s?.description || ctx.name)}`;
     this.job.phase = 'saving';
-    try {
+    const at = ctx.before.length;
+    const save = async () => {
       const info = await runtime.backend.call('snapshot.save', { id });
       this.snapId = id;
-      this.snapAt = ctx.before.length;
+      this.snapAt = at;
       this.snapBytes = info.bytes;
       this.snapOwn = null;
       this.restorePointReplaced();
       log.event(`Restore point saved · before ${ctx.label} · ${fmtSize(info.bytes)}`);
       return id;
+    };
+    // its Retry: the same restore point while the data is still as it was (no step since, none running); else the
+    // next long step takes its own
+    const retry = async () => {
+      if (this.job.phase !== 'idle' || (dataset.summary?.history.length ?? -1) !== at) return;
+      await storagePlace.restorePoint(this.snapBytes || null, save, null).catch(() => {});
+    };
+    try {
+      // in the folder: over 2 s, the strip "Saving restore point · 1.2 GB"; a failure, "Restore point not saved · …"
+      return await storagePlace.restorePoint(this.snapBytes || null, save, retry);
     } catch (e) {
       if (isInterrupt(toErrorInfo(e).type)) throw e;
       return null;
@@ -2659,6 +2673,8 @@ export function mb(bytes: number): string {
 }
 
 export const steps = new Steps();
+// no move between browser storage and the folder starts while a step runs
+storagePlace.moveBlock = () => (steps.busy ? PLACE_TEXT.waitStep : '');
 
 // R methods turned on or off (sclab dev76): the steps' lists and panels change (Doublet detection's Backend)
 rMethods.onChange(() => (dataset.summary ? steps.load() : undefined));

@@ -118,7 +118,7 @@
             <p class="muted">{p.text} <button type="button" class="link" data-sc="link" onclick={() => void dp.openPicker(row, p)}>{T.change}</button></p>
           {/each}
         {/if}
-        {#if !banner}<button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-summary-act onclick={act.run}>{act.label}</button>{/if}
+        {#if !banner}<button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-summary-act disabled={dp.loadOff(row)} title={dp.loadOff(row) ? row.placeTag : undefined} onclick={act.run}>{act.label}</button>{/if}
       </div>
     {/if}
   </section>

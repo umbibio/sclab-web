@@ -19,12 +19,14 @@ import type {
 import { objectUrl } from '../../storage/s3';
 import { receivedProblem } from '../../storage/hdf5Header';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
-import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
-import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
+import { blobToMemfs as blobToMemfsOf, memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
+import { discard, prune, uploadObject, uploadTree, UploadError, type ByteSource, type MultipartState, type TreeState } from '../../storage/s3upload';
 import { ENGINE_FILES, runtimeBases } from './bases';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
 import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
-import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
+import { annotateRecord, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
+import { folderError, StorageRoot, type Place } from '../../storage/place';
+import { annotateFolderCopy, blobSource, deleteFolderCopy, folderCopyFile, isRestoreName, isStartOverName, scanFolder, touchFolderRecord, writeFolderCopy, writeStream } from '../../storage/folderCopies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
 import { LINK_GET, LINK_MAX_BYTES, PUBLIC_GET, linkDownloadError } from '../../urlArgs';
@@ -610,7 +612,6 @@ async function resourceGet(id: number, name: string): Promise<string> {
 // its first use. A library path from elsewhere (a kernel's, an older name) is mapped to this library's copy of the same
 // fingerprint first.
 
-const FILES_OPFS = 'sclab-files';
 let library: FileLibrary | null = null;
 /** sha256 -> the name mounted under /files/<sha256>/ */
 const mounted = new Map<string, string>();
@@ -619,9 +620,16 @@ const LOCALIZE = new Set(['step.panel_state', 'step.run', 'step.action', 'table.
 
 async function lib(): Promise<FileLibrary> {
   if (library) return library;
+  const folder = root.active === 'folder';
+  if (!folder && !navigator.storage?.getDirectory) throw { type: 'Unsupported', message: 'No browser storage here · use another browser' } satisfies BackendErrorInfo;
+  return (library = new FileLibrary(opfsDir(await placeCall(() => root.libRoot())), pyodidePath, undefined, folder ? 'flat' : 'sha'));
+}
+
+/** The browser's library (OPFS sclab-files/): the open one when browser storage is active, else one opened there. */
+async function browserLib(open: FileLibrary): Promise<FileLibrary> {
+  if (open.layout === 'sha') return open;
   if (!navigator.storage?.getDirectory) throw { type: 'Unsupported', message: 'No browser storage here · use another browser' } satisfies BackendErrorInfo;
-  const root = await navigator.storage.getDirectory();
-  return (library = new FileLibrary(opfsDir(await root.getDirectoryHandle(FILES_OPFS, { create: true })), pyodidePath));
+  return new FileLibrary(opfsDir(await root.libRoot('browser')), pyodidePath, undefined, 'sha');
 }
 
 /** Mount library file `sha256` for Python; its path. */
@@ -656,8 +664,11 @@ async function localize(params: unknown): Promise<unknown> {
 async function filesCall(id: number, method: string, p: any): Promise<unknown> {
   const l = await lib();
   switch (method) {
-    case 'files.list':
-      return { files: await l.list(), dir: 'browser', bytes: await l.bytes() };
+    case 'files.list': {
+      // Settings' "Browser files": browser storage's library (what Clear browser files clears), whichever is active
+      const at = p?.place === 'browser' ? await browserLib(l) : l;
+      return { files: await at.list(), dir: 'browser', bytes: await at.bytes() };
+    }
     case 'files.add': {
       if ('server' in p) throw { type: 'Unsupported', message: 'Server files need a Jupyter kernel' } satisfies BackendErrorInfo;
       const data: Blob = 'file' in p ? p.file : new Blob([(await downloadTable(id, p.url)) as Uint8Array<ArrayBuffer>]);
@@ -681,7 +692,8 @@ async function filesCall(id: number, method: string, p: any): Promise<unknown> {
     case 'files.head':
       return l.head(p.sha256, p.bytes);
     case 'files.clear':
-      return l.clear();
+      // Settings' "Clear browser files": the browser's library only, whichever place is active
+      return (await browserLib(l)).clear();
     case 'files.read': {
       const { file, blob } = await l.blob(p.sha256);
       return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };
@@ -694,18 +706,82 @@ async function filesCall(id: number, method: string, p: any): Promise<unknown> {
 // The h5ad goes Python -> MEMFS (JS heap) -> OPFS file, so it's in the JS heap once, briefly.
 // Chrome: ~200-260 MB/s write, ~850 MB/s read (bench/opfs.html). WebKit: OPFS unusable here.
 
-const SNAP_DIR = 'sclab-restore-points';
-/** Copies of the datasets left by a switch (requirements 4.13): kept until unloaded or removed, never cleaned up by a
- *  restore point. */
-const DATASET_DIR = COPIES_DIR;
-type SnapDir = 'restore' | 'datasets';
+// Where (storage/place.ts): browser storage (OPFS, below) or the folder on this computer the page connected
+// ('storage-root' message). Restore points and Start over's files go to the active place; a dataset copy (requirements
+// 4.13: kept until unloaded or removed, never cleaned up by a restore point) is read, updated and deleted where it is,
+// a new one goes to the active place. Folder files stream through createWritable a slice at a time
+// (storage/folderCopies.ts): never one buffer of the whole copy from Python.
 
-async function snapDir(which: SnapDir = 'restore'): Promise<FileSystemDirectoryHandle> {
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle(which === 'datasets' ? DATASET_DIR : SNAP_DIR, { create: true });
+type SnapDir = 'restore' | 'datasets';
+const root = new StorageRoot();
+
+/** A folder call whose failure reads as the app says it ("access to <folder> was lost", "the disk is full"). */
+async function placeCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw folderError(e, root.name) ?? e;
+  }
+}
+
+async function snapDir(which: SnapDir = 'restore', place: Place = root.active): Promise<FileSystemDirectoryHandle> {
+  return placeCall(() => root.dir(which === 'datasets' ? 'datasets' : 'restore', place));
+}
+
+/** Where dataset copy `id` is: the folder when it holds it, else browser storage when it does; null: neither (a folder
+ *  that can't be read and isn't the answer: FolderLost). */
+async function placeOf(id: string): Promise<Place | null> {
+  // a folder connected but not readable now (not allowed yet, not found): what isn't in the browser may be there
+  let lost: unknown = !root.folder && root.name ? { type: 'FolderLost', message: `access to ${root.name} was lost` } : null;
+  if (root.folder) {
+    try {
+      if ((await scanFolder(await root.dir('datasets', 'folder'))).has(id)) return 'folder';
+    } catch (e) {
+      lost = folderError(e, root.name) ?? e;
+    }
+  }
+  try {
+    await (await root.dir('datasets', 'browser', false)).getFileHandle(snapName(id));
+    return 'browser';
+  } catch {
+    if (lost) throw lost;
+    return null;
+  }
+}
+
+/** A snapshot's place: a restore point's is the active one; a dataset copy's the one the page names (its entry's: a
+ *  folder copy never goes to browser storage), else where it is (none yet: the active one; a folder that can't be read
+ *  may hold it: FolderLost, never browser storage instead). */
+async function whereOf(id: string, which: SnapDir, place?: Place): Promise<Place> {
+  if (which === 'restore') return root.active;
+  if (place) return place;
+  return (await placeOf(id)) ?? root.active;
+}
+
+/** A Blob streamed into a MEMFS file a slice at a time (storage/memfs.ts). */
+const blobToMemfs = (blob: Blob, path: string) => blobToMemfsOf(py.FS as unknown as MemFS, blob, path);
+
+/** A folder snapshot's file: a dataset copy by its record, a restore point by name. */
+async function folderSnapFile(id: string, which: SnapDir): Promise<File> {
+  const dir = await snapDir(which, 'folder');
+  if (which === 'datasets') return placeCall(() => folderCopyFile(dir, id));
+  try {
+    return await (await dir.getFileHandle(snapName(id))).getFile();
+  } catch (e) {
+    if ((e as Error)?.name === 'NotFoundError') throw { type: 'NotFoundError', message: 'Restore point lost' } satisfies BackendErrorInfo;
+    throw folderError(e, root.name) ?? e;
+  }
 }
 
 async function snapshotStatus(): Promise<SnapshotStatus> {
+  if (root.active === 'folder') {
+    try {
+      await placeCall(() => root.folderDir());
+      return { available: true, quota_bytes: null, usage_bytes: null, reason: null };
+    } catch (e) {
+      return { available: false, quota_bytes: null, usage_bytes: null, reason: String((e as Error)?.message ?? e) };
+    }
+  }
   const sync = typeof (self as any).FileSystemSyncAccessHandle !== 'undefined';
   if (!navigator.storage?.getDirectory || !sync)
     return { available: false, quota_bytes: null, usage_bytes: null, reason: 'Not supported by this browser' };
@@ -724,21 +800,39 @@ async function snapshotStatus(): Promise<SnapshotStatus> {
 
 const snapName = (id: string) => `${copyStem(id)}.h5ad`;
 
-async function snapshotSave(id: string, which: SnapDir = 'restore', meta?: CopyMeta): Promise<SnapshotInfo> {
+async function snapshotSave(id: string, which: SnapDir = 'restore', meta?: CopyMeta, at?: Place): Promise<SnapshotInfo> {
   const t0 = performance.now();
+  const place = await whereOf(id, which, at);
+  // the folder named: readable now (its marker checked), before Python writes anything
+  if (place === 'folder') await snapDir(which, 'folder');
   const tmp = `/snap/${snapName(id)}`;
   py.FS.mkdirTree('/snap');
   const res = JSON.parse(await call('snapshot.write', { path: tmp }));
   if (!res.ok) throw res.error;
+  if (place === 'folder') {
+    try {
+      const src = memfsSource(tmp);
+      const dir = await snapDir(which, 'folder');
+      if (which === 'datasets') await placeCall(() => writeFolderCopy(dir, id, src, meta));
+      else {
+        await placeCall(async () => writeStream(await dir.getFileHandle(snapName(id), { create: true }), src));
+        // only the latest restore point is kept (only names of sclab's restore points go)
+        for await (const name of (dir as any).keys()) if (name !== snapName(id) && isRestoreName(name)) await dir.removeEntry(name).catch(() => {});
+      }
+      return { id, bytes: src.size, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
+    } finally {
+      py.FS.unlink(tmp);
+    }
+  }
   try {
     const data: Uint8Array = py.FS.readFile(tmp);
     const est = await navigator.storage.estimate();
     if (est.quota != null && est.usage != null && est.quota - est.usage < data.byteLength * 1.1)
-      throw { type: 'QuotaExceeded', message: `${which === 'datasets' ? 'Browser copy' : 'Restore point'} needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
+      throw { type: 'QuotaExceeded', message: `${which === 'datasets' ? 'Stored copy' : 'Restore point'} needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
     await writeSnapshot(id, which, data, meta);
     // Stop only ever restores the latest restore point: drop the older ones once this one is safe (dataset copies stay)
     if (which === 'restore') {
-      const dir = await snapDir();
+      const dir = await snapDir('restore', 'browser');
       for (const s of await snapshotList()) if (s.id !== id) await dir.removeEntry(snapName(s.id)).catch(() => {});
     }
     return { id, bytes: data.byteLength, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
@@ -747,36 +841,48 @@ async function snapshotSave(id: string, which: SnapDir = 'restore', meta?: CopyM
   }
 }
 
-/** A snapshot's file written (replaced). A dataset copy gets its record (storage/copies.ts): the old one goes first, so
- *  a record never describes other bytes; a failed write leaves no partial copy. */
-async function writeSnapshot(id: string, which: SnapDir, data: Uint8Array, meta?: CopyMeta): Promise<void> {
-  const dir = await snapDir(which);
+/** A snapshot's file written (replaced) in browser storage, a slice at a time (`data`: bytes, or a source read a slice
+ *  at a time: a folder's file). A dataset copy gets its record (storage/copies.ts): the old one goes first (a sync
+ *  access handle writes in place: a record never describes other bytes); a failed write leaves no partial copy. */
+async function writeSnapshot(id: string, which: SnapDir, data: Uint8Array | ByteSource, meta?: CopyMeta): Promise<void> {
+  const src: ByteSource = data instanceof Uint8Array ? { size: data.byteLength, read: async (at, n) => data.subarray(at, at + n) } : data;
+  const dir = await snapDir(which, 'browser');
   const fh = await dir.getFileHandle(snapName(id), { create: true });
   const h = await (fh as any).createSyncAccessHandle();
   let written = false;
   try {
     if (which === 'datasets') await removeRecord(dir, id);
     h.truncate(0);
-    const n = h.write(data, { at: 0 });
+    for (let at = 0; at < src.size; ) {
+      const part = await src.read(at, Math.min(16 * 2 ** 20, src.size - at));
+      const n = h.write(part, { at });
+      if (n !== part.byteLength) throw { type: 'QuotaExceeded', message: `Short write: ${at + n} of ${src.size} bytes` };
+      at += n;
+    }
     h.flush();
-    if (n !== data.byteLength) throw { type: 'QuotaExceeded', message: `Short write: ${n} of ${data.byteLength} bytes` };
     written = true;
   } finally {
     h.close();
-    if (!written && which === 'datasets') await dir.removeEntry(snapName(id)).catch(() => {});
+    if (!written) await dir.removeEntry(snapName(id)).catch(() => {});
   }
   // best effort: without a record the copy is listed unnamed
-  if (which === 'datasets' && meta) await writeRecord(dir, makeRecord(id, meta, data.byteLength)).catch((e) => console.warn('browser copy: record not written', e));
+  if (which === 'datasets' && meta) await writeRecord(dir, makeRecord(id, meta, src.size)).catch((e) => console.warn('stored copy: record not written', e));
+}
+
+/** Room in browser storage for `bytes` (QuotaExceeded when not). */
+async function roomFor(bytes: number, what: string): Promise<void> {
+  const est = await navigator.storage.estimate();
+  if (est.quota != null && est.usage != null && est.quota - est.usage < bytes * 1.1) throw { type: 'QuotaExceeded', message: `${what} needs ${bytes} bytes; ${est.quota - est.usage} free` } satisfies BackendErrorInfo;
 }
 
 /** A snapshot's bytes, read from OPFS. One that is gone (site data cleared): a typed error, never the DOMException. */
 async function snapshotBytes(id: string, which: SnapDir = 'restore'): Promise<Uint8Array> {
   let fh: FileSystemFileHandle;
   try {
-    fh = await (await snapDir(which)).getFileHandle(snapName(id));
+    fh = await (await snapDir(which, 'browser')).getFileHandle(snapName(id));
   } catch (e) {
     if ((e as Error)?.name !== 'NotFoundError') throw e;
-    throw (which === 'datasets' ? { type: 'CopyLost', message: 'its browser copy is gone' } : { type: 'NotFoundError', message: 'Restore point lost' }) satisfies BackendErrorInfo;
+    throw (which === 'datasets' ? { type: 'CopyLost', message: 'its stored copy is gone' } : { type: 'NotFoundError', message: 'Restore point lost' }) satisfies BackendErrorInfo;
   }
   const h = await (fh as any).createSyncAccessHandle();
   try {
@@ -788,12 +894,14 @@ async function snapshotBytes(id: string, which: SnapDir = 'restore'): Promise<Ui
   }
 }
 
-/** A snapshot copied to MEMFS (`/snap/<id>.h5ad`) for `use`, then the file is freed. */
-async function withSnapshotFile<T>(id: string, which: SnapDir, use: (path: string) => Promise<T>): Promise<T> {
-  const buf = await snapshotBytes(id, which);
+/** A snapshot copied to MEMFS (`/snap/<id>.h5ad`) for `use`, then the file is freed. From the folder: streamed. */
+async function withSnapshotFile<T>(id: string, which: SnapDir, use: (path: string) => Promise<T>, place?: Place): Promise<T> {
+  const where = place ?? (which === 'restore' ? root.active : await placeOf(id));
+  if (!where) throw (which === 'datasets' ? { type: 'CopyLost', message: 'its stored copy is gone' } : { type: 'NotFoundError', message: 'Restore point lost' }) satisfies BackendErrorInfo;
   py.FS.mkdirTree('/snap');
   const tmp = `/snap/${snapName(id)}`;
-  py.FS.writeFile(tmp, buf);
+  if (where === 'folder') await blobToMemfs(await folderSnapFile(id, which), tmp);
+  else py.FS.writeFile(tmp, await snapshotBytes(id, which));
   try {
     return await use(tmp);
   } finally {
@@ -803,11 +911,11 @@ async function withSnapshotFile<T>(id: string, which: SnapDir, use: (path: strin
 
 /** snapshot.export: a snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: copied
  *  to MEMFS, recompressed by Python into another MEMFS file (snapshot.compress), whose bytes go to the page. */
-async function snapshotExport(id: string, which: SnapDir): Promise<{ result: { bytes: Uint8Array } } | string> {
+async function snapshotExport(id: string, which: SnapDir, place?: Place): Promise<{ result: { bytes: Uint8Array } } | string> {
   const dst = `/export/${snapName(id)}`;
   py.FS.mkdirTree('/export');
   try {
-    const out = await withSnapshotFile(id, which, (src) => call('snapshot.compress', { src, dst }));
+    const out = await withSnapshotFile(id, which, (src) => call('snapshot.compress', { src, dst }), which === 'datasets' ? place : undefined);
     if (!JSON.parse(out).ok) return out;
     return { result: { bytes: py.FS.readFile(dst) } };
   } finally {
@@ -820,33 +928,77 @@ async function snapshotExport(id: string, which: SnapDir): Promise<{ result: { b
 }
 
 /** `own`: a dataset copy's name, source and barcode cap (a restore point keeps the open dataset's). */
-async function snapshotRestore(id: string, workflow: string | null, which: SnapDir = 'restore', own: Record<string, unknown> = {}): Promise<string> {
-  return withSnapshotFile(id, which, (path) => call('snapshot.read', { path, workflow, ...own }));
+async function snapshotRestore(id: string, workflow: string | null, which: SnapDir = 'restore', own: Record<string, unknown> = {}, at?: Place): Promise<string> {
+  const place = which === 'restore' ? root.active : (at ?? (await placeOf(id)));
+  const out = await withSnapshotFile(id, which, (path) => call('snapshot.read', { path, workflow, ...own }), place ?? undefined);
+  // a folder copy changed outside sclab: read now, its record learns its size and time
+  if (place === 'folder' && which === 'datasets' && JSON.parse(out).ok) await touchFolderRecord(await snapDir('datasets', 'folder'), id).catch(() => {});
+  return out;
 }
 
+/** The snapshots stored: restore points in the active place; dataset copies in both places (a folder that can't be
+ *  read lists none of its own). */
 async function snapshotList(which: SnapDir = 'restore'): Promise<SnapshotInfo[]> {
   const out: SnapshotInfo[] = [];
-  for await (const [name, handle] of (await snapDir(which) as any).entries()) {
-    if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
-    out.push({ id: name.slice(0, -5), bytes: (await handle.getFile()).size });
+  const places: Place[] = which === 'restore' ? [root.active] : root.folder ? ['browser', 'folder'] : ['browser'];
+  for (const place of places) {
+    if (place === 'folder' && which === 'datasets') {
+      try {
+        for (const it of (await scanFolder(await snapDir('datasets', 'folder'))).values()) out.push({ id: it.id, bytes: (await it.handle.getFile()).size, place: 'folder' });
+      } catch {
+        /* not readable: none listed (the page tells the folder's state) */
+      }
+      continue;
+    }
+    for await (const [name, handle] of (await snapDir(which, place) as any).entries()) {
+      if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
+      out.push({ id: name.slice(0, -5), bytes: (await handle.getFile()).size });
+    }
   }
   return out;
 }
 
 /** snapshot.copy: a snapshot (a dataset's browser copy) copied under another id in the same folder (Duplicate of a dataset
  *  that isn't the open one); JS only, Python's memory untouched. */
-async function snapshotCopy(from: string, to: string, which: SnapDir = 'datasets', meta?: CopyMeta): Promise<SnapshotInfo> {
+async function snapshotCopy(from: string, to: string, which: SnapDir = 'datasets', meta?: CopyMeta, fromPlace?: Place, toPlace?: Place): Promise<SnapshotInfo> {
   const t0 = performance.now();
+  const src = which === 'datasets' ? (fromPlace ?? (await placeOf(from))) : root.active;
+  if (!src) throw { type: 'CopyLost', message: 'its stored copy is gone' } satisfies BackendErrorInfo;
+  const dst = which === 'datasets' ? (toPlace ?? root.active) : root.active;
+  if (src === 'folder' || dst === 'folder') {
+    // a folder on either side: streamed, never the whole copy in one buffer
+    const blob = src === 'folder' ? await folderSnapFile(from, which) : await (await (await snapDir(which, 'browser')).getFileHandle(snapName(from))).getFile();
+    if (dst === 'folder') {
+      const dir = await snapDir(which, 'folder');
+      const r = which === 'datasets' ? await placeCall(() => writeFolderCopy(dir, to, blobSource(blob), meta)) : await placeCall(async () => (await writeStream(await dir.getFileHandle(snapName(to), { create: true }), blobSource(blob)), { bytes: blob.size }));
+      return { id: to, bytes: r.bytes, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
+    }
+    await roomFor(blob.size, 'Stored copy');
+    await writeSnapshot(to, which, blobSource(blob), meta);
+    return { id: to, bytes: blob.size, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
+  }
   const data = await snapshotBytes(from, which);
-  const est = await navigator.storage.estimate();
-  if (est.quota != null && est.usage != null && est.quota - est.usage < data.byteLength * 1.1)
-    throw { type: 'QuotaExceeded', message: `Browser copy needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
+  await roomFor(data.byteLength, 'Stored copy');
   await writeSnapshot(to, which, data, meta);
   return { id: to, bytes: data.byteLength, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
 }
 
-async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<{ deleted: number }> {
-  const dir = await snapDir(which);
+async function snapshotDelete(id?: string, which: SnapDir = 'restore', at?: Place, recordOnly = false): Promise<{ deleted: number }> {
+  // a dataset copy: in the place the page names (its row's) only
+  const where = id && which === 'datasets' ? (at ?? (await placeOf(id))) : null;
+  if (id && where === 'folder') return { deleted: (await placeCall(async () => deleteFolderCopy(await snapDir('datasets', 'folder'), id, recordOnly))) ? 1 : 0 };
+  if (root.active === 'folder' && which === 'restore') {
+    // restore points in the folder: only sclab's names go
+    const dir = await snapDir('restore', 'folder');
+    let n = 0;
+    for await (const name of (dir as any).keys())
+      if (isRestoreName(name) && (!id || name === snapName(id))) {
+        await dir.removeEntry(name).catch(() => {});
+        n++;
+      }
+    return { deleted: n };
+  }
+  const dir = await snapDir(which, 'browser');
   if (id) {
     await dir.removeEntry(snapName(id)).catch(() => {});
     if (which === 'datasets') await removeRecord(dir, id);
@@ -867,10 +1019,10 @@ async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<
 
 /** The restore points in OPFS with their time. */
 async function restoreEntries(): Promise<{ id: string; bytes: number; mtime: number }[]> {
-  if (!navigator.storage?.getDirectory) return [];
+  if (root.active === 'browser' && !navigator.storage?.getDirectory) return [];
   const out: { id: string; bytes: number; mtime: number }[] = [];
   for await (const [name, handle] of (await snapDir('restore') as any).entries()) {
-    if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
+    if (!name.endsWith('.h5ad') || handle.kind !== 'file' || (root.active === 'folder' && !isRestoreName(name))) continue;
     const f = await handle.getFile();
     out.push({ id: name.slice(0, -5), bytes: f.size, mtime: f.lastModified / 1000 });
   }
@@ -926,14 +1078,12 @@ async function dropRestorePoints(keepLatest = true): Promise<{ dropped: number; 
 // of "Started over" needs it. Without it the replay stops there (start_over.GONE). Files older than 30 days go.
 
 const SO_MEMFS = '/home/pyodide/.cache/sclab-web/start-over';
-const SO_DIR = 'sclab-start-over';
 const SO_DAYS = 30;
 const soName = (sid: unknown) => `${String(sid).replace(/[^A-Za-z0-9]/g, '_')}.h5`;
 const soId = (e: any): string | null => (e?.step === 'Started over' && e.params?.kept?.length && e.params?.id != null ? String(e.params.id) : null);
 
 async function soStore(): Promise<FileSystemDirectoryHandle> {
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle(SO_DIR, { create: true });
+  return placeCall(() => root.dir('start-over'));
 }
 
 /** After dataset.start_over (its reply `out`): the new entry's file copied to browser storage. Best effort: a browser
@@ -943,11 +1093,15 @@ async function soKeep(out: string) {
     const res = JSON.parse(out);
     const sid = res.ok ? soId(res.result?.history?.at(-1)) : null;
     if (!sid) return;
-    const data: Uint8Array = py.FS.readFile(`${SO_MEMFS}/${soName(sid)}`);
     const dir = await soStore();
     const old = Date.now() - SO_DAYS * 864e5;
     for await (const [name, h] of (dir as any).entries())
-      if (h.kind === 'file' && (await h.getFile()).lastModified < old) await dir.removeEntry(name).catch(() => {});
+      if (h.kind === 'file' && (root.active === 'browser' || isStartOverName(name)) && (await h.getFile()).lastModified < old) await dir.removeEntry(name).catch(() => {});
+    if (root.active === 'folder') {
+      await writeStream(await dir.getFileHandle(soName(sid), { create: true }), memfsSource(`${SO_MEMFS}/${soName(sid)}`));
+      return;
+    }
+    const data: Uint8Array = py.FS.readFile(`${SO_MEMFS}/${soName(sid)}`);
     const h = await ((await dir.getFileHandle(soName(sid), { create: true })) as any).createSyncAccessHandle();
     try {
       h.truncate(0);
@@ -970,7 +1124,13 @@ async function soRestore(entries: unknown) {
     const path = `${SO_MEMFS}/${soName(sid)}`;
     if (py.FS.analyzePath(path).exists) continue;
     try {
-      const h = await ((await (await soStore()).getFileHandle(soName(sid))) as any).createSyncAccessHandle();
+      const fh = await (await soStore()).getFileHandle(soName(sid));
+      if (root.active === 'folder') {
+        py.FS.mkdirTree(SO_MEMFS);
+        await blobToMemfs(await fh.getFile(), path);
+        continue;
+      }
+      const h = await (fh as any).createSyncAccessHandle();
       try {
         const buf = new Uint8Array(h.getSize());
         h.read(buf, { at: 0 });
@@ -987,9 +1147,9 @@ async function soRestore(entries: unknown) {
 
 /** merge.stage (JS + Python): a merge input that is not the open dataset, from its browser copy or its source, staged
  *  to MEMFS and read by Python (merge.add_input), then the staged file is freed (one at a time in the JS heap). */
-async function mergeStage(id: number, p: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null }): Promise<string> {
+async function mergeStage(id: number, p: { key: string; name: string; snapshot?: string; snapshot_place?: Place; source?: DatasetSource; max_barcodes?: number | null }): Promise<string> {
   emit({ type: 'progress', label: `Reading ${p.name}` }, id);
-  if (p.snapshot) return withSnapshotFile(p.snapshot, 'datasets', (path) => call('merge.add_input', { key: p.key, path }));
+  if (p.snapshot) return withSnapshotFile(p.snapshot, 'datasets', (path) => call('merge.add_input', { key: p.key, path }), p.snapshot_place);
   if (!p.source) throw { type: 'ValueError', message: `No source for ${p.name}` } satisfies BackendErrorInfo;
   const staged = await stageDataset(id, p.source);
   try {
@@ -1143,7 +1303,7 @@ async function s3Write(id: number, p: ParamsOf<'s3.save'>): Promise<SaveJob> {
     p.fmt === 'zarr'
       ? await call('dataset.export_zarr', { path })
       : p.copy
-        ? await withSnapshotFile(p.copy.id, p.copy.dir ?? 'datasets', (src) => call('snapshot.compress', { src, dst: path }))
+        ? await withSnapshotFile(p.copy.id, p.copy.dir ?? 'datasets', (src) => call('snapshot.compress', { src, dst: path }), (p.copy.dir ?? 'datasets') === 'datasets' ? p.copy.place : undefined)
         : await call('dataset.export_h5ad', { path });
   const res = JSON.parse(out);
   if (!res.ok) {
@@ -1253,19 +1413,21 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'plot.coords' || method === 'plot.color' || method === 'plot.keep_mask' || method === 'result.dotplot' || method === 'pseudotime.fit_dots' || method === 'genes.by_group' || method === 'genes.trend' || method === 'debug.umap_grid' || method === 'viewer.temp_score') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
-  if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir, params.meta));
+  if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir, params.meta, params.place));
   if (method === 'snapshot.restore') {
-    const { id: snap, workflow, dir, ...own } = params;
-    return snapshotRestore(snap, workflow ?? null, dir, own);
+    const { id: snap, workflow, dir, place, ...own } = params;
+    return snapshotRestore(snap, workflow ?? null, dir, own, place);
   }
   if (method === 'snapshot.list') return ok(await snapshotList(params.dir));
-  if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
-  if (method === 'snapshot.copy') return ok(await snapshotCopy(params.from, params.to, params.dir, params.meta));
+  if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir, params.place, !!params.record_only));
+  if (method === 'snapshot.copy') return ok(await snapshotCopy(params.from, params.to, params.dir, params.meta, params.from_place, params.place));
   if (method === 'snapshot.annotate') {
-    await annotateRecord(await snapDir('datasets'), params.id, { name: params.name, source: params.source }, params.meta);
+    const at = params.place ?? (await placeOf(params.id).catch(() => null));
+    if (at === 'folder') await annotateFolderCopy(await snapDir('datasets', 'folder'), params.id, { name: params.name, source: params.source }, params.meta);
+    else if (at === 'browser') await annotateRecord(await snapDir('datasets', 'browser'), params.id, { name: params.name, source: params.source }, params.meta);
     return ok({});
   }
-  if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);
+  if (method === 'snapshot.export') return snapshotExport(params.id, params.dir, params.place);
   if (method === 'memory.report') return memoryReport();
   if (method === 'memory.drop_restore_points') return ok(await dropRestorePoints(params.keep_latest ?? true));
   if (method === 'merge.stage') return mergeStage(id, params);
@@ -1319,7 +1481,20 @@ async function handle(id: number, method: string, params: unknown) {
   }
 }
 
+/** Pyodide's fatal error (it marks the error `pyodide_fatal_error`; nothing runs after it): the page is told once,
+ *  after the answer under way, so the calls still waiting fail and the storage lock frees. */
+let fatalSent = false;
+function fatalCheck(e: unknown) {
+  if (fatalSent || !(e && typeof e === 'object' && (e as { pyodide_fatal_error?: boolean }).pyodide_fatal_error)) return;
+  fatalSent = true;
+  queueMicrotask(() => post({ kind: 'fatal' }));
+}
+// a fatal error outside a request (a callback, the warm-up); any other uncaught error leaves the worker running
+self.addEventListener('error', (ev) => fatalCheck((ev as ErrorEvent).error));
+self.addEventListener('unhandledrejection', (ev) => fatalCheck((ev as PromiseRejectionEvent).reason));
+
 function toError(e: unknown): BackendErrorInfo {
+  fatalCheck(e);
   if (e && typeof e === 'object' && 'type' in e && 'message' in e) return e as BackendErrorInfo;
   const err = e as Error;
   return { type: err?.name === 'PythonError' ? 'PythonError' : 'BackendError', message: String(err?.message ?? e), traceback: err?.stack };
@@ -1347,6 +1522,10 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
     tableAbort?.abort();
   } else if (m.kind === 's3-auth') {
     s3Auths = m.list;
+  } else if (m.kind === 'storage-root') {
+    // the place new data goes and the connected folder (storage/place.ts); the Files library is opened again there
+    root.set(m.folder, m.active, m.name);
+    library = null;
   } else if (m.kind === 'cancel-upload') {
     if (uploadAbort) uploadAbort.abort();
     else cancelBeforeUpload = true;

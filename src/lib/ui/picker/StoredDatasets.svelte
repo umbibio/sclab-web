@@ -1,8 +1,9 @@
-<!-- The start page's "Stored in this browser" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
+<!-- The start page's "Stored datasets" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
      data", review 2026-12-27): the Datasets page's Stored entries (a browser copy), most recently opened first, up to 5,
      in the right column under Selected data. Two lines a row: the name with Load on the right; muted "18,518 × 8,799 ·
      120 MB · Dec 26" (the day's tooltip: the full time). Load is the Datasets page's Load (datasetsPage.load), the whole
-     row too. Loading: line 2 reads "Loading · 40 of 120 MB"; then Analyze. A failed load: line 2 "Can't load <name> ·
+     row too. Both places holding data (a folder connected): line 2 ends with its place, "· in this browser" or "· in
+     pbmc-lab". Loading: line 2 reads "Loading · 40 of 120 MB"; then Analyze. A failed load: line 2 "Can't load <name> ·
      <detail>", Retry in Load's place. Footer "All 12 datasets →" (more than 5) or "Datasets →": the Datasets page. None
      stored: no section. -->
 <script lang="ts">
@@ -14,6 +15,8 @@
   import { dayText, whenText } from '../../storage/records';
   import { START_TEXT as T, storedFacts, storedList } from '../../startPage';
   import Icon from '../Icon.svelte';
+  import PlaceBand from '../datasets/PlaceBand.svelte';
+  import { PLACE_TEXT } from '../../state/storagePlace.svelte';
 
   // the browser copies in storage: those stored before records listed, lost ones marked (as the Datasets page reads them)
   onMount(() => {
@@ -37,13 +40,16 @@
 
   /** the row and its Load / Retry (their clicks reach the row) */
   function load(row: DsRow) {
-    if (!busy && !block) void dp.load(row);
+    if (!busy && !block && !gone(row)) void dp.load(row);
   }
+  /** its folder isn't found: no Load (the tooltip says so) */
+  const gone = (row: DsRow) => row.placeTag === PLACE_TEXT.folderNotFound;
 </script>
 
 {#if list.rows.length}
   <section class="stored" aria-label={T.stored} data-stored>
     <h2 class="panel-title">{T.stored}</h2>
+    <PlaceBand />
     <ul>
       {#each list.rows as row (row.id)}
         {@const ld = loadingOf(row)}
@@ -55,14 +61,14 @@
           <div class="l1">
             <span class="name" title={row.name}>{row.name}</span>
             <!-- the loading row: no button, line 2's progress says it -->
-            {#if !ld}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block} title={why || undefined}>{err ? T.retry : T.load}</button>{/if}
+            {#if !ld}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-stored-act={err ? 'retry' : 'load'} disabled={busy || !!block || gone(row)} title={gone(row) ? PLACE_TEXT.folderNotFound : why || undefined}>{err ? T.retry : T.load}</button>{/if}
           </div>
           {#if ld}
             <span class="l2 loading sc-num" role="status" data-stored-loading><Icon name="loader-circle" size={14} spin />{T.loading(ld.done, ld.total)}</span>
           {:else if err}
             <span class="l2 err" role="alert" data-stored-error>{err}</span>
           {:else}
-            <span class="l2" data-stored-facts>{#if facts}<span class="sc-num">{facts}</span>{' · '}{/if}<span class="sc-num" title={whenText(row.opened)} data-stored-when>{dayText(row.opened)}</span></span>
+            <span class="l2" data-stored-facts>{#if facts}<span class="sc-num">{facts}</span>{' · '}{/if}<span class="sc-num" title={whenText(row.opened)} data-stored-when>{dayText(row.opened)}</span>{#if row.placeNote}<span data-stored-place>{' · '}{row.placeNote}</span>{/if}</span>
           {/if}
         </li>
       {/each}

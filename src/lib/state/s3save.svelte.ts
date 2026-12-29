@@ -463,7 +463,7 @@ class S3Save {
         ? await runtime.backend.call('s3.resume', { job }, { onEvent })
         : await runtime.backend.call(
             's3.save',
-            { job, target, fmt: spec.fmt, replace: spec.replace, ...(copy ? { copy: { id: copy.id, dir: copy.dir } } : {}) },
+            { job, target, fmt: spec.fmt, replace: spec.replace, ...(copy ? { copy: { id: copy.id, dir: copy.dir, ...(copy.place ? { place: copy.place } : {}) } } : {}) },
             { onEvent },
           );
       if (!steps.s3SaveIs(id)) return;

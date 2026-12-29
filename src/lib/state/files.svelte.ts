@@ -137,7 +137,11 @@ export class AddFile {
 export type Caller = <M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions) => Promise<ResultOf<M>>;
 
 export class Files {
-  constructor(private readonly caller: () => Caller = () => runtime.backend.call.bind(runtime.backend) as Caller) {}
+  constructor(
+    private readonly caller: () => Caller = () => runtime.backend.call.bind(runtime.backend) as Caller,
+    /** list browser storage's library whichever place is active (Settings' "Browser files") */
+    private readonly browserOnly = false,
+  ) {}
 
   /** a files.* call to this library */
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
@@ -195,7 +199,8 @@ export class Files {
   async load(b?: Backend) {
     const k = ++this.seq;
     try {
-      const r = b ? await b.call('files.list', {}) : await this.call('files.list', {});
+      const params = this.browserOnly ? { place: 'browser' as const } : {};
+      const r = b ? await b.call('files.list', params) : await this.call('files.list', params);
       if (k !== this.seq) return;
       this.list = r.files;
       this.dir = r.dir;
@@ -430,6 +435,9 @@ export const localCall: Caller = (async (method: string, p: any) => {
 export const pageFiles = new Files(() => localCall);
 
 /** "This browser": the backend's own library when it runs in this browser (Pyodide, the mock), else this page's. */
+/** Browser storage's library as Settings shows it (with a folder active too): its count, size and Clear. */
+export const browserLibFiles = new Files(undefined, true);
+
 export function browserFiles(): Files {
   return runtime.isKernel ? pageFiles : files;
 }

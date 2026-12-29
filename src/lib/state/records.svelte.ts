@@ -220,7 +220,9 @@ class Records {
     const got = await this.read(refresh);
     let rec = got;
     if (!got || got.id !== e.id) rec = await this.write(got && isPlaceholder(e.lineage) ? { ...got, id: e.id } : e.lineage);
-    if (rec && rec.id === id) this.update(id, (x) => void (x.lineage = rec));
+    if (rec && rec.id === id) this.update(id, (x) => {
+      x.lineage = rec;
+    });
   }
 
   /** Loaded from its browser copy or source, or made current again: the data carries the entry's record. */
@@ -255,7 +257,9 @@ class Records {
         const rec = await this.read(true);
         const made = this.of(r);
         if (!rec?.content_signature || !made) return;
-        if (made.id === rec.id) this.update(made.id, (x) => void (x.lineage = rec));
+        if (made.id === rec.id) this.update(made.id, (x) => {
+      x.lineage = rec;
+    });
         const cs = rec.content_signature;
         const match = this.list.find((x) => x.id !== made.id && x.raw && !this.linkedElsewhere(x.id, r) && rawSignatures(x.lineage).includes(cs));
         if (!match || made.copy || made.infoEdits || made.tables.length || made.history.length) return;
@@ -354,11 +358,13 @@ class Records {
    *  (one Stored row) instead of writing a second one beside it. A copy with other steps is left alone (the next
    *  Unload's copy is a new one; the old one stays, as its own row). */
   private adoptCopy(r: DsRecord, e: DatasetEntry) {
-    if (!e.copy || e.copyLost || r.copy != null || r.copyKey) return;
+    // a file dropped in the folder by hand is never written over: the next Unload writes a copy of sclab's
+    if (!e.copy || e.copyLost || e.copy.adopted || r.copy != null || r.copyKey) return;
     const n = done(dataset.summary?.history).length;
     const info = [INFO_STEP, INFO_LABEL, this.label({ step: INFO_STEP } as HistoryEntry)];
     if (e.history.length < n || !e.history.slice(n).every((h) => info.includes(h.label))) return;
     r.copyKey = e.copy.id;
+    r.copyAt = e.copy.place === 'folder' ? 'folder' : 'browser';
   }
 
   /** The current dataset is about to leave memory, or was saved: what the page shows of it while not open. */
@@ -395,10 +401,11 @@ class Records {
     return this.track(this.sync(e.id, !s.lazy));
   }
 
-  /** Its browser copy was written (or is gone: null). */
-  copySaved(r: DsRecord, copy: { id: string; bytes: number } | null) {
+  /** Its stored copy was written (or is gone: null): `place` 'folder' with the folder's key (absent: browser storage). */
+  copySaved(r: DsRecord, copy: { id: string; bytes: number; place?: 'folder'; folder?: string } | null) {
     const e = this.ensure(r);
-    this.update(e.id, { copy: copy ? { ...copy, saved_at: new Date().toISOString() } : null, copyLost: undefined });
+    const at = copy?.place === 'folder' ? { place: 'folder' as const, folder: copy.folder ?? '' } : {};
+    this.update(e.id, { copy: copy ? { id: copy.id, bytes: copy.bytes, saved_at: new Date().toISOString(), ...at } : null, copyLost: undefined });
   }
 
   /** Saved as a file (Save…, Export…). Under the entry's own name: the same entry. Under a new one: a new entry made
@@ -422,7 +429,7 @@ class Records {
         r.entry = made.id;
         if (made.name !== r.name) rename(made.name);
         await this.captured(r);
-        if (r.copy != null) this.update(made.id, { copy: { id: e.copy?.id ?? '', bytes: r.copy, saved_at: e.copy?.saved_at ?? new Date().toISOString() } });
+        if (r.copy != null) this.update(made.id, { copy: { ...(e.copy ?? {}), id: e.copy?.id ?? '', bytes: r.copy, saved_at: e.copy?.saved_at ?? new Date().toISOString() } });
       })(),
     );
   }
@@ -552,27 +559,59 @@ class Records {
   }
 
   /** The stored copies now in storage: copies stored before records (or whose entry went) become Stored entries; an
-   *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). */
-  syncCopies(copies: StoredCopy[], keep: (copyId: string) => boolean = () => false) {
+   *  entry whose copy is gone is marked (except `keep`: the session's current dataset, in memory). A copy is matched by
+   *  its id and its place: both places may hold a copy of one id (Copy), each its own entry. An entry whose copy left
+   *  its place for the other one (a move) follows it there when no entry has it; "changed outside sclab" follows the
+   *  listing. `folder`: the connected folder's key, name and whether it was read; an entry of another folder, or of this one
+   *  while it can't be read, is left as it is. */
+  syncCopies(copies: StoredCopy[], keep: (copyId: string, place: 'browser' | 'folder') => boolean = () => false, folder: { key: string; read: boolean; name?: string } = { key: '', read: false }) {
+    const placeOf = (c: { place?: 'folder' }) => (c.place === 'folder' ? 'folder' : 'browser');
+    // no folder (Stop using while it was read): its copies aren't listed under an empty key
+    if (!folder.key) copies = copies.filter((c) => c.place !== 'folder');
+    const keyOf = (place: string, id: string) => `${place}:${id}`;
+    const byKey = new Map(copies.map((c) => [keyOf(placeOf(c), c.id), c]));
+    // an entry of another folder: not this folder's copies
+    const ours = (e: DatasetEntry) => !!e.copy && (e.copy.place !== 'folder' || e.copy.folder === folder.key);
+    // dropped files' entries of this folder without their origin yet (recorded before it was kept)
+    let changed = false;
+    for (const e of this.list) {
+      if (!folder.name || e.addedOutside || !e.copy?.adopted || e.copy.folder !== folder.key) continue;
+      e.addedOutside = folder.name.slice(0, 200);
+      changed = true;
+    }
+    const claimed = new Set<string>();
+    for (const e of this.list) if (ours(e) && byKey.has(keyOf(placeOf(e.copy!), e.copy!.id))) claimed.add(keyOf(placeOf(e.copy!), e.copy!.id));
+    // moved: its copy now in the other place, which no entry has
+    const moved = new Map<string, string>();
+    for (const e of this.list) {
+      if (!ours(e)) continue;
+      const here = placeOf(e.copy!);
+      if (byKey.has(keyOf(here, e.copy!.id)) || (here === 'folder' && !folder.read)) continue;
+      const other = keyOf(here === 'folder' ? 'browser' : 'folder', e.copy!.id);
+      if (byKey.has(other) && !claimed.has(other)) {
+        claimed.add(other);
+        moved.set(e.id, other);
+      }
+    }
     // their data not read: a placeholder record each, the data's own on the next load
-    const added = migrateCopies(this.list, copies, (c) => placeholder(c.source?.label ?? null));
-    let changed = added.length > 0;
-    const ids = new Set(copies.map((c) => c.id));
+    const rest = copies.filter((c) => !claimed.has(keyOf(placeOf(c), c.id)));
+    const added = migrateCopies(this.list, rest, (c) => placeholder(c.source?.label ?? null), folder.key, folder.name);
+    changed ||= added.length > 0;
     const next = [...this.list, ...added].map((e) => {
-      if (!e.copy) return e;
-      const there = ids.has(e.copy.id);
-      if (!there && !keep(e.copy.id) && !e.copyLost) {
+      if (!e.copy || !ours(e)) return e;
+      const c = byKey.get(moved.get(e.id) ?? keyOf(placeOf(e.copy), e.copy.id));
+      // a folder's copy not read now (no access): nothing learned
+      if (!c && placeOf(e.copy) === 'folder' && !folder.read) return e;
+      if (!c && !keep(e.copy.id, placeOf(e.copy)) && !e.copyLost) {
         changed = true;
         return { ...e, copyLost: true };
       }
-      if (there && e.copyLost) {
+      if (!c) return e;
+      const place = c.place === 'folder' ? { place: 'folder' as const, folder: folder.key, ...(c.changed ? { changed: true as const } : {}), ...(c.adopted ? { adopted: true as const } : {}) } : {};
+      const copy = { id: e.copy.id, bytes: c.bytes, saved_at: e.copy.saved_at, ...place };
+      if (e.copyLost || JSON.stringify(copy) !== JSON.stringify(e.copy)) {
         changed = true;
-        return { ...e, copyLost: undefined };
-      }
-      const c = copies.find((x) => x.id === e.copy!.id);
-      if (c && c.bytes !== e.copy.bytes) {
-        changed = true;
-        return { ...e, copy: { ...e.copy, bytes: c.bytes } };
+        return { ...e, copy, copyLost: undefined };
       }
       return e;
     });
