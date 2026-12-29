@@ -115,21 +115,25 @@ function idbStore(): PlaceStore {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** Stand-ins for the picker and the permission answers: the dev server and node tests only (a production page uses
+ *  the browser's; a test there can still replace window.showDirectoryPicker). */
+const hooks = (): any => (import.meta.env.DEV || typeof window === 'undefined' ? globalThis : {});
+
 /** The browser's folder picker; dev builds and tests may stand in (window.__sclabPickFolder). */
 function picker(): ((o: object) => Promise<FileSystemDirectoryHandle>) | null {
   const g = globalThis as any;
-  if (typeof g.__sclabPickFolder === 'function') return g.__sclabPickFolder;
+  if (typeof hooks().__sclabPickFolder === 'function') return hooks().__sclabPickFolder;
   return typeof g.showDirectoryPicker === 'function' ? (o) => g.showDirectoryPicker(o) : null;
 }
 
 /** A handle's access: queryPermission, or (dev and tests) window.__sclabFolderAccess. */
 async function queryAccess(h: FileSystemDirectoryHandle): Promise<PermissionState> {
-  const g = globalThis as any;
+  const g = hooks();
   if (typeof g.__sclabFolderAccess === 'string') return g.__sclabFolderAccess;
   return typeof (h as any).queryPermission === 'function' ? (h as any).queryPermission({ mode: 'readwrite' }) : 'granted';
 }
 async function requestAccess(h: FileSystemDirectoryHandle): Promise<PermissionState> {
-  const g = globalThis as any;
+  const g = hooks();
   if (typeof g.__sclabFolderRequest === 'function') return g.__sclabFolderRequest();
   return typeof (h as any).requestPermission === 'function' ? (h as any).requestPermission({ mode: 'readwrite' }) : 'granted';
 }
@@ -341,7 +345,9 @@ class StoragePlace {
   async allow(): Promise<boolean> {
     const s = this.saved;
     if (!s) return false;
-    const st = await requestAccess(s.dir).catch(() => 'denied' as PermissionState);
+    // no answer (no user gesture left, the folder gone): the access as it was
+    const st = await requestAccess(s.dir).catch(() => null);
+    if (st == null) return false;
     this.access = st === 'granted' ? await this.check(s.dir, 'granted') : st === 'denied' ? 'denied' : 'prompt';
     this.push();
     this.changed();

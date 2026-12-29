@@ -119,6 +119,7 @@ kernel setups.
   save fails (`Not saved · <folder> isn't allowed`) instead of going to the browser.
 - Entries carry `copy.place: 'folder'` and `copy.folder` (the marker's `created`); another folder's entries are not
   listed (Stop using; choosing that folder again brings them back).
-- Testing in a browser: `showDirectoryPicker` needs a real gesture. Dev and test hooks: `window.__sclabPickFolder` (an
+- Testing in a browser: `showDirectoryPicker` needs a real gesture; a test can replace `window.showDirectoryPicker`
+  (an OPFS subfolder stands in for the folder). On the dev server only, also: `window.__sclabPickFolder` (an
   async function returning a directory handle, e.g. an OPFS subfolder), `window.__sclabFolderAccess` (`granted`,
   `prompt`, `denied`: what queryPermission answers) and `window.__sclabFolderRequest` (requestPermission's answer).

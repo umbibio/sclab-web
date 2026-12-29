@@ -20,6 +20,7 @@ import { viewerMode } from '../viewer/mode';
 import { BACKING_TEXT, backingError, backingStatus, backingTag, fingerprint, isLocalSource, pickFile, sourceReadable, type Backing } from '../storage/backing';
 import { BROWSER_TEXT, type CopyMeta, type CopySource, type StoredCopy } from '../storage/copies';
 import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
+import { BackendError } from '../backend/protocol';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit, type Level } from '../sizing';
@@ -1314,6 +1315,9 @@ class Datasets {
     if (from === 'live') {
       summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
     } else if (from === 'copy') {
+      // a copy in the folder: its folder allowed first (in the click that loads it), else nothing is read
+      if (this.copyPlace(r) === 'folder' && !(await storagePlace.ensure('folder')))
+        throw new BackendError({ type: 'FolderLost', message: storagePlace.access === 'not-found' ? PLACE_TEXT.folderNotFound : PLACE_TEXT.notConnected });
       // its progress (a share of the read) as bytes of the copy
       const size = r.copy ?? r.bytes;
       summary = await runtime.backend.call(

@@ -652,7 +652,8 @@ async function snapDir(which: SnapDir = 'restore', place: Place = root.active): 
 /** Where dataset copy `id` is: the folder when it holds it, else browser storage when it does; null: neither (a folder
  *  that can't be read and isn't the answer: FolderLost). */
 async function placeOf(id: string): Promise<Place | null> {
-  let lost: unknown = null;
+  // a folder connected but not readable now (not allowed yet, not found): what isn't in the browser may be there
+  let lost: unknown = !root.folder && root.name ? { type: 'FolderLost', message: `access to ${root.name} was lost` } : null;
   if (root.folder) {
     try {
       if ((await scanFolder(await root.dir('datasets', 'folder'))).has(id)) return 'folder';
@@ -671,7 +672,15 @@ async function placeOf(id: string): Promise<Place | null> {
 
 /** A snapshot's place: a restore point's is the active one; a dataset copy's where it is (none yet: the active one). */
 async function whereOf(id: string, which: SnapDir): Promise<Place> {
-  return which === 'restore' ? root.active : ((await placeOf(id)) ?? root.active);
+  if (which === 'restore') return root.active;
+  try {
+    return (await placeOf(id)) ?? root.active;
+  } catch (e) {
+    // the folder can't be read: a new copy goes to browser storage when that is active (the page asked first for one
+    // that is in the folder)
+    if (root.active === 'folder') throw e;
+    return 'browser';
+  }
 }
 
 /** A Blob streamed into a MEMFS file a slice at a time (storage/memfs.ts). */
