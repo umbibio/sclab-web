@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import weakref
+from collections.abc import Mapping
 from types import MethodType
 
 SUBSET_STEP = "pc_subset"
@@ -24,6 +26,9 @@ TOP_TERMS = 5  # per pole in the view
 TOP_GENES = 3  # per pole in the PC list
 # the params of a History entry that name the representation a step read
 _REP_PARAMS = ("use_rep", "order_rep")
+# steps without "key_added" whose output is named after the input (Integration: obsm["<use_rep>_<flavor>"]), so that a
+# run on another input leaves it there; Neighbors has no "key_added" either, but every run replaces the one graph
+_INPUT_NAMED = ("Integration",)
 # sclab's list names of pc_enrichment
 _POLE = re.compile(r"^PC(\d+)([+-])$")
 
@@ -79,16 +84,44 @@ def has_loadings(adata) -> bool:
     return bool(k) and "PCs" in adata.varm and getattr(adata.varm["PCs"], "ndim", 0) == 2 and adata.varm["PCs"].shape[1] >= k
 
 
+def _record_pcs(pcs, k: int) -> list[int] | None:
+    """A record's ``pcs`` as ints when it is a list (a file reads it back as an array) of PC numbers in 1..k, ascending
+    and each once, as select_pcs writes them; else None."""
+    import numpy as np
+
+    if isinstance(pcs, np.ndarray) and pcs.ndim == 1 and pcs.dtype.kind in "iu":
+        pcs = pcs.tolist()
+    if not isinstance(pcs, (list, tuple)) or not pcs:
+        return None
+    if not all(isinstance(p, (int, np.integer)) and not isinstance(p, bool) and 1 <= p <= k for p in pcs):
+        return None
+    pcs = [int(p) for p in pcs]
+    return pcs if all(a < b for a, b in zip(pcs, pcs[1:])) else None
+
+
 def records(adata) -> dict[str, dict]:
-    """``uns["pc_subsets"]`` of the subsets whose matrix is there, as ``{key: {"pcs": [int], "source": str}}``."""
+    """The PC subsets of ``uns["pc_subsets"]``, as ``{key: {"pcs": [int], "source": "X_pca"}}``: the records of X_pca
+    under the key select_pcs gives their PCs, with their matrix there. Any other record (a file may hold anything) is
+    skipped, its obsm entry a plain embedding; never raises."""
     found = adata.uns.get("pc_subsets") if adata is not None else None
-    if not isinstance(found, dict):
+    if not isinstance(found, Mapping):
         return {}
     out = {}
+    k = width(adata)
     for key, rec in found.items():
-        if key not in adata.obsm or not isinstance(rec, dict) or rec.get("pcs") is None:
+        try:
+            source = rec.get("source")
+            pcs = _record_pcs(rec.get("pcs"), k)
+            if not isinstance(source, str) or source != "X_pca" or pcs is None:
+                continue
+            if key != subset_key(pcs) or key not in adata.obsm:
+                continue
+            shape = adata.obsm[key].shape
+            if len(shape) != 2 or shape[1] != len(pcs):
+                continue
+        except Exception:  # whatever else a file holds
             continue
-        out[str(key)] = {"pcs": [int(p) for p in rec["pcs"]], "source": str(rec.get("source", "X_pca"))}
+        out[str(key)] = {"pcs": pcs, "source": "X_pca"}
     return out
 
 
@@ -96,30 +129,27 @@ def is_stale(adata, key: str, rec: dict) -> bool:
     """The subset is not those columns of its source any more (PCA ran again)."""
     import numpy as np
 
-    source = rec["source"]
-    if source not in adata.obsm:
+    try:
+        scores, sub = np.asarray(adata.obsm[rec["source"]]), np.asarray(adata.obsm[key])
+        return not np.array_equal(sub, scores[:, [p - 1 for p in rec["pcs"]]], equal_nan=True)
+    except Exception:  # no source, or not numbers
         return True
-    scores, sub = adata.obsm[source], adata.obsm[key]
-    idx = [p - 1 for p in rec["pcs"]]
-    if max(idx) >= scores.shape[1] or sub.shape[1] != len(idx):
-        return True
-    return not np.array_equal(np.asarray(sub), np.asarray(scores)[:, idx], equal_nan=True)
 
 
 def used_by(history, key: str) -> list[str]:
     """The steps whose last run (per output name) read ``key``."""
     last: dict[tuple, dict] = {}
     for e in history or ():
-        if e.get("status", "success") != "success":
+        if not isinstance(e, dict) or e.get("status", "success") != "success":
             continue
-        step = str(e.get("step"))
-        if step in (SUBSET_TITLE, DROP_TITLE):
+        step, params = str(e.get("step")), e.get("params")
+        if step in (SUBSET_TITLE, DROP_TITLE) or not isinstance(params, dict):
             continue
-        params = e.get("params") or {}
-        slot = (step, str(params.get("key_added")))
+        slot = (step, str(params.get("key_added")), str(params.get("use_rep")) if step in _INPUT_NAMED else "")
         last.pop(slot, None)  # keeps History order of the last runs
         last[slot] = params
-    return list(dict.fromkeys(step for (step, _), params in last.items() if any(params.get(p) == key for p in _REP_PARAMS)))
+    return list(dict.fromkeys(slot[0] for slot, params in last.items()
+                              if any(isinstance(v := params.get(p), str) and v == key for p in _REP_PARAMS)))
 
 
 def subsets(adata, history=()) -> list[dict]:
@@ -161,7 +191,18 @@ def loadings(adata, pc: int, n: int = 20) -> dict:
     return _top(adata, max(1, int(n)), [int(pc)]).get(int(pc), {"plus": [], "minus": []})
 
 
-_CACHE: tuple | None = None
+_CACHE: tuple | None = None  # (a weak reference to the data, what it held, the view)
+
+
+def _ratio(adata, k: int) -> list | None:
+    """``uns["pca"]["variance_ratio"]`` of the first k PCs, None when it is missing or not a list of numbers."""
+    import numpy as np
+
+    try:
+        ratio = np.asarray(adata.uns["pca"]["variance_ratio"], dtype=float)
+    except Exception:
+        return None
+    return [_number(v) for v in ratio[:k]] if ratio.ndim == 1 and ratio.size else None
 
 
 def view(adata, history=()) -> dict:
@@ -170,13 +211,11 @@ def view(adata, history=()) -> dict:
     k = width(adata)
     if not k:
         raise LookupError(RUN_PCA)
-    key = (id(adata), id(adata.obsm["X_pca"]), len(history or ()), tuple(map(str, adata.obs.columns)), adata.n_obs)
-    if _CACHE is not None and _CACHE[0] == key:
-        return _CACHE[1]
+    key = (id(adata.obsm["X_pca"]), len(history or ()), tuple(map(str, adata.obs.columns)), adata.n_obs)
+    if _CACHE is not None and _CACHE[0]() is adata and _CACHE[1] == key:
+        return _CACHE[2]
     from sclab.tools.pca import pc_obs_association
 
-    info = adata.uns.get("pca")
-    ratio = info.get("variance_ratio") if isinstance(info, dict) else None
     top = None
     if has_loadings(adata):
         found = _top(adata, TOP_GENES)
@@ -190,12 +229,12 @@ def view(adata, history=()) -> dict:
     used = {c["key"] for c in columns}
     out = {
         "n": k,
-        "ratio": None if ratio is None else [_number(v) for v in list(ratio)[:k]],
+        "ratio": _ratio(adata, k),
         "top": top,
         "columns": columns,
         "left_out": [str(c) for c in adata.obs.columns if str(c) not in used],
     }
-    _CACHE = (key, out)
+    _CACHE = (weakref.ref(adata), key, out)
     return out
 
 
@@ -205,7 +244,8 @@ def result_info(adata, history=()) -> dict | None:
     if not k:
         return None
     hid, entry = _last_pca(history)
-    params = {p: v for p, v in (entry.get("params") or {}).items() if p != "versions"}
+    params = entry.get("params")
+    params = {p: v for p, v in params.items() if p != "versions"} if isinstance(params, dict) else {}
     return {
         "key": KEY,
         "kind": "pca",
@@ -224,7 +264,7 @@ def result_info(adata, history=()) -> dict | None:
 def _last_pca(history) -> tuple[int | None, dict]:
     for i in range(len(history or ()) - 1, -1, -1):
         e = history[i]
-        if e.get("step") == PCA_TITLE and e.get("status", "success") == "success":
+        if isinstance(e, dict) and e.get("step") == PCA_TITLE and e.get("status", "success") == "success":
             return i, e
     return None, {}
 
@@ -246,7 +286,7 @@ def adapt_panel(adata, state: dict, sent: dict | None) -> None:
         label = {"X_pca": f"PCA · all {width(adata)}", **{k: f"PCA · {pcs_text(r['pcs'])}" for k, r in found.items()}}
         first = [[label[v], v] for v in label if any(v == o[1] for o in options)]
         rep["options"] = first + [o for o in options if o[1] not in label]
-    if rep.get("value") in found and isinstance(dims := params.get("dims"), dict):
+    if isinstance(chosen := rep.get("value"), str) and chosen in found and isinstance(dims := params.get("dims"), dict):
         dims["visible"] = False
         dims.pop("max", None)  # not checked against the subset's width (the step queue)
         if sent and "dims" in sent:
@@ -256,38 +296,48 @@ def adapt_panel(adata, state: dict, sent: dict | None) -> None:
 # ---------------------------------------------------------------- enrichment
 
 
-def enrichment(adata, history, pc: int) -> dict | None:
-    """The newest PCA enrichment that tested PC ``pc``, run since the last PCA: per pole its significant terms (the
-    lowest q_global first, TOP_TERMS of them) and their number; None without one."""
+def _enrichment_of(adata, e: dict, pc: int) -> dict | None:
+    """History entry ``e``'s poles of PC ``pc``, None when it isn't a PCA enrichment that tested it."""
     import pandas as pd
 
+    if e.get("step") != ENRICH_TITLE or e.get("status", "success") != "success":
+        return None
+    params = e["params"]
+    key = params["key_added"]
+    entry = adata.uns.get(key)
+    if not isinstance(entry, dict) or "table" not in entry:
+        return None
+    lists = params.get("pcs")
+    if lists is not None and pc not in [int(p) for p in lists]:
+        return None
+    table = pd.DataFrame(entry["table"])
+    names = table["list"].astype(str)
+    poles = []
+    for sign in ("+", "-"):
+        rows = table[(names == f"PC{pc}{sign}") & table["significant"].astype(bool)]
+        rows = rows.sort_values("q_global", kind="stable")
+        poles.append({
+            "sign": sign,
+            "n": int(len(rows)),
+            "terms": [{"set_id": str(r.set_id), "set_name": str(r.set_name), "q": _number(r.q_global, 12),
+                       "genes": [g for g in str(r.genes).split(";") if g]}
+                      for r in rows.head(TOP_TERMS).itertuples(index=False)],
+        })
+    return {"key": str(key), "poles": poles}
+
+
+def enrichment(adata, history, pc: int) -> dict | None:
+    """The newest PCA enrichment that tested PC ``pc``, run since the last PCA: per pole its significant terms (the
+    lowest q_global first, TOP_TERMS of them) and their number; None without one. An entry or table that can't be read
+    is skipped."""
     pca_at = _last_pca(history)[0]
     for i in range(len(history or ()) - 1, -1 if pca_at is None else pca_at, -1):
-        e = history[i]
-        if e.get("step") != ENRICH_TITLE or e.get("status", "success") != "success":
+        try:
+            found = _enrichment_of(adata, history[i], int(pc))
+        except Exception:
             continue
-        params = e.get("params") or {}
-        key = str(params.get("key_added"))
-        entry = adata.uns.get(key)
-        if not isinstance(entry, dict) or "table" not in entry:
-            continue
-        table = entry["table"] if isinstance(entry["table"], pd.DataFrame) else pd.DataFrame(entry["table"])
-        lists = params.get("pcs")
-        if lists is not None and int(pc) not in [int(p) for p in lists]:
-            continue
-        names = table["list"].astype(str)
-        poles = []
-        for sign in ("+", "-"):
-            rows = table[(names == f"PC{int(pc)}{sign}") & table["significant"].astype(bool)]
-            rows = rows.sort_values("q_global", kind="stable")
-            poles.append({
-                "sign": sign,
-                "n": int(len(rows)),
-                "terms": [{"set_id": str(r.set_id), "set_name": str(r.set_name), "q": _number(r.q_global, 12),
-                           "genes": [g for g in str(r.genes).split(";") if g]}
-                          for r in rows.head(TOP_TERMS).itertuples(index=False)],
-            })
-        return {"key": key, "history_id": i, "poles": poles}
+        if found is not None:
+            return {**found, "history_id": i}
     return None
 
 
@@ -366,7 +416,7 @@ def _step_classes():
 
         def validate(self, params):
             adata = self.parent.dataset.adata
-            if params.get("key") not in records(adata):
+            if not isinstance(key := params.get("key"), str) or key not in records(adata):
                 return "No PC subset of that name"
             used = used_by(self.parent.step_history, params["key"])
             return f"Used by {', '.join(used)}" if used else None
@@ -500,8 +550,8 @@ PSEUDOTIME_DIMS = 10  # sclab.tools.cellflow.pseudotime's n_dims
 
 def _subset_width(step, rep) -> int | None:
     """The columns of subset ``rep``, else None."""
-    adata = step.parent.dataset.adata
-    return adata.obsm[rep].shape[1] if rep in records(adata) else None
+    rec = records(step.parent.dataset.adata).get(rep) if isinstance(rep, str) else None
+    return len(rec["pcs"]) if rec else None
 
 
 def _neighbors_all_dims(step) -> None:

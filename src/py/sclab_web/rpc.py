@@ -4131,7 +4131,7 @@ def _enrichment_table(key: str) -> tuple[dict, Any]:
     return found
 
 
-def _enrichment_frame(t):
+def _enrichment_frame(t, poles: bool = False):
     """The table as the views read it: ``list`` the list's id, numbers as floats (NaN: NA), ``leaf`` True / False /
     None, ``genes`` and ``leading_edge`` as lists, ``genes_n`` and ``effect`` by method (ORA k and odds_ratio, GSEA the
     leading edge's length and NES)."""
@@ -4144,7 +4144,10 @@ def _enrichment_frame(t):
     def lists(c):
         return pd.Series([v.split(";") if isinstance(v, str) and v else [] for v in t[c]], dtype=object).to_numpy()
 
-    names = np.array([pcs.pole_name(n) or n for n in t["list"].astype(str)], dtype=object)  # "PC 3 +"
+    names = t["list"].astype(str)
+    if poles:  # the PCA view's run: "PC 3 +"
+        names = [pcs.pole_name(n) or n for n in names]
+    names = np.array(list(names), dtype=object)
     directions = [d if d in ("up", "down") else None for d in t["direction"].astype(object)]
     gsea = t["method"].astype(str).to_numpy() == "gsea"
     df = pd.DataFrame({
@@ -4215,6 +4218,12 @@ def _enrichment_history(key: str, hist: list) -> tuple[int | None, dict]:
     return None, {}
 
 
+def _keyed_enrichment_frame(key: str):
+    """_enrichment_frame of ``uns[key]``'s table; the PC poles are renamed only in a PCA enrichment's."""
+    table = _enrichment_table(key)[1]
+    return _enrichment_frame(table, poles=_enrichment_history(key, _history())[1].get("step") == pcs.ENRICH_TITLE)
+
+
 def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
     def py(v):  # read back from a file, lists are arrays
         return v.tolist() if hasattr(v, "tolist") else _plain(v)
@@ -4223,7 +4232,7 @@ def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
     step_params = h.get("params") or {}
     table_params = {k: py(v) for k, v in entry["params"].items()}
     method_ = "gsea" if table_params.get("method") == "gsea" else "ora"
-    df = _enrichment_frame(table)
+    df = _enrichment_frame(table, poles=h.get("step") == pcs.ENRICH_TITLE)
     collections = _collection_infos(step_params, table_params, table)
     shorts = " + ".join(dict.fromkeys(c["short"] for c in collections))
     default = " · ".join(x for x in ("Enrichment", method_.upper(), shorts) if x)
@@ -4312,7 +4321,7 @@ def _enrichment_view(key, significant_only, leaf_only, list_id, collection, quer
 
     if sort not in _ENRICHMENT_SORTS:
         raise ValueError(f"Cannot sort by {sort!r}")
-    df = _enrichment_frame(_enrichment_table(key)[1])
+    df = _keyed_enrichment_frame(key)
     shown = [i for i, _, _ in _list_order(df) if list_id is None or i == list_id]
     keep = np.ones(len(df), dtype=bool)
     if list_id is not None:
@@ -4365,7 +4374,7 @@ def _enrichment_view(key, significant_only, leaf_only, list_id, collection, quer
 @method("enrichment.top")
 def enrichment_top(key: str, n: int = 5):
     """Per list (in table order), its ``n`` significant rows with the lowest q."""
-    df = _enrichment_frame(_enrichment_table(key)[1])
+    df = _keyed_enrichment_frame(key)
     best = df[df["significant"]].sort_values("q", kind="stable", na_position="last")
     return {"lists": [{"id": i, "rows": [{**_term_of(r), "q": _plain(r.q)}
                                          for r in best[best["list"] == i].head(int(n)).itertuples(index=False)]}

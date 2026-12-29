@@ -280,3 +280,99 @@ def test_enrichment_of_top_genes(tmp_path):
 
     call("step.run", step="pca", params={"n_comps": 8})
     assert call("pca.enrichment", pc=1) is None, "the components are new"
+
+
+# ---------------------------------------------------------------- what a file may hold
+
+
+def forged(pcs_value, key="X_pca_pcs_1-2", source="X_pca"):
+    """A dataset with X_pca, an obsm entry ``key`` of 2 columns and a record of it as given."""
+    adata = make()
+    rng = np.random.default_rng(1)
+    adata.obsm["X_pca"] = rng.standard_normal((N_CELLS, 8)).astype(np.float32)
+    adata.obsm["X_umap"] = adata.obsm["X_pca"][:, :2].copy()
+    if key not in adata.obsm:
+        adata.obsm[key] = adata.obsm["X_pca"][:, :2].copy()
+    adata.uns["pc_subsets"] = {key: {"pcs": pcs_value, "source": source}}
+    return adata
+
+
+@pytest.mark.parametrize("value", [["x"], 3, [], [-500, 1], [0, 1], True, [True, False], [2, 1], [1, 1], [1.0, 2.0],
+                                   [1, 9], [1, 2, 3]])
+def test_unreadable_record_is_skipped(tmp_path, value):
+    open_(forged(value), tmp_path)
+    assert call("dataset.summary")["pc_subsets"] == []
+    panel = call("step.panel_state", step="neighbors", params={"use_rep": "X_pca_pcs_1-2", "dims": [1, 2]})["params"]
+    assert panel["dims"]["visible"]
+    assert neighbors("X_pca_pcs_1-2", dims=[1, 1])["entry"]["params"]["dims"] == [1, 1], "a plain embedding"
+
+
+def test_readable_record_after_reopening(tmp_path):
+    open_(forged([1, 2]), tmp_path)
+    assert [s["pcs"] for s in call("dataset.summary")["pc_subsets"]] == [[1, 2]]
+
+
+@pytest.mark.parametrize("key, source", [("X_pca", "X_pca"), ("X_umap", "X_pca"), ("X_pca_pcs_1-2", "X_umap"),
+                                         ("X_pca_pcs_3-4", "X_pca")])
+def test_forged_record_is_not_a_subset(tmp_path, key, source):
+    open_(forged([1, 2], key=key, source=source), tmp_path)
+    assert call("dataset.summary")["pc_subsets"] == []
+    assert "No PC subset of that name" in fail("step.run", step="drop_pc_subset", params={"key": key})
+    assert key in rpc.S.adata.obsm
+
+
+def test_bad_uns_history_and_tables_are_skipped(tmp_path):
+    run_pca(tmp_path)
+    adata = rpc.S.adata
+    for bad in ("abc", 5, {"a": 1}, [[1, 2], [3, 4]], []):
+        adata.uns["pca"]["variance_ratio"] = bad
+        pcs._CACHE = None
+        assert call("pca.summary")["ratio"] is None, bad
+    adata.uns["broken"] = {"table": pd.DataFrame({"list": ["PC1+"]})}
+    run = {"step": "PCA enrichment", "status": "success"}
+    hist = [{"step": "PCA", "params": 3}, "junk", {**run, "params": 3}, {**run, "params": {}},
+            {**run, "params": {"key_added": "broken"}}, {**run, "params": {"key_added": "broken", "pcs": "x"}}]
+    assert pcs.enrichment(adata, hist, 1) is None
+    info = pcs.result_info(adata, hist)
+    assert info["params"] == {} and info["history_id"] == 0
+    assert pcs.used_by(hist, "X_pca") == []
+
+
+def test_integration_keeps_both_inputs_used():
+    def run(step, **params):
+        return {"step": step, "status": "success", "params": params}
+
+    hist = [run("Integration", use_rep="S", flavor="harmony"), run("Integration", use_rep="X_pca", flavor="harmony")]
+    assert pcs.used_by(hist, "S") == ["Integration"] and pcs.used_by(hist, "X_pca") == ["Integration"]
+    hist = [run("Neighbors", use_rep="S"), run("Neighbors", use_rep="X_pca")]
+    assert pcs.used_by(hist, "S") == [], "one graph: the last run"
+
+
+def test_integration_on_a_subset_then_on_all(tmp_path):
+    run_pca(tmp_path)
+    save(1, 2, 3)
+    for rep in ("X_pca_pcs_1-3", "X_pca"):
+        call("step.run", step="integration", params={"use_rep": rep, "group_by": "group", "flavor": "cca"})
+    (s,) = call("dataset.summary")["pc_subsets"]
+    assert s["used_by"] == ["Integration"]
+    assert "Used by Integration" in fail("step.run", step="drop_pc_subset", params={"key": s["key"]})
+
+
+def test_the_view_is_of_the_open_dataset(tmp_path):
+    run_pca(tmp_path)
+    first = pcs.view(rpc.S.adata, history())
+    assert pcs.view(rpc.S.adata, history()) is first
+    other = rpc.S.adata.copy()
+    assert pcs.view(other, history()) is not first and pcs._CACHE[0]() is other
+
+
+def test_pole_names_only_in_pca_enrichment(tmp_path):
+    run_pca(tmp_path)
+    call("gene_sets.stage", key="syn", item=collection())
+    r = call("step.run", step="enrichment", params={
+        "collections": [{"$staged": "syn"}], "gene_lists": {"PC3+": [f"gene{j}" for j in range(5)]}, "min_size": 1})
+    key = r["entry"]["params"]["key_added"]
+    (info,) = [x for x in call("results.list") if x["kind"] == "enrichment"]
+    assert [x["list"] for x in info["enrichment"]["lists"]] == ["PC3+"]
+    assert {row["list"] for row in call("enrichment.view", key=key, significant_only=False)["rows"]} == {"PC3+"}
+    assert [x["id"] for x in call("enrichment.top", key=key)["lists"]] == ["PC3+"]

@@ -18,8 +18,11 @@ and several subsets exist side by side.
 They are History entries, so replay (Stop, Cancel, reopen) recreates a subset before the steps that read it, and the
 generated code has the sclab calls.
 
+- **Which records count**: only one with `source == "X_pca"`, `pcs` ascending in 1..(PCs of `X_pca`), under the key
+  those PCs give, with a matrix of that many columns. Any other record a file holds is ignored (never an error), and
+  its `obsm` entry is a plain embedding. The app reads a key's PCs from its name up to PC 10,000.
 - **Used by**: the last successful run of each step (per output) whose `use_rep` or `order_rep` is the subset. Delete
-  is off for such a subset.
+  is off for such a subset. Integration's output is named after its input, so each input counts.
 - **Older PCA**: a subset is stale when its matrix no longer equals those columns of `X_pca`.
 - **All columns**: Neighbors on a subset uses all its columns (its `dims` is ignored and hidden). Guided Pseudotime
   adds `n_dims` when the subset has more than 10 PCs (sclab's default is 10), in the run, in History and in the code.
