@@ -35,17 +35,26 @@ def out_of_range(width: int) -> str:
     return f"Use numbers and ranges from 1 to {width}"
 
 
-def pcs_text(pcs) -> str:
-    """"PC 3", "PCs 1–5, 7": sorted, runs joined by an en dash."""
-    pcs = sorted({int(p) for p in pcs})
+def _runs(pcs: list[int]) -> list[list[int]]:
     runs: list[list[int]] = []
     for pc in pcs:
         if runs and pc == runs[-1][1] + 1:
             runs[-1][1] = pc
         else:
             runs.append([pc, pc])
-    text = ", ".join(str(a) if a == b else f"{a}–{b}" for a, b in runs)
+    return runs
+
+
+def pcs_text(pcs) -> str:
+    """"PC 3", "PCs 1–5, 7": sorted, runs joined by an en dash."""
+    pcs = sorted({int(p) for p in pcs})
+    text = ", ".join(str(a) if a == b else f"{a}–{b}" for a, b in _runs(pcs))
     return f"PC{'s' if len(pcs) > 1 else ''} {text}"
+
+
+def subset_key(pcs: list[int]) -> str:
+    """The key sclab's select_pcs writes for these PCs of X_pca (sorted, each once): "X_pca_pcs_1-5_7"."""
+    return "X_pca_pcs_" + "_".join(str(a) if a == b else f"{a}-{b}" for a, b in _runs(pcs))
 
 
 def pole_name(name: str) -> str | None:
@@ -323,12 +332,10 @@ def _step_classes():
             return "Python · sclab.tools.pca.select_pcs"
 
         def resolved_params(self, params):
-            from sclab.tools.pca import _ranges
-
             resolved = super().resolved_params(params)
-            resolved["pcs"] = sorted(int(p) for p in resolved["pcs"])
+            resolved["pcs"] = sorted({int(p) for p in resolved["pcs"]})
             resolved["of"] = width(self.parent.dataset.adata)
-            resolved["key_added"] = f"X_pca_pcs_{_ranges(resolved['pcs'])}"
+            resolved["key_added"] = subset_key(resolved["pcs"])
             return resolved
 
         def function(self, pcs=None, of=None, key_added=None):

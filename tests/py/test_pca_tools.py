@@ -72,6 +72,14 @@ def history():
     return call("dataset.summary")["history"]
 
 
+def test_subset_key_is_sclabs(tmp_path):
+    from sclab.tools.pca import select_pcs
+
+    run_pca(tmp_path, n_comps=8)
+    for numbers in ([1, 2, 3, 4, 5, 7], [8, 2], [3, 4]):
+        assert pcs.subset_key(sorted(numbers)) == select_pcs(rpc.S.adata, numbers)
+
+
 def test_pcs_text_and_pole_names():
     assert pcs.pcs_text([3]) == "PC 3"
     assert pcs.pcs_text([7, 1, 2, 3, 4, 5]) == "PCs 1–5, 7"
