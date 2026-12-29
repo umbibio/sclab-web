@@ -8,6 +8,7 @@
   import { openResult, openViews } from './actions';
   import { results } from '../../state/results.svelte';
   import { openEnrichment } from '../../state/enrichmentView.svelte';
+  import { openPca } from '../../state/pcaView.svelte';
 
   let { step, entry }: { step?: string; entry?: number | null } = $props();
 
@@ -20,8 +21,10 @@
   const enr = $derived(at !== null && at >= 0 ? results.list.find((r) => r.kind === 'enrichment' && r.history_id === at) : undefined);
   /** a Periodic genes run's entry: its result in History & tables */
   const per = $derived(at !== null && at >= 0 ? results.list.find((r) => r.kind === 'periodic_genes' && r.history_id === at) : undefined);
-  const shown = $derived(at !== null && at >= 0 && (!!enr || !!per || resultViews.has(at)));
-  const open = (i: number) => (enr ? openEnrichment(enr.key) : per ? openResult(per.key) : openViews(i));
+  /** a PCA run's entry: the PCA view in its plot tab */
+  const pca = $derived(at !== null && at >= 0 ? results.list.find((r) => r.kind === 'pca' && r.history_id === at) : undefined);
+  const shown = $derived(at !== null && at >= 0 && (!!enr || !!per || !!pca || resultViews.has(at)));
+  const open = (i: number) => (enr ? openEnrichment(enr.key) : per ? openResult(per.key) : pca ? openPca() : openViews(i));
 </script>
 
 {#if shown && at !== null}

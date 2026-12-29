@@ -9,6 +9,7 @@ import { SCTYPE_TITLE, sctypeText } from './sctype';
 import { enrichmentSummary } from './enrichment';
 import type { CellFormat } from './cellText';
 import { PE_TEXT, PERIODIC_TITLE, summaryText } from '../periodic';
+import { PCA_TEXT } from '../pcs';
 
 export type { CellFormat };
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
@@ -205,7 +206,26 @@ const PERIODIC: KindSpec = {
   },
 };
 
-export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE, enrichment: ENRICHMENT, periodic_genes: PERIODIC };
+/** PCA (docs/contracts/pca-tools.md): its own view (PcaView in a plot tab and History & tables, PcaCompact in the
+ *  inspector); this entry gives the name, icon, summary and code the generic parts use. */
+const PCA: KindSpec = {
+  label: 'PCA',
+  unit: ['component', 'components'],
+  icon: 'chart-column',
+  layout: ['header'],
+  figures: [],
+  searchPlaceholder: null,
+  exportable: false,
+  deletable: false,
+  padj: null,
+  hasPValues: () => false,
+  defaultSort: () => ({ column: 'pc', desc: false }),
+  columns: [],
+  summary: (info) => PCA_TEXT.components(info.n_rows),
+  code: () => 'scores = adata.obsm["X_pca"]\nloadings = adata.varm["PCs"]\n',
+};
+
+export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE, enrichment: ENRICHMENT, periodic_genes: PERIODIC, pca: PCA };
 
 export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 

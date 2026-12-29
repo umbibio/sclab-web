@@ -1,10 +1,11 @@
 <!-- PCA's "Plot variance ratio" (the notebook's plotly scatter of adata.uns["pca"]["variance_ratio"]): the explained
      variance ratio per component (dots, left axis) and its running total (line, right axis, 0–100 %), to judge how
-     many components to keep. One canvas, device pixel ratio aware; redrawn on resize. -->
+     many components to keep. One canvas, device pixel ratio aware; redrawn on resize. `mark` (the PCA view's subset,
+     1-based): those components in the accent color, the others muted. `small` (the view's 120 px): no axis titles. -->
 <script lang="ts">
   import { readTheme } from '../../plot/colormaps';
 
-  let { data }: { data: { ratio: number[]; cumulative: number[] } } = $props();
+  let { data, mark = null, small = false }: { data: { ratio: number[]; cumulative: number[] }; mark?: number[] | null; small?: boolean } = $props();
 
   let wrap = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
@@ -35,6 +36,7 @@
     if (!cv || w <= 0 || h <= 0) return;
     const { ratio, cumulative } = data;
     const n = ratio.length;
+    const marked = mark ? new Set(mark) : null;
     const dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
@@ -45,7 +47,7 @@
     ctx.clearRect(0, 0, w, h);
     if (!n) return;
     const fs = th.fsSm;
-    const pad = { l: fs * 2 + 40, r: fs * 2 + 36, t: 12, b: fs * 2 + 16 };
+    const pad = small ? { l: fs + 28, r: fs + 28, t: 6, b: fs + 8 } : { l: fs * 2 + 40, r: fs * 2 + 36, t: 12, b: fs * 2 + 16 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
     if (pw < 20 || ph < 20) return;
@@ -70,6 +72,7 @@
     const r = n > 100 ? 2 : 3;
     ratio.forEach((v, i) => {
       if (!Number.isFinite(v)) return;
+      if (marked?.size) ctx.fillStyle = marked.has(i + 1) ? th.accent : th.na;
       ctx.beginPath();
       ctx.arc(sx(i), sy(v), r, 0, 2 * Math.PI);
       ctx.fill();
@@ -83,15 +86,16 @@
     const xs = tickStep(n);
     const xt = [1, ...Array.from({ length: Math.floor(n / xs) }, (_, k) => Math.round((k + 1) * xs)).filter((c) => c > 1 && c <= n)];
     for (const c of xt) ctx.fillText(String(c), sx(c - 1), pad.t + ph + 4);
-    ctx.fillText('Component', pad.l + pw / 2, pad.t + ph + fs + 8);
+    if (!small) ctx.fillText('Component', pad.l + pw / 2, pad.t + ph + fs + 8);
     // left: ratio
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const ys = tickStep(hi);
+    const ys = small ? hi / 1.08 / 2 : tickStep(hi);
     for (let v = 0; v <= hi + 1e-12; v += ys) ctx.fillText(`${+(v * 100).toPrecision(3)}%`, pad.l - 4, sy(v));
     // right: running total
     ctx.textAlign = 'left';
-    for (const v of [0, 0.25, 0.5, 0.75, 1]) ctx.fillText(`${v * 100}%`, pad.l + pw + 4, sc(v));
+    for (const v of small ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]) ctx.fillText(`${v * 100}%`, pad.l + pw + 4, sc(v));
+    if (small) return;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.translate(fs, pad.t + ph / 2);

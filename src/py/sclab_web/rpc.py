@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, periodic
+from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, pcs, periodic
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -138,6 +138,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
     periodic.add_steps(S.session)
+    pcs.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -559,6 +560,8 @@ def summary(adata=None, name=None) -> dict:
         "uns_keys": [str(k) for k in adata.uns.keys()],
         **_default_embedding(adata),
         "history": hist,
+        "pc_subsets": pcs.subsets(adata, hist),
+        "graph_rep": pcs.graph_rep(adata),
         "lazy": False,
         # the time fields' columns (uns[column] with t_range) and the gene subsets (true/false var columns)
         "times": periodic.time_records(adata, hist),
@@ -2266,6 +2269,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     for name, sent in sent_values.items():  # the app keeps its stubs: the staged items can be tens of MB
         if isinstance(shown := (state.get("params") or {}).get(name), dict):
             shown["value"] = sent
+    if step in ("neighbors", "integration") and S.adata is not None:
+        pcs.adapt_panel(S.adata, state, params)
     return _adapt_panel(step, state)
 
 
@@ -2817,6 +2822,9 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         out["done"] = done
     elif step == periodic.STEP and (done := periodic.done(S.adata)):
         out["done"] = done
+    elif step == pcs.ENRICH_STEP and (key := (entry or {}).get("params", {}).get("key_added")):
+        n = pcs.significant(S.adata, key)
+        out["done"] = f"{pcs.ENRICH_TITLE} · {_n(n, 'significant term') if n else 'no significant terms'}"
     return out
 
 
@@ -3596,6 +3604,8 @@ def _find_results() -> list[dict]:
                         for c in t.columns if c not in ("contrast", "cell_identity")],
         })
     out.extend(_enrichment_results(hist, keys))
+    if (found := pcs.result_info(S.adata, hist)) is not None:
+        out.append(found)
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
     try:
         if (found := periodic.result_info(S.adata, hist)) is not None:
@@ -4121,7 +4131,7 @@ def _enrichment_table(key: str) -> tuple[dict, Any]:
     return found
 
 
-def _enrichment_frame(t):
+def _enrichment_frame(t, poles: bool = False):
     """The table as the views read it: ``list`` the list's id, numbers as floats (NaN: NA), ``leaf`` True / False /
     None, ``genes`` and ``leading_edge`` as lists, ``genes_n`` and ``effect`` by method (ORA k and odds_ratio, GSEA the
     leading edge's length and NES)."""
@@ -4134,7 +4144,10 @@ def _enrichment_frame(t):
     def lists(c):
         return pd.Series([v.split(";") if isinstance(v, str) and v else [] for v in t[c]], dtype=object).to_numpy()
 
-    names = t["list"].astype(str).to_numpy()
+    names = t["list"].astype(str)
+    if poles:  # the PCA view's run: "PC 3 +"
+        names = [pcs.pole_name(n) or n for n in names]
+    names = np.array(list(names), dtype=object)
     directions = [d if d in ("up", "down") else None for d in t["direction"].astype(object)]
     gsea = t["method"].astype(str).to_numpy() == "gsea"
     df = pd.DataFrame({
@@ -4199,10 +4212,16 @@ def _enrichment_history(key: str, hist: list) -> tuple[int | None, dict]:
     """The last successful Enrichment entry that wrote ``key``: ``(index, entry)``, else ``(None, {})``."""
     for i in range(len(hist) - 1, -1, -1):
         h = hist[i]
-        if (h.get("step") == _ENRICHMENT_STEP and h.get("status", "success") == "success"
+        if (h.get("step") in (_ENRICHMENT_STEP, pcs.ENRICH_TITLE) and h.get("status", "success") == "success"
                 and (h.get("params") or {}).get("key_added") == key):
             return i, h
     return None, {}
+
+
+def _keyed_enrichment_frame(key: str):
+    """_enrichment_frame of ``uns[key]``'s table; the PC poles are renamed only in a PCA enrichment's."""
+    table = _enrichment_table(key)[1]
+    return _enrichment_frame(table, poles=_enrichment_history(key, _history())[1].get("step") == pcs.ENRICH_TITLE)
 
 
 def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
@@ -4213,10 +4232,12 @@ def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
     step_params = h.get("params") or {}
     table_params = {k: py(v) for k, v in entry["params"].items()}
     method_ = "gsea" if table_params.get("method") == "gsea" else "ora"
-    df = _enrichment_frame(table)
+    df = _enrichment_frame(table, poles=h.get("step") == pcs.ENRICH_TITLE)
     collections = _collection_infos(step_params, table_params, table)
     shorts = " + ".join(dict.fromkeys(c["short"] for c in collections))
     default = " · ".join(x for x in ("Enrichment", method_.upper(), shorts) if x)
+    if h.get("step") == pcs.ENRICH_TITLE:
+        default = " · ".join(x for x in (pcs.ENRICH_TITLE, shorts) if x)
     params = {k: v for k, v in (step_params or table_params).items()
               if k not in ("collections", "gene_lists", "registry", "versions")}
     if not isinstance(params.get("background"), (str, type(None))):  # a list of genes
@@ -4300,7 +4321,7 @@ def _enrichment_view(key, significant_only, leaf_only, list_id, collection, quer
 
     if sort not in _ENRICHMENT_SORTS:
         raise ValueError(f"Cannot sort by {sort!r}")
-    df = _enrichment_frame(_enrichment_table(key)[1])
+    df = _keyed_enrichment_frame(key)
     shown = [i for i, _, _ in _list_order(df) if list_id is None or i == list_id]
     keep = np.ones(len(df), dtype=bool)
     if list_id is not None:
@@ -4353,7 +4374,7 @@ def _enrichment_view(key, significant_only, leaf_only, list_id, collection, quer
 @method("enrichment.top")
 def enrichment_top(key: str, n: int = 5):
     """Per list (in table order), its ``n`` significant rows with the lowest q."""
-    df = _enrichment_frame(_enrichment_table(key)[1])
+    df = _keyed_enrichment_frame(key)
     best = df[df["significant"]].sort_values("q", kind="stable", na_position="last")
     return {"lists": [{"id": i, "rows": [{**_term_of(r), "q": _plain(r.q)}
                                          for r in best[best["list"] == i].head(int(n)).itertuples(index=False)]}
@@ -6141,6 +6162,31 @@ def pca_variance():
         raise LookupError("Run PCA first")
     ratio = np.asarray(pca["variance_ratio"], dtype=np.float64)
     return {"ratio": _round(ratio, 6), "cumulative": _round(np.cumsum(ratio), 6)}
+
+
+# the PCA view (pcs.py): computed on demand, nothing written
+
+
+def _history() -> list:
+    from sclab import read_step_history
+
+    return read_step_history(_adata())
+
+
+@method("pca.summary")
+def pca_summary():
+    """The PC list (variance, top genes) and the columns grid (protocol.ts PcaSummary)."""
+    return pcs.view(_adata(), _history())
+
+
+@method("pca.loadings")
+def pca_loadings(pc: int, n: int = 20):
+    return pcs.loadings(_adata(), pc, n)
+
+
+@method("pca.enrichment")
+def pca_enrichment(pc: int):
+    return pcs.enrichment(_adata(), _history(), pc)
 
 
 # ---------------------------------------------------------------- Guided Pseudotime

@@ -7,7 +7,9 @@ import { columnEntryText, STEP_MAKE } from '../../state/columns';
 import { columns } from '../../state/columns.svelte';
 import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
-import { basisName } from '../../state/plots.svelte';
+import { basisName, widthOf } from '../../state/plots.svelte';
+import { pcHistory, pcRowParams } from '../../pcs';
+import { dataset } from '../../state/dataset.svelte';
 import { fmtSec, steps, type RunAttempt } from '../../state/steps.svelte';
 import { rowStep } from '../../state/doubletMulti';
 import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsText, type Segment } from '../../files';
@@ -142,6 +144,10 @@ function gsSegments(step: string, p: Record<string, unknown> | null | undefined)
   return short ? fmtParamSegments(short) : null;
 }
 
+/** Any other step's params, one by one (a PC subset's key named: pcRowParams). */
+const restSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): Segment[] =>
+  fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
+
 /** A row's params in parts (rowParams as text): the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on
  *  UMAP"; a Keep / Drop slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and
  *  Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else
@@ -158,7 +164,8 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
   gsSegments(step, p) ??
-  fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
+  plain(pcHistory(step, p, widthOf(dataset.summary, 'X_pca'))) ??
+  restSegments(step, pcRowParams(p) ?? p, root);
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>

@@ -50,10 +50,32 @@ export function nameEnrichmentResults(list: readonly ResultInfo[], genome: (id: 
       seen.set(r.name, (seen.get(r.name) ?? 0) + 1);
       return r;
     }
-    const base = e.collections.length ? defaultName(e.method, e.collections, genome) : r.name.replace(/ \(\d+\)$/, '');
+    let base = e.collections.length ? defaultName(e.method, e.collections, genome) : r.name.replace(/ \(\d+\)$/, '');
+    // the PCA view's run (docs/contracts/pca-tools.md) keeps its own start: "PCA enrichment · GO BP"
+    if (r.name.startsWith('PCA enrichment')) base = base.replace(/^Enrichment · (ORA|GSEA)/, 'PCA enrichment');
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     const name = n > 1 ? `${base} (${n})` : base;
     return name === r.name ? r : { ...r, name };
   });
+}
+
+/** A counted title in parts: a narrow tab or heading cuts `name` alone. */
+export interface ShortName {
+  /** "Enrichment · " */
+  lead: string;
+  /** the first collection */
+  name: string;
+  /** " + 2 more", with a repeat's " (2)" */
+  tail: string;
+}
+
+/** A run without a Name over three or more collections reads "Enrichment · GO BP + 2 more" on its tab and heading, its
+ *  full name in their tooltip; null: the name as it is. */
+export function shortTitle(r: ResultInfo, genome: (id: string) => string): ShortName | null {
+  const colls = r.enrichment?.collections ?? [];
+  const labels = collectionLabels(colls, genome);
+  const parts = [...new Set(colls.map((c) => labels[c.id]))];
+  if (parts.length < 3 || String(r.params?.name ?? '').trim()) return null;
+  return { lead: 'Enrichment · ', name: parts[0], tail: ` + ${parts.length - 1} more${/ \(\d+\)$/.exec(r.name)?.[0] ?? ''}` };
 }

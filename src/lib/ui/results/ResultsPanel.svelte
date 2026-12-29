@@ -8,6 +8,7 @@
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
   import EnrichmentCompact from './EnrichmentCompact.svelte';
+  import PcaCompact from './PcaCompact.svelte';
   import { VIEWER_TEXT } from '../../viewer/text';
   import { analyze } from '../../viewer/analyze.svelte';
   import { viewerMode } from '../../viewer/mode';
@@ -114,7 +115,7 @@
   </div>
   {#if !shownScore && cur}
     <div class="host">
-      {#key cur.key}{#if cur.kind === 'enrichment'}<EnrichmentCompact info={cur} />{:else}<ResultView info={cur} size="compact" />{/if}{/key}
+      {#key cur.key}{#if cur.kind === 'enrichment'}<EnrichmentCompact info={cur} />{:else if cur.kind === 'pca'}<PcaCompact />{:else}<ResultView info={cur} size="compact" />{/if}{/key}
     </div>
   {/if}
 {/if}

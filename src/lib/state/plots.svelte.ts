@@ -7,6 +7,7 @@
 // A cell plot's state is a PlotControls under the control names pinned views store (requirements §4.3 and §4.8; sclab
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
+import type { ShortName } from '../enrichmentNames';
 import { fmtCount } from '../nb';
 import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
@@ -17,6 +18,7 @@ import { catColumns, dataSig, genesKey, genesName, logByDefault, nValues, OPTS_D
 import { geneLabels } from './geneLabels.svelte';
 import { periodOfRecord } from '../timeGenes';
 import { PE_TEXT } from '../periodic';
+import { PCA_TEXT, subsetName, subsetPcs } from '../pcs';
 import { viewerMode } from '../viewer/mode';
 import type { SideMemory } from './plotTab';
 
@@ -228,8 +230,10 @@ export interface EnrichmentTab {
   kind: 'enrichment';
   /** the result's uns key */
   key: string;
-  /** the result's name ("Enrichment · ORA · GO BP"), kept in step with results.list */
+  /** the result's name ("Enrichment · ORA · GO BP"), the tab's tooltip; kept in step with results.list */
   name: string;
+  /** the counted title the tab shows over many collections (enrichmentNames shortTitle); null: the name */
+  short: ShortName | null;
 }
 
 /** Periodic genes' Profile or Peak times, expanded: one of each per result; Profile draws the result's picked gene. */
@@ -245,7 +249,13 @@ export interface PeaksTab {
   key: string;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab | EnrichmentTab | ProfileTab | PeaksTab;
+/** The PCA view (docs/contracts/pca-tools.md): one tab. */
+export interface PcaTab {
+  id: string;
+  kind: 'pca';
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab | EnrichmentTab | ProfileTab | PeaksTab | PcaTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -254,6 +264,11 @@ export const colorscaleOf = (s: unknown): Colorscale | null =>
 /** "X_umap" -> "UMAP", "X_2Dumap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", "metadata" or '' -> "Metadata" */
 export function basisName(basis: string): string {
   if (!basis || basis === 'metadata') return 'Metadata';
+  const pcs = subsetPcs(basis);
+  if (pcs) return subsetName(pcs); // "PCA · PCs 1–5, 7"
+  const [, of = '', method] = /^(X_pca_pcs_[\d_-]*\d)_([a-z]\w*)$/i.exec(basis) ?? [];
+  const from = subsetPcs(of);
+  if (from) return `${subsetName(from)} ${method}`; // integrated on a subset: "PCA · PCs 1–5, 7 harmony"
   const b = basis.replace(/^X_?/, '').replace(/^2D(umap|tsne)/i, '$1');
   const [first, ...rest] = b.replace(/^3D(umap|tsne)/i, '$1_3D').split('_');
   return [first.toUpperCase(), ...rest].join(' ');
@@ -261,6 +276,8 @@ export function basisName(basis: string): string {
 
 /** Axis title of component `i` (0-based) of an embedding: "PC1", "UMAP 1", "TSNE 2". */
 export function componentName(dataKey: string, i: number): string {
+  const pcs = subsetPcs(dataKey);
+  if (pcs) return `PC${pcs[i] ?? i + 1}`; // a subset's components keep their PCA numbers
   const name = basisName(dataKey);
   return name === 'PCA' ? `PC${i + 1}` : `${name} ${i + 1}`;
 }
@@ -304,7 +321,7 @@ export function dim3Reason(s: DatasetSummary | null, dataKey: string): string {
   if (n >= 3) return '';
   const name = basisName(dataKey);
   // the viewer runs no steps: no advice to run one
-  return `${name} has ${fmtCount(n, 'component')}${viewerMode.on ? '' : ` · run ${name} with 3`}`;
+  return `${name} has ${fmtCount(n, 'component')}${viewerMode.on || subsetPcs(dataKey) ? '' : ` · run ${name} with 3`}`;
 }
 
 /** Group by columns of the 1D plot: categorical, boolean and text obs columns. */
@@ -587,7 +604,7 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'> | Omit<ProfileTab, 'id'> | Omit<PeaksTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'> | Omit<ProfileTab, 'id'> | Omit<PeaksTab, 'id'> | Omit<PcaTab, 'id'>;
 
 /** A patch of a Genes tab's settings (display options merged). */
 export type GenesPatch = Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> };
@@ -609,6 +626,8 @@ const tabKey = (t: NewTab) =>
     ? `start|${t.step}`
     : t.kind === 'variance'
     ? 'variance'
+    : t.kind === 'pca'
+    ? 'pca'
     : t.kind === 'genes'
     ? genesKey(t)
     : t.kind === 'enrichment'
@@ -689,6 +708,7 @@ class Plots {
 
   /** The tab's tooltip: its name, with the pinned view it is bound to when the name doesn't say ("CD3E · by leiden · View 3"). */
   tip(t: PlotTab): string {
+    if (t.kind === 'enrichment') return t.name;
     const l = this.label(t);
     return t.kind === 'genes' && t.view && t.view.name !== l ? `${l} · ${t.view.name}` : l;
   }
@@ -715,8 +735,9 @@ class Plots {
     if (t.kind === 'fitpreview') return 'Pseudotime · fit preview';
     if (t.kind === 'start') return 'Pseudotime · start';
     if (t.kind === 'variance') return 'PCA · variance ratio';
+    if (t.kind === 'pca') return PCA_TEXT.tab;
     if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
-    if (t.kind === 'enrichment') return t.name;
+    if (t.kind === 'enrichment') return t.short ? `${t.short.lead}${t.short.name}${t.short.tail}` : t.name;
     if (t.kind === 'peaks') return PE_TEXT.peaks;
     if (t.kind === 'profile') {
       const gene = this.profileGene(t.key);
@@ -968,10 +989,10 @@ class Plots {
 
   /** An Enrichment result's view in its own tab, shown (the open one focused). Use enrichmentView's openEnrichment,
    *  which also sets the view's filters. */
-  openEnrichment(key: string, name: string): string {
-    const id = this.open({ kind: 'enrichment', key, name }, false);
+  openEnrichment(key: string, name: string, short: ShortName | null): string {
+    const id = this.open({ kind: 'enrichment', key, name, short }, false);
     const t = this.tabs.find((x) => x.id === id);
-    if (t?.kind === 'enrichment') t.name = name;
+    if (t?.kind === 'enrichment') Object.assign(t, { name, short });
     return id;
   }
 
@@ -985,6 +1006,11 @@ class Plots {
     const had = this.tabs.find((t) => t.kind === 'variance');
     if (had) this.close(had.id);
     this.open({ kind: 'variance', data }, false);
+  }
+
+  /** The PCA view in its tab, shown (the open one focused). Use pcaView's openPca. */
+  openPca() {
+    this.open({ kind: 'pca' }, false);
   }
 
   /** Guided Pseudotime's Start plot of a step item, larger, in its own tab, shown. */

@@ -25,7 +25,8 @@
   import { fmtCount } from '../../nb';
   import { CHECK_ALL_FROM, CHECK_ALL_TEXT } from '../../checkAll';
   import type { ParamSchema } from '../../backend';
-  import { basisName, componentName, embeddings } from '../../state/plots.svelte';
+  import { basisName, componentName, embeddings, widthOf } from '../../state/plots.svelte';
+  import { PCA_TEXT, repList } from '../../pcs';
   import { dataset } from '../../state/dataset.svelte';
   import { MASK_NOTE, snapText, type GpSnap, type GpSub } from '../../state/gpSelection';
   import { DIMS_REASONS, pseudotime, SECTIONS, type Section } from '../../state/pseudotime.svelte';
@@ -91,6 +92,12 @@
     const e = embeddings(dataset.summary).filter((o) => !/_path(_derivative)?$/.test(o.key) || o.key === rep);
     return rep && !e.some((o) => o.key === rep) ? [...e, { key: rep, width: 0 }] : e;
   });
+  // PC subsets saved: "PCA · all 30" first, then each (docs/contracts/pca-tools.md)
+  const pcSaved = $derived(!!dataset.summary?.pc_subsets?.length);
+  const pcN = $derived(widthOf(dataset.summary, 'X_pca'));
+  /** a subset of an older PCA */
+  const staleRep = (k: string) => !!dataset.summary?.pc_subsets?.some((s) => s.key === k && s.stale);
+  const repOptions = $derived(repList(reps.map((o) => o.key), pcN, pcSaved, basisName, staleRep));
   const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);
   const comps = $derived(Array.from({ length: Math.max(width, ...dims.map((d) => d + 1)) }, (_, i) => i));
   const dimsWarn = $derived(DIMS_REASONS.has(why.order) ? why.order : '');
@@ -263,9 +270,10 @@
               title={orderLock || undefined}
               onchange={(e) => pseudotime.setOrderRep(key, e.currentTarget.value)}
             >
-              {#each reps as o (o.key)}<option value={o.key}>{basisName(o.key)}</option>{/each}
+              {#each repOptions as o (o.key)}<option value={o.key}>{o.label}</option>{/each}
             </select>
           </div>
+          {#if staleRep(rep)}{@render warnLine(PCA_TEXT.older)}{/if}
           {#if principal}
             <!-- Principal curve: toggle chips for the first min(10, n) components (pressed = searched; Open: used) -->
             <div class="param">
@@ -403,10 +411,11 @@
               onchange={(e) => steps.setValue(key, 'use_rep', e.currentTarget.value)}
             >
               {#if !fitOptions.includes(useRep)}<option value={useRep} disabled>{useRep ? basisName(useRep) : ''}</option>{/if}
-              {#each fitOptions as o (o)}<option value={o}>{basisName(o)}</option>{/each}
+              {#each repList(fitOptions, pcN, pcSaved, basisName, staleRep) as o (o.key)}<option value={o.key}>{o.label}</option>{/each}
             </select>
             {#if fitNote}<span class="muted">{fitNote}</span>{/if}
           </div>
+          {#if staleRep(useRep)}{@render warnLine(PCA_TEXT.older)}{/if}
           {#each [['roughness', ''], ['min_snr', ''], ['key_added', '']] as [name] (name)}
             {@const f = field(name)}
             {#if f}

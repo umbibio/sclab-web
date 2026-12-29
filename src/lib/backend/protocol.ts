@@ -131,6 +131,10 @@ export interface DatasetSummary {
   times?: TimeRecord[];
   /** the true/false var columns and how many genes each tags: the Genes choices */
   gene_tags?: GeneTag[];
+  /** the saved PC subsets (docs/contracts/pca-tools.md) */
+  pc_subsets?: PcSubset[];
+  /** the representation the neighbors graph was built from; null: no graph */
+  graph_rep?: string | null;
   layers: string[];
   obsm: ObsmEntry[];
   obsp: string[];
@@ -547,7 +551,7 @@ export interface ResultInfo {
   key: string;
   /** "sctype": the cell types of a scType label column (no contrasts, identities or cut-off; rows: cell_type, cells,
    *  median_score with saved scores) */
-  kind: 'de' | 'sctype' | 'enrichment' | 'periodic_genes';
+  kind: 'de' | 'sctype' | 'enrichment' | 'periodic_genes' | 'pca';
   /** the name given to the run ("wt vs ko", " · 2" when repeated), else "DE · leiden · wilcoxon" */
   name: string;
   /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
@@ -574,6 +578,46 @@ export interface ResultInfo {
   periodic?: PeriodicInfo;
   /** kind "enrichment" (sclab's Enrichment step: uns["enrichment[_<name>]"], sclab.tools.enrichment's table) */
   enrichment?: EnrichmentInfo;
+}
+
+/** A saved PC subset (docs/contracts/pca-tools.md): `obsm[key]` holds those columns of X_pca. */
+export interface PcSubset {
+  key: string;
+  /** 1-based, sorted */
+  pcs: number[];
+  /** PCA ran again since: not those columns of X_pca any more */
+  stale: boolean;
+  /** the steps whose last run read it (it can't be deleted then) */
+  used_by: string[];
+}
+
+/** `pca.summary`: the PC list and the columns grid. */
+export interface PcaSummary {
+  /** the number of components */
+  n: number;
+  /** explained variance ratio per component; null without one */
+  ratio: (number | null)[] | null;
+  /** there are loadings (`pca.loadings` answers) */
+  loadings: boolean;
+  /** per obs column: Pearson's r (numeric) or R² (categorical) per component */
+  columns: { key: string; kind: 'numeric' | 'categorical'; values: (number | null)[] }[];
+  /** obs columns without a number (constant, all missing, too many levels) */
+  left_out: string[];
+}
+
+/** `pca.loadings`: `[gene, loading]`, strongest first. */
+export interface PcaLoadings {
+  plus: [string, number][];
+  minus: [string, number][];
+}
+
+/** `pca.enrichment`: the newest enrichment of a component's top genes since the last PCA. */
+export interface PcaEnrichment {
+  /** uns key of the table (an Enrichment result) */
+  key: string;
+  history_id: number;
+  /** "+" then "-"; `tested`: the pole had genes to test; `n` significant terms, `terms` the lowest q of them */
+  poles: { sign: '+' | '-'; tested: boolean; n: number; terms: { set_id: string; set_name: string; q: number | null; genes: string[] }[] }[];
 }
 
 /** The Periodic genes result (docs/contracts/periodic-genes.md). */
@@ -2373,6 +2417,10 @@ export interface Methods {
   /** PCA's "Plot variance ratio": the explained variance ratio per component and its running total (adata.uns.pca).
    *  LookupError "Run PCA first" without it. */
   'pca.variance': { params: Record<string, never>; result: { ratio: number[]; cumulative: number[] } };
+  /** The PCA view (docs/contracts/pca-tools.md): computed on demand, nothing written. LookupError "Run PCA first". */
+  'pca.summary': { params: Record<string, never>; result: PcaSummary };
+  'pca.loadings': { params: { pc: number; n?: number }; result: PcaLoadings };
+  'pca.enrichment': { params: { pc: number }; result: PcaEnrichment | null };
   /** Guided Pseudotime's Start plot for the pseudotime in obs[`key`] and the panel's Smoothing (sclab's
    *  estimate_start; nothing changes in the data). null for an open path's pseudotime; LookupError when there is none;
    *  "Load the data into memory first" for a Zarr in view only without total_counts. */

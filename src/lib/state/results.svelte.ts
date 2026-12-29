@@ -5,7 +5,7 @@
 import type { DotPlotData, DotRows, PeriodicPeaks, PeriodicProfile, ResultInfo, ResultTable } from '../backend';
 import { PE_TEXT } from '../periodic';
 import { baseName, saveText } from '../download';
-import { nameEnrichmentResults, speciesName } from '../enrichmentNames';
+import { nameEnrichmentResults, shortTitle, speciesName, type ShortName } from '../enrichmentNames';
 import { dataset } from './dataset.svelte';
 import { genomeStore } from './genomes.svelte';
 import { plots } from './plots.svelte';
@@ -234,13 +234,22 @@ class Results {
       if (t.kind === 'dot') return list.some((r) => r.key === t.key && (t.identity === null || r.identities.includes(t.identity)));
       if (t.kind === 'enrichment') return list.some((r) => r.key === t.key && r.kind === 'enrichment');
       if (t.kind === 'profile' || t.kind === 'peaks') return list.some((r) => r.key === t.key && r.kind === 'periodic_genes');
+      if (t.kind === 'pca') return list.some((r) => r.kind === 'pca');
       return true;
     });
     // an Enrichment tab is named after its result
     for (const t of plots.tabs) {
-      const name = t.kind === 'enrichment' ? list.find((r) => r.key === t.key)?.name : undefined;
-      if (t.kind === 'enrichment' && name && t.name !== name) t.name = name;
+      const info = t.kind === 'enrichment' ? list.find((r) => r.key === t.key) : undefined;
+      if (t.kind !== 'enrichment' || !info) continue;
+      const short = this.shortTitle(info);
+      if (t.name !== info.name) t.name = info.name;
+      if (JSON.stringify(t.short) !== JSON.stringify(short)) t.short = short;
     }
+  }
+
+  /** An Enrichment result's counted title, for its tab and heading; null: its name. */
+  shortTitle(info: ResultInfo): ShortName | null {
+    return shortTitle(info, (id) => speciesName(genomeStore.reg, id));
   }
 
   reset() {
@@ -624,7 +633,7 @@ class Results {
       if (err.type !== 'Stopped') toasts.push('error', `Can't delete · ${err.type}: ${firstLine(err.message)}`);
       return;
     }
-    plots.keepOnly((t) => t.kind === 'color' || t.kind === 'expr' || t.kind === 'fitpreview' || t.kind === 'start' || t.kind === 'variance' || t.kind === 'genes' || t.key !== info.key);
+    plots.keepOnly((t) => t.kind === 'color' || t.kind === 'expr' || t.kind === 'fitpreview' || t.kind === 'start' || t.kind === 'variance' || t.kind === 'genes' || t.kind === 'pca' || t.key !== info.key);
     toasts.push('info', `${info.name} deleted`);
     await this.reload();
   }

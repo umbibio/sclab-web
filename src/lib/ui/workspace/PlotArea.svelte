@@ -31,6 +31,8 @@
   import FitPreviewFigure from '../plot/FitPreviewFigure.svelte';
   import GenesPlot from '../plot/GenesPlot.svelte';
   import VarianceFigure from '../plot/VarianceFigure.svelte';
+  import ShortTitle from '../results/ShortTitle.svelte';
+  import PcaView from '../results/PcaView.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
@@ -262,7 +264,7 @@
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
-    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false, table: t.kind === 'enrichment' })),
+    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false, table: t.kind === 'enrichment' || t.kind === 'pca', short: t.kind === 'enrichment' ? t.short : null })),
   ]);
 
   function onKey(e: KeyboardEvent, i: number) {
@@ -318,7 +320,7 @@
     <div class="strip" data-tabs="plot">
       <div role="tablist" aria-label="Plots" class="list">
         {#each all as t, i (t.id)}
-          <span class="tabwrap">
+          <span class="tabwrap" class:counted={'short' in t && !!t.short}>
             <button
               type="button"
               role="tab"
@@ -335,7 +337,7 @@
               onauxclick={(e) => aux(e, t.id, t.main)}
             >
               {#if t.main}<Icon name="chart-scatter" size={16} />{:else if 'table' in t && t.table}<Icon name="table" size={16} />{/if}
-              <span class="label">{t.label}</span>
+              {#if 'short' in t && t.short}<ShortTitle parts={t.short} />{:else}<span class="label">{t.label}</span>{/if}
             </button>
             {#if !t.main}
               <button type="button" data-sc="btn-icon" class="close" aria-label="Close {t.label}" title="Close" onclick={() => plots.close(t.id)}>
@@ -374,6 +376,8 @@
         <FitPreviewFigure step={act.step} />
       {:else if act.kind === 'genes'}
         {#key act.id}<GenesPlot tab={act} />{/key}
+      {:else if act.kind === 'pca'}
+        <PcaView />
       {:else if act.kind === 'variance'}
         <div class="startfig"><VarianceFigure data={act.data} /></div>
       {:else if act.kind === 'start'}
@@ -660,6 +664,10 @@
     display: inline-flex;
     flex: 0 0 auto;
     max-width: 220px;
+  }
+  /* room for "Enrichment · " and " + 2 more" around a name */
+  .tabwrap.counted {
+    max-width: 320px;
   }
   .tab {
     display: inline-flex;

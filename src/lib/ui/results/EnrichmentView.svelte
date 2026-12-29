@@ -34,6 +34,7 @@
   import { ui } from '../../state/ui.svelte';
   import { viewerMode } from '../../viewer/mode';
   import Icon from '../Icon.svelte';
+  import ShortTitle from './ShortTitle.svelte';
   import EnrichmentFigure from './EnrichmentFigure.svelte';
 
   let { info, from = 'tab' }: { info: ResultInfo; from?: 'tab' | 'data' } = $props();
@@ -50,6 +51,7 @@
   const shortParts = $derived(e ? shortListParts(e) : {});
   const colls = $derived(e ? collLabels(e, genomeName) : {});
   const title = $derived(info.name);
+  const short = $derived(results.shortTitle(info));
   const deName = $derived.by(() => {
     const de = e?.de ? results.list.find((r) => r.key === e.de?.key) : undefined;
     return de ? deLabel(de) : null;
@@ -159,7 +161,7 @@
     <header class="head">
       <div class="headrow">
         <Icon name="table" size={16} style="color:var(--sc-ink-2)" />
-        <h2 class="name" title={title}>{title}</h2>
+        <h2 class="name" title={title}>{#if short}<ShortTitle parts={short} />{:else}{title}{/if}</h2>
         <span class="meta">{enrichmentMeta(e)}</span>
         <span class="grow" aria-hidden="true"></span>
         {#if !viewer}
