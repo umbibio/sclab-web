@@ -40,6 +40,7 @@
             <span>{pole.title}</span>
             <button type="button" class="link" data-sc="link" disabled={!pole.rows.length} onclick={() => void enrichmentViews.copyGenes(pole.rows.map(([g]) => g))}>{PCA_TEXT.copy}</button>
           </div>
+          {#if !pole.rows.length}<p class="muted">{PCA_TEXT.noGenes}</p>{/if}
           {#each pole.rows as [gene, value] (gene)}
             <div class="gene">
               <button type="button" class="name" data-sc="link" title={gene} onclick={(e) => pickEntity('gene', gene, e.ctrlKey || e.metaKey, from)}>{geneLabels.short(gene)}</button>

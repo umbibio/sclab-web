@@ -2,11 +2,10 @@
      PCA · PCs 1–5, 7") with its amber states; `rep`: under Neighbors' and Integration's "Use representation" ("6 of 30
      components" · Change); `pca`: the PCA panel's saved subsets. -->
 <script lang="ts">
-  import { PCA_TEXT, subsetPcs } from '../../pcs';
+  import { PCA_TEXT, resavedSince, subsetPcs } from '../../pcs';
   import { dataset } from '../../state/dataset.svelte';
   import { openPca, pcaViews, pcSubsets } from '../../state/pcaView.svelte';
   import { widthOf } from '../../state/plots.svelte';
-  import { steps } from '../../state/steps.svelte';
   import PcSubsets from '../results/PcSubsets.svelte';
 
   let { at, value = null }: { at: 'top' | 'rep' | 'pca'; value?: unknown } = $props();
@@ -16,19 +15,16 @@
   const graph = $derived(dataset.summary?.graph_rep ?? null);
   const graphSubset = $derived(subsets.find((s) => s.key === graph) ?? null);
   const chosen = $derived(at === 'rep' ? (subsets.find((s) => s.key === value) ?? null) : null);
-  /** Neighbors' panel holds another representation than the graph's, one of the two a subset */
-  const changed = $derived.by(() => {
-    if (at !== 'top' || !graph) return false;
-    const item = steps.items.find((i) => i.step.name === 'neighbors');
-    const next = item ? steps.values[item.key]?.use_rep : undefined;
-    return typeof next === 'string' && next !== graph && !!(subsetPcs(next) || subsetPcs(graph));
-  });
+  /** the subset the graph was built on has changed since (an older PCA, or saved again from a newer one) or is gone */
+  const changed = $derived(
+    at === 'top' && !!graph && !!subsetPcs(graph) && (!graphSubset || graphSubset.stale || resavedSince(dataset.summary?.history ?? [], graph)),
+  );
   const older = $derived(subsets.some((s) => s.stale));
 </script>
 
 {#if at === 'top'}
   {#if graphSubset}<p class="muted">{PCA_TEXT.neighborsOn(graphSubset.pcs)}</p>{/if}
-  {#if graphSubset?.stale}<p class="warn">{PCA_TEXT.older}</p>{:else if changed}<p class="warn">{PCA_TEXT.changed}</p>{/if}
+  {#if changed}<p class="warn">{PCA_TEXT.changed}</p>{/if}
 {:else if at === 'rep'}
   {#if chosen}
     <p class="muted">

@@ -51,6 +51,7 @@ export const PCA_TEXT = {
   plus: '+ genes',
   minus: '− genes',
   copy: 'Copy genes',
+  noGenes: 'No genes',
   top: 'Top',
   noLoadings: 'No loadings in this dataset · run PCA',
   // columns
@@ -101,15 +102,26 @@ export const PCA_TEXT = {
   neighborsOn: (pcs: readonly number[]) => `Neighbors on PCA · ${pcsText(pcs)}`,
   changed: 'PC subset changed since Neighbors ran · rerun Neighbors',
   older: 'PC subset is from an older PCA · choose again',
+  olderChoice: (name: string) => `${name} · older PCA`,
   busy: 'Unavailable while a step runs',
   viewOnly: 'Not available in view only',
 };
 
 /** A representation in Guided Pseudotime's lists. With subsets saved (`n`: the number of PCs), X_pca is
- *  "PCA · all 30" and comes first, then the subsets, then the rest; `name` names those. */
-export function repList(keys: readonly string[], n: number, saved: boolean, name: (key: string) => string): { key: string; label: string }[] {
+ *  "PCA · all 30" and comes first, then the subsets, then the rest; `name` names those, and a subset `stale` holds
+ *  for is marked " · older PCA". */
+export function repList(
+  keys: readonly string[],
+  n: number,
+  saved: boolean,
+  name: (key: string) => string,
+  stale: (key: string) => boolean = () => false,
+): { key: string; label: string }[] {
   const rank = (k: string) => (!saved ? 0 : k === 'X_pca' ? 0 : subsetPcs(k) ? 1 : 2);
-  return [...keys].sort((a, b) => rank(a) - rank(b)).map((key) => ({ key, label: saved && key === 'X_pca' ? PCA_TEXT.all(n) : name(key) }));
+  return [...keys].sort((a, b) => rank(a) - rank(b)).map((key) => {
+    const label = saved && key === 'X_pca' ? PCA_TEXT.all(n) : name(key);
+    return { key, label: stale(key) ? PCA_TEXT.olderChoice(label) : label };
+  });
 }
 
 /** A variance ratio as "12.4%". */
@@ -151,6 +163,17 @@ export function topColumn(columns: readonly { key: string; kind: 'numeric' | 'ca
 }
 
 // ---- History
+
+/** The graph was built on the subset `key`, then PCA ran again and the subset was saved again. */
+export function resavedSince(history: readonly { step: string; params: Record<string, unknown>; status?: string }[], key: string): boolean {
+  const pcs = subsetPcs(key);
+  if (!pcs) return false;
+  const last = (found: (e: (typeof history)[number]) => boolean) => history.findLastIndex((e) => (e.status ?? 'success') === 'success' && found(e));
+  const built = last((e) => e.step === 'Neighbors' && e.params?.use_rep === key);
+  const ran = history.findIndex((e, i) => i > built && e.step === 'PCA' && (e.status ?? 'success') === 'success');
+  const saved = last((e) => e.step === PC_STEPS.pc_subset && Array.isArray(e.params?.pcs) && pcsRanges(e.params.pcs as number[]) === pcsRanges(pcs));
+  return built >= 0 && ran >= 0 && saved > ran;
+}
 
 /** The hidden steps' History names by step name (a cancelled or failed run records the name). */
 export const PC_STEPS: Record<string, string> = { pc_subset: 'PC subset', drop_pc_subset: 'Delete PC subset', pc_enrichment: 'PCA enrichment' };

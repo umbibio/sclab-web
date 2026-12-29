@@ -28,7 +28,7 @@
         : null,
   );
   const elapsed = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  const q = (v: number | null) => (v === null ? '—' : v < 0.001 ? v.toExponential(1) : v.toPrecision(2));
+  const q = (v: number | null) => (v === null ? '—' : v === 0 ? '0' : v < 0.001 ? v.toExponential(1) : v.toPrecision(2));
   const choices = $derived<[PcChoice, string, boolean][]>([
     ['one', `${PCA_TEXT.pc} ${pcaViews.pc}`, true],
     ['subset', PCA_TEXT.subsetOpt(subset.length), subset.length > 0],

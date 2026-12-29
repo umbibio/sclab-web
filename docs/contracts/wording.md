@@ -188,7 +188,7 @@ pca-tools.md; `PCA_TEXT` in `src/lib/pcs.ts`. Texts of time-and-pca-steps.md §D
 | --- | --- |
 | tab, list header | `PCA · components` · `30 components` |
 | list head, while loading | `PC` · `Variance` · `Top genes` · `Top column` · `Computing summaries` |
-| loadings | `Loadings` (new) · `PC 3 · 6.2% of variance` · `Top` · `+ genes` · `− genes` · `Copy genes` · `No loadings in this dataset · run PCA` |
+| loadings | `Loadings` (new) · `PC 3 · 6.2% of variance` · `Top` · `+ genes` · `− genes` · `Copy genes` · `No genes` (new, an empty pole) · `No loadings in this dataset · run PCA` |
 | columns | `Columns` (new) · `PCs × columns` · `Column` · `Type` · `r` · `R²` · type cell `number` / `category` (new) · `3 columns left out` |
 | strongest column | `leiden · R² 0.82` · `total_counts · r −0.71` |
 | gene sets | `Gene sets` (new) · `PCs` · `PC 3` · `Subset · 6` · `All · 30` · `Top genes` · `Collections` · `Significance (q) below` · `Enrich` · `Under 5 s` · `Running · 0:04` · `Stopped · 0:04` |
@@ -198,7 +198,7 @@ pca-tools.md; `PCA_TEXT` in `src/lib/pcs.ts`. Texts of time-and-pca-steps.md §D
 | toast | `Saved PC subset · PCs 1–5, 7 · choose it in Neighbors, UMAP or Guided Pseudotime` |
 | saved list | `PCs 1–5, 7` · `Delete` · off: `Used by Neighbors` |
 | PCA panel | `PC subset · none` · `Choose` · `New subset` |
-| representation choices | `PCA · all 30` · `PCA · PCs 1–5, 7` |
+| representation choices | `PCA · all 30` · `PCA · PCs 1–5, 7` · of an older PCA `PCA · PCs 1–5, 7 · older PCA` (new) |
 | under Use representation | `6 of 30 components` · `Change` |
 | UMAP, Cluster, Transfer Metadata, scType by cells | `Neighbors on PCA · PCs 1–5, 7` |
 | amber | `PC subset changed since Neighbors ran · rerun Neighbors` · `PC subset is from an older PCA · choose again` |

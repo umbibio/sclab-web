@@ -95,9 +95,9 @@
   // PC subsets saved: "PCA · all 30" first, then each (docs/contracts/pca-tools.md)
   const pcSaved = $derived(!!dataset.summary?.pc_subsets?.length);
   const pcN = $derived(widthOf(dataset.summary, 'X_pca'));
-  const repOptions = $derived(repList(reps.map((o) => o.key), pcN, pcSaved, basisName));
   /** a subset of an older PCA */
   const staleRep = (k: string) => !!dataset.summary?.pc_subsets?.some((s) => s.key === k && s.stale);
+  const repOptions = $derived(repList(reps.map((o) => o.key), pcN, pcSaved, basisName, staleRep));
   const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);
   const comps = $derived(Array.from({ length: Math.max(width, ...dims.map((d) => d + 1)) }, (_, i) => i));
   const dimsWarn = $derived(DIMS_REASONS.has(why.order) ? why.order : '');
@@ -411,7 +411,7 @@
               onchange={(e) => steps.setValue(key, 'use_rep', e.currentTarget.value)}
             >
               {#if !fitOptions.includes(useRep)}<option value={useRep} disabled>{useRep ? basisName(useRep) : ''}</option>{/if}
-              {#each repList(fitOptions, pcN, pcSaved, basisName) as o (o.key)}<option value={o.key}>{o.label}</option>{/each}
+              {#each repList(fitOptions, pcN, pcSaved, basisName, staleRep) as o (o.key)}<option value={o.key}>{o.label}</option>{/each}
             </select>
             {#if fitNote}<span class="muted">{fitNote}</span>{/if}
           </div>

@@ -171,6 +171,12 @@ def _number(v, digits=6):
     return round(v, digits) if v == v and abs(v) != float("inf") else None
 
 
+def _q(v):
+    """A q value to 6 significant figures: rounding to decimals would make a small one 0."""
+    v = float(v)
+    return float(f"{v:.6g}") if v == v and abs(v) != float("inf") else None
+
+
 def _top(adata, n: int, pcs=None) -> dict[int, dict[str, list]]:
     from sclab.tools.pca import pc_top_genes
 
@@ -283,7 +289,9 @@ def adapt_panel(adata, state: dict, sent: dict | None) -> None:
     if not isinstance(rep, dict):
         return
     if options := rep.get("options"):
-        label = {"X_pca": f"PCA · all {width(adata)}", **{k: f"PCA · {pcs_text(r['pcs'])}" for k, r in found.items()}}
+        label = {"X_pca": f"PCA · all {width(adata)}"}
+        for k, r in found.items():
+            label[k] = f"PCA · {pcs_text(r['pcs'])}" + (" · older PCA" if is_stale(adata, k, r) else "")
         first = [[label[v], v] for v in label if any(v == o[1] for o in options)]
         rep["options"] = first + [o for o in options if o[1] not in label]
     if isinstance(chosen := rep.get("value"), str) and chosen in found and isinstance(dims := params.get("dims"), dict):
@@ -319,7 +327,7 @@ def _enrichment_of(adata, e: dict, pc: int) -> dict | None:
         poles.append({
             "sign": sign,
             "n": int(len(rows)),
-            "terms": [{"set_id": str(r.set_id), "set_name": str(r.set_name), "q": _number(r.q_global, 12),
+            "terms": [{"set_id": str(r.set_id), "set_name": str(r.set_name), "q": _q(r.q_global),
                        "genes": [g for g in str(r.genes).split(";") if g]}
                       for r in rows.head(TOP_TERMS).itertuples(index=False)],
         })

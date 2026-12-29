@@ -72,6 +72,15 @@ def history():
     return call("dataset.summary")["history"]
 
 
+def test_a_small_q_is_not_zero(tmp_path):
+    run_pca(tmp_path)
+    enrich(pcs=[1], n=5)
+    table = rpc.S.adata.uns["pc_enrichment"]["table"]
+    table["q_global"] = [1e-16] * len(table["q_global"])
+    qs = [t["q"] for p in call("pca.enrichment", pc=1)["poles"] for t in p["terms"]]
+    assert qs and all(q == 1e-16 for q in qs)
+
+
 def test_subset_key_is_sclabs(tmp_path):
     from sclab.tools.pca import select_pcs
 
@@ -191,6 +200,9 @@ def test_stale_subset(tmp_path):
     save(1, 3)
     r = call("step.run", step="pca", params={"n_comps": 5, "zero_center": True})
     assert r["summary"]["pc_subsets"][0]["stale"]
+    for step in ("neighbors", "integration"):  # marked before it is chosen, still a choice
+        options = call("step.panel_state", step=step, params={})["params"]["use_rep"]["options"]
+        assert ["PCA · PCs 1, 3 · older PCA", "X_pca_pcs_1_3"] in options
     assert not save(1, 3)["summary"]["pc_subsets"][0]["stale"]
 
 
