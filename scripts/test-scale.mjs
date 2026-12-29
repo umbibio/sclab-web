@@ -293,6 +293,20 @@ const gauss = () => Math.sqrt(-2 * Math.log(R())) * Math.cos(2 * Math.PI * R());
   ok(lg.slot[2] - lg.slot[1] === lg.slot[3] - lg.slot[2], 'Log color: decades evenly spaced on the colormap');
   ok(lin.slot[2] - lin.slot[1] < lin.slot[4] - lin.slot[3], 'Linear color: not');
   eq(lg.valueText(3), '100', 'tooltip value stays in own units');
+  // the legend's NA row highlighted: the missing cells in a slot of their own (ink), on top; the others grey
+  const gaps = { kind: 'categorical', column: 'phase', codes: Uint8Array.from([0, 255, 1, 255, 0, 1]), categories: ['G1', 'NA'], counts: [2, 2], na_code: 255, n_na: 2 };
+  const cenc = (highlight) => S.encode(6, gaps, { highlight, colorscale: 'viridis', emphasize: false, gene: false });
+  const [plain, naHl, litHl] = [cenc([]), cenc([-1]), cenc([1])];
+  const grey = plain.nSlots - 1;
+  eq([plain.slot[1], plain.legend.highlighted, litHl.slot[1], litHl.nSlots], [grey, false, grey, plain.nSlots], 'no NA highlight: missing cells grey, no extra slot');
+  eq([naHl.nSlots, naHl.slot[1], naHl.slot[3]], [plain.nSlots + 1, plain.nSlots - 1, plain.nSlots - 1], 'NA highlighted: the missing cells in their own slot');
+  eq([naHl.slot[0], naHl.slot[2]], [naHl.nSlots - 1, naHl.nSlots - 1], 'NA highlighted: the others grey, the category named "NA" too');
+  eq([naHl.legend.highlighted, naHl.legend.items.map((i) => i.on)], [true, [false, false]], 'NA highlighted: the category rows off');
+  eq(Array.from(naHl.order.slice(-2)).sort(), [1, 3], 'NA highlighted: drawn last');
+  const theme = { point: '#pt', pointSel: '#sel', na: '#na', cat: Array.from({ length: plain.nSlots - 1 }, (_, i) => `#c${i}`), unused: '#999' };
+  eq([S.slotColors(naHl, theme)[naHl.slot[1]], S.slotColors(naHl, theme)[naHl.slot[0]], S.slotColors(plain, theme)[plain.slot[1]]], ['#sel', '#na', '#na'], 'its color: ink over the grey');
+  const used = S.withUse(naHl, Uint8Array.from([1, 0, 0, 0, 0, 0]), null);
+  eq([S.slotColors(used, theme).length, S.slotColors(used, theme)[used.slot[1]]], [used.nSlots, '#sel'], 'with a selection greying cells too');
   // 1D: log-spaced bins, range texts
   const v = transform1(Float32Array.from([1, 10, 100, 1000, 10, 100]));
   const h = S.histogram(v, 0, 3, 3);

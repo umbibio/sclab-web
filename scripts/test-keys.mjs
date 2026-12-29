@@ -21,6 +21,7 @@ import { moveRow } from '../src/lib/state/columns.ts';
 import { dragMode, wheelZoom } from '../src/lib/plot/camera3d.ts';
 import { NAV_TEXT } from '../src/lib/state/nextStep.ts';
 import { hintIdle, legendPick, modeLabel, opOf, SEL_MODE_TEXT, SEL_MODES } from '../src/lib/plot/selKeys.ts';
+import { NA_CAT } from '../src/lib/plot/scaleText.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -159,6 +160,17 @@ eq([lp({}).op, lp({ shiftKey: true }).op, lp({ altKey: true }).op, lp({ ctrlKey:
 eq([lp({ metaKey: true }, true).op, lp({ ctrlKey: true }, true).op], ['and', 'set'], 'legend on a Mac: ⌘ keeps the overlap, Ctrl does nothing');
 eq(legendPick('leiden', leiden, 7, none), null, 'legend: no such category');
 
+// the NA row (code NA_CAT): the cells without a value, as a category row; a category named "NA" is another row
+const gaps = { kind: 'categorical', column: 'phase', codes: Uint8Array.from([0, 255, 1, 255, 0, 1]), categories: ['G1', 'NA'], counts: [2, 2], na_code: 255, n_na: 2 };
+const na = (o, mac = false, mode, bool) => legendPick('phase', gaps, NA_CAT, { ...none, ...o }, { mac, mode, bool });
+eq(Array.from(na({}).cells), [0, 1, 0, 1, 0, 0], 'NA row: the cells without a value');
+eq([na({}).shape.column, na({}).shape.values, na({}).shape.missing, na({}).shape.text], ['phase', [], true, 'phase = NA'], 'NA row: a missing shape, no value');
+eq([na({}).op, na({ shiftKey: true }).op, na({ altKey: true }).op, na({ ctrlKey: true }).op, na({}, false, 'sub').op], ['set', 'add', 'sub', 'and', 'sub'], 'NA row: the modifiers and the mode');
+const lit = legendPick('phase', gaps, 1, none);
+eq([lit.shape.values, lit.shape.missing, lit.shape.text, Array.from(lit.cells)], [['NA'], undefined, 'phase = NA', [0, 0, 1, 0, 0, 1]], 'a category named "NA": a value, not missing');
+const flag = legendPick('is_doublet', { ...gaps, categories: ['False', 'True'] }, NA_CAT, none, { bool: true });
+eq([flag.shape.bool, flag.shape.values, flag.shape.missing, Array.from(flag.cells)], [true, [], true, [0, 1, 0, 1, 0, 0]], 'a boolean column: the same');
+
 // ---- the selection mode menu: Replace / Add / Remove / Overlap, the keys still override
 eq(SEL_MODES.map((m) => [m.op, m.label]), [['set', 'Replace'], ['add', 'Add'], ['sub', 'Remove'], ['and', 'Overlap']], 'mode menu: its choices');
 eq(['set', 'add', 'sub', 'and'].map((m) => opOf(none, false, m)), ['set', 'add', 'sub', 'and'], 'mode: no key held, the mode');
@@ -251,8 +263,9 @@ for (const f of ['src/lib/ui/history/FrameTab.svelte', 'src/lib/ui/results/Resul
   ok(/isModClick\(/.test(read(f)) && !/ctrlKey \|\| e\.metaKey|metaKey \|\| e\.ctrlKey/.test(read(f)), `${f}: a click that opens takes Mod (isModClick)`);
 for (const f of ['src/lib/ui/plot/Dist1D.svelte', 'src/lib/ui/results/ResultView.svelte']) ok(/opOf\(/.test(read(f)), `${f}: a click that selects takes the modifiers (opOf)`);
 const cp = read('src/lib/ui/plot/CellPlot.svelte');
-ok(/legendPick\(/.test(cp) && /onpointerenter=\{\(\) => \(hoverCat = it\.k\)\}/.test(cp) && !/toggleHighlight/.test(cp + read('src/lib/state/plots.svelte.ts')), 'legend: hover highlights, click selects; the old Mod+click highlight is gone');
+ok(/legendPick\(/.test(cp) && /onpointerenter=\{\(\) => hoverRow\(k\)\}/.test(cp) && /onfocus=\{\(\) => hoverRow\(k\)\}/.test(cp) && /legendRow\(NA_CAT, NA_VALUE, legend\.na/.test(cp) && !/toggleHighlight/.test(cp + read('src/lib/state/plots.svelte.ts')), 'legend: hover highlights, click selects; the old Mod+click highlight is gone');
 ok(!/Click: highlight|\+click: add|\+click: toggle/.test(cp), 'legend: the old tooltip text is gone');
+ok(/naNotDrawn = \$derived\(grouped && !strip\)/.test(cp) && /if \(k !== NA_CAT \|\| !naNotDrawn\) hoverCat = k/.test(cp) && /k === NA_CAT && naNotDrawn \? NA_VIOLINS_TIP/.test(cp), 'violins: the NA row highlights nothing, its tooltip says why');
 ok(/this\.mode = dragMode\(e\)/.test(read('src/lib/plot/gl3d.ts')) && /wheelZoom\(e\)/.test(read('src/lib/plot/gl3d.ts')), '3D: the drag and wheel come from dragMode / wheelZoom');
 ok(!/\+drag or scroll to zoom/.test(cp), '3D hint: no Mod+drag zoom');
 ok(!/altKey/.test(read('src/lib/ui/workflows/WorkflowsPage.svelte')) && !/e\.altKey \|\| \(e\.key/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'no Alt+←/→ reorder');

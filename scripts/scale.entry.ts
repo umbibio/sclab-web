@@ -7,7 +7,7 @@ export { drawTicks } from '../src/lib/plot/axes';
 export { axisTicks, viewTicks } from '../src/lib/plot/ticks';
 export { buildGrid, pick } from '../src/lib/plot/render';
 export { drawnToData, outlineOn, cellsInShape, inBox, inPolygon, toFilterParams, formOf } from '../src/lib/plot/select';
-export { encode } from '../src/lib/plot/encode';
+export { encode, slotColors, withUse } from '../src/lib/plot/encode';
 export { rangeText, rangeLabel, histogram } from '../src/lib/plot/dist1d';
 export { binAt, slotAt, drawDist } from '../src/lib/plot/dist1dDraw';
 export { distModel } from '../src/lib/plot/dist1dDraw';

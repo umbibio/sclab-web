@@ -336,3 +336,15 @@ Build spec: HANDOFF "Find genes in the gene set dialog" (2026-12-29); the texts 
 | invalid regex | `Invalid pattern · Unterminated group` (the browser's reason) |
 | over 2,000 matches (amber) | `2,431 match · check the pattern before adding` |
 | the search took over 2 s | `Search stopped after 2 s · simplify the pattern` |
+
+## Plot legend: NA row
+
+A click selects the cells without a value, with the modifiers, in every plot.
+
+| Where | Text |
+| --- | --- |
+| the row's label | `NA` |
+| its tooltip | `Select leiden = NA` |
+| its tooltip in violins (no missing value is drawn; hover and focus change nothing) | `Missing values aren't drawn in violins` |
+| the selection | `leiden = NA` · the Select tab's footer `Recorded as a cell mask · missing values` · `as mask` |
+

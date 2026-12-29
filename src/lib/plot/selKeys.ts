@@ -70,8 +70,8 @@ export function liveText(op: SelOp, before: number, after: number): string {
 }
 
 /** A categorical legend row clicked (with or without Split by; keyboard shortcuts 2026-12-20): category `code` of
- *  `column` (its codes `c`), combined as a drag would (Shift adds, Alt removes, Mod keeps the overlap; no modifier:
- *  the selection mode, Replace by default). null: no such category. */
+ *  `column` (its codes `c`; NA_CAT: the NA row, the cells without a value), combined as a drag would (Shift adds, Alt
+ *  removes, Mod keeps the overlap; no modifier: the selection mode, Replace by default). null: no such category. */
 export function legendPick(
   column: string,
   c: Extract<PlotColor, { kind: 'categorical' }>,

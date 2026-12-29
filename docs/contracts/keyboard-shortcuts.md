@@ -105,6 +105,9 @@ the Ctrl K catalog's "Keyboard shortcuts" (under "Help"), Settings › Keyboard,
 - **Legend** (with or without Split by): hover (or focus) highlights a category; a click selects its cells; Shift adds,
   Alt removes, Mod keeps the overlap, as a drag. The old "Mod+click adds / toggles" highlight and its tooltip are gone;
   the tooltip is "Select leiden = 3".
+- **Legend NA row:** as a category row (cells without a value) · hover lights them in ink, others grey · tooltip
+  "Select leiden = NA" · a selection with it is kept as a mask ("missing values") · a category named "NA" is its own
+  row · violins: hover changes nothing, tooltip "Missing values aren't drawn in violins".
 - **3D zoom:** the wheel, middle-drag, a trackpad pinch (a wheel event with ctrlKey). No Mod+drag zoom.
 - **Keyboard reorder** (gene shortcuts, queued steps, Workflows slots; Alt+←/→ and the handle's plain ↑↓ are gone):
   focus the item, Space picks it up, the arrows along the list move it (the list marks where it lands), Space or Enter

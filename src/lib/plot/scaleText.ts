@@ -53,3 +53,9 @@ export function groupReadout(column: string, group: string, median: string, n: n
 
 /** The tooltip's color row value for a cell without one (invented). */
 export const NA_VALUE = 'NA';
+
+/** A categorical legend's NA row as a category code: the cells without a value (highlight and pick). */
+export const NA_CAT = -1;
+
+/** The NA row's tooltip in violins, which draw no cell without a value. */
+export const NA_VIOLINS_TIP = "Missing values aren't drawn in violins";
