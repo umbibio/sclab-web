@@ -4,6 +4,7 @@
 // (`enrichment.table`), Copy genes and the gene chips. `openEnrichment` opens a result's tab (after a run, from the
 // inspector).
 import type { EnrichmentView, ResultInfo } from '../backend';
+import { lineList } from '../csvSafe';
 import { saveText } from '../download';
 import { exportFileName, firstDesc, plural, rowId, ROWS_STEP, tsvText, type SortKey } from './enrichment';
 import { plots } from './plots.svelte';
@@ -170,7 +171,7 @@ class EnrichmentViews {
   /** Copy genes / Copy leading edge: one gene per line; "Copied 12 genes". */
   async copyGenes(genes: string[]): Promise<void> {
     try {
-      await navigator.clipboard.writeText(genes.join('\n'));
+      await navigator.clipboard.writeText(lineList(genes));
       toasts.push('success', `Copied ${plural(genes.length, 'gene', 'genes')}`);
     } catch {
       toasts.push('error', "Can't copy · clipboard blocked");

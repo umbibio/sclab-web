@@ -13,7 +13,7 @@ weren't kept and only merged barcodes export.
 
 from __future__ import annotations
 
-from . import rpc
+from . import csv_safe, rpc
 
 BARCODE = "barcode"  # the CSV's first column, what Attach Metadata's "Key column" picks
 
@@ -135,7 +135,7 @@ def table_csv(adata, samples: list | None = None, columns: list | None = None, b
     if index_name in sub.columns:  # a column named like the index: the index stays first, the column keeps its values
         sub = sub.rename(columns={index_name: f"{index_name}_column"})
     sub.index.name = index_name
-    return {"text": sub.to_csv(index=True, lineterminator="\n"), "rows": int(len(pos))}
+    return {"text": csv_safe.frame(sub).to_csv(index=True, lineterminator="\n"), "rows": int(len(pos))}
 
 
 @rpc.method("table.export_info")

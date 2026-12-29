@@ -4,6 +4,7 @@
 // the views (`result.table`, `result.volcano`); only the lookup here changes when sclab's registry lands.
 import type { DotPlotData, DotRows, PeriodicPeaks, PeriodicProfile, ResultInfo, ResultTable } from '../backend';
 import { PE_TEXT } from '../periodic';
+import { csvSafe, lineList } from '../csvSafe';
 import { baseName, saveText } from '../download';
 import { nameEnrichmentResults, shortTitle, speciesName, type ShortName } from '../enrichmentNames';
 import { dataset } from './dataset.svelte';
@@ -93,7 +94,7 @@ const cmpCell = (a: string | number | null, b: string | number | null) => {
 
 const csvCell = (v: string | number | null) => {
   if (v === null) return '';
-  const s = String(v);
+  const s = String(csvSafe(v));
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
@@ -584,7 +585,7 @@ class Results {
         genes.push(...page.rows.map((r) => String(r[at])));
         if (!page.rows.length || offset + page.rows.length >= page.total) break;
       }
-      await navigator.clipboard.writeText(genes.join('\n'));
+      await navigator.clipboard.writeText(lineList(genes));
       toasts.push('success', PE_TEXT.copied(genes.length));
     } catch (e) {
       const err = toErrorInfo(e);

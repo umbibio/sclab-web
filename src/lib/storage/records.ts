@@ -5,6 +5,7 @@
 // lineage lines, chain and tree, the "differs from the raw source" check, records export / import (secrets dropped),
 // the migration of browser copies stored before records, and the page's words (Mockups, verbatim).
 import type { DatasetSource } from '../backend';
+import { csvSafe } from '../csvSafe';
 import { parseLineage, type LineageRecord } from '../lineage';
 import type { StoredCopy } from './copies';
 
@@ -696,7 +697,10 @@ export function dayText(ms: number | string | null | undefined): string {
 
 /** Export list…: datasets.csv */
 export function listCsv(rows: { name: string; shape: [number, number] | null; species: string; reference: string; status: string; opened: number }[]): string {
-  const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const q = (v: string) => {
+    const s = String(csvSafe(v));
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
   const head = ['name', 'cells', 'genes', 'species', 'reference', 'status', 'last_opened'];
   const body = rows.map((r) => [r.name, String(r.shape?.[0] ?? ''), String(r.shape?.[1] ?? ''), r.species, r.reference, r.status, r.opened ? new Date(r.opened).toISOString() : ''].map(q).join(','));
   return [head.join(','), ...body].join('\n') + '\n';
