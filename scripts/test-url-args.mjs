@@ -219,9 +219,68 @@ section('the link: roles, title, basis, color; several opens (the first opens); 
 eq(A.PUBLIC_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }, 'PUBLIC_GET');
 {
   const w = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
-  ok(/download\(src\.url, [^\n]*, src\.s3 \? undefined : PUBLIC_GET\)/.test(w), "the worker's URL download: PUBLIC_GET unless signed");
-  ok(/async function download\(url: string, progress: .*, init\?: RequestInit\): Promise<Uint8Array> \{\n\s*const res = await fetch\(url, init\);/.test(w), 'download passes it to fetch');
+  ok(/download\(src\.url, [^\n]*, downloadOpts\(src\)\)/.test(w), "the worker's URL download: downloadOpts");
+  ok(/if \(src\.linked\) return \{ init: LINK_GET, maxBytes: LINK_MAX_BYTES/.test(w), "a link's file: LINK_GET, capped");
+  ok(/return own \? \{ viewer: false \} : \{ init: PUBLIC_GET/.test(w), "the deploy's own files (same origin): the default fetch; another origin: PUBLIC_GET");
+  ok(/res = await fetch\(url, o\.init\);\n\s*if \(o\.maxBytes\) res = capBody\(res, o\.maxBytes, url\);/.test(w), 'download passes it to fetch, the cap on the body');
+  ok(/installLinkFetch\(self, \(\) => linkBases\)/.test(w) && /if \(src\.kind === 'url' && src\.linked && !src\.viewer\)/.test(w), "a link's base registered under the worker's fetch (Python's Zarr reads too)");
 }
-section("the worker's download of an address: no cookies, no referrer");
+eq(A.LINK_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' }, 'LINK_GET: no redirect either');
+eq(A.LINK_MAX_BYTES, 4 * 1024 ** 3, "a link's download: at most 4 GiB");
+{
+  // the worker's fetch under a link's address: no cookies, referrer or redirect; others as they were
+  const seen = [];
+  const f = A.linkFetch((input, init) => (seen.push([String(input), init ?? null]), Promise.resolve(new Response('x'))), () => [
+    A.linkBase('https://data.example.org/s/atlas.zarr/?x=1', true),
+    A.linkBase('https://data.example.org/f/a.h5ad?sig=1', false),
+  ]);
+  await f('https://data.example.org/s/atlas.zarr/X/c/0/0', { headers: { Range: 'bytes=0-9' } });
+  await f('https://data.example.org/s/atlas.zarr');
+  await f('https://data.example.org/f/a.h5ad?sig=1', { credentials: 'include', referrerPolicy: 'unsafe-url', redirect: 'follow' });
+  await f('https://data.example.org/s/atlas.zarr2/zarr.json');
+  await f('/pyodide/x.whl');
+  const L = { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' };
+  eq(seen.map(([u, i]) => [u, i && { credentials: i.credentials, referrerPolicy: i.referrerPolicy, redirect: i.redirect }]), [
+    ['https://data.example.org/s/atlas.zarr/X/c/0/0', L],
+    ['https://data.example.org/s/atlas.zarr', L],
+    ['https://data.example.org/f/a.h5ad?sig=1', L],
+    ['https://data.example.org/s/atlas.zarr2/zarr.json', null],
+    ['/pyodide/x.whl', null],
+  ], "a link's keys and file: no cookies, referrer or redirect (the caller's asked for overridden); another path or the app's own: as asked");
+  eq(seen[0][1].headers, { Range: 'bytes=0-9' }, "a chunk read keeps its headers (the range)");
+  eq(A.underLink('https://data.example.org/s/atlas.zarr/.zmetadata', ['https://data.example.org/s/atlas.zarr']), true, 'under a store');
+}
+section("the worker's download of an address: no cookies, no referrer; a link's: no redirect, capped; its Zarr reads too");
+
+// ?open's host: the embed's check (address.ts) before any request
+{
+  const R = (u, b) => A.linkHostRefusal(u, b);
+  eq(
+    [R('https://data.example.org/a.h5ad'), R('https://data.example.org/s/atlas.zarr'), R('https://zenodo.org/api/records/1/files/a/content')],
+    [null, null, null],
+    'public hosts: no refusal (an .h5ad too: the embed refuses it only as not a Zarr store)',
+  );
+  eq(
+    [R('https://127.0.0.1/a.h5ad'), R('https://localhost/a.zarr'), R('https://10.0.0.5/a.h5ad'), R('https://[::1]/a.zarr'), R('https://x.nip.io/a.h5ad'), R('https://data.internal/a.h5ad'), R('https://user:pw@data.example.org/a.h5ad')],
+    [T.blockedHost('127.0.0.1'), T.blockedHost('localhost'), T.blockedHost('10.0.0.5'), T.blockedHost('[::1]'), T.blockedHost('x.nip.io'), T.blockedHost('data.internal'), T.blockedHost('data.example.org')],
+    "private, local, wildcard-DNS hosts and a user name refused, in the viewer's words",
+  );
+  eq(R('https://data.example.org/a.h5ad', ['example.org']), T.blockedHost('data.example.org'), "the deploy's blocked hosts too");
+  eq(T.blockedHost('x.nip.io'), "Can't show data from x.nip.io · this host is blocked", "the viewer's words");
+}
+section("?open's host checked as the embed's (no request to a refused one)");
+
+// names in notes: at most 5, each cut to 40 characters; format characters dropped; "/" and "\\" made "_" or "-"
+{
+  const long = 'n'.repeat(60);
+  eq(T.notInDataset(['a', 'b', 'c', 'd', 'e', 'f', 'g']), 'Not in this dataset: a, b, c, d, e and 2 more', 'at most 5 names, then "and N more"');
+  eq(T.notInDataset([long]), `Not in this dataset: ${'n'.repeat(39)}…`, 'a name cut to 40 characters');
+  eq(parseTitle('\u202eevil\u200b \ufeffname\u2066x\u2069'), 'evil namex', 'bidi overrides and isolates, zero-width, BOM dropped');
+  const a = parseOpenArg('https://data.example.org/files/a%2Fb%5Cc.h5ad');
+  eq(a.name, 'a_b_c.h5ad', '"/" and "\\" in an address-derived name made "_"');
+  const z = parseOpenArg('https://zenodo.org/api/records/7/files/abc/content');
+  eq([z.name, z.fileName], ['abc.h5ad', 'abc.h5ad'], 'an address without a file type: the dialog names it with .h5ad');
+}
+section('names in notes capped; format characters dropped; separators replaced');
 
 console.log(`url args: ${n} checks passed`);

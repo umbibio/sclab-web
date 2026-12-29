@@ -301,5 +301,99 @@ const button = () => text(html(DotRowsMenu, { info: info(), identity: results.vi
   section('group labels: groups across follow the rule, gene names keep theirs; the description');
 }
 
+// ================================================================ 7. group labels: told apart, the brackets' names clear, the overhang capped
+{
+  const theme = { mono: 'm', font: 'f', axis: '#000', ink: '#000', ink2: '#333', frame: '#ccc', line: '#ddd', halo: '#fff', muted: '#777', bg: '#fff' };
+  // a recorder: each text with where it was drawn (translate + rotate), its alignment and width (7 px a character)
+  const draws = [];
+  const rec = () => {
+    let at = [0, 0];
+    let rot = 0;
+    const o = { font: '', textAlign: 'start', textBaseline: 'alphabetic', fillStyle: '', strokeStyle: '', lineWidth: 1, measureText: (s) => ({ width: String(s).length * 7 }) };
+    return new Proxy(o, {
+      get: (t, k) => {
+        if (k === 'fillText') return (s, x, y) => draws.push({ s: String(s), x: at[0] + x, y: at[1] + y, rot, align: t.textAlign, w: String(s).length * 7 });
+        if (k === 'translate') return (x, y) => (at = [x, y]);
+        if (k === 'rotate') return (a) => (rot = a);
+        if (k === 'restore') return () => ((at = [0, 0]), (rot = 0));
+        return k in t ? t[k] : () => ({ addColorStop() {} });
+      },
+      set: (t, k, v) => ((t[k] = v), true),
+    });
+  };
+  const gam = ['gametocyte_mixed_late_A', 'gametocyte_female_late_A', 'gametocyte_male_late_A'];
+  const dm = (groups, genes, bands = null) => ({ genes, bands, groupby: 'stage', groups, n_cells: [], mean: new Float32Array(genes.length * groups.length).fill(1), fraction: new Float32Array(genes.length * groups.length).fill(0.5), values: 'layer' });
+  const draw = (M, L) => {
+    draws.length = 0;
+    drawDot(rec(), 1, { w: L.W, h: L.H, L, M, scale: false, selGene: null, selGroups: [], hover: null, legend: false, theme });
+    return draws.slice();
+  };
+  // groups across (swapped): the middle cut makes them read the same; told apart, mini and full
+  for (const mini of [false, true]) {
+    const M = dotMatrix(dm(gam, ['GENE_A', 'GENE_B']));
+    const L = dotLayout(rec(), M, 300, 400, mini, true, theme);
+    const labs = draw(M, L).filter((d) => d.s.includes('…') && d.s.startsWith('g')).map((d) => d.s);
+    eq(labs.length, 3, `${mini ? 'mini' : 'full'}, gametocyte_…_A across: 3 cut labels (${labs.join(', ')})`);
+    eq(new Set(labs).size, 3, `${mini ? "mini" : "full"}, gametocyte_…_A across: told apart (${labs.join(", ")})`);
+  }
+  // groups across, long names: the room left of the grid for them at most 30% of the plot's width
+  {
+    const long = Array.from({ length: 10 }, (_, k) => `gametocyte_female_late_stage_${k}`);
+    const M = dotMatrix(dm(long, ['GENE_A', 'GENE_B']));
+    for (const [w, mini] of [[390, true], [390, false]]) {
+      const L = dotLayout(rec(), M, w, 600, mini, true, theme);
+      const plotW = Math.max(w, L.gx + L.cols.length * L.px);
+      ok(L.colSlant && L.gx <= Math.max(Math.ceil(Math.max(...['GENE_A', 'GENE_B'].map((g) => g.length * 7))) + 10, Math.floor(0.3 * plotW)), `${mini ? 'mini' : 'full'} at ${w} px: the grid ${L.gx} px in, at most 30% of ${plotW} px`);
+      const lefts = draw(M, L).filter((d) => d.rot && d.s.startsWith('g')).map((d) => d.x - d.w * Math.SQRT1_2);
+      ok(lefts.length > 0 && Math.min(...lefts) >= 0, `${mini ? 'mini' : 'full'} at ${w} px: every slanted label on the canvas`);
+    }
+  }
+  // genes across, full: the gene blocks' group names over their brackets: long names over narrow blocks at -45°,
+  // up-right from the block's center, above the bracket and on the canvas, told apart; short names level, each within
+  // its bracket (neighbours never overlap)
+  {
+    const genes = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
+    const bands = [
+      { label: gam[0], start: 0, end: 1 },
+      { label: gam[1], start: 1, end: 3 },
+      { label: gam[2], start: 3, end: 6 },
+    ];
+    const M = dotMatrix(dm(gam, genes, bands));
+    const L = dotLayout(rec(), M, 400, 300, false, false, theme);
+    const out = draw(M, L).filter((d) => gam.some((g) => d.s !== g && (d.s.startsWith(g.slice(0, 1)) && d.s.includes('…'))) && d.y < L.gy);
+    ok(L.bandRot, 'brackets, long names over 1–3 genes: at -45°');
+    eq(out.length, 3, `brackets: a name over each (${out.map((d) => d.s).join(', ')})`);
+    eq(new Set(out.map((d) => d.s)).size, 3, 'brackets: the names told apart');
+    const bracketY = L.gy - 6;
+    ok(out.every((d) => Math.abs(d.rot + Math.PI / 4) < 1e-9 && d.align === 'left' && d.y < bracketY), 'brackets: each up-right from above its bracket');
+    ok(out.every((d) => d.y - d.w * Math.SQRT1_2 >= 0), `brackets: each on the canvas (top at ${Math.min(...out.map((d) => d.y - d.w * Math.SQRT1_2)).toFixed(1)} px)`);
+    ok(out.every((d) => d.x + d.w * Math.SQRT1_2 <= L.cw), 'brackets: the last runs no further than the figure');
+    const xs = out.map((d) => d.x);
+    ok(xs.every((x, k) => k === 0 || x - xs[k - 1] >= L.px), 'brackets: neighbours a cell apart (parallel, never crossing)');
+    ok(L.colLabH > 0 && L.gy >= Math.ceil(Math.max(...out.map((d) => d.w)) * Math.SQRT1_2), 'brackets: the band above the grid as high as they rise');
+    // short names: level, whole, each within its bracket
+    const shortB = [
+      { label: 'early', start: 0, end: 2 },
+      { label: 'mid', start: 2, end: 4 },
+      { label: 'late', start: 4, end: 6 },
+    ];
+    const M2 = dotMatrix(dm(['early', 'mid', 'late'], genes, shortB));
+    const L2 = dotLayout(rec(), M2, 400, 300, false, false, theme);
+    const lv = draw(M2, L2).filter((d) => d.y < L2.gy && ['early', 'mid', 'late'].includes(d.s));
+    ok(!L2.bandRot && lv.length === 3 && lv.every((d) => !d.rot), 'brackets, short names: level and whole');
+    ok(lv.every((d, k) => d.w <= (shortB[k].end - shortB[k].start) * L2.px - 6), 'brackets, short names: each within its bracket');
+    // level names a bracket would cut under 6 characters: -45° (the overlap D5 showed: names wider than their block)
+    const mid = [
+      { label: 'stage_alpha', start: 0, end: 2 },
+      { label: 'stage_beta', start: 2, end: 4 },
+      { label: 'stage_gamma', start: 4, end: 6 },
+    ];
+    const L3 = dotLayout(rec(), dotMatrix(dm(['a', 'b', 'c'], genes, mid)), 400, 300, false, false, theme);
+    const d3 = draw(dotMatrix(dm(['a', 'b', 'c'], genes, mid)), L3).filter((d) => d.y < L3.gy && d.s.startsWith('st'));
+    ok(L3.bandRot || d3.every((d, k) => d.w <= (mid[k].end - mid[k].start) * L3.px - 6), `brackets, names wider than 2 cells: never wider than their bracket when level (${d3.map((d) => d.s).join(', ')})`);
+  }
+  section('group labels told apart; the brackets\' names clear; the overhang capped');
+}
+
 console.log(`dot rows: ${n} checks passed`);
 process.exit(0);

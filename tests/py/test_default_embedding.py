@@ -78,3 +78,11 @@ def test_bytes_and_0d_values():
     assert rpc._default_embedding(a) == {"default_embedding": "X_2d_projection"}
     a.uns["default_embedding"] = ["X_umap"]  # not a string: left out
     assert rpc._default_embedding(a) == {}
+
+
+def test_capped_at_256_characters():
+    a = _adata(None)
+    a.uns["default_embedding"] = "e" * 256
+    assert rpc._default_embedding(a) == {"default_embedding": "e" * 256}
+    a.uns["default_embedding"] = "e" * 257  # longer than any obsm key worth naming: left out
+    assert rpc._default_embedding(a) == {}

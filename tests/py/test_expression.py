@@ -428,6 +428,26 @@ def test_raw_same_genes_a_row(tmp_path):
     assert [m["name"] for m in ps["layer_roles"]["matrices"]] == ["X", "raw"]
 
 
+def test_roles_panel_for_link_roles(tmp_path):
+    # a link's roles are checked against the step's matrices (a Zarr at an address: inspect reads none): each with its
+    # negative flag, the panel with has_x and recorded (urlArgs stepInfo)
+    c = _counts()
+    path, _ = _infer(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c))
+    from sclab.io import write_web_zarr
+
+    store = str(tmp_path / "link.zarr")
+    write_web_zarr(ad.read_h5ad(path), store)
+    call("dataset.view", path=store, name="link")  # view only, nothing recorded
+    lr = call("step.panel_state", step=expression.ROLES_STEP)["layer_roles"]
+    neg = {m["name"]: m.get("negative") for m in lr["matrices"]}
+    assert neg["scaled"] is True and not neg["X"]
+    assert lr["has_x"] is True and lr["recorded"] is False  # write_web_zarr's store: saved by sclab, no roles recorded
+    call("dataset.close")
+    call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "lognorm", "scaled": "scaled"}, analyze="X")
+    lr = call("step.panel_state", step=expression.ROLES_STEP)["layer_roles"]
+    assert lr["recorded"] is True  # roles recorded: a link's are not used
+
+
 def test_raw_analyzed(tmp_path):
     c = _counts()
     path, _ = _infer(tmp_path, {}, x=_scaled(c), raw=(_lognorm(c), GENES))

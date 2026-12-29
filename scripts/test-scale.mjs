@@ -835,6 +835,19 @@ function transform1(v) {
     const g = S.drawDist(rec(), m, 500, 300, 1, opt);
     ok(!g.rot && rotated === 0 && ['a', 'b', 'c'].every((l) => texts.includes(l)), '1D: short labels level and whole');
   }
+  // names a middle cut makes read the same (gametocyte_…_A three times): told apart, at -45° and level
+  {
+    const gam = ['gametocyte_mixed_late_A', 'gametocyte_female_late_A', 'gametocyte_male_late_A'];
+    const isGam = (t) => t.startsWith('g') && t.includes('…');
+    for (const [tag, cw, w, h] of [['-45°', 12, 300, 600], ['level', 6, 360, 300]]) {
+      texts.length = 0;
+      const m = S.distModel({ values: vals, scale: 'linear', group: { codes: codes.map((c) => c % 3), categories: gam } });
+      const g = S.drawDist(rec(cw), m, w, h, 1, opt);
+      const labs = texts.filter(isGam);
+      eq([!!g.rot, labs.length], [tag !== 'level', 3], `1D, gametocyte_…_A ${tag}: 3 cut labels (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `1D, gametocyte_…_A ${tag}: told apart (${labs.join(", ")})`);
+    }
+  }
   // the Genes tab (scrolling slots): -45° with room left of the first group, the band capped, hover along a label
   {
     const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);

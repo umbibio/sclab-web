@@ -16,9 +16,9 @@
 // first plot, a name the data lacks noted ("Not in this dataset: …"). An address without a file type where no Zarr
 // store is found is read as a file (an .h5ad).
 import { fmtSize } from '../nb';
-import type { LayerRole } from '../backend/protocol';
+import type { ExpressionInfo, LayerKind, LayerRole, LayerRoles } from '../backend/protocol';
 import { verdict } from '../ui/sizecheck/verdict';
-import { parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
+import { LINK_GET, linkHostRefusal, parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
 import { viewerMode } from '../viewer/mode';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
@@ -69,7 +69,8 @@ export type ZarrCheck =
   | { st: 'blocked' };
 
 /** Look for zarr.json, then (missing) .zmetadata, at `url` (query and fragment dropped). GETs without cookies or a
- *  referrer, never cached. A missing key: 404, 410, or 403 (anonymous S3 says 403 for a missing key). */
+ *  referrer, never cached, no redirect (LINK_GET). Its host was checked first (check, open: linkHostRefusal). A
+ *  missing key: 404, 410, or 403 (anonymous S3 says 403 for a missing key). */
 export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCheck> {
   const base = url.split(/[?#]/)[0].replace(/\/+$/, '');
   const missing = (status: number) => status === 403 || status === 404 || status === 410;
@@ -90,7 +91,7 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
       ctl.abort();
     }, ms);
     try {
-      const r = await fetch(`${base}/${key}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: ctl.signal });
+      const r = await fetch(`${base}/${key}`, { ...LINK_GET, signal: ctl.signal });
       const j = r.ok ? await json(r) : null;
       if (late) return 'timeout';
       return { ok: r.ok, status: r.status, detail: `${r.status} ${r.statusText || 'Error'}`, json: j };
@@ -136,6 +137,9 @@ function zarrRefusal(c: ZarrCheck, host: string): { text: string; mono: boolean 
 
 /** The dataset staged is a Zarr (read lazily, no size check). */
 const stagedZarr = () => dataset.pending?.info.format === 'zarr';
+
+/** The deploy's blocked hosts besides the reader's own list (the viewer deploy's viewer.json; none in the app). */
+const deployBlocked = (): readonly string[] => viewerMode.config?.blocked_hosts ?? [];
 
 /** The deploy's server list (VITE_SCLAB_SERVER_HOSTS, comma-separated; empty by default). */
 export function deployServerHosts(): string[] {
@@ -248,6 +252,12 @@ class UrlArgs {
       this.queue = [...this.queue, { kind: 'open-refused', text: o.text, host: '', mono: false }];
       return;
     }
+    // the reader's host check before any request: no private or loopback host, no wildcard DNS, no user or password
+    const blocked = linkHostRefusal(o.url, deployBlocked());
+    if (blocked) {
+      this.queue = [...this.queue, { kind: 'open-refused', text: blocked, host: o.host, mono: true }];
+      return;
+    }
     const extra = { ...(r.title ? { title: r.title } : {}), ...(r.roles ? { roles: r.roles } : {}), ...(opens > 1 ? { opens } : {}) };
     if (o.format !== 'file') {
       const file = o.fileUrl ? { fileUrl: o.fileUrl, fileName: o.fileName } : {};
@@ -256,6 +266,7 @@ class UrlArgs {
     }
     this.before = { tab: picker.tab, text: picker.urlText };
     picker.urlText = o.url;
+    picker.linkProbe = o.url;
     this.checking = true;
     try {
       await picker.checkUrl();
@@ -276,6 +287,13 @@ class UrlArgs {
   async open(): Promise<void> {
     const a = this.ask;
     if (a?.kind !== 'open' || this.checking) return;
+    // the host again (check refused it before the dialog): no request to a host the reader refuses
+    const refused = linkHostRefusal(a.url, deployBlocked()) ?? (a.fileUrl ? linkHostRefusal(a.fileUrl, deployBlocked()) : null);
+    if (refused) {
+      this.next();
+      this.queue = [{ kind: 'open-refused', text: refused, host: a.host, mono: true }, ...this.queue];
+      return;
+    }
     if (a.format !== 'file') {
       // the dialog stays (Open off) while the store is checked; Cancel drops it
       this.checking = true;
@@ -333,6 +351,7 @@ class UrlArgs {
     this.before ??= { tab: picker.tab, text: picker.urlText };
     picker.fileAt = { url: a.fileUrl!, name: a.fileName! };
     picker.urlText = a.fileUrl!;
+    picker.linkProbe = a.fileUrl!;
     this.checking = true;
     try {
       await picker.checkUrl();
@@ -344,22 +363,30 @@ class UrlArgs {
   }
 
   /** The link's roles against the staged file's matrices (dataset.pending: its Layer roles section): the section
-   *  prefilled, refused rows noted. A file not needing the section (saved by sclab, X alone as raw counts) or with no
-   *  roles in the link: nothing. Returns whether to open at once: every role accepted, nothing else to choose, and
-   *  the size check says it fits. `zarr`: the step takes them after the open (view only). */
+   *  prefilled, refused rows noted. A file without the section that the roles all fit (X alone as raw counts): Open
+   *  sends them as they are. A file saved by sclab, or no roles in the link: nothing. Returns whether to open at once:
+   *  every role accepted, nothing else to choose, and the size check says it fits. `zarr`: checked once open, against
+   *  the step Layer roles (a remote store's inspect reads no matrix: finish). */
   private checkRoles(zarr: boolean): boolean {
     const plan = this.plan;
     const p = dataset.pending;
-    const info = p?.info.expression;
-    if (!plan?.roles || !p || !info?.show) return false;
-    const c = checkLinkRoles(info, plan.roles as [string, LayerRole][], T.roleRefused);
-    plan.check = c;
+    if (!plan?.roles || !p) return false;
     if (zarr) {
       plan.step = true;
       return false;
     }
-    p.expression = c.form;
-    p.refused = c.refused;
+    const info = p.info.expression;
+    if (!info || info.from_sclab) return false;
+    const c = checkLinkRoles(info, plan.roles as [string, LayerRole][], T.roleRefused);
+    plan.check = c;
+    if (!info.show) {
+      // no section to show the notes in: only roles that all fit are sent; the others aren't used
+      if (!c.accepted) return false;
+      p.expression = c.form;
+    } else {
+      p.expression = c.form;
+      p.refused = c.refused;
+    }
     if (!c.accepted) return false;
     plan.prefilled = c.form;
     const live = datasets.liveRecs;
@@ -410,17 +437,22 @@ class UrlArgs {
     }
     if (!viewLinks.ready) return; // again when the workspace is ready (the effect below)
     this.plan = null;
+    // a Zarr, view only: the roles checked against the step Layer roles' matrices (read from the store once open)
+    const key = plan.step ? rolesKey() : undefined;
+    if (key && plan.roles) {
+      if (!steps.panels[key]?.layer_roles) await steps.refreshPanel(key);
+      if (dataset.source !== src) return; // another dataset meanwhile
+      const info = stepInfo(key);
+      plan.check = info ? checkLinkRoles(info, plan.roles as [string, LayerRole][], T.roleRefused) : null;
+    }
     const missing = [...(plan.check?.missing ?? []), ...plots.applyLinkPlot(plan.basis, plan.color)];
     const c = plan.check;
-    if (plan.step && c) {
-      // a Zarr, view only: the step Layer roles prefilled (running it loads the store), refused rows noted
-      const key = rolesKey();
-      if (key) {
-        steps.setValue(key, 'roles', { ...c.form.roles });
-        steps.setValue(key, 'analyze', c.form.analyze);
-        this.stepRefused = Object.keys(c.refused).length ? { id: rec.id, refused: c.refused } : null;
-        openRolesStep();
-      }
+    if (key && c) {
+      // the step Layer roles prefilled and picked (running it loads the store), refused rows noted
+      steps.setValue(key, 'roles', { ...c.form.roles });
+      steps.setValue(key, 'analyze', c.form.analyze);
+      this.stepRefused = Object.keys(c.refused).length ? { id: rec.id, refused: c.refused } : null;
+      openRolesStep();
     } else if (plan.prefilled && sameRoles(dataset.summary.expression?.open?.roles, plan.prefilled.roles)) {
       toasts.push('success', T.rolesSet, { label: T.change, run: openRolesStep });
     }
@@ -430,9 +462,21 @@ class UrlArgs {
       // a view link in the same address names the dataset as the file does: it applies first
       const applying = viewLinks.maybeApply();
       if (applying) await applying;
-      await datasets.setName(rec.id, plan.title.replace(/\//g, '-'));
+      await datasets.setName(rec.id, plan.title.replace(/[/\\]/g, '-'));
     }
   }
+}
+
+/** The step Layer roles' matrices as a file's (inspect's `expression`), for a link's roles: null when the step has none,
+ *  or roles are recorded for the data (its own stand). A store written by sclab.io.write_web_zarr records none: the
+ *  link's roles go to the step. */
+function stepInfo(key: string): ExpressionInfo | null {
+  const panel = steps.panels[key];
+  const lr = panel?.layer_roles;
+  if (!lr || lr.recorded) return null;
+  const roles = (panel.params.roles?.value ?? {}) as LayerRoles;
+  const has_x = lr.has_x ?? lr.matrices.some((m) => m.name === 'X');
+  return { has_x, from_sclab: false, layers: lr.matrices as LayerKind[], show: true, roles, analyze: null };
 }
 
 /** The step Layer roles' key in the row, if any. */

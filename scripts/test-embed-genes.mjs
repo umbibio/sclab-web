@@ -382,6 +382,44 @@ for (const w of want.dots) {
     ok(labs.every((t, k) => t.endsWith(`HR${k + 1}`)), 'look-alike names: each keeps its end');
   }
 
+  // look-alike names a middle cut makes read the same (gametocyte_…_A three times): told apart, still cut in the middle
+  {
+    const names = ['gametocyte_mixed_late_A', 'gametocyte_female_late_A', 'gametocyte_male_late_A'];
+    const cat = { codes: many.codes.map((c) => c % 3), categories: names };
+    const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'stage', layer: 'X' }), title: 't', xName: 'stage', split: '', log: false };
+    for (const [w, h] of [[200, 400], [150, 400], [390, 400]]) {
+      const ch = fakeCanvas();
+      G.genesPaint(fakeCanvas(), ch, d, th, w, h, 1, -1);
+      const labs = ch.ops.filter((o) => o[0] === 'fillText' && names.some((n) => cutOf(o[1], n) || (o[1].endsWith('…') && n.startsWith(o[1].slice(0, -1))))).map((o) => o[1]);
+      eq(labs.length, 3, `gametocyte_…_A at ${w} × ${h}: 3 labels (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `gametocyte_…_A at ${w} × ${h}: told apart (${labs.join(", ")})`);
+    }
+  }
+
+  // the labels' overhang (room left of the first group) at most BAND_MAX_FRAC of the width, as their band is of the
+  // height: at 390 px long names don't push the violins into the right of the chart; the first labels cut to the room
+  {
+    const names = Array.from({ length: 12 }, (_, k) => `gametocyte_female_late_stage_${k}`);
+    const cat = { codes: many.codes.map((c) => c % 12), categories: names };
+    const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'stage', layer: 'X' }), title: 't', xName: 'stage', split: '', log: false };
+    for (const [w, h] of [[390, 700], [390, 400], [480, 700]]) {
+      const ch = fakeCanvas();
+      const p = G.genesPaint(fakeCanvas(), ch, d, th, w, h, 1, -1);
+      const Gg = p.g.G;
+      ok(Gg.rot, `overhang at ${w} × ${h}: labels at -45°`);
+      ok(Gg.x0 <= Math.ceil(G.BAND_MAX_FRAC * Gg.cw) + 1, `overhang at ${w} × ${h}: the first group ${Gg.x0.toFixed(0)} px in, at most 30% of ${Gg.cw} px`);
+      ok(Gg.slot * 12 >= (1 - G.BAND_MAX_FRAC) * Gg.cw - 2, `overhang at ${w} × ${h}: the violins over 70% of the width (${(Gg.slot * 12).toFixed(0)} px)`);
+      // each label (right-aligned at its slot's center, at -45°) stays on the canvas
+      let x = 0;
+      let left = Infinity;
+      for (const o of ch.ops) {
+        if (o[0] === 'translate') x = o[1];
+        if (o[0] === 'fillText' && names.some((n) => cutOf(o[1], n))) left = Math.min(left, x - o[1].length * 6.5 * Math.SQRT1_2);
+      }
+      ok(left >= 0, `overhang at ${w} × ${h}: every label on the canvas (leftmost at ${left.toFixed(1)} px)`);
+    }
+  }
+
   // the first rotated labels get room on the left: every group's label drawn, whole or 6 characters and more, at
   // 390 and 480 px (the screenshot's cell types; Split by too, labels per group)
   {

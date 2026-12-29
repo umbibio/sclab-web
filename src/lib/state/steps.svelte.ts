@@ -57,6 +57,7 @@ import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 import { MAKE_LABEL, STEP_MAKE } from './columns';
+import { ROLES_STEP } from './expression';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
@@ -746,6 +747,13 @@ class Steps {
     }
     const out: Record<string, RunRecord> = {};
     for (const e of events.sort((x, y) => x.pos - y.pos)) out[e.key] = e.rec;
+    // roles chosen at open (the size check's section, a link's roles): the step Layer roles is done, not "Not run yet"
+    const opened = dataset.summary?.expression?.open;
+    const roles = this.keyOf({ step: ROLES_STEP });
+    if (opened && opened.analyze != null && roles && !out[roles]) {
+      const when = Date.parse(dataset.summary?.history?.[0]?.time ?? '');
+      out[roles] = { st: 'ok', ...(Number.isNaN(when) ? {} : { at: when }) };
+    }
     return out;
   }
 

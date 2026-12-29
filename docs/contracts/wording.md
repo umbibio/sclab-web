@@ -94,10 +94,11 @@ The error's type (`FileIncomplete`) is not shown.
 | the dialog, a link with more than one `open` (muted; the count of `open`s) | `Only the first of 3 datasets opens for now` |
 | after Open, every link role accepted | `Layer roles set from the link` with `Change` (toast) |
 | a link role the data contradicts (its row in Layer roles, amber) | `<role> doesn't fit <layer> · <reason>` (`counts doesn't fit X · not whole numbers`) |
-| a basis, color or layer of the link the dataset lacks | `Not in this dataset: X_tsne, celltype` (the view links' note) |
+| a basis, color or layer of the link the dataset lacks | `Not in this dataset: X_tsne, celltype` (the view links' note; at most 5 names, each cut to 40 characters, then `and 2 more`) |
 | once open, `roles`, `basis` or `color` not valid (the names of those dropped; as the note above) | `Ignored from the link: roles, color` |
 | a link over 8,000 characters (Close only) | `Link too long · at most 8,000 characters` |
 | not https | `Only https addresses can be opened` |
+| a host the reader refuses (private, loopback, a wildcard DNS service, the deploy's list; a user name or password), before any request | `Can't show data from <host> · this host is blocked` (the viewer's words) |
 | a file or a Zarr store that didn't answer | `Can't reach <host> · <why>` (`404 Not Found`, `Blocked or no answer · server must allow this site (CORS)`, `No answer`) |
 | no zarr.json or .zmetadata | `Not a Zarr store · no zarr.json or .zmetadata at this address` |
 | a v3 store without consolidated metadata | `No consolidated metadata · write with sclab.io.write_web_zarr` |
@@ -156,3 +157,4 @@ Build spec: HANDOFF "Group labels in the app's violin, box and strip plots" (202
 | --- | --- |
 | a plot's accessible description (1D violins and strips, the Genes tab's violins, the dot plot; the embed's too) | `Groups: T cells, B cells, NK` · past 50 names `Groups: <50 names> and 12 more` |
 | a cut label: hover, or a tap on touch (shown a moment) | the group's full name |
+| a cut label as drawn | start and end around `…` (`gametoc…_HR2`) · labels one plot's cut makes alike: split elsewhere (`gametocyte_ma…A`, `gametocyte_fe…A`), else cut at the end (`gametocyte_ma…`) · the dot plot's names over gene brackets: the same cut, -45° when a bracket keeps under 6 characters |

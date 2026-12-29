@@ -9,7 +9,7 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { plots, autoDataKey, defaultEmbedding } from '../src/lib/state/plots.svelte';
-export { picker, headOrFirstByte } from '../src/lib/state/picker.svelte';
+export { picker, headOrFirstByte, HEAD_CHECK_MS } from '../src/lib/state/picker.svelte';
 export { kernelUi, REMEMBER_KEY } from '../src/lib/state/kernel.svelte';
 export { openPending } from '../src/lib/state/session';
 export { viewLinks } from '../src/lib/state/viewLinks.svelte';

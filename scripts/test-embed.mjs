@@ -672,6 +672,37 @@ function hostScript(code) {
   ok(capped && capped.h <= Math.ceil(0.3 * 300) + 1, `slantOf: the band at most 30% of the height (${capped?.h} of 300 px)`);
   const tiny = E.slantOf(ctx, ['x'.repeat(200)], 20, 40);
   ok(tiny && tiny.len >= w(E.keepChars('x'.repeat(200), 6)), 'slantOf: never less than 6 characters and "…"');
+  // one plot's labels told apart (cutLabels): a middle cut that makes groups read the same is split elsewhere
+  {
+    const mono = { measureText: (t) => ({ width: [...t].length * 7 }) };
+    const gam = ['gametocyte_male_late_A', 'gametocyte_female_late_A', 'gametocyte_mixed_late_A', 'schizont'];
+    const plain = gam.map((g) => E.cutLabel(mono, g, 15 * 7));
+    eq(new Set(plain.slice(0, 3)).size, 1, `cutLabels: the middle cut alone reads the same three times (${plain[0]})`);
+    const told = E.cutLabels(mono, gam, 15 * 7);
+    eq(new Set(told).size, 4, `cutLabels: the three gametocyte_…_A told apart (${told.join(', ')})`);
+    ok(told.every((t) => t.length * 7 <= 15 * 7 + 7), 'cutLabels: each within its width');
+    eq(told[3], 'schizont', 'cutLabels: a label that fits stays whole');
+    ok(told.slice(0, 3).every((t, k) => t.startsWith('gametocyte_') && t.endsWith('A') && t.includes('…') && gam[k].startsWith(t.slice(0, t.indexOf('…')))), 'cutLabels: still cut in the middle, the start and the end kept');
+    // per-label widths (the room left of a slanted label): each to its own
+    const per = E.cutLabels(mono, gam, [6 * 7, 15 * 7, 15 * 7, 15 * 7]);
+    ok(per[0].length <= 6 + 1 && new Set(per.slice(1, 3)).size === 2, `cutLabels: one width per label (${per.join(', ')})`);
+    // only the end can tell them apart: cut at the end, the start kept
+    const endOnly = ['abcdefghXjklmnopqrst', 'abcdefghYjklmnopqrst'];
+    const ends = E.cutLabels(mono, endOnly, 10 * 7);
+    eq(ends, ['abcdefghX…', 'abcdefghY…'], 'cutLabels: told apart only by an end cut (the start kept, "…" at the end)');
+    eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 0), 'abcdefghX…', 'keepSplit: tail 0, the start only');
+    eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 3), 'abcdef…rst', 'keepSplit: 3 from the end');
+    // nothing tells them apart within the width: kept as the middle cut makes them
+    const deep = ['abcdefghijklmXnopqrstuvwxyz', 'abcdefghijklmYnopqrstuvwxyz'];
+    eq(E.cutLabels(mono, deep, 9 * 7), deep.map((g) => E.cutLabel(mono, g, 9 * 7)), 'cutLabels: no split tells them apart: the default cut kept');
+    // too short a room to tell male from female (female ends in male_late_A): those keep their first cut, never a
+    // different-looking text that could still be either; mixed is told apart
+    eq(E.cutLabels(mono, gam.slice(0, 3), 11 * 7), ['gameto…te_A', 'gameto…te_A', 'ga…d_late_A'], 'cutLabels: what no split tells apart keeps its first cut');
+    // the same name twice (two plots' rows) is not a clash; a cut equal to another label's whole name is
+    eq(E.cutLabels(mono, ['abcdefghijklmnop', 'abcdefghijklmnop'], 9 * 7), ['abcd…mnop', 'abcd…mnop'], 'cutLabels: one name twice reads the same, rightly');
+    const vsWhole = E.cutLabels(mono, ['abcd…mnop', 'abcdefghijklmnop'], 9 * 7);
+    ok(vsWhole[0] !== vsWhole[1], `cutLabels: a cut never reads as another label's whole name (${vsWhole.join(', ')})`);
+  }
 }
 
 // ---------------------------------------------------------------- 3D embeddings (SPEC §2.11)

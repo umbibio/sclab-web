@@ -7,7 +7,7 @@
 import type { DotPlotData, ResultInfo } from '../backend';
 import { fmtNum } from '../state/cellText';
 import { lut, stops } from './colormaps';
-import { BAND_MAX_FRAC, cutLabel, slantOf, type Slant } from './cutLabel';
+import { BAND_MAX_FRAC, cutLabel, cutLabels, keptChars, LEVEL_MIN_CHARS, slantOf, type Slant } from './cutLabel';
 
 /** Cell size of the expanded plot (px). */
 export const DOT_PITCH = 22;
@@ -108,6 +108,27 @@ export interface DotLayout {
   colSlant?: number;
   /** ... or level, cut in the middle to the slot (px) */
   colCut?: number;
+  /** the gene blocks' group names over their brackets (genes across, full), as drawn: cut (each to its block, or to
+   *  the band at -45°), the set told apart; aligned with the data's bands */
+  bandText?: string[];
+  /** ... at -45°, running up-right from the block's center (a block too narrow for its name) */
+  bandRot?: boolean;
+}
+
+/** The gene blocks' names over their brackets (genes across): level while each block (its bracket's width) keeps
+ *  LEVEL_MIN_CHARS characters of its name, else all at -45° up-right from the block's center, the band at most
+ *  BAND_MAX_FRAC of the plot's height; cut in the middle, the set told apart. Never wider than their block when
+ *  level, so neighbours never overlap. */
+export function bandLabels(ctx: CanvasRenderingContext2D, bands: { label: string; start: number; end: number }[], px: number, plotH: number, font: string): { text: string[]; rot: boolean; h: number; len: number } {
+  ctx.font = `12px ${font}`;
+  const room = bands.map((b) => Math.max(0, (b.end - b.start) * px - 6));
+  const names = bands.map((b) => b.label);
+  const level = bands.every((b, i) => b.end <= b.start || keptChars(b.label, cutLabel(ctx, b.label, room[i])) >= Math.min(LEVEL_MIN_CHARS, b.label.length));
+  if (level) return { text: cutLabels(ctx, names, room), rot: false, h: 26, len: 0 };
+  // every label short of a zero-width slot: slantOf gives the -45° length (the band's cap) and height
+  const sl = slantOf(ctx, names, 0, plotH);
+  if (!sl) return { text: cutLabels(ctx, names, room), rot: false, h: 26, len: 0 };
+  return { text: cutLabels(ctx, names, sl.len), rot: true, h: sl.h + 4, len: sl.len };
 }
 
 /** A full dot's radius (100% expressing). */
@@ -134,6 +155,8 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
   let rowLabW = Math.ceil(meas(genesOnX ? rows : rows.map(sh), !genesOnX)) + 10;
   let bandTop = 0;
   let bandRight = 0;
+  let bandText: string[] | undefined;
+  let bandRot = false;
   let px: number;
   let py: number;
   let colRot: boolean;
@@ -167,17 +190,33 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
       colRot = colLabMax > DOT_PITCH - 2;
       colLabH = colRot ? Math.ceil(colLabMax * 0.866) + 14 : 20;
     }
-    if (bandsOn && genesOnX) bandTop = 26;
+    if (bandsOn && genesOnX) {
+      // the plot's height as the group labels' band takes it: the box's, or the grid's with the band at most 30% of it
+      const b = bandLabels(ctx, d.bands!, DOT_PITCH, Math.max(hAvail, (nr * DOT_PITCH) / (1 - BAND_MAX_FRAC)), theme.font);
+      bandTop = b.h;
+      bandText = b.text;
+      bandRot = b.rot;
+      // the last block's name runs up-right past the grid: room for it
+      if (b.rot && d.bands!.length) {
+        const last = d.bands!.reduce((m, x) => Math.max(m, (x.start + x.end) / 2), 0);
+        bandRight = Math.max(0, Math.ceil(last * DOT_PITCH + b.len * Math.SQRT1_2 - nc * DOT_PITCH) + 4);
+      }
+    }
     if (bandsOn && !genesOnX) bandRight = Math.ceil(meas(d.bands!.map((b) => b.label), false)) + 24;
   }
-  // rotated column labels run down-left from their column: room for the first ones
-  if (slant) rowLabW = Math.max(rowLabW, Math.ceil(slant.len * Math.SQRT1_2 - px / 2) + 4);
+  // rotated column labels run down-left from their column: room for the first ones; for groups at -45° at most
+  // BAND_MAX_FRAC of the plot's width (as their band is of its height), past it the first ones cut to the room left
+  if (slant) {
+    const plotW = Math.max(wAvail, rowLabW + nc * px);
+    rowLabW = Math.max(rowLabW, Math.min(Math.ceil(slant.len * Math.SQRT1_2 - px / 2) + 4, Math.floor(BAND_MAX_FRAC * plotW)));
+  }
   else if (colRot) rowLabW = Math.max(rowLabW, Math.ceil(Math.min(colLabMax, mini ? 69 : colLabMax) * 0.5 - px / 2) + 4);
   const gy = bandTop + (mini ? Math.max(2, Math.ceil(7 - py / 2)) : 6); // room for the first 12 px row label
   const cw = Math.ceil(rowLabW + nc * px + bandRight + (mini ? 8 : 16));
   const ch = Math.ceil(gy + nr * py + colLabH + 4);
   const groupLab = genesOnX ? {} : slant ? { colSlant: slant.len } : { colCut: px - 2 };
-  return { W: Math.max(Math.floor(wAvail), cw), H: Math.max(Math.floor(hAvail), ch), cw, ch, genesOnX, cols, rows, gx: rowLabW, gy, px, py, colRot, colLabH, bandsOn, mini, ...groupLab };
+  const bandLab = bandText ? { bandText, bandRot } : {};
+  return { W: Math.max(Math.floor(wAvail), cw), H: Math.max(Math.floor(hAvail), ch), cw, ch, genesOnX, cols, rows, gx: rowLabW, gy, px, py, colRot, colLabH, bandsOn, mini, ...groupLab, ...bandLab };
 }
 
 export interface DotDraw {
@@ -298,12 +337,18 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
   // column labels (below, or above: `top`), rotated when they don't fit
   const cstep = colStep(L);
   const ly = L.top ? L.gy - 6 : L.gy + gh + 6;
+  // groups across: the labels as drawn, the plot's set told apart (cutLabels), measured bold (a highlighted one)
+  let gcuts: string[] | null = null;
+  if (!L.genesOnX && (L.colSlant || L.colCut)) {
+    ctx.font = `600 12px ${C.font}`;
+    gcuts = cutLabels(ctx, L.cols, L.cols.map((_, c) => (L.colSlant ? Math.min(L.colSlant, (L.gx + (c + 0.5) * L.px - 2) / Math.SQRT1_2) : L.colCut!)));
+  }
   for (let c = 0; c < L.cols.length; c += cstep) {
     lab(L.cols[c], L.genesOnX);
     const x = L.gx + (c + 0.5) * L.px;
     if (L.colSlant) {
       // a group at -45°, cut in the middle to the band and to the room left of its column (never "…" alone)
-      const t = cutLabel(ctx, L.cols[c], Math.min(L.colSlant, (x - 2) / Math.SQRT1_2));
+      const t = gcuts![c];
       if (t === '…') continue;
       ctx.save();
       ctx.translate(x, ly);
@@ -323,7 +368,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     } else {
       ctx.textAlign = 'center';
       ctx.textBaseline = L.top ? 'bottom' : 'top';
-      const t = L.genesOnX ? sh(L.cols[c]) : L.colCut ? cutLabel(ctx, L.cols[c], L.colCut) : L.cols[c];
+      const t = L.genesOnX ? sh(L.cols[c]) : gcuts ? gcuts[c] : L.cols[c];
       if (t !== '…') ctx.fillText(t, x, ly);
     }
   }
@@ -333,8 +378,8 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     ctx.fillStyle = C.axis;
     ctx.lineWidth = 1;
     ctx.font = `12px ${C.font}`;
-    for (const b of d.bands) {
-      if (b.end <= b.start) continue;
+    d.bands.forEach((b, bi) => {
+      if (b.end <= b.start) return;
       if (L.genesOnX) {
         const x0 = L.gx + b.start * L.px + 3;
         const x1 = L.gx + b.end * L.px - 3;
@@ -345,9 +390,22 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
         ctx.lineTo(x1 - 0.5, y + 0.5);
         ctx.lineTo(x1 - 0.5, y + 4);
         ctx.stroke();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(b.label, (x0 + x1) / 2, y - 2);
+        // its group's name: level, cut to the bracket; or at -45° up-right from its center (bandLabels)
+        const t = L.bandText ? L.bandText[bi] : b.label;
+        if (t === '…') return;
+        if (L.bandRot) {
+          ctx.save();
+          ctx.translate((x0 + x1) / 2, y - 4);
+          ctx.rotate(-Math.PI / 4);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(t, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(t, (x0 + x1) / 2, y - 2);
+        }
       } else {
         const y0 = L.gy + b.start * L.py + 3;
         const y1 = L.gy + b.end * L.py - 3;
@@ -362,7 +420,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
         ctx.textBaseline = 'middle';
         ctx.fillText(b.label, x + 6, (y0 + y1) / 2);
       }
-    }
+    });
   }
   // hovered cell: ink ring on a white halo
   if (p.hover) {

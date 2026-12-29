@@ -27,8 +27,9 @@ import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
-import { PUBLIC_GET } from '../../urlArgs';
-import { installGuard, RefusedError, stageGuard, TooLargeError, type Guard, type ViewerStage } from '../../viewer/fetchGuard';
+import { LINK_GET, LINK_MAX_BYTES, PUBLIC_GET } from '../../urlArgs';
+import { installLinkFetch, linkBase } from './linkFetch';
+import { capBody, installGuard, RefusedError, stageGuard, TooLargeError, type Guard, type ViewerStage } from '../../viewer/fetchGuard';
 import { H5AD_MAX_BYTES } from '../../viewer/limits';
 import { shownAddress } from '../../viewer/signed';
 
@@ -44,6 +45,10 @@ installSigner(self, () => s3Auths);
 // Registered by dataset.stage (a source sent with `viewer`); empty in the app.
 let guards: Guard[] = [];
 installGuard(self, () => guards);
+// A link's datasets (`?open`, a source sent `linked`): no cookies, referrer or redirect for anything under their
+// addresses, Python's Zarr reads included (linkFetch.ts). Kept for the page's life: a Zarr opened earlier reads on.
+const linkBases: string[] = [];
+installLinkFetch(self, () => linkBases);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Pyodide = any;
@@ -358,15 +363,17 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
  *  No URL check here (kernel.py _open has one): the browser follows redirects under its own rules (mixed content, CORS,
  *  local network access) and what arrives stays in this tab. The viewer tier's address is guarded (fetchGuard.ts: no
  *  redirect, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature.
- *  `init`: an address's file (URL tab, ?open) goes without cookies or a referrer and past the cache (PUBLIC_GET); a
- *  bucket's object keeps the signer's defaults. */
-async function download(url: string, progress: (done: number, total: number | undefined) => void, init?: RequestInit): Promise<Uint8Array> {
+ *  `o.init`: a user's address (URL tab) goes without cookies or a referrer and past the cache (PUBLIC_GET), a link's
+ *  without a redirect either (LINK_GET); the deploy's own files and a bucket's object keep the defaults. `o.maxBytes`:
+ *  a link's cap (TooLarge past it, whatever the server said). */
+async function download(url: string, progress: (done: number, total: number | undefined) => void, o: { init?: RequestInit; maxBytes?: number; viewer?: boolean } = {}): Promise<Uint8Array> {
   const shown = shownAddress(url);
   const tooLarge = (e: TooLargeError) =>
-    ({ type: 'TooLarge', message: `Too large for the viewer · ${e.whole ? fmtBytes(e.bytes) : `over ${fmtBytes(e.max)}`} · limit ${fmtBytes(e.max)}` }) satisfies BackendErrorInfo;
+    ({ type: 'TooLarge', message: `Too large${o.viewer === false ? '' : ' for the viewer'} · ${e.whole ? fmtBytes(e.bytes) : `over ${fmtBytes(e.max)}`} · limit ${fmtBytes(e.max)}` }) satisfies BackendErrorInfo;
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, o.init);
+    if (o.maxBytes) res = capBody(res, o.maxBytes, url);
   } catch (e) {
     if (e instanceof TooLargeError) throw tooLarge(e);
     throw { type: 'HTTPError', message: `Could not download ${shown}: ${e instanceof Error ? e.message : String(e)}` } satisfies BackendErrorInfo;
@@ -389,6 +396,17 @@ async function download(url: string, progress: (done: number, total: number | un
     progress(done, total);
   }
   return concat(chunks, done);
+}
+
+/** How a URL source is downloaded: a link's (`linked`) as LINK_GET, capped at LINK_MAX_BYTES; a user's address on
+ *  another origin (the URL tab) as PUBLIC_GET; the deploy's own files (same origin: the examples), a signed bucket's
+ *  object and the viewer tier's (guarded, fetchGuard.ts) with the defaults. */
+function downloadOpts(src: Extract<DatasetSource, { kind: 'url' }>): { init?: RequestInit; maxBytes?: number; viewer?: boolean } {
+  if (src.viewer) return {};
+  if (src.s3) return { viewer: false };
+  if (src.linked) return { init: LINK_GET, maxBytes: LINK_MAX_BYTES, viewer: false };
+  const own = new URL(src.url, self.location.href).origin === self.location.origin;
+  return own ? { viewer: false } : { init: PUBLIC_GET, viewer: false };
 }
 
 /** "1 GB" (decimal, as the viewer's cap is said). */
@@ -436,7 +454,7 @@ async function stageMtx(id: number, src: Extract<DatasetSource, { kind: 'mtx' }>
       emit({ type: 'progress', label: 'Reading files', done: before, total }, id);
       data = await readLocal(f.file);
     } else if (f.url) {
-      data = await download(f.url, (done) => emit({ type: 'progress', label: 'Downloading', done: before + done, total }, id));
+      data = await download(f.url, (done) => emit({ type: 'progress', label: 'Downloading', done: before + done, total }, id), { viewer: false });
     } else throw { type: 'ValueError', message: `No source for ${f.name}` } satisfies BackendErrorInfo;
     py.FS.writeFile(`${dir}/${f.name}`, data);
     before += data.byteLength;
@@ -454,6 +472,10 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
   // the backend switch downloads it first and stages the download (a 'file')
   if (src.kind === 'server') throw new Error(`${src.name} is on the Jupyter server · the kernel reads it`);
   if (src.kind === 'url' && src.viewer) guardStaged(src.url, src.format === 'zarr' || isZarr(src.url), src.viewer);
+  if (src.kind === 'url' && src.linked && !src.viewer) {
+    const base = linkBase(src.url, src.format === 'zarr' || isZarr(src.url));
+    if (!linkBases.includes(base)) linkBases.push(base);
+  }
   if (src.kind === 'url' && (src.format === 'zarr' || isZarr(src.url))) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0, format: 'zarr' };
   let name: string;
   let bytes: Uint8Array;
@@ -463,7 +485,7 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
     bytes = await readLocal(src.file);
   } else {
     name = src.name ?? decodeURIComponent(new URL(src.url, self.location.href).pathname.split('/').pop() || 'dataset');
-    bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id), src.s3 ? undefined : PUBLIC_GET);
+    bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id), downloadOpts(src));
   }
   checkComplete(bytes, src.kind === 'file' ? src.file.size : undefined);
   clearDir('/data');

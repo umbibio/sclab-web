@@ -1071,8 +1071,9 @@ export interface PanelState {
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
   combined?: { rule: string; methods: string[] } | null;
-  /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind; the dataset is view only */
-  layer_roles?: { matrices: RoleMatrix[]; pending: boolean; raw_other?: RawOther };
+  /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind (`negative`: it has negative values);
+   *  `pending`: the dataset is view only; `has_x`; `recorded`: roles are recorded for it (a link's are not used) */
+  layer_roles?: { matrices: (RoleMatrix & { negative?: boolean })[]; pending: boolean; raw_other?: RawOther; has_x?: boolean; recorded?: boolean };
   /** Transform layer (rpc, `transform_layer`): the note under Rebuild counts ("6,558 of 8,057 cells exact · the rest
    *  rounded"), the amber "Source isn't raw counts", "Adds about 320 MB", and why Rebuild counts is off for the source
    *  ("Needs a reversible log-normalized layer"; null: it isn't) */

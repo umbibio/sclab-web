@@ -12,7 +12,10 @@ dialog or a filled-in form that waits for the user (a link whose roles all fit o
 
 ## `?open=<https URL>`
 
-The URL is URL-encoded in the query. Refused (Close only) when it isn't https. What it is comes from its path:
+The URL is URL-encoded in the query. Refused (Close only) when it isn't https, or when the reader would refuse its
+host (the embed's check, `packages/anndata-zarr/src/address.ts` `checkAddress`, before any request: an IP literal,
+`localhost`, a private-network suffix, a wildcard DNS service, the deploy's blocked hosts, a user name or password):
+`Can't show data from <host> · this host is blocked` (the viewer's words). What it is comes from its path:
 
 | Address | Kind | Before "Open this dataset?" | After Open |
 | --- | --- | --- | --- |
@@ -22,7 +25,15 @@ The URL is URL-encoded in the query. Refused (Close only) when it isn't https. W
 
 A file keeps its whole address (a download link's query too). A Zarr store is its origin and path only (the query and
 fragment are dropped: every key is read under the path), named by the path's last segment (`atlas.zarr`; the host for a
-bare host). Its dialog says "Size unknown".
+bare host; decoded, `/` and `\` in it made `_`). Its dialog says "Size unknown".
+
+Every request for a link's address (the checks, the download, a Zarr's reads) goes without cookies or a referrer, past
+the cache, and follows no redirect (`LINK_GET`: a redirect to a private host would get past the host check; a host that
+answers with a redirect is refused as unreachable). The file's check (HEAD, then a GET of its first byte) gives up after
+8 s per request (`HEAD_CHECK_MS`, as the Zarr check). In Pyodide the worker's fetch takes the same options for anything
+under a link's address (`backend/pyodide/linkFetch.ts`): the `.h5ad` download and Python's Zarr reads (no Referer on a
+chunk); the download stops past 4 GiB (`LINK_MAX_BYTES`: "Too large · over 4.3 GB · limit 4.3 GB"). A Jupyter kernel
+reads with its own client (below).
 
 A file whose check fails is refused with "Can't reach <host> · <why>". A reachable one asks "Open this dataset?"
 (name, size, host). Open puts the URL in the URL tab and goes through its open path: the dataset is staged, then the
@@ -47,11 +58,12 @@ Zenodo's `https://zenodo.org/api/records/<id>/files/<name>/content` and the like
 check finds none (and not a v3 store without consolidated metadata), the whole address (its query kept) is checked as
 a file, as the URL tab checks one: `HEAD`, and when that fails (not 2xx) or throws, a `GET` with `Range: bytes=0-0`
 (its size from `Content-Range`; a server that ignores the range sends its headers and the body is dropped unread).
-Both without cookies or a referrer. When it answers, it opens as an `.h5ad` file through the URL tab's open path and the
-size check; the worker downloads it the same way (`PUBLIC_GET`: `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`,
-`cache: 'no-store'`; any address's file, not a signed bucket object). Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
+Both without cookies, a referrer or a redirect. When it answers, it opens as an `.h5ad` file through the URL tab's open
+path and the size check; the worker downloads it the same way (`LINK_GET`). An address typed in the URL tab is
+downloaded with `PUBLIC_GET` (`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`; redirects
+followed); the deploy's own files (same origin: the examples) and a signed bucket object with the defaults. Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
 (`content`, `download`, `raw`, `files`, `api`, …), else the host; `.h5ad` added when it has no file type. The dialog
-shows that name too (not `content`). The download itself is the URL tab's.
+shows that name too (`abc.h5ad`, not `content` or `abc`); the dataset is then named as any file is, without `.h5ad`. The download itself is the URL tab's.
 
 ## Roles, title, basis, color: `?open=<url>&roles=…&title=…&basis=…&color=…`
 
@@ -65,7 +77,7 @@ the dialog and the notes: the designer's spec (HANDOFF "?open= with roles, title
 | Parameter | Value | Checked |
 | --- | --- | --- |
 | `roles` | `layer:role` pairs, comma-separated; `X` is X, `raw` adata.raw (its row in Layer roles); the layer name is what comes before the last colon | roles from the app's list (`counts`, `lognorm`, `scaled`, `ignore`; case ignored); layer names plain text, at most 256 characters; at most 64 pairs; a layer once; one `counts`. Otherwise the whole `roles` is dropped |
-| `title` | the dataset's display name | plain text (control characters and runs of white space made one space), cut at 200 characters; never markup |
+| `title` | the dataset's display name | plain text (format characters dropped: bidi overrides and isolates, zero-width, BOM; control characters and runs of white space made one space), cut at 200 characters; never markup |
 | `basis` | an `obsm` key of 2 or more components (`X_umap`; the same name without `X_` matches) | plain name, at most 256 characters |
 | `color` | an obs column | plain name, at most 256 characters |
 
@@ -92,19 +104,25 @@ prefilled: the link's accepted roles over the inferred ones (a link's Raw counts
 unset with its note in the warning style (`counts doesn't fit X · not whole numbers`), Analyze with its default.
 
 - Every role accepted, Analyze with chosen by the rules, and the size check says it fits: the file opens at once with
-  them (no second confirmation); toast `Layer roles set from the link` with `Change` (the step Layer roles).
+  them (no second confirmation); toast `Layer roles set from the link` with `Change` (the step Layer roles). The step
+  Layer roles shows done ("Ran"), as for any open with roles applied (`summary.expression.open`).
 - Every role accepted but the size check warns: the size check shows prefilled; the same toast after Open, when the
   roles were left as the link set them.
 - A role refused, a layer the file lacks, or nothing to analyze: the size check shows prefilled with the notes; no
   toast.
-- A Zarr store (view only, no size check): the step Layer roles is picked and prefilled the same way, the refused rows'
-  notes in it; running it loads the store.
-- A file that needs no section (saved by sclab, X alone as raw counts), a 10x `.h5`: the roles are not used.
+- A Zarr store (view only, no size check): once open, the roles are checked against the step Layer roles' matrices (a
+  store at an address: inspect reads none, the step reads a sample); the step is picked and prefilled the same way,
+  the refused rows' notes in it, a layer the store lacks in `Not in this dataset`; running it loads the store.
+- X alone as raw counts (no section): roles that all fit (`X:counts`) are sent as the section's would be: it opens at
+  once when the size check fits, with the toast, the step done. A role that doesn't fit: the size check as usual, the
+  roles not used, no toast.
+- A file saved by sclab (its roles recorded), a 10x `.h5`: the roles are not used.
 
 **After Open: the rest**, once the dataset is open: `basis` and `color` set the first plot (the main plot); each one the
 data lacks keeps the default and is named, with link layers the file lacks, in one warning toast `Not in this dataset:
-X_tsne, celltype` (the view links' note). `title` becomes the dataset's name (the record's, as a rename: the switcher,
-the Datasets list, the stored record; `/` made `-`); a view link in the same address applies first, under the file's
+X_tsne, celltype` (the view links' note; at most 5 names, each cut to 40 characters, then `and 2 more`). A `basis`
+naming the embedding the first plot shows anyway (the default) is held there too. `title` becomes the dataset's name (the record's, as a rename: the switcher,
+the Datasets list, the stored record; `/` and `\` made `-`); a view link in the same address applies first, under the file's
 name.
 
 The source is marked `linked`: a Jupyter kernel reads it without `trusted` (public addresses only, redirects included;

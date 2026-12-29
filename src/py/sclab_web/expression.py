@@ -1305,14 +1305,18 @@ def current_roles(step) -> dict:
 
 
 def roles_panel(step) -> dict:
-    """The Layer roles panel's extras: each matrix with its detected kind, and whether the dataset is view only."""
+    """The Layer roles panel's extras: each matrix with its detected kind (and whether it has negative values: a link's
+    roles are checked against them, urlArgs), whether the dataset is view only, whether it has an X, and whether roles
+    are recorded for it (``recorded``: a link's roles are not used then; a store written by sclab.io.write_web_zarr
+    counts as saved by sclab but records none)."""
     info = _info(step)
     rec = (note(step.parent.dataset.adata) or {}).get("roles") or {}
-    keys = ("name", "kind", "label", "raw")
+    keys = ("name", "kind", "label", "raw", "negative")
     out = {"matrices": [{k: e[k] for k in keys if k in e}
                         | ({k: e[k] for k in ("hint", "conflict") if k in e} if e["name"] not in rec else {})
                         for e in info["layers"]],
-           "pending": pending(step.parent.dataset.adata)}
+           "pending": pending(step.parent.dataset.adata), "has_x": bool(info.get("has_x")),
+           "recorded": note(step.parent.dataset.adata) is not None}
     if info.get("raw_other"):
         out["raw_other"] = info["raw_other"]
     return out

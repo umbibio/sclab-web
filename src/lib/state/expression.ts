@@ -125,9 +125,10 @@ export function setRole(info: { layers: { name: string }[]; has_x: boolean }, fo
   return { roles, analyze: keepAnalyze(names, roles, info.has_x, form.analyze) };
 }
 
-/** What Open sends: the section's choice (shown), else nothing (the backend: the recorded roles, else none). */
+/** What Open sends: the section's choice (shown), or a link's roles that all fit a file without the section (X alone as
+ *  raw counts: urlArgs sets the form); else nothing (the backend: the recorded roles, else none). */
 export function choiceOf(info: ExpressionInfo | undefined, form: RolesForm | null): ExpressionChoice {
-  if (!info?.show || !form) return {};
+  if (!info || !form || (!info.show && info.from_sclab)) return {};
   return { roles: { ...form.roles }, analyze: form.analyze };
 }
 

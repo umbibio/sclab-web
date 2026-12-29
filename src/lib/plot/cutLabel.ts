@@ -50,6 +50,97 @@ export function cutLabel(ctx: Measure, s: string, max: number): string {
 /** Characters of `s` a cut (cutLabel) kept: all of an uncut label. */
 export const keptChars = (s: string, t: string): number => (t === s ? s.length : t.length - 1);
 
+/** `s` keeping `n` characters, `tail` of them from its end around '…'; `tail` 0: the start only, '…' at the end. */
+export function keepSplit(s: string, n: number, tail: number): string {
+  if (n >= s.length) return s;
+  const t = Math.max(0, Math.min(tail, n - 1));
+  return t ? s.slice(0, n - t) + '…' + s.slice(s.length - t) : s.slice(0, Math.max(0, n)) + '…';
+}
+
+/** Text `c` (a label as drawn) may be `name`: the name itself, or a cut of it (its start before '…', its end after). */
+const mayRead = (c: string, name: string): boolean => {
+  if (c === name) return true;
+  const k = c.indexOf('…');
+  if (k < 0) return false;
+  const head = c.slice(0, k);
+  const tail = c.slice(k + 1);
+  return name.length > head.length + tail.length && name.startsWith(head) && name.endsWith(tail);
+};
+
+/** Collision groups past this size are left as cut (each candidate measures every member). */
+const UNIQUE_MAX_GROUP = 64;
+
+/**
+ * One plot's labels, each cut (cutLabel) to its `max` px (one for all, or one per label), told apart: labels of
+ * different names that a cut made read the same ("gametoc…te_A" three times) are cut again, at the same widths, with
+ * the head and tail split elsewhere: the tail grown (or the head) until none could be another of their names
+ * and none reads as the plot's other labels; failing that, cut at the end (the start kept, "gametocyte_ma…"); one
+ * that no split tells apart (too short a room) keeps its first cut. '…' alone (nothing fits) stays.
+ */
+export function cutLabels(ctx: Measure, labels: readonly string[], max: number | readonly number[]): string[] {
+  const mx = (i: number) => (typeof max === 'number' ? max : max[i]);
+  const out = labels.map((l, i) => cutLabel(ctx, l, mx(i)));
+  const byCut = new Map<string, number[]>();
+  out.forEach((c, i) => {
+    if (c === labels[i] || c === '…') return;
+    const g = byCut.get(c);
+    if (g) g.push(i);
+    else byCut.set(c, [i]);
+  });
+  for (const [cut, idx] of byCut) {
+    // every label reading `cut`: uncut ones of that text too (a name equal to another's cut)
+    const all = out.flatMap((c, i) => (c === cut ? [i] : []));
+    if (new Set(all.map((i) => labels[i])).size < 2 || all.length > UNIQUE_MAX_GROUP) continue;
+    const others = new Set(out.filter((c) => c !== cut));
+    const moving = idx; // the cut ones; an uncut label of that text stays as it is
+    const kept = moving.map((i) => keptChars(labels[i], out[i]));
+    const nMax = Math.max(...kept);
+    const orig = moving.map((i) => out[i]);
+    // the splits to try: tails nearest the default first (grown before shrunk), then the end cut (tail 0)
+    const base = kept[0] - out[moving[0]].indexOf('…');
+    const tails: number[] = [];
+    for (let d = 1; d < nMax; d++) for (const t of [base + d, base - d]) if (t >= 1 && t < nMax) tails.push(t);
+    tails.push(0);
+    // a label told apart: its text could be no other name's in the group (a cut keeps a start and an end: no other
+    // name starts and ends so), nor reads as a label outside it (the same name twice reads the same, rightly)
+    const told = (i: number, c: string) => c !== '…' && !others.has(c) && all.every((j) => labels[j] === labels[i] || !mayRead(c, labels[j]));
+    const score = (cand: string[]) => cand.reduce((n, c, k) => n + (told(moving[k], c) ? 1 : 0), 0);
+    const candOf = (i: number, k: number, t: number) => {
+      let n = kept[k];
+      let c = keepSplit(labels[i], n, t);
+      while (n > 1 && ctx.measureText(c).width > mx(i)) c = keepSplit(labels[i], --n, t);
+      return c;
+    };
+    // one split for all of them, the first that tells them all apart ...
+    let best = moving.map((i) => out[i]);
+    let bestScore = score(best);
+    for (const t of tails) {
+      const cand = moving.map((i, k) => candOf(i, k, t));
+      const sc = score(cand);
+      if (sc > bestScore) {
+        best = cand;
+        bestScore = sc;
+        if (sc === moving.length) break;
+      }
+    }
+    moving.forEach((i, k) => (out[i] = best[k]));
+    if (bestScore === moving.length) continue;
+    // ... else one at a time (labels cut to different widths: the room left of a slanted one), each not yet told
+    // apart taking the first split that tells it apart; none does: kept as cut
+    for (const t of tails)
+      moving.forEach((i, k) => {
+        if (told(i, out[i])) return;
+        const c = candOf(i, k, t);
+        if (told(i, c)) out[i] = c;
+      });
+    // those no split tells apart: as first cut
+    moving.forEach((i, k) => {
+      if (!told(i, out[i])) out[i] = orig[k];
+    });
+  }
+  return out;
+}
+
 /** A group label kept level when its slot leaves it this many characters (or all of a shorter one); else all at -45°. */
 export const LEVEL_MIN_CHARS = 6;
 /** The -45° labels' band: at most this share of the plot's height (past it, labels are cut to fit). */

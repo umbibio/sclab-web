@@ -15,7 +15,7 @@ import { axisTicks } from './ticks';
 import type { AxisScale } from './scale';
 import { textBox, type AxisLabels } from './labelBoxes';
 import { splitCodes, splitLevelAt, splitPlace, SPLIT_SMALL_N, violinPath } from './split';
-import { cutLabel, slantOf } from './cutLabel';
+import { cutLabel, cutLabels, slantOf } from './cutLabel';
 
 export { cutLabel };
 
@@ -414,6 +414,13 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   // a row's height (the embed's rule, cutLabel.ts slantOf); measured bold, as a highlighted label is drawn
   ctx.font = font(t, true);
   const sl = slot >= 14 ? slantOf(ctx, names, slot - 6, rowH) : null;
+  // the labels as drawn, the plot's set told apart (cutLabels): at -45° each cut to the band and to the room left of
+  // its slot's center, level to its slot
+  const cuts = sl
+    ? cutLabels(ctx, names, names.map((_, q) => Math.min(sl.len, (gx0 + ((q % per) + 0.5) * slot - 2) / Math.SQRT1_2)))
+    : slot >= 14
+      ? cutLabels(ctx, names, slot - 6)
+      : null;
   const labH = sl ? Math.max(LABEL_H, sl.h) : LABEL_H;
   const rows = Array.from({ length: nRows }, (_, r) => ({ y0: 8 + r * rowH + 6, y1: 8 + (r + 1) * rowH - labH }));
   const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), scale, true);
@@ -573,7 +580,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     ctx.font = font(t, !sp && hl.has(g.code));
     ctx.fillStyle = dim ? t.axis : t.ink;
     if (sl) {
-      const lab = cutLabel(ctx, names[q], Math.min(sl.len, (cx - 2) / Math.SQRT1_2));
+      const lab = cuts![q];
       if (lab !== '…') {
         ctx.save();
         ctx.translate(cx, row.y1 + ROT_DY);
@@ -586,7 +593,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     } else if (slot >= 14) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      const lab = cutLabel(ctx, names[q], slot - 6);
+      const lab = cuts![q];
       if (lab !== '…') ctx.fillText(lab, cx, row.y1 + 6);
     }
   });

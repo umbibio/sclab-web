@@ -26,6 +26,7 @@ import type { S3Location } from '../storage/s3';
 import { HEAD_BYTES, shortOf, shortText } from '../storage/hdf5Header';
 import { fmtSize } from './clock.svelte';
 import { runtime } from './runtime.svelte';
+import { LINK_GET, PUBLIC_GET } from '../urlArgs';
 
 /** 'server': Server files, the Local file tab's place with a Jupyter kernel */
 export type SourceTab = 's3' | 'url' | 'local' | 'server';
@@ -243,27 +244,42 @@ function parseUrl(text: string, zarr = false, file: string | null = null): UrlPa
   };
 }
 
-/** A URL check's request, without cookies or a referrer: HEAD; when HEAD fails (not 2xx) or throws (some hosts refuse it, or leave
- *  it out of their CORS rules), a GET of the first byte (`Range: bytes=0-0`, its size from Content-Range), its body
- *  dropped unread (a server ignoring the range would send the whole file). Throws when both throw. */
-export async function headOrFirstByte(url: string): Promise<Response> {
+/** A URL check's request, without cookies or a referrer (PUBLIC_GET; a link's address LINK_GET: no redirect either):
+ *  HEAD; when HEAD fails (not 2xx) or throws (some hosts refuse it, or leave it out of their CORS rules), a GET of the
+ *  first byte (`Range: bytes=0-0`, its size from Content-Range), its body dropped unread (a server ignoring the range
+ *  would send the whole file). Each request has `ms` to answer (as checkZarr's). Throws when both throw. */
+export async function headOrFirstByte(url: string, o: { link?: boolean; ms?: number } = {}): Promise<Response> {
+  const init = o.link ? LINK_GET : PUBLIC_GET;
+  const ms = o.ms ?? HEAD_CHECK_MS;
+  const timed = async (extra: RequestInit, keep = false): Promise<Response> => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const res = await fetch(url, { ...init, ...extra, signal: ctl.signal });
+      if (!keep) ctl.abort(); // the headers are all we need
+      return res;
+    } finally {
+      clearTimeout(t);
+    }
+  };
   let head: Response | null = null;
   try {
-    head = await fetch(url, { method: 'HEAD', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    head = await timed({ method: 'HEAD' }, true);
     if (head.ok) return head;
   } catch {
     head = null;
   }
   try {
-    const ctl = new AbortController();
-    const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
-    ctl.abort(); // the headers are all we need
+    const res = await timed({ headers: { Range: 'bytes=0-0' } });
     return res.ok || !head ? res : head;
   } catch (e) {
     if (head) return head;
     throw e;
   }
 }
+
+/** headOrFirstByte's time for each request (checkZarr's, ZARR_CHECK_MS). */
+export const HEAD_CHECK_MS = 8000;
 
 interface Probe {
   url: string;
@@ -307,6 +323,8 @@ class Picker {
   urlText = $state('');
   /** the URL a link brought (`?open`, confirmed): its source is `linked` while the URL tab holds that text */
   linkedUrl = '';
+  /** the address a link asked to check (`?open`, before its dialog): checked with LINK_GET */
+  linkProbe = '';
   checking = $state(false);
   /** URL (and typed mtx file names) waiting for the automatic check */
   queued = $state('');
@@ -482,7 +500,7 @@ class Picker {
         };
         return;
       }
-      const res = await headOrFirstByte(url);
+      const res = await headOrFirstByte(url, { link: url === this.linkProbe });
       const len = Number(res.headers.get('Content-Range')?.split('/')[1] ?? res.headers.get('Content-Length'));
       if (res.ok) {
         this.probe = {

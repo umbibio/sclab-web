@@ -94,6 +94,8 @@
     align-items: flex-start;
     justify-content: center;
     padding-top: 96px;
+    padding-inline: var(--sc-s-4);
+    padding-bottom: var(--sc-s-4);
     box-sizing: border-box;
     background: var(--sc-scrim);
     cursor: default;
@@ -101,8 +103,13 @@
     white-space: normal;
   }
   .dlg {
+    /* a phone (390 px): the whole dialog in the viewport, its long names and addresses wrapped */
+    flex: 0 1 480px;
     width: 480px;
-    max-width: calc(100% - 32px);
+    min-width: 0;
+    max-width: calc(100vw - 2 * var(--sc-s-4));
+    max-height: calc(100dvh - 96px - var(--sc-s-4));
+    overflow: auto;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -138,6 +145,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .lines > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .name {
     font-weight: var(--sc-fw-medium);

@@ -12,7 +12,7 @@ import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
 import { textBox, type Box } from './labelBoxes';
 import { splitPlace, violinPath } from './split';
-import { cutLabel, slantOf } from './cutLabel';
+import { BAND_MAX_FRAC, cutLabel, cutLabels, slantOf } from './cutLabel';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -353,12 +353,17 @@ export function labeledGeometry(ctx: Pick<CanvasRenderingContext2D, 'measureText
   if (!sl) return G;
   // room left of the groups for the first labels to hang in, whole (their cut at sl.len): what the longest reaches
   // left of its slot's center, less the half slot it starts from (the slot without the room: a bound)
-  // (scrolling slots: about the slot without it)
+  // (scrolling slots: about the slot without it). That room is at most BAND_MAX_FRAC of the width, as the band is of
+  // the height (overhangOf): past it the first labels are cut to the room left of them.
   const nSlots = G.split ? m.nG : m.units.length;
   const hang = sl.len * Math.SQRT1_2 + 4;
-  const half = fit ? (W - hang) / Math.max(1, nSlots) / 2 : G.gslot / 2;
-  return geometry(m, W, H, fit, { h: sl.h, rot: sl.len, pad: Math.max(0, Math.ceil(hang - half)) });
+  const half = fit ? (W - Math.min(hang, BAND_MAX_FRAC * W)) / Math.max(1, nSlots) / 2 : G.gslot / 2;
+  return geometry(m, W, H, fit, { h: sl.h, rot: sl.len, pad: overhangOf(hang - half, W) });
 }
+
+/** The room left of the first slot that -45° group labels take (`need` px): at most BAND_MAX_FRAC of the plot's
+ *  width `W` (the labels' overhang capped as their band's height is), never negative. */
+export const overhangOf = (need: number, W: number): number => Math.max(0, Math.min(Math.ceil(need), Math.floor(BAND_MAX_FRAC * W)));
 
 /** Center of a unit (violin) `q`. */
 export function unitX(G: CatGeo, u: CatUnit, q: number): number {
@@ -514,11 +519,21 @@ function roundBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   ctx.fill();
 }
 
-/** A group's label under its slot (`w` px wide, centered at `cx`): level and cut to the slot, never "…" alone; or at
- *  -45° (G.rot), hanging down-left from the slot's center, cut to G.rot px and to the room left of it. */
-function groupLabel(ctx: CanvasRenderingContext2D, G: CatGeo, label: string, cx: number, w: number) {
+/** The chart's group labels as drawn, one plot's set told apart (cutLabels): level, each cut to its slot (`w` px); or
+ *  at -45° (G.rot), cut to G.rot px and to the room left of its slot's center (`cx`). Measured bold (a hovered label). */
+function groupCuts(ctx: CanvasRenderingContext2D, th: GenesTheme, G: CatGeo, items: { label: string; cx: number; w: number }[]): string[] {
+  ctx.font = fontOf(th, 12, 600);
+  return cutLabels(
+    ctx,
+    items.map((x) => x.label),
+    items.map((x) => (G.rot ? Math.min(G.rot, (x.cx - 2) / Math.SQRT1_2) : x.w - 6)),
+  );
+}
+
+/** A group's label `t` (cut: groupCuts) under its slot (`w` px wide, centered at `cx`): level, never "…" alone; or at
+ *  -45° (G.rot), hanging down-left from the slot's center. */
+function groupLabel(ctx: CanvasRenderingContext2D, G: CatGeo, t: string, cx: number, w: number) {
   if (G.rot) {
-    const t = cutLabel(ctx, label, Math.min(G.rot, (cx - 2) / Math.SQRT1_2));
     if (t === '…') return;
     ctx.save();
     ctx.translate(cx, G.lab + 4);
@@ -531,7 +546,6 @@ function groupLabel(ctx: CanvasRenderingContext2D, G: CatGeo, label: string, cx:
   }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const t = cutLabel(ctx, label, w - 6);
   if (t !== '…' && ctx.measureText(t).width <= w) ctx.fillText(t, cx, G.lab); // a fitted slot too thin (the embed)
 }
 
@@ -553,6 +567,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
     ctx.lineTo(G.cw, y);
     ctx.stroke();
   }
+  const cuts = G.split ? null : groupCuts(ctx, th, G, m.units.map((u, q) => ({ label: u.label, cx: Math.round(unitX(G, u, q)), w: slot })));
   m.units.forEach((u, q) => {
     const cx = Math.round(unitX(G, u, q));
     const col = u.color;
@@ -656,7 +671,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
     if (!G.split) {
       ctx.font = fontOf(th, 12, q === hov ? 600 : 400);
       ctx.fillStyle = th.ink;
-      groupLabel(ctx, G, u.label, cx, slot);
+      groupLabel(ctx, G, cuts![q], cx, slot);
     }
     // % expressing: the value when the slot has room, then a small bar in the group color on a gray track
     const bw = Math.min(slot * 0.7, 44);
@@ -674,14 +689,13 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
   });
   if (G.split) {
     // X group labels once per group, a faint divider between groups
-    const seen = new Set<number>();
-    for (const u of m.units) {
-      if (seen.has(u.gi)) continue;
-      seen.add(u.gi);
+    const firsts = [...new Map(m.units.map((u) => [u.gi, u])).values()];
+    const gcuts = groupCuts(ctx, th, G, firsts.map((u) => ({ label: u.label, cx: G.x0 + u.gi * G.gslot + G.gslot / 2, w: G.gslot })));
+    firsts.forEach((u, k) => {
       const gx = G.x0 + u.gi * G.gslot;
       ctx.font = fontOf(th, 12, u.gi === hovG ? 600 : 400);
       ctx.fillStyle = th.ink;
-      groupLabel(ctx, G, u.label, gx + G.gslot / 2, G.gslot);
+      groupLabel(ctx, G, gcuts[k], gx + G.gslot / 2, G.gslot);
       if (u.gi > 0) {
         ctx.strokeStyle = th.frame;
         ctx.lineWidth = 1;
@@ -690,7 +704,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
         ctx.lineTo(Math.round(gx) + 0.5, G.y1);
         ctx.stroke();
       }
-    }
+    });
   }
   ctx.strokeStyle = th.frame;
   ctx.lineWidth = 1;

@@ -2,6 +2,17 @@
 // §1a, §1b; docs/contracts/url-args.md): pure parsing, the server allowlist and the precedence between arguments. The app's side (dialogs, the open path, the
 // Kernel connect panel) is state/urlArgs.svelte.ts. Nothing here reads the page or the network.
 
+import { checkAddress } from '../../packages/anndata-zarr/src/address';
+
+/** At most NOTE_NAMES names, each cut to NOTE_NAME_CHARS characters, then "and N more". */
+export const NOTE_NAMES = 5;
+export const NOTE_NAME_CHARS = 40;
+function listed(names: string[]): string {
+  const cut = (n: string) => ([...n].length > NOTE_NAME_CHARS ? `${[...n].slice(0, NOTE_NAME_CHARS - 1).join('')}…` : n);
+  const shown = names.slice(0, NOTE_NAMES).map(cut).join(', ');
+  return names.length > NOTE_NAMES ? `${shown} and ${names.length - NOTE_NAMES} more` : shown;
+}
+
 /** The words (designer's spec, docs/contracts/url-args-viewer-ui.md). */
 export const URL_ARGS_TEXT = {
   openTitle: 'Open this dataset?',
@@ -35,7 +46,9 @@ export const URL_ARGS_TEXT = {
   /** a role the data contradicts: its row's note in the Layer roles table */
   roleRefused: (role: string, layer: string, reason: string) => `${role} doesn't fit ${layer} · ${reason}`,
   /** a basis, color or layer the dataset lacks (the view links' note) */
-  notInDataset: (names: string[]) => `Not in this dataset: ${names.join(', ')}`,
+  notInDataset: (names: string[]) => `Not in this dataset: ${listed(names)}`,
+  /** an address on a host the reader refuses (the viewer's words, viewer/text.ts) */
+  blockedHost: (host: string) => `Can't show data from ${host} · this host is blocked`,
   /** a link longer than LINK_MAX characters: refused (Close only) */
   tooLong: 'Link too long · at most 8,000 characters',
   /** more than one `open` (several datasets in one link come later): the dialog's muted line, n = the `open`s */
@@ -160,14 +173,16 @@ export type OpenArg =
   | { kind: 'ok'; url: string; name: string; host: string; format: OpenFormat; fileUrl?: string; fileName?: string }
   | { kind: 'refuse'; text: string };
 
-/** A path's last segment (trailing slashes ignored), decoded when it can be. */
+/** A path's last segment (trailing slashes ignored), decoded when it can be; "/" and "\" (from %2F, %5C) made "_". */
 function lastSegment(path: string): string {
   const seg = path.split('/').filter(Boolean).pop() ?? '';
+  let out = seg;
   try {
-    return decodeURIComponent(seg);
+    out = decodeURIComponent(seg);
   } catch {
-    return seg; // kept as written
+    // kept as written
   }
+  return out.replace(/[\\/]/g, '_');
 }
 
 /** Path segments that say how a file is served, not what it is (Zenodo's `/files/<name>/content`, `/download`, ...):
@@ -213,19 +228,37 @@ export function parseOpenArg(value: string): OpenArg {
   if (/\.(h5ad|h5)$/i.test(u.pathname)) return { kind: 'ok', url: u.href, name: lastSegment(u.pathname), host: u.host, format: 'file' };
   const format: OpenFormat = /\.zarr\/*$/i.test(u.pathname) ? 'zarr' : 'maybe-zarr';
   const last = lastSegment(u.pathname);
-  // maybe a Zarr store: named by its last segment, unless that only says how it is served ("content", "download")
-  const name = format === 'maybe-zarr' && SERVE_SEGMENTS.has(last.toLowerCase()) ? meaningfulSegment(u) : last || u.host;
+  // maybe a Zarr store: named by its last segment, unless that only says how it is served ("content", "download"):
+  // then an API's download link, most likely a file, named as one (".h5ad" added)
+  const name = format === 'maybe-zarr' && SERVE_SEGMENTS.has(last.toLowerCase()) ? fileNameOf(u) : last || u.host;
   const base = { kind: 'ok' as const, url: `${u.origin}${u.pathname}`, name, host: u.host, format };
   return format === 'zarr' ? base : { ...base, fileUrl: u.href, fileName: fileNameOf(u) };
 }
 
 // ---------------------------------------------------------------- the link's roles, title, basis, color
 
-/** A whole link longer than this is refused (the portal checks its links against it). */
-/** An address's file (URL tab, ?open, a link without a file type), downloaded by the worker as it was checked
- *  (picker headOrFirstByte, the Zarr probe): never with this site's cookies or address, past the cache. */
+/** A user's address (the URL tab; not the deploy's own example files), downloaded by the worker as it was checked
+ *  (picker headOrFirstByte): never with this site's cookies or address, past the cache. */
 export const PUBLIC_GET: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
 
+/** A link's address (`?open`): as PUBLIC_GET, and no redirect (a redirect to a private host would get past
+ *  linkHostRefusal); the checks (headOrFirstByte, checkZarr), the download and a Zarr's reads (the worker). */
+export const LINK_GET: RequestInit = { ...PUBLIC_GET, redirect: 'error' };
+
+/** A link's `.h5ad` download stops past this many bytes (TooLarge), whatever its HEAD said: Pyodide's memory (4 GiB)
+ *  can't hold more. */
+export const LINK_MAX_BYTES = 4 * 1024 ** 3;
+
+/** An `?open` address the reader would refuse (the embed's check: a public host name, not an IP literal, localhost,
+ *  a private-network suffix or a wildcard DNS service, no user or password): the refusal's words, else null. Before
+ *  any request. `blocked`: the deploy's hosts besides the reader's list. */
+export function linkHostRefusal(url: string, blocked: readonly string[] = []): string | null {
+  const c = checkAddress(url, blocked);
+  if (c.ok || c.why === 'not-zarr') return null;
+  return URL_ARGS_TEXT.blockedHost(c.host || url);
+}
+
+/** A whole link longer than this is refused (the portal checks its links against it). */
 export const LINK_MAX = 8000;
 /** A title's characters (more are cut). */
 export const TITLE_MAX = 200;
@@ -247,7 +280,12 @@ export interface OpenRequest {
 }
 
 /** Plain text: control characters and runs of white space made one space, trimmed. */
-const plain = (v: string) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+const plain = (v: string) =>
+  v
+    .replace(/\p{Cf}+/gu, '') // format characters: bidi overrides and isolates, zero-width, BOM
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 /** `roles`: `layer:role` pairs, comma-separated (the layer name is what comes before the last colon). Null when any
  *  pair is malformed, a role isn't the app's, a layer comes twice, more than one is Raw counts, or there are more than

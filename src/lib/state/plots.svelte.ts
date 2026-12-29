@@ -1204,7 +1204,8 @@ class Plots {
     const s = dataset.summary;
     this.focus(MAIN);
     const cur = this.mainControls;
-    if (cur.data_key === key) return;
+    // shown and held: nothing to do (shown only because followed, `main` may hold other data: hold this one now)
+    if (cur.data_key === key && this.main.data_key === key) return;
     const axes = defaultAxes(s, key);
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
@@ -1215,7 +1216,7 @@ class Plots {
   private showColumn(col: string) {
     this.focus(MAIN);
     const cur = this.mainControls;
-    if (cur.color === col && !cur.gene) return;
+    if (cur.color === col && !cur.gene && this.main.color === col) return;
     this.mainHighlight = [];
     this.followColor = col === 'leiden'; // the dataset's own pick: follow it again
     this.main = { ...cur, color: col, gene: null };

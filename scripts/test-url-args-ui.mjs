@@ -92,7 +92,7 @@ globalThis.fetch = async (url, init) => {
   const u = String(url);
   if (u.startsWith('https://data.example.org')) {
     asked.push([init?.method ?? 'GET', u]);
-    sent.push([init?.credentials, init?.referrerPolicy]);
+    sent.push([init?.credentials, init?.referrerPolicy, init?.redirect]);
     const a = answers.get(u) ?? { status: 404, text: 'Not Found' };
     if (a === 'throw') throw new TypeError('Failed to fetch');
     return new Response(a.body ?? null, { status: a.status, statusText: a.text, headers: a.len ? { 'content-length': String(a.len) } : {} });
@@ -381,7 +381,19 @@ await runtime.boot();
   eq(asked, [['HEAD', 'https://data.example.org/gone.h5ad'], ['GET', 'https://data.example.org/gone.h5ad']], 'HEAD, then a GET of the first byte when HEAD fails, as the URL tab checks');
   answers.set('https://data.example.org/blocked.h5ad', 'throw');
   await refused('https://data.example.org/blocked.h5ad', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked');
-  section('?open: refusals (https, an HTTP error, blocked), Close only');
+  // the reader's host check (the embed's) before any request: the viewer's words, the host in monospace
+  for (const [value, host] of [
+    ['https://127.0.0.1/a.h5ad', '127.0.0.1'],
+    ['https://localhost:8443/s/atlas.zarr', 'localhost:8443'],
+    ['https://192.168.1.10/api/files/x/content', '192.168.1.10'],
+    ['https://x.nip.io/a.h5ad', 'x.nip.io'],
+    ['https://user:pw@data.example.org/a.h5ad', 'data.example.org'],
+  ]) {
+    h = await refused(value, T.blockedHost(host), host);
+    has(h, `<p class="body" data-url-arg-text="">Can't show data from <span class="mono">${host}</span> · this host is blocked</p>`, `${host}: the viewer's words`);
+    eq(asked, [], `${host}: nothing fetched`);
+  }
+  section('?open: refusals (https, an HTTP error, blocked; a host the reader refuses), Close only');
 }
 
 // ================================================================ ?open=: the dialog, Cancel
@@ -682,9 +694,10 @@ await runtime.boot();
     const prev = Z.datasets.currentId;
     await Z.urlArgs.open();
     await until(() => Z.datasets.currentId !== prev && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the store opened');
+    eq(Z.dataset.info?.expression, undefined, "a store at an address: inspect reads no matrix (the roles are checked against the step's)");
     Z.urlArgs.settle();
-    await Z.urlArgs.finish();
     const key = Z.steps.items.find((i) => i.step.name === Z.ROLES_STEP)?.key;
+    await until(() => Z.steps.sel === key, 'the step Layer roles picked');
     eq([!!Z.dataset.lazy, Z.steps.sel], [true, key], 'view only, the step Layer roles picked');
     eq([Z.steps.values[key]?.roles, Z.steps.values[key]?.analyze], [{ raw: 'counts' }, 'raw'], 'prefilled: the accepted role, Analyze with its default');
     eq(Z.urlArgs.stepRefused, { id: Z.datasets.currentId, refused: { X: "scaled doesn't fit X · no negative values" } }, "the refused row's note, for this dataset");
@@ -703,6 +716,7 @@ await runtime.boot();
     await Z.urlArgs.open();
     eq(asked, [G(`${api}/zarr.json`), G(`${api}/.zmetadata`), ['HEAD', value]], 'no store: the address itself checked as a file, its query kept');
     noCookies('the file fallback');
+    eq(sent.filter(([, , rd]) => rd !== 'error'), [], "the file fallback: a link's checks follow no redirect (the store's and the file's)");
     eq([Z.urlArgs.ask, Z.dataset.pending?.phase, Z.dataset.pending?.source], [null, 'check', { kind: 'url', url: value, name: 'linkroles.h5ad', linked: true }], 'a file: the size check, the source named from the path');
     await Z.openPending(null);
     await until(() => Z.datasets.currentId !== prev && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the file opened');
@@ -780,6 +794,8 @@ await runtime.boot();
   eq([plots.mainControls.data_key, plots.mainControls.color], ['X_pca', 'stage'], 'basis and color: the first plot');
   eq(datasets.current.name, 'Bone marrow · <i>Triana<-i> & co', 'the title: the display name (the record\'s), "/" made "-" (a name has none)');
   eq(toasts.msgs.slice(n0).filter((m) => m.kind === 'warning'), [], 'nothing missing: no note');
+  const rolesKey = steps.items.find((i) => i.step.name === ROLES_STEP)?.key;
+  eq([steps.status(rolesKey), steps.statusText(rolesKey, 0)], ['ok', 'Ran'], 'the step Layer roles done (not "Not run yet")');
 
   // a role the data contradicts: the Layer roles section prefilled with the rest, the refused row unset with its note
   a = await linkTo(`open=${enc(URL2)}&roles=X:scaled,raw:counts&basis=X_tsne&color=celltype`);
@@ -840,6 +856,39 @@ await runtime.boot();
   const shown = h.match(/data-url-arg-title=""[^>]*>([^<]*)</)?.[1] ?? '';
   eq([[...shown].length, shown.endsWith('…'), h.includes(`title="${LONG.trim()}"`)], [80, true, true], 'cut at 80, the whole title in its tooltip');
   urlArgs.dismiss();
+  // basis naming the default embedding (X_umap here), as the key or without X_: shown and held, never emptied
+  for (const basis of ['X_umap', 'umap']) {
+    plots.main = { ...plots.main, data_key: 'metadata' }; // what the plot held before (the bug: it stayed)
+    await linkTo(`open=${enc(URL2)}&basis=${basis}`);
+    prev = datasets.currentId;
+    await urlArgs.open();
+    if (dataset.pending) await openPending(null);
+    await opened(prev, `basis=${basis}`);
+    eq([plots.main.data_key, plots.mainControls.data_key, plots.followData], ['X_umap', 'X_umap', false], `basis=${basis}: the default embedding shown and held`);
+  }
+
+  // X alone as raw counts (no Layer roles section): roles that fit open at once with them, the toast, the step done
+  const XO = 'https://data.example.org/cxg/xonly.h5ad';
+  answers.set(XO, { status: 200, text: 'OK', len: 20_000_000 });
+  await linkTo(`open=${enc(XO)}&roles=X:counts`);
+  const n4 = toasts.msgs.length;
+  prev = datasets.currentId;
+  await urlArgs.open();
+  eq(dataset.pending, null, 'X alone as raw counts, the roles fit: no size check to confirm');
+  await opened(prev, 'X alone');
+  eq(dataset.summary.expression?.open?.roles, { X: 'counts' }, 'opened with the link roles');
+  eq(toasts.msgs.slice(n4).find((m) => m.text === T.rolesSet)?.kind, 'success', '"Layer roles set from the link"');
+  eq(steps.status(rolesKey), 'ok', 'the step done');
+  // a role that doesn't fit it: the size check as usual, the roles not used, no toast
+  await linkTo(`open=${enc(XO)}&roles=X:lognorm`);
+  const n5 = toasts.msgs.length;
+  prev = datasets.currentId;
+  await urlArgs.open();
+  eq([dataset.pending?.phase, dataset.pending?.expression], ['check', null], 'a role that does not fit: the size check, nothing prefilled');
+  await openPending(null);
+  await opened(prev, 'X alone, refused');
+  eq([dataset.summary.expression?.open, toasts.msgs.slice(n5).some((m) => m.text === T.rolesSet)], [undefined, false], 'not used, no toast');
+
   section("the link: roles (accepted: open at once, toast; refused: the section prefilled with its note), title, basis and color");
 }
 
@@ -893,6 +942,8 @@ await runtime.boot();
       return pump();
     }
     if (p === '/gone/content') return res.writeHead(404).end();
+    if (p === '/moved.h5ad') return res.writeHead(302, { Location: '/plain.h5ad' }).end();
+    if (p === '/slow.h5ad') return; // never answers
     res.writeHead(200, { 'Content-Length': '10' }).end(req.method === 'HEAD' ? undefined : '0123456789');
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -911,11 +962,31 @@ await runtime.boot();
     r = await headOrFirstByte(`${base}/plain.h5ad`);
     eq([r.status, seen[seen.length - 1][0]], [200, 'HEAD'], 'HEAD answers: no GET');
     eq(seen.filter(([, , , cookie]) => cookie !== null), [], 'no cookies sent');
+    // a link's address: no redirect followed (a redirect to a private host would pass the host check); the URL tab's: followed
+    let threw = false;
+    try {
+      await headOrFirstByte(`${base}/moved.h5ad`, { link: true });
+    } catch {
+      threw = true;
+    }
+    eq(threw, true, "a link's check: a redirect refused (HEAD and GET)");
+    r = await headOrFirstByte(`${base}/moved.h5ad`);
+    eq(r.status, 200, "the URL tab's check: a redirect followed");
+    // no answer: each request gives up after its time (8 s; shorter here)
+    const t0 = Date.now();
+    threw = false;
+    try {
+      await headOrFirstByte(`${base}/slow.h5ad`, { ms: 200 });
+    } catch {
+      threw = true;
+    }
+    eq([threw, Date.now() - t0 < 2000], [true, true], 'no answer: given up (HEAD, then GET, each 200 ms here)');
+    eq(U.HEAD_CHECK_MS, 8000, "8 s per request by default (checkZarr's)");
   } finally {
     srv.closeAllConnections?.();
     srv.close();
   }
-  section('a local server: no store, HEAD refused, a ranged GET; a whole body dropped; no cookies');
+  section('a local server: no store, HEAD refused, a ranged GET; a whole body dropped; no cookies; a link refuses a redirect; a time limit');
 }
 
 console.log(`url args UI: ${n} checks passed`);
