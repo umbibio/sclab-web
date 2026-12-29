@@ -45,10 +45,15 @@ export interface ViewerDataset {
 
 export interface ViewerConfig {
   datasets: ViewerDataset[];
+  /** the viewer tier (a by_address deployment, SPEC §3.1): also any public dataset by its address, `#src=<address>` (a Zarr
+   *  store, read in JavaScript first and by Python later, §3.10; or an .h5ad, asked first); `datasets` may be empty */
+  by_address: boolean;
+  /** hosts refused for `#src` besides the reader's own list (exact, or a parent domain) */
+  blocked_hosts: string[];
   /** site origins allowed to embed the viewer (`https://host[:port]`) */
   embed_allow: string[];
-  /** where "Made with sclab" links to */
-  sclab_site_url: string;
+  /** where "Made with sclab" links to (none: plain text; the deploy's own viewer.json sets it) */
+  sclab_site_url?: string;
 }
 
 export type ParsedConfig = { ok: true; config: ViewerConfig } | { ok: false; error: string };
@@ -57,6 +62,8 @@ export const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** a local data file: a plain name of one of the readable single-file types */
 export const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(h5ad|h5)$/i;
 const SHA = /^[0-9a-f]{64}$/;
+/** a host name of blocked_hosts: labels of letters, digits and hyphens */
+const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
@@ -90,7 +97,9 @@ export function originOf(v: unknown): string | null {
 export function parseViewerConfig(raw: unknown): ParsedConfig {
   const bad = (error: string): ParsedConfig => ({ ok: false, error });
   if (!isObj(raw)) return bad('not an object');
-  if (!Array.isArray(raw.datasets) || !raw.datasets.length) return bad('datasets: a non-empty list');
+  if (raw.by_address !== undefined && typeof raw.by_address !== 'boolean') return bad('by_address: true or false');
+  const byAddress = raw.by_address === true;
+  if (!Array.isArray(raw.datasets) || (!raw.datasets.length && !byAddress)) return bad('datasets: a non-empty list');
   const seen = new Set<string>();
   const datasets: ViewerDataset[] = [];
   for (const [i, d] of raw.datasets.entries()) {
@@ -143,8 +152,15 @@ export function parseViewerConfig(raw: unknown): ParsedConfig {
     if (!origin) return bad(`embed_allow[${i}]: a site origin (https://host[:port])`);
     embed.push(origin);
   }
-  if (!webUrl(raw.sclab_site_url, true)) return bad('sclab_site_url: an http(s) address');
-  return { ok: true, config: { datasets, embed_allow: embed, sclab_site_url: raw.sclab_site_url } };
+  if (raw.sclab_site_url != null && !webUrl(raw.sclab_site_url, true)) return bad('sclab_site_url: an http(s) address, or left out');
+  const blocked: string[] = [];
+  if (raw.blocked_hosts !== undefined && !Array.isArray(raw.blocked_hosts)) return bad('blocked_hosts: a list of host names');
+  for (const [i, h] of ((raw.blocked_hosts as unknown[]) ?? []).entries()) {
+    if (!str(h) || !HOST.test(h.trim().toLowerCase())) return bad(`blocked_hosts[${i}]: a host name`);
+    blocked.push(h.trim().toLowerCase());
+  }
+  const site = raw.sclab_site_url != null ? { sclab_site_url: raw.sclab_site_url as string } : {};
+  return { ok: true, config: { datasets, embed_allow: embed, ...site, by_address: byAddress, blocked_hosts: blocked } };
 }
 
 /** A figure's view as a fragment without '#': "v=1&view=…" (from the fragment itself, "#v=1…" or a whole link). */

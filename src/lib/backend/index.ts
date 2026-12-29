@@ -7,6 +7,7 @@ import { MockBackend } from './mock';
 import { PyodideBackend } from './pyodide/client';
 import { BackendError } from './protocol';
 import { viewerMode } from '../viewer/mode';
+import { LazyBackend } from '../viewer/lazyBackend';
 
 export type { Backend, BackendKind, CallOptions } from './backend';
 export type { KernelProfile } from './kernel/profile';
@@ -55,6 +56,8 @@ export function pageProfile(): KernelProfile | null {
 export function createBackend(search = location.search): Backend {
   const kind = new URLSearchParams(search).get('backend');
   if (kind === 'mock') return new MockBackend();
+  // the viewer tier: JavaScript first, Python created when it starts (viewer/lazyBackend.ts, SPEC §3.10)
+  if (viewerMode.byAddress) return new LazyBackend(() => backendFactories.pyodide());
   const profile = viewerMode.on ? null : pageProfile();
   if (profile) return backendFactories.kernel(profile);
   return backendFactories.pyodide();

@@ -50,6 +50,12 @@ export const VIEWER_CALLS: ReadonlySet<string> = new Set([
   // Code (read only) and the references
   'session.code',
   'citations.list',
+  // About this dataset: the dataset's own info, read only
+  'dataset_info.get',
+  // the viewer tier's temporary analyses (SPEC §3.3): computed on a copy, kept in this page only, never written
+  'viewer.temp_de',
+  'viewer.temp_score',
+  'viewer.temp_discard',
 ]);
 
 class ViewerMode {
@@ -61,10 +67,28 @@ class ViewerMode {
   dataset: ViewerDataset | null = null;
   /** the addresses datasets may be staged from (the configuration's, resolved) */
   private urls = new Set<string>();
+  /** the viewer tier's dataset address (`#src=`, checked), once chosen; '' when none */
+  src = '';
+  /** the address is signed (viewer/signed.ts, SPEC §3.12): no link or embed carries it */
+  signed = false;
 
   get on(): boolean {
     return this.config !== null;
   }
+
+  /** The viewer tier: any public dataset by its address (viewer.json `by_address`, SPEC §3.1). */
+  get byAddress(): boolean {
+    return !!this.config?.by_address;
+  }
+
+  /** The tier's dataset is `url` (checked by viewer/source.ts): Python may stage it, or `stage` (the address Python
+   *  reads it from). `signed`: nothing shares it. */
+  setSrc(url: string, o: { signed?: boolean; stage?: string[] } = {}) {
+    this.src = url;
+    this.signed = !!o.signed;
+    for (const u of [url, ...(o.stage ?? [])]) this.urls.add(u);
+  }
+
 
   /** Viewer mode with `config`; `urls`: the datasets' resolved addresses. */
   set(config: ViewerConfig, urls: string[], embed: boolean) {
@@ -79,6 +103,8 @@ class ViewerMode {
     this.dataset = null;
     this.embed = false;
     this.urls = new Set();
+    this.src = '';
+    this.signed = false;
   }
 
   /** A backend call the viewer lets through: a listed method; a dataset staged only from a configured address. */
@@ -97,9 +123,26 @@ class ViewerMode {
   fullLink(href: string): string {
     const u = new URL(href);
     u.searchParams.delete('embed');
-    if (this.dataset) u.searchParams.set('dataset', this.dataset.id);
+    // a signed address is carried nowhere (SPEC §3.12): not in the fragment, nor in the query (`?src=` with its own
+    // `&`-parts)
+    if (this.signed) {
+      u.hash = '';
+      u.search = '';
+    }
+    if (this.src) u.searchParams.delete('dataset');
+    else if (this.dataset) u.searchParams.set('dataset', this.dataset.id);
     return u.toString();
   }
+
+  /** What the fragment keeps besides a view link: `src=<address>` in the tier (a link's payload rides beside it,
+   *  SPEC §3.1 "View links"); '' otherwise. */
+  srcFragment(): string {
+    // signed: as pasted (only the page's own address bar keeps it; no link is built, SPEC §3.12)
+    return this.src ? `src=${this.signed ? this.src : srcValue(this.src)}` : '';
+  }
 }
+
+/** An address as a fragment value: percent-encoded, `:` `/` `,` left as they are (the embed's short form). */
+export const srcValue = (v: string) => encodeURIComponent(v).replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%2C/gi, ',');
 
 export const viewerMode = new ViewerMode();

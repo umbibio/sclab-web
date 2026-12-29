@@ -15,6 +15,7 @@ import { groupLabel } from './resultKinds';
 import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
 import { catColumns, dataSig, genesKey, genesName, logByDefault, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 import { geneLabels } from './geneLabels.svelte';
+import { viewerMode } from '../viewer/mode';
 import type { SideMemory } from './plotTab';
 
 export const MAIN = 'main';
@@ -287,7 +288,8 @@ export function dim3Reason(s: DatasetSummary | null, dataKey: string): string {
   const n = widthOf(s, dataKey);
   if (n >= 3) return '';
   const name = basisName(dataKey);
-  return `${name} has ${fmtCount(n, 'component')} · run ${name} with 3`;
+  // the viewer runs no steps: no advice to run one
+  return `${name} has ${fmtCount(n, 'component')}${viewerMode.on ? '' : ` · run ${name} with 3`}`;
 }
 
 /** Group by columns of the 1D plot: categorical, boolean and text obs columns. */

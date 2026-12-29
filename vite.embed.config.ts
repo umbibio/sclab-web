@@ -49,7 +49,7 @@ function cspMeta(): Plugin {
 }
 
 /** Dev only: the fixtures dir at /@fixtures/, with Range (as a data host would serve it). */
-function fixtures(dir: string): Plugin {
+export function fixtures(dir: string): Plugin {
   return {
     name: 'sclab-embed-fixtures',
     apply: 'serve',

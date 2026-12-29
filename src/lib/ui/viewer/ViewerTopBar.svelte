@@ -1,5 +1,8 @@
 <!-- The viewer's top bar (url-args-viewer-ui.md §3): the dataset's name (a switcher when the deploy has several; each is
-     a page of its own), and on the right the short citation as a link (its DOI), About, the theme. -->
+     a page of its own), and on the right the short citation as a link (its DOI), About, the theme. The viewer tier
+     (SPEC §3.1, §3.4, §3.10) adds "Data from <host>", Python's status while it starts or after it failed (a ring and
+     "Starting Python · 40%"; "Python didn't start" and Retry, the error's first line in the tooltip), and while an
+     analysis runs the job chip ("DE · 1:23") in its place. -->
 <script lang="ts">
   import { doiUrl } from '../../viewer/config';
   import { viewer, VIEWER_TEXT as T } from '../../viewer/viewer.svelte';
@@ -7,6 +10,8 @@
   import { THEMES } from '../../theme/themes';
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
+  import { python } from '../../viewer/python.svelte';
+  import { analyze } from '../../viewer/analyze.svelte';
 
   const ds = $derived(viewer.ds);
   const many = $derived(viewer.datasets.length > 1);
@@ -35,10 +40,27 @@
     {/if}
   {/if}
   <span class="grow" aria-hidden="true"></span>
+  {#if viewer.src}<span class="from" title={viewer.src.url} data-data-from>{T.dataFrom(viewer.src.host)}</span>{/if}
+  {#if analyze.running}
+    <span class="status" data-job-chip>{T.jobChip(analyze.running.kind, analyze.secs)}</span>
+  {:else if python.lazyOn && python.starting}
+    <span class="status" role="status" data-py-status="starting">
+      <svg class="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+        <circle cx="7" cy="7" r="5.5" class="track" />
+        <circle cx="7" cy="7" r="5.5" class="bar" stroke-dasharray="{(34.56 * python.pct) / 100} 34.56" transform="rotate(-90 7 7)" />
+      </svg>
+      {T.startingPct(python.pct)}
+    </span>
+  {:else if python.failed}
+    <span class="status failed" role="status" title={python.error} data-py-status="failed">
+      {T.pyFailed}
+      <button type="button" class="link" data-sc="link" data-py-retry onclick={() => void python.retry().catch(() => {})}>{T.retry}</button>
+    </span>
+  {/if}
   {#if ds}
-    {#if ds.citation.doi}
+    {#if ds.citation.short && ds.citation.doi}
       <a class="cite" href={doiUrl(ds.citation.doi)} target="_blank" rel="noopener noreferrer" data-short-cite>{ds.citation.short}</a>
-    {:else}
+    {:else if ds.citation.short}
       <span class="cite" data-short-cite>{ds.citation.short}</span>
     {/if}
   {/if}
@@ -138,5 +160,27 @@
   .item:hover,
   .item.on {
     background: var(--sc-surface-2);
+  }
+  .from,
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1-5);
+    color: var(--sc-top-ink-2);
+    font-size: var(--sc-fs-md);
+    white-space: nowrap;
+  }
+  .status.failed {
+    color: var(--sc-top-ink);
+  }
+  .ring circle {
+    fill: none;
+    stroke-width: 2;
+  }
+  .ring .track {
+    stroke: var(--sc-top-line);
+  }
+  .ring .bar {
+    stroke: var(--sc-top-ink-2);
   }
 </style>

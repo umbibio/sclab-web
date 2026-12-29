@@ -648,10 +648,12 @@
           class="tool"
           data-copy-link="genes"
           aria-label={VIEW_LINK_TEXT.copy}
-          title={VIEW_LINK_TEXT.copy}
+          aria-disabled={viewLinks.off ? true : undefined}
+          title={viewLinks.off || VIEW_LINK_TEXT.copy}
           onclick={() => {
             pinOpen = false;
             saveOpen = false;
+            if (viewLinks.off) return;
             void viewLinks.copy({ kind: 'genes', tab });
           }}><Icon name="link" size={16} /></button
         >
