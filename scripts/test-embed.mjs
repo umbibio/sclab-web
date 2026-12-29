@@ -1089,7 +1089,7 @@ function hostScript(code) {
     const rgba = new Uint8Array(12).fill(200);
     for (const [name, opts] of [
       ['the app', {}],
-      ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true }],
+      ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) }],
     ]) {
       const cv = canvas();
       const r = new E.Scatter3D({ canvas: cv, overlay: { ...canvas(), getContext: () => rec }, ...opts });
@@ -1183,6 +1183,54 @@ function hostScript(code) {
             r.setPoints(...data);
             const f = extentOf(r, n) / Math.min(w, h);
             ok(f > 0.8 && f < 0.88, `${name}, ${dname}, ${w} × ${h}: the default camera fills ${(f * 100).toFixed(1)}% of the short side (about 85)`);
+            r.destroy();
+          }
+      // at home the projected box is centred in the usable area, no dot (with its radius) leaves it, and with a legend
+      // kept free on the right (the app's 2D `right`) the data is framed in the rest
+      const q = (a, f) => [...a].sort((u, v) => u - v)[Math.floor(f * (a.length - 1))];
+      for (const [dname, data, n] of [
+        ['round data', pts(2000), 2000],
+        ['clustered data', clusters(2000), 2000],
+      ])
+        for (const [name, opts] of [
+          ['the app', {}],
+          ['the embed', { home: (fit) => E.toCamera(E.CAM_DEFAULT, fit.dist, fit.target), keepZoom: true, fitAngles: (({ yaw, pitch }) => ({ yaw, pitch }))(E.toCamera(E.CAM_DEFAULT, 1)) }],
+        ])
+          for (const [w, h, inset] of [
+            [720, 480, 0],
+            [1000, 760, 0],
+            [1000, 760, 180],
+            [390, 844, 0],
+          ]) {
+            const r = new E.Scatter3D({ canvas: canvas(), overlay: canvas(), ...opts });
+            r.resize(w, h, 1);
+            r.setPoints(...data);
+            r.setStyle({ size: 7, theme, labels: ['1', '2', '3'], cue: 0.4 });
+            r.setInset(inset);
+            const W = w - inset;
+            const xs = [];
+            const ys = [];
+            let out = 0;
+            // the largest a dot is drawn (nearest): its radius
+            const rad = r.drawnSize(0, r.getCamera().dist - r.radius) / 2;
+            for (let i = 0; i < n; i++) {
+              const p = r.screenOf(i);
+              if (!p) {
+                out++;
+                continue;
+              }
+              xs.push(p.x);
+              ys.push(p.y);
+              if (p.x - rad < 0 || p.x + rad > W || p.y - rad < 0 || p.y + rad > h) out++;
+            }
+            const short = Math.min(W, h);
+            const cx = (q(xs, 0.005) + q(xs, 0.995)) / 2;
+            const cy = (q(ys, 0.005) + q(ys, 0.995)) / 2;
+            const tag = `${name}, ${dname}, ${w} × ${h}${inset ? `, legend ${inset} px` : ''}`;
+            ok(Math.abs(cx - W / 2) / short < 0.03 && Math.abs(cy - h / 2) / short < 0.03, `${tag}: the box centred (${(cx - W / 2).toFixed(1)}, ${(cy - h / 2).toFixed(1)} px off)`);
+            ok(out === 0, `${tag}: every dot with its radius inside the ${inset ? 'area left of the legend' : 'canvas'} (${out} out)`);
+            const f = Math.max(q(xs, 0.995) - q(xs, 0.005), q(ys, 0.995) - q(ys, 0.005)) / short;
+            ok(f > 0.78 && f < 0.88, `${tag}: fills ${(f * 100).toFixed(1)}% of the usable short side (about 85)`);
             r.destroy();
           }
       // zoom 1 is the fit: cam written back and read again opens the same view; reset goes back to it

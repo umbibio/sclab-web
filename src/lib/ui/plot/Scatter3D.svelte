@@ -46,6 +46,7 @@
     dotSize,
     still,
     fitAngles,
+    right = 0,
   }: {
     x: Float32Array;
     y: Float32Array;
@@ -97,6 +98,8 @@
     still?: () => boolean;
     /** opt-in: the angles zoom 1 is fitted from (gl3d fitAngles) */
     fitAngles?: { yaw: number; pitch: number };
+    /** px kept free on the right (the legend, as the 2D scatter's `right`): the data is framed in the rest */
+    right?: number;
   } = $props();
 
   const supported = typeof document === 'undefined' ? true : webgl2Available();
@@ -205,6 +208,10 @@
 
   $effect(() => {
     if (r && w > 0 && h > 0) r.resize(w, h, dpr);
+  });
+
+  $effect(() => {
+    r?.setInset(right);
   });
 
   // positions: normalized and uploaded only when they change

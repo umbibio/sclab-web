@@ -123,64 +123,103 @@ export function homeDist(radius: number, aspect: number): number {
 
 /** The share of the view's short side the data fills at zoom 1, as 2D fills its plot. */
 export const FIT_FILL = 0.85;
-/** the points fitDist looks at, at most (evenly spread) */
-const FIT_SAMPLE = 5_000;
+/** the points fitView looks at, at most (evenly spread) */
+const FIT_SAMPLE = 2_000;
+
+/** The usable area of the view (CSS px): w × h less `right` px kept for a legend; `dot` the largest dot's diameter. */
+export interface FitArea {
+  w: number;
+  h: number;
+  right?: number;
+  dot?: number;
+}
 
 /**
- * The distance at which the data, seen from (yaw, pitch) toward the origin (the data's center), fills `fill` of the
- * view's short side, as 2D fills its plot: the nearest distance at which the projected extent (the 0.5–99.5th
- * percentiles, the robust bounds `normalize` keeps) on each screen axis is at most `fill` of the short side, and the
- * data stays on screen. Perspective included; on at most FIT_SAMPLE points; it doesn't depend on the view's size
- * (the short side always spans TAN_HALF). 0 without points.
+ * Zoom 1, as 2D frames its plot: the distance and target from which the data, seen from (yaw, pitch), fills `fill` of
+ * the usable area's short side. The 0.5–99.5th percentile box of the projected points (the robust bounds `normalize`
+ * keeps) is at most `fill` of that side on each axis and centred in the area (the target moves to the box's middle,
+ * so the plot turns about the data's centre as seen), and every point with its dot's radius stays inside the area.
+ * Perspective included; on at most FIT_SAMPLE points. null without points. The view's centre is the area's centre
+ * (gl3d shifts the projection by `right`).
  */
-export function fitDist(pos: Float32Array, yaw: number, pitch: number, fill = FIT_FILL): number {
+export function fitView(pos: Float32Array, yaw: number, pitch: number, area: FitArea, fill = FIT_FILL): { dist: number; target: Vec3 } | null {
   const n = Math.floor(pos.length / 3);
   const { right, up, fwd } = basis({ yaw, pitch, dist: 1, target: [0, 0, 0] });
   const step = Math.max(1, Math.ceil(n / FIT_SAMPLE));
-  const m = Math.ceil(n / step);
-  const ar = new Float64Array(m);
-  const au = new Float64Array(m);
-  const toEye = new Float64Array(m);
-  let k = 0;
-  let far = 0;
+  const P: number[] = [];
   for (let i = 0; i < n; i += step) {
     const x = pos[3 * i];
     const y = pos[3 * i + 1];
     const z = pos[3 * i + 2];
     // not drawn (the OFF sentinel)
-    if (!(Math.abs(x) < 1e29 && Math.abs(y) < 1e29 && Math.abs(z) < 1e29)) continue;
-    ar[k] = x * right[0] + y * right[1] + z * right[2];
-    au[k] = x * up[0] + y * up[1] + z * up[2];
-    toEye[k] = -(x * fwd[0] + y * fwd[1] + z * fwd[2]);
-    // a distance that surely fits: every point within `fill` of the half view
-    far = Math.max(far, toEye[k] + Math.max(Math.abs(ar[k]), Math.abs(au[k])) / (fill * TAN_HALF));
-    k++;
+    if (Math.abs(x) < 1e29 && Math.abs(y) < 1e29 && Math.abs(z) < 1e29) P.push(x, y, z);
   }
-  if (!k) return 0;
+  const k = P.length / 3;
+  if (!k) return null;
+  const W = Math.max(1, area.w - (area.right ?? 0));
+  const H = Math.max(1, area.h);
+  // px per unit of (offset / depth): the view's short side spans ±TAN_HALF
+  const f = Math.min(Math.max(1, area.w), H) / 2 / TAN_HALF;
+  const r = (area.dot ?? 0) / 2;
+  const span = fill * Math.min(W, H);
+  const halfs = [Math.max(1, W / 2 - r), Math.max(1, H / 2 - r)];
+  const ar = new Float64Array(k);
+  const au = new Float64Array(k);
+  const toEye = new Float64Array(k);
   const s = new Float64Array(k);
   const lo = Math.floor(0.005 * (k - 1));
   const hi = Math.ceil(0.995 * (k - 1));
-  const fits = (d: number) => {
-    for (const a of [ar, au]) {
-      for (let i = 0; i < k; i++) {
-        const depth = d - toEye[i];
-        s[i] = depth > 1e-6 ? a[i] / depth : a[i] >= 0 ? Infinity : -Infinity;
-      }
-      s.sort();
-      if (s[hi] - s[lo] > 2 * fill * TAN_HALF || Math.max(-s[lo], s[hi]) > 0.96 * TAN_HALF) return false;
+  const target: Vec3 = [0, 0, 0];
+  const relative = () => {
+    for (let i = 0; i < k; i++) {
+      const x = P[3 * i] - target[0];
+      const y = P[3 * i + 1] - target[1];
+      const z = P[3 * i + 2] - target[2];
+      ar[i] = x * right[0] + y * right[1] + z * right[2];
+      au[i] = x * up[0] + y * up[1] + z * up[2];
+      toEye[i] = -(x * fwd[0] + y * fwd[1] + z * fwd[2]);
     }
-    return true;
   };
-  let b = clamp(far, DIST_MIN, DIST_MAX);
-  if (!fits(b)) return b;
-  let a = DIST_MIN;
-  // in log distance: ~0.3% after 24 halvings
-  for (let it = 0; it < 24; it++) {
-    const mid = Math.sqrt(a * b);
-    if (fits(mid)) b = mid;
-    else a = mid;
+  // the projected offsets (px from the area's centre) on one axis at distance d, sorted
+  const proj = (a: Float64Array, d: number) => {
+    for (let i = 0; i < k; i++) {
+      const depth = d - toEye[i];
+      s[i] = depth > 1e-6 ? (f * a[i]) / depth : a[i] >= 0 ? Infinity : -Infinity;
+    }
+    return s.sort();
+  };
+  const fits = (d: number) =>
+    [ar, au].every((a, j) => {
+      const q = proj(a, d);
+      return q[hi] - q[lo] <= span && Math.max(-q[0], q[k - 1]) <= halfs[j];
+    });
+  const solve = () => {
+    // a distance that surely fits: every point within the smaller of fill / 2 and the edge
+    const g = Math.min(span / 2, halfs[0], halfs[1]) / f;
+    let b = DIST_MIN;
+    for (let i = 0; i < k; i++) b = Math.max(b, toEye[i] + Math.max(Math.abs(ar[i]), Math.abs(au[i])) / g);
+    b = Math.min(b, DIST_MAX);
+    if (!fits(b)) return b;
+    let a = DIST_MIN;
+    for (let it = 0; it < 16; it++) {
+      const mid = Math.sqrt(a * b);
+      if (fits(mid)) b = mid;
+      else a = mid;
+    }
+    return b;
+  };
+  relative();
+  let dist = solve();
+  // centre the box: move the target by the box's middle (px back to world units at the target's depth)
+  for (let pass = 0; pass < 3; pass++) {
+    const cx = ((q) => (q[lo] + q[hi]) / 2)(proj(ar, dist));
+    const cy = ((q) => (q[lo] + q[hi]) / 2)(proj(au, dist));
+    if (Math.abs(cx) < 0.5 && Math.abs(cy) < 0.5) break;
+    for (let j = 0; j < 3; j++) target[j] += ((right[j] * cx + up[j] * cy) / f) * dist;
+    relative();
+    dist = solve();
   }
-  return b;
+  return { dist, target };
 }
 
 export function homeCamera(radius: number, aspect: number): CameraState {

@@ -20,7 +20,7 @@ import {
   eyeOf,
   gizmoAxes,
   homeCamera,
-  fitDist,
+  fitView,
   HOME_ANGLES,
   lerpCamera,
   nearOf,
@@ -219,8 +219,12 @@ export class Scatter3D {
   private maxPs = 64;
   /** the largest size factor in use (the pick window) */
   private maxFactor = 1;
-  /** the distance of zoom 1 (fitDist); 0 before the points */
-  private fitD = 0;
+  /** zoom 1 (fitView), kept while the data, the area, the inset and the dot size stay */
+  private fitMemo: { key: string; dist: number; target: Vec3 } | null = null;
+  /** bumped by new positions (the fit's key) */
+  private dataVer = 0;
+  /** px kept free on the right (the app's legend): the fit uses the rest, and the view's centre is its centre */
+  private right = 0;
   private lost = false;
   private dead = false;
   private opts: Scatter3DOptions;
@@ -352,9 +356,7 @@ export class Scatter3D {
     if (this.pos.length !== 3 * n) this.pos = new Float32Array(3 * n);
     this.norm = normalize(x.subarray(0, n), y.subarray(0, n), z.subarray(0, n), this.pos, o.aspect ?? 'equal');
     this.radius = radiusOf(this.norm.half);
-    // the distance of zoom 1: the data at FIT_FILL of the short side, seen from the reference angles
-    const fa = this.opts.fitAngles ?? HOME_ANGLES;
-    this.fitD = fitDist(this.pos.subarray(0, 3 * n), fa.yaw, fa.pitch);
+    this.dataVer++;
     if (this.n !== n) {
       // new length: the old style no longer matches (a plain gray until setColors)
       this.attr = new Uint8Array(8 * n);
@@ -410,8 +412,10 @@ export class Scatter3D {
   }
 
   setStyle(s: Style) {
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
     this.style = s;
-    this.render();
+    // the dot's size is part of the framing (no dot touches an edge)
+    this.refit(before);
   }
 
   /** Auto-rotation in rad/s (0 = off); keeps drawing continuously while on. */
@@ -432,6 +436,21 @@ export class Scatter3D {
     if (this.cv.height !== H) this.cv.height = H;
     if (this.ov.width !== W) this.ov.width = W;
     if (this.ov.height !== H) this.ov.height = H;
+    this.refit(before);
+  }
+
+  /** Keep `right` px free on the right (the app's legend, as its 2D plot does): the data is framed in the rest. */
+  setInset(right: number) {
+    const r = Math.max(0, Math.min(right || 0, this.w - 1));
+    if (r === this.right) return;
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
+    this.right = r;
+    this.refit(before);
+  }
+
+  /** The framing changed (size, inset, dot size): home again when framed; with keepZoom, the zoom kept (`before`: the
+   *  fit's distance before the change, 0 when the camera keeps its distance). */
+  private refit(before: number) {
     if (this.framed && !this.anim && this.n) {
       const home = this.homeCam();
       this.cam = { ...this.cam, dist: home.dist, target: home.target };
@@ -443,15 +462,44 @@ export class Scatter3D {
     this.render();
   }
 
-  /** The distance of zoom 1: the data fills FIT_FILL (85%) of the short side from the reference angles (fitDist). */
-  fitDistance(): number {
-    return this.fitD || homeCamera(this.radius, this.w / this.h).dist;
+  /** Zoom 1 (camera3d fitView): the data at 85% of the usable area's short side, centred, every dot inside, seen from
+   *  the reference angles (`fitAngles`, else the home angles). Kept until the data, the area or the dot size change. */
+  private fit(): { dist: number; target: Vec3 } {
+    const dot = Math.max(MIN_DOT_PX, (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR);
+    const key = `${this.dataVer}|${this.w}|${this.h}|${this.right}|${dot.toFixed(3)}`;
+    if (this.fitMemo?.key !== key) {
+      const fa = this.opts.fitAngles ?? HOME_ANGLES;
+      const f = this.n ? fitView(this.pos.subarray(0, 3 * this.n), fa.yaw, fa.pitch, { w: this.w, h: this.h, right: this.right, dot }) : null;
+      this.fitMemo = { key, dist: f?.dist ?? homeCamera(this.radius, this.w / this.h).dist, target: f?.target ?? [0, 0, 0] };
+    }
+    return this.fitMemo;
   }
 
-  /** The home camera: the data's framing from the default angles, or what the `home` option makes of it. */
+  /** The distance of zoom 1 (fit). */
+  fitDistance(): number {
+    return this.fit().dist;
+  }
+
+  /** The home camera: the data's framing from the default angles, or what the `home` option makes of it (`fit` carries
+   *  the distance of zoom 1 and the centred target). */
   private homeCam(): CameraState {
-    const fit = { ...homeCamera(this.radius, this.w / this.h), dist: this.fitDistance() };
+    const f = this.fit();
+    const fit: CameraState = { ...HOME_ANGLES, dist: f.dist, target: [...f.target] as Vec3 };
     return this.opts.home ? this.opts.home(fit) : fit;
+  }
+
+  /** The view-projection matrix, its centre moved to the middle of the area left of the inset (a lens shift: the
+   *  camera turns about the target, which stays in that middle). */
+  private vp(c: CameraState = this.cam): Float32Array {
+    const m = viewProj(c, this.w, this.h);
+    const sx = -this.right / this.w;
+    if (sx) {
+      m[0] += sx * m[3];
+      m[4] += sx * m[7];
+      m[8] += sx * m[11];
+      m[12] += sx * m[15];
+    }
+    return m;
   }
 
   /** Whether the camera still shows the home view (the user hasn't moved it, or reset it). */
@@ -545,13 +593,13 @@ export class Scatter3D {
     if (!this.n) return -1;
     // the window: the largest dot drawn (the largest size bucket in use, the largest depth factor)
     const d = Math.max(MIN_DOT_PX, (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR);
-    return pickPoint(this.pos, viewProj(this.cam, this.w, this.h), this.w, this.h, x, y, this.radiusAt, Math.max(3.5, (d * 1.1) / 2 + 2) + 1, nearOf(this.cam.dist));
+    return pickPoint(this.pos, this.vp(), this.w, this.h, x, y, this.radiusAt, Math.max(3.5, (d * 1.1) / 2 + 2) + 1, nearOf(this.cam.dist));
   }
 
   /** Position of point `i` on screen (CSS px), null if it is off. */
   screenOf(i: number): { x: number; y: number } | null {
     if (i < 0 || i >= this.n) return null;
-    const p = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]], this.w, this.h, nearOf(this.cam.dist));
+    const p = project(this.vp(), [this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]], this.w, this.h, nearOf(this.cam.dist));
     return p && Number.isFinite(p.x) && p.depth < FAR ? { x: p.x, y: p.y } : null;
   }
 
@@ -642,7 +690,7 @@ export class Scatter3D {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }
     const c = this.cam;
-    const vp = viewProj(c, this.w, this.h);
+    const vp = this.vp(c);
     const e = eyeOf(c);
     const fwd = [0, 1, 2].map((k) => (c.target[k] - e[k]) / c.dist);
     const u = this.u;
@@ -673,7 +721,7 @@ export class Scatter3D {
     ctx.setTransform(this.ov.width / this.w, 0, 0, this.ov.height / this.h, 0, 0);
     const p = this.hoverI >= 0 ? this.screenOf(this.hoverI) : null;
     if (p) {
-      const depth = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * this.hoverI], this.pos[3 * this.hoverI + 1], this.pos[3 * this.hoverI + 2]], this.w, this.h)?.depth ?? this.cam.dist;
+      const depth = project(this.vp(), [this.pos[3 * this.hoverI], this.pos[3 * this.hoverI + 1], this.pos[3 * this.hoverI + 2]], this.w, this.h)?.depth ?? this.cam.dist;
       const r = Math.max(3, this.drawnSize(this.hoverI, depth) / 2 + 2);
       for (const [color, width] of [[st.theme.halo, 4], [st.theme.overlay, 1.5]] as const) {
         ctx.beginPath();
@@ -686,7 +734,7 @@ export class Scatter3D {
     if (this.cats.length && this.norm) {
       // category labels float at their medians: no collision handling in 3D
       const { center: c, scale: k } = this.norm;
-      const vp = viewProj(this.cam, this.w, this.h);
+      const vp = this.vp();
       ctx.font = labelFont(st.theme.font);
       const placed: Placed[] = [];
       for (const l of this.cats) {
