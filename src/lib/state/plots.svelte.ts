@@ -8,7 +8,6 @@
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
 import type { ShortName } from '../enrichmentNames';
-import { fmtCount } from '../nb';
 import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
@@ -19,8 +18,8 @@ import { geneLabels } from './geneLabels.svelte';
 import { periodOfRecord } from '../timeGenes';
 import { PE_TEXT } from '../periodic';
 import { PCA_TEXT, subsetName, subsetPcs } from '../pcs';
-import { viewerMode } from '../viewer/mode';
-import type { SideMemory } from './plotTab';
+import { webgl2Available } from '../plot/gl3d';
+import type { BasisDims, SideMemory } from './plotTab';
 
 export const MAIN = 'main';
 
@@ -314,15 +313,8 @@ export function distWithScale<D extends Pick<DistSpec, 'v' | 'scale'>>(d: D): D 
 /** Columns of an embedding (0 when the data key isn't one). */
 export const widthOf = (s: DatasetSummary | null, dataKey: string): number => embeddings(s).find((o) => o.key === dataKey)?.width ?? 0;
 
-/** Why 3D is off for a data key ('' = it isn't): it needs an embedding with 3 components or more. */
-export function dim3Reason(s: DatasetSummary | null, dataKey: string): string {
-  if (dataKey === 'metadata') return '3D needs an embedding';
-  const n = widthOf(s, dataKey);
-  if (n >= 3) return '';
-  const name = basisName(dataKey);
-  // the viewer runs no steps: no advice to run one
-  return `${name} has ${fmtCount(n, 'component')}${viewerMode.on || subsetPcs(dataKey) ? '' : ` · run ${name} with 3`}`;
-}
+/** Whether a data key can show in 3D: an embedding with 3 components or more. Else there is no 3D option. */
+export const has3D = (s: DatasetSummary | null, dataKey: string): boolean => dataKey !== 'metadata' && widthOf(s, dataKey) >= 3;
 
 /** Group by columns of the 1D plot: categorical, boolean and text obs columns. */
 export function groupColumns(s: DatasetSummary | null): string[] {
@@ -418,7 +410,7 @@ export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summa
 /** The dimensions `c` can show here: 3D falls back to 2D without an embedding of 3 components. */
 export function dimsOf(c: PlotControls, s: DatasetSummary | null = dataset.summary): Dims {
   const d = c.n_dimensions ?? '2D';
-  return d === '3D' && dim3Reason(s, c.data_key) ? '2D' : d;
+  return d === '3D' && !has3D(s, c.data_key) ? '2D' : d;
 }
 
 /** `c` with its 3D axes valid: three distinct components of the embedding (the first three otherwise). */
@@ -438,6 +430,18 @@ const first3 = (dataKey: string) => ({
   scale_2: 'linear' as AxisScale,
   log_axes_3: false,
 });
+
+let gl2: boolean | undefined;
+/** Whether this browser draws 3D (asked once; true without a page). */
+const canDraw3D = () => (gl2 ??= typeof document === 'undefined' || webgl2Available());
+
+/** `c`, just put on another basis, in the dimensions that basis opens in (`from`: what the plot showed): 1D stays 1D;
+ *  else 3D on its first three components when it has them, unless the user picked 2D for it (`picked`), else 2D. */
+export function onBasis(c: PlotControls, from: Dims, picked: BasisDims | undefined, s: DatasetSummary | null): PlotControls {
+  if (from === '1D') return c;
+  const want = picked?.[c.data_key] ?? (canDraw3D() ? '3D' : '2D');
+  return want === '3D' && has3D(s, c.data_key) ? { ...c, n_dimensions: '3D', ...first3(c.data_key) } : { ...c, n_dimensions: '2D' };
+}
 
 /** `c` as it can show here: 3D only with three components (its axes valid), else 2D. */
 export const resolveDims = (c: PlotControls, s: DatasetSummary | null = dataset.summary): PlotControls => fix3D(c, s);
@@ -469,11 +473,11 @@ function leave1D(c: PlotControls, s: DatasetSummary | null): PlotControls {
   return c;
 }
 
-/** `c` switched to dimensions `d` (3D only where it can be: see dim3Reason). 3D starts on the first three
+/** `c` switched to dimensions `d` (3D only where it can be: see has3D). 3D starts on the first three
  *  components; back from 3D, X and Y are the first two 3D axes. */
 export function withDims(c: PlotControls, d: Dims, s: DatasetSummary | null = dataset.summary): PlotControls {
   const cur = dimsOf(c, s);
-  if (d === cur || (d === '3D' && dim3Reason(s, c.data_key))) return c;
+  if (d === cur || (d === '3D' && !has3D(s, c.data_key))) return c;
   const next = cur === '1D' ? leave1D(c, s) : c;
   if (d === '1D') return enter1D(next, s);
   if (d === '3D') return { ...next, n_dimensions: '3D', ...first3(c.data_key) };
@@ -680,6 +684,7 @@ class Plots {
       if (key !== m.data_key || this.followData) {
         const axes = defaultAxes(s, key);
         c = { ...m, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
+        if (key !== m.data_key) c = onBasis(c, m.n_dimensions, this.sides[MAIN]?.dims, s);
       }
     }
     if (this.followColor && !c.gene) {
@@ -1142,7 +1147,7 @@ class Plots {
   }
 
   /** `base` with a plot spec applied (a plot preset's `plot`, sclab dev76; as a run's: workflowPlot.ts): its data and
-   *  color where the open data has them, then its other controls (axes, violins, markers). Pure. */
+   *  color where the open data has them, then its other controls (axes, violins, markers). Changes nothing. */
   controlsWith(base: PlotControls, spec: PlotSpec): PlotControls {
     const s = dataset.summary;
     const { data, color } = openPlot(spec, embeddings(s).map((o) => o.key), colorColumns(s));
@@ -1150,7 +1155,7 @@ class Plots {
     if (data && next.data_key !== data) {
       const axes = defaultAxes(s, data);
       next = { ...next, data_key: data, selected_axes_1: axes[0], selected_axes_2: axes[1], selected_axes_3: '', scale_1: 'linear', scale_2: 'linear' };
-      if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
+      next = onBasis(next, dimsOf(base, s), this.shownSides.dims, s);
     }
     if (color) next = { ...next, color, gene: null };
     const r = this.requested(next, spec);
@@ -1265,7 +1270,8 @@ class Plots {
     const axes = defaultAxes(s, key);
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
-    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
+    const next: PlotControls = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
+    this.main = onBasis(next, cur.n_dimensions, this.sides[MAIN]?.dims, s);
   }
 
   /** The main plot colored by obs column `col` (a gene color gives way), in view. */
@@ -1278,8 +1284,8 @@ class Plots {
     this.main = { ...cur, color: col, gene: null };
   }
 
-  /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis
-   *  starts Linear. */
+  /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes and opens it
+   *  in its dimensions (onBasis; a patch with `n_dimensions` keeps what it says); a new axis starts Linear. */
   update(patch: Partial<PlotControls>) {
     const base = this.shownBase();
     if (!base) return;
@@ -1288,8 +1294,7 @@ class Plots {
     if (patch.data_key !== undefined && patch.data_key !== base.data_key) {
       const axes = defaultAxes(s, patch.data_key);
       next = { ...next, selected_axes_1: axes[0], selected_axes_2: axes[1], selected_axes_3: '' };
-      // 3D on other data: its first three components (2D when it has fewer)
-      if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
+      if (patch.n_dimensions === undefined) next = onBasis(next, dimsOf(base, s), this.shownSides.dims, s);
     }
     if (next.data_key === 'metadata') {
       // a new axis starts Linear, unless the same patch sets its scale
@@ -1331,7 +1336,20 @@ class Plots {
     if (next && next !== base) this.commit(next);
   }
 
-  /** Dimensions of the cell plot in view (the Dimensions switch). */
+  /** The Dimensions switch, as the user picks: `d` on the cell plot in view; 2D or 3D on a basis with 3 components is
+   *  kept for that basis (plotTab.ts `dims`). */
+  pickDims(d: Dims) {
+    const id = this.shownId;
+    const base = this.shownBase();
+    if (!id || !base) return;
+    if (d !== '1D' && d !== dimsOf(base) && has3D(dataset.summary, base.data_key)) {
+      const mem = this.shownSides;
+      this.sides = { ...this.sides, [id]: { ...mem, dims: { ...mem.dims, [base.data_key]: d } } };
+    }
+    this.commit(withDims(base, d));
+  }
+
+  /** Dimensions of the cell plot in view, set by the app (nothing kept for the basis). */
   setDims(d: Dims) {
     const base = this.shownBase();
     if (base) this.commit(withDims(base, d));

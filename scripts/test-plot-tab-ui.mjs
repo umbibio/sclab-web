@@ -2,7 +2,8 @@
 // renders to HTML with the same stores; a side switch runs what the segmented buttons run (plotTab.ts through
 // plots.setSides). Synthetic data only; no DOM, no Python. Checks, per spec item:
 //   §3 sections in order Axes, Color, "More options" (collapsed; "More options · 2 set"); 1D keeps its Distribution
-//      section; Axes "Embedding | Metadata" (Basis, X and Y, Z in 3D, no scales; metadata: X and Y columns with their
+//      section; Dimensions after Basis (3D hidden under 3 components, opened by itself, 2D kept per basis, 1D kept,
+//      links' and saved views' dimensions kept); Axes "Embedding | Metadata" (Basis, X and Y, Z in 3D, no scales; metadata: X and Y columns with their
 //      scale beside each); Color "Metadata | Gene" (Column with "None"; categories: "Labels on plot"; numbers: Color
 //      scale and Colormap; Gene: search, Layer, Color scale, Colormap, "Draw high values on top"); each side remembers
 //      its last values; More options holds Size and Appearance;
@@ -35,10 +36,10 @@ const ORIGIN = 'http://localhost:5173';
 globalThis.location = { protocol: 'http:', origin: ORIGIN, pathname: '/', search: '?backend=mock', hash: '', href: `${ORIGIN}/?backend=mock` };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-/** a canvas whose 2D context measures text at 6 px a character and records nothing else */
+/** a canvas whose 2D context measures text at 6 px a character and records nothing else (with a WebGL2 to report) */
 function fakeCanvas() {
   const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? (s) => ({ width: String(s).length * 6 }) : () => ({ addColorStop() {} })), set: (t, k, v) => ((t[k] = v), true) });
-  return { width: 300, height: 150, getContext: () => ctx, toDataURL: () => 'data:image/png;fake', toBlob: (cb) => cb(new Blob(['png'])) };
+  return { width: 300, height: 150, getContext: (k) => (k === 'webgl2' ? { getExtension: () => null } : ctx), toDataURL: () => 'data:image/png;fake', toBlob: (cb) => cb(new Blob(['png'])) };
 }
 globalThis.document = { createElement: (tag) => (tag === 'canvas' ? fakeCanvas() : { click() {}, remove() {} }), body: { appendChild() {} }, documentElement: {}, getElementById: () => null };
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
@@ -167,6 +168,7 @@ await until(() => dataset.summary && !dataset.pending && !steps.busy, 'open');
 {
   fresh();
   plots.update({ data_key: 'X_pca' });
+  plots.pickDims('2D');
   plots.update({ selected_axes_1: 'X_PCA 3', selected_axes_2: 'X_PCA 5' });
   axesTo('metadata');
   eq([plots.shownControls.selected_axes_1, plots.shownControls.selected_axes_2], ['total_counts', 'n_genes'], 'Metadata the first time: total_counts × n_genes');
@@ -195,6 +197,127 @@ await until(() => dataset.summary && !dataset.pending && !steps.busy, 'open');
   ok(plots.shownSides.emb === undefined, 'a tab: its own sides');
   plots.close(id);
   ok(!(id in plots.sides), 'a closed tab: its memory goes');
+}
+
+// ================================================================ §3 Dimensions: after Basis; 3D hidden, opened by itself, kept per basis
+/** the Dimensions switch: its classes and [label, checked] per button */
+const dimsSeg = (h) => {
+  const end = at(h, 'aria-label="Dimensions"');
+  const open = h.lastIndexOf('<div', end);
+  const body = h.slice(end, h.indexOf('</div>', end));
+  return { cls: /class="([^"]*)"/.exec(h.slice(open, end))[1].replace(/ ?svelte-\w+/g, ''), opts: [...body.matchAll(/role="radio" data-sc="seg" aria-checked="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[2], m[1] === 'true']) };
+};
+const labels = (h) => dimsSeg(h).opts.map(([l]) => l);
+const now = () => [plots.shownControls.data_key, plots.shownControls.n_dimensions];
+const basis = (key) => plots.update({ data_key: key });
+{
+  fresh();
+  let h = pc();
+  eq(now(), ['X_umap', '2D'], 'a basis of 2 components opens in 2D');
+  eq(labels(h), ['1D', '2D'], '2 components: no 3D option');
+  eq(dimsSeg(h).cls, 'seg no3d', '2 components: the outline ends after 2D (two thirds)');
+  ok(!h.includes('has 2 components') && !h.includes('pc-dim3'), '2 components: no reason line');
+  ok(at(h, 'name="plot-data"') < at(h, 'aria-label="Dimensions"') && at(h, 'aria-label="Dimensions"') < at(h, 'name="plot-axis-1"'), 'Basis, then Dimensions, then the axes');
+  basis('X_pca');
+  h = pc();
+  eq(now(), ['X_pca', '3D'], 'PCA opens in 3D by itself');
+  eq([plots.shownControls.selected_axes_1, plots.shownControls.selected_axes_2, plots.shownControls.selected_axes_3], ['X_PCA 1', 'X_PCA 2', 'X_PCA 3'], 'on its first three components');
+  eq(dimsSeg(h).opts, [['1D', false], ['2D', false], ['3D', true]], '3 components or more: 1D | 2D | 3D');
+  eq(dimsSeg(h).cls, 'seg', '3 components or more: the full width');
+  basis('X_umap');
+  eq(now(), ['X_umap', '2D'], '3D to a 2-component basis: 2D');
+  basis('X_pca');
+  eq(now(), ['X_pca', '3D'], 'and back: 3D again (nothing picked for PCA)');
+  plots.pickDims('2D');
+  basis('X_umap');
+  basis('X_pca');
+  eq(now(), ['X_pca', '2D'], '2D picked for PCA: PCA stays 2D');
+  plots.pickDims('3D');
+  basis('X_umap');
+  basis('X_pca');
+  eq(now(), ['X_pca', '3D'], '3D picked again: 3D');
+  plots.setDims('2D');
+  basis('X_umap');
+  basis('X_pca');
+  eq(now(), ['X_pca', '3D'], 'a 2D set by the app is not kept');
+  // picks on a narrow basis are not kept for it
+  basis('X_umap');
+  plots.pickDims('2D');
+  eq(plots.shownSides.dims?.X_umap, undefined, 'a 2-component basis keeps no pick');
+  // 1D stays 1D across bases
+  plots.pickDims('1D');
+  basis('X_pca');
+  eq(now(), ['X_pca', '1D'], '1D: switching basis keeps 1D');
+  basis('X_umap');
+  eq(now(), ['X_umap', '1D'], '1D: and back');
+  // 2D from 1D is a pick too
+  basis('X_pca');
+  plots.pickDims('2D');
+  basis('X_umap');
+  basis('X_pca');
+  eq(now(), ['X_pca', '2D'], '2D picked from 1D: kept');
+  // metadata has no 3D option; each side comes back as left
+  axesTo('metadata');
+  eq(labels(pc()), ['1D', '2D'], 'metadata: no 3D option');
+  axesTo('embedding');
+  eq(now(), ['X_pca', '2D'], 'back to Embedding: PCA in 2D as picked');
+  plots.pickDims('3D');
+  axesTo('metadata');
+  axesTo('embedding');
+  eq(now(), ['X_pca', '3D'], 'and in 3D as picked');
+  // a preset's data, on the same memory
+  plots.pickDims('2D');
+  basis('X_umap');
+  eq(plots.controlsWith(plots.shownControls, { data_key: 'X_pca' }).n_dimensions, '2D', 'a plot preset: the basis as picked');
+  eq(plots.controlsWith(plots.shownControls, { data_key: 'X_pca', n_dimensions: '3D' }).n_dimensions, '3D', "a preset's own dimensions win");
+  // a tab has its own memory
+  const id = plots.openControls({ ...freshControls('X_umap', ['X_UMAP 1', 'X_UMAP 2']), color: 'stage' });
+  basis('X_pca');
+  eq(now(), ['X_pca', '3D'], "a tab: its own picks (the main plot's don't apply)");
+  plots.close(id);
+}
+{
+  // the dataset's default basis at open, and an embedding a step wrote
+  fresh();
+  const s0 = dataset.summary;
+  dataset.summary = { ...s0, obsm: [{ key: 'X_pca', width: 30 }] };
+  eq(now(), ['X_pca', '3D'], 'PCA as the default basis: opens in 3D');
+  plots.pickDims('2D');
+  eq(now(), ['X_pca', '2D'], 'picked 2D on the followed plot: held');
+  dataset.summary = s0;
+  eq(now(), ['X_umap', '2D'], 'a UMAP appears: followed, in 2D');
+  plots.showStepPlot(['X_pca', 'X_umap'], 'pca', null);
+  eq(now(), ['X_pca', '2D'], 'PCA run again: shown as picked');
+  fresh();
+  plots.showStepPlot(['X_umap'], 'pca', null);
+  eq(now(), ['X_pca', '3D'], 'PCA run: shown in 3D');
+  fresh();
+  dataset.summary = { ...s0, obsm: [...s0.obsm, { key: 'X_3Dumap', width: 3 }] };
+  plots.showStepPlot(['X_pca', 'X_umap'], 'umap', { n_components: 3 });
+  eq(now(), ['X_3Dumap', '3D'], '3D UMAP run: shown in 3D');
+  dataset.summary = s0;
+}
+{
+  // links: their dimensions win
+  ui.screen = 'workspace';
+  fresh();
+  const open = async (plot) => {
+    viewLinks.read(`#${encodeFragment({ kind: 'plot', name: 'mock_pbmc', fp: '', plot })}`);
+    await viewLinks.applyPending(true);
+    return [plots.active.controls.data_key, plots.active.controls.n_dimensions];
+  };
+  const pca = { data_key: 'X_pca', selected_axes_1: 'X_PCA 1', selected_axes_2: 'X_PCA 2' };
+  eq(await open(pca), ['X_pca', '2D'], 'a 2D view link of PCA stays 2D');
+  eq(await open({ ...pca, n_dimensions: '3D', selected_axes_3: 'X_PCA 3' }), ['X_pca', '3D'], 'a 3D view link stays 3D');
+  eq(await open({ ...pca, n_dimensions: '1D' }), ['X_pca', '1D'], 'a 1D view link stays 1D');
+  // a pinned 2D view of PCA restores in 2D
+  views.items = [];
+  const v = views.pin({ controls: { ...freshControls('X_pca', ['X_PCA 1', 'X_PCA 2']), color: 'leiden' }, zoom: null, camera: null, size: [800, 500], markerPx: 3, layer: null }, null);
+  eq([controlsOf(v.spec).n_dimensions, v.spec.controls.n_dimensions], ['2D', '2D'], 'a saved 2D view of PCA stays 2D');
+  // ?open=…&basis= names no dimensions: the basis's own
+  fresh();
+  plots.applyLinkPlot('pca', null);
+  eq(now(), ['X_pca', '3D'], '?open basis: PCA in 3D');
 }
 
 // ================================================================ §3 Color: Metadata | Gene

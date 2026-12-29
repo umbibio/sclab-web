@@ -1,11 +1,13 @@
 <!-- Inspector Plot tab (docs/contracts/plot-tab.md §3; earlier PlotControls.dc.html): the controls of the cell plot in
      view (the main plot or a colored tab; each keeps its own). Sections: Axes, Color (in 1D: Distribution), then
      "More options" (collapsed; "More options · 2 set" when anything inside differs from the default).
-     Axes: segmented "Embedding | Metadata" (Embedding off without one: "No embedding yet"), Dimensions (1D | 2D | 3D;
-     3D needs an embedding with 3 components, the reason under the switch). Embedding: Basis, then X and Y (in 3D X, Y
-     and Z; picking another axis's component swaps the two); no scales. Metadata: X and Y columns, each with its
-     Linear | Log | Log (x+1) beside it. 1D: the Variable (a component, a numeric obs column or a gene: search, then a
-     removable chip with its layer).
+     Axes: segmented "Embedding | Metadata" (Embedding off without one: "No embedding yet"), then on Embedding the
+     Basis, then Dimensions (1D | 2D | 3D; 3D only for an embedding with 3 components or more, else 1D and 2D keep
+     their width, left-aligned). Such an embedding opens in 3D unless the user picked 2D for it; 1D stays 1D
+     (plots.svelte.ts onBasis).
+     Embedding: X and Y (in 3D X, Y and Z; picking another axis's component swaps the two); no scales. Metadata: X and Y
+     columns, each with its Linear | Log | Log (x+1) beside it. 1D: the Variable (a component, a numeric obs column or
+     a gene: search, then a removable chip with its layer).
      Color: segmented "Metadata | Gene". Metadata: Column (with "None"); a category: the "Labels on plot" switch (off
      over 40 categories, "40 categories at most"); a number: Color scale and Colormap. Gene: the gene search (then a
      removable chip), Layer, Color scale, Colormap and "Draw high values on top" (off until a gene is picked).
@@ -31,12 +33,12 @@
     colorColumns,
     COLORSCALES,
     componentName,
-    dim3Reason,
     DIMS,
     dimsOf,
     distOf,
     embeddings,
     groupColumns,
+    has3D,
     numericColumns,
     plots,
     scaleOfDist,
@@ -102,8 +104,8 @@
     return Array.from({ length: width }, (_, i) => ({ v: axisKey(c.data_key, i), label: componentName(c.data_key, i) }));
   });
   const dims = $derived(c ? dimsOf(c, s) : '2D');
-  /** why 3D is off ('' = it isn't) */
-  const d3Why = $derived(c ? dim3Reason(s, c.data_key) : '');
+  /** no 3D option where the data can't show it */
+  const dimOpts = $derived(c && has3D(s, c.data_key) ? DIMS : DIMS.filter((d) => d !== '3D'));
   const ax3 = $derived(c ? [c.selected_axes_1, c.selected_axes_2, c.selected_axes_3] : []);
   const dist = $derived(c ? distOf(c, s) : null);
   const gene1 = $derived(dist && varParts(dist.v)?.t === 'gene' ? varParts(dist.v)!.name : '');
@@ -338,24 +340,6 @@
           >
         {/each}
       </div>
-      <div class="seg" role="radiogroup" aria-label="Dimensions">
-        {#each DIMS as d (d)}
-          {@const off = d === '3D' && !!d3Why}
-          <button
-            type="button"
-            role="radio"
-            data-sc="seg"
-            aria-checked={dims === d}
-            aria-disabled={off}
-            aria-describedby={d === '3D' && off ? 'pc-dim3-why' : undefined}
-            title={off ? d3Why : undefined}
-            class:on={dims === d}
-            class:off
-            onclick={() => !off && plots.setDims(d)}>{d}</button
-          >
-        {/each}
-      </div>
-      {#if d3Why}<span class="why" id="pc-dim3-why">{d3Why}</span>{/if}
       {#if !meta}
         <label class="lab"
           >{T.basis}
@@ -364,6 +348,11 @@
           </select>
         </label>
       {/if}
+      <div class="seg" class:no3d={dimOpts.length < DIMS.length} role="radiogroup" aria-label="Dimensions">
+        {#each dimOpts as d (d)}
+          <button type="button" role="radio" data-sc="seg" aria-checked={dims === d} class:on={dims === d} onclick={() => plots.pickDims(d)}>{d}</button>
+        {/each}
+      </div>
       {#if dims === '3D'}
         <div class="three">
           {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
@@ -759,6 +748,12 @@
   .seg.two-seg {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  /* Dimensions without 3D: the outline ends after 2D, at two thirds; 1D and 2D keep a third each (2px: the outline) */
+  .seg.no3d {
+    box-sizing: border-box;
+    width: calc((100% - 2px) * 2 / 3 + 2px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .scalefield {
     display: flex;
     flex-direction: column;
@@ -774,11 +769,6 @@
     height: var(--sc-h-sm);
     font-size: var(--sc-fs-sm);
     white-space: nowrap;
-  }
-  .why {
-    margin-top: calc(-1 * var(--sc-s-2));
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-muted);
   }
   .three {
     display: grid;

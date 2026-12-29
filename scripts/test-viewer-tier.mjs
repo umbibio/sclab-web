@@ -64,7 +64,7 @@ globalThis.history = { state: null, replaceState: (_s, _t, url) => Object.assign
 const store = new Map();
 const store_ = () => store.values();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-globalThis.document = { baseURI: `${ORIGIN}/`, referrer: '', getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, documentElement: {}, addEventListener() {}, removeEventListener() {}, querySelector: () => null };
+globalThis.document = { baseURI: `${ORIGIN}/`, referrer: '', getElementById: () => null, createElement: (tag) => (tag === 'canvas' ? { getContext: (k) => (k === 'webgl2' ? { getExtension: () => null } : null) } : { click() {}, remove() {} }), body: { appendChild() {} }, documentElement: {}, addEventListener() {}, removeEventListener() {}, querySelector: () => null };
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => {} }, userAgent: 'node' }, configurable: true });
 
 // the data host: https://data.example.org/<path> from the fixtures (Range as a data host serves it); sizes for HEAD
@@ -112,7 +112,7 @@ globalThis.__SCLAB_TIER__ = { datasets: [], by_address: true, blocked_hosts: ['b
 const U = await import(pathToFileURL(join(out, 'tier.js')).href);
 const { render, dataset, runtime, ui, toasts, results, plotData, backendFactories, createBackend, viewerMode, viewer, VIEWER_TEXT: T } = U;
 const { python, needsPython, START_AFTER_FIRST_PLOT, HINT_REST_MS, analyze, parseGenes, LazyBackend, JsReader, chooseSrc, plotDrawn, ViewerApp, openDataset } = U;
-const { signedAddr, fetchGuard, memoryNeed, ANALYZE_MAX_BYTES, pySource, headSize, logParts, log, dim3Reason, AboutColumn, AnalyzePanel, Inspector, viewLinks, srcOf, signedSearchSrc, phaseRows, bootCauses, headline } = U;
+const { signedAddr, fetchGuard, memoryNeed, ANALYZE_MAX_BYTES, pySource, headSize, logParts, log, AboutColumn, AnalyzePanel, Inspector, viewLinks, srcOf, signedSearchSrc, phaseRows, bootCauses, headline } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -280,6 +280,13 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   ok(ui.inspCollapsed || page.includes('data-tabs="insp"'), 'the inspector');
   hasnt(page, T.startingPct(0).split(' · ')[0] + ' ·', 'no Python status before it starts');
   hasnt(page, 'BootScreen', 'no Boot screen');
+  // the app's dimensions here too: an embedding with 3 components or more opens in 3D, its z read by the reader
+  eq([U.plots.mainControls.data_key, U.plots.mainControls.n_dimensions], ['X_umap', '2D'], '2 components: 2D');
+  U.plots.update({ data_key: 'X_pca' });
+  eq([U.plots.mainControls.n_dimensions, U.plots.mainControls.selected_axes_3], ['3D', 'X_PCA 3'], 'PCA opens in 3D');
+  const c3 = await runtime.backend.call('plot.coords', { data_key: 'X_pca', x: 0, y: 1, z: 2 });
+  eq([c3.z?.length, made.length], [2000, 0], 'the third component from the reader, no Python');
+  U.plots.reset();
   // the start after the first plot: not before the plot drew
   ok(START_AFTER_FIRST_PLOT, 'the background start is on');
   await sleep(300);
@@ -819,7 +826,6 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   eq([ui.itab, analyze.form], ['analyze', 'score'], 'the + menu’s Gene list score opens Analyze');
   analyze.openFor('de', 'selection');
   eq([analyze.form, analyze.compare], ['de', 'selection'], 'DE vs rest: Selection vs rest');
-  ok(!dim3Reason({ obsm: [{ key: 'X_umap', width: 2 }] }, 'X_umap').includes('run '), '3D off: no advice to run UMAP in the viewer');
   // the Boot screen (.h5ad): no service worker in the tier, so no isolation phase
   const rows = phaseRows();
   eq(rows.map((r) => [r.num, r.phase]), [['Phase 1', 'download'], ['Phase 2', 'start'], ['Phase 3', 'ready']], 'Boot screen: three phases, no service worker');
