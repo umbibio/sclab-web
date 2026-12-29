@@ -139,7 +139,17 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.5, §3.10, §3.1
 | entry points | + menu `DE`, `Gene list score` (each with the tag) · `DE vs rest` beside the selection chip |
 | signed address (§3.12) | About: the address without its query, then `signed` · `Can't link · signed address` · `Can't embed · signed address` |
 | a download past the cap | `Too large for the viewer · over 1 GB · limit 1 GB` (invented: the size isn't known) |
+| a redirect not followed (`url-args.md`, Redirects; the words of `?open`), on the plain page, no Retry | `Can't reach <host> · Redirects elsewhere · use the direct address` · `Can't reach <host> · Redirects to a blocked address` |
 | a store Python can't be shown (invented) | `No consolidated metadata · the viewer reads consolidated stores only` · `Can't read in the browser · X: chunks of 400 MB decoded · limit 64 MB` · a request the guard refuses: `Not read in the viewer · <address>` |
+
+## Embed: redirects
+
+`url-args.md`, Redirects: the words are `?open`'s (`URL_ARGS_TEXT`).
+
+| Where | Text |
+| --- | --- |
+| the reach state, no Retry | `Can't reach <host>` over `Redirects elsewhere · use the direct address` or `Redirects to a blocked address` |
+| the band, a read after the first plot, no Retry | `Can't load <name> · Redirects elsewhere · use the direct address` · `Can't load <name> · Redirects to a blocked address` (new) |
 
 ## Embed: 3D embeddings
 

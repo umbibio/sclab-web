@@ -317,8 +317,9 @@
     } catch (e) {
       if (my !== gen || mine !== shows) return;
       if (firstDraw && !scatter && !scatter3 && !dist && !genesPlot && !dots) {
-        // the first draw: nothing to keep; a network failure is the reach state
-        if (readFailure(e, '').kind === 'network') return failed(failureOf(e, host));
+        // the first draw: nothing to keep; a network failure or a refused redirect is the reach state
+        const k = readFailure(e, '').kind;
+        if (k === 'network' || k === 'redirect') return failed(failureOf(e, host));
       }
       readFail = readFailure(e, failedName);
       phase = 'ready';
@@ -958,7 +959,7 @@
       case 'blocked':
         return [lead(T.blocked('')[0]), T.blocked(fail.host)[1]];
       case 'unreachable':
-        return [lead(T.cantReach('')), T.unreachable];
+        return [lead(T.cantReach('')), fail.redirect ?? T.unreachable];
       case 'timeout':
         return [lead(T.cantReach('')), T.timeout(DEFAULT_LIMITS.timeoutMs / 1000)];
       case 'http':
@@ -972,7 +973,7 @@
     }
   });
   const errHost = $derived(fail && (fail.code === 'blocked' || fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http') ? fail.host : '');
-  const retryable = $derived(!!fail && (fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http'));
+  const retryable = $derived(!!fail && !fail.redirect && (fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http'));
   const plotLabel = $derived(T.plotLabel(fields.map((f) => f.value).filter(Boolean).join(' · ')) + (shows3d ? T.label3d : ''));
   void findBasis;
 </script>
@@ -1087,6 +1088,8 @@
           <span>{loadParts[0]}<span class="mono">{readFail.name}</span>{loadParts[1]}</span><span class="host mono">{host}</span><span>{T.didntAnswer}</span>
         </span>
         <button type="button" class="btn quiet" onclick={retry}>{T.retry}</button>
+      {:else if readFail.kind === 'redirect'}
+        <span class="t" title={`${T.cantLoad(readFail.name)} ${readFail.why}`}>{loadParts[0]}<span class="mono">{readFail.name}</span>{loadParts[1]} {readFail.why}</span>
       {:else if readFail.kind === 'limit'}
         <span class="t" title={readFail.text}>{#each readFail.parts as p, k (k)}{#if p.mono}<span class="mono">{p.t}</span>{:else}{p.t}{/if}{/each}</span>
       {:else}

@@ -48,7 +48,8 @@ The preview flag is the root attributes' `sclab: {preview: true, x: "csc" | "non
 ## Requests
 
 Every request: `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-cache'`, `redirect: 'error'`,
-`mode: 'cors'`, no header but `Range`. A shard's index is a suffix range (`bytes=-n`), which browsers preflight; a host
+`mode: 'cors'`, no header but `Range`. The package refuses a redirected answer; the app passes a `fetch` that follows
+a listed host's redirect and checks where it ended (`docs/contracts/url-args.md`, Redirects). A shard's index is a suffix range (`bytes=-n`), which browsers preflight; a host
 whose preflight doesn't allow `Range` gets a `HEAD` (for the size) and a plain range instead. A host that ignores
 `Range` and answers 200 is read whole within the request cap.
 

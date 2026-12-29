@@ -157,7 +157,7 @@ export class LazyBackend implements Backend {
   private async openInPython(): Promise<void> {
     if (this.mode !== 'zarr' || !this.js || !this.py) return;
     const url = this.address(this.js.url);
-    // guarded in the worker (viewer/fetchGuard.ts): no redirect, no cookies or referrer, each response capped
+    // guarded in the worker (viewer/fetchGuard.ts): a redirect only from a listed host, no cookies or referrer, capped
     const staged = await this.py.call('dataset.stage', { source: { kind: 'url', url, name: `${this.js.name}.zarr`, format: 'zarr', viewer: { ...this.viewer } } });
     await this.py.call('dataset.inspect', { path: staged.path, format: 'zarr' });
     const summary = await this.py.call('dataset.view', { staged: { path: staged.path, name: staged.name, bytes: staged.bytes, format: 'zarr' } });

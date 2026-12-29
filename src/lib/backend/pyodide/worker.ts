@@ -43,7 +43,8 @@ declare const self: DedicatedWorkerGlobalScope;
 // it asks for plain object URLs.
 let s3Auths: S3Auth[] = [];
 installSigner(self, () => s3Auths);
-// The viewer tier's datasets by address: no redirect, no cookies or referrer, a cap per response (viewer/fetchGuard.ts).
+// The viewer tier's datasets by address: a redirect only from a listed host, no cookies or referrer, a cap per response
+// (viewer/fetchGuard.ts).
 // Registered by dataset.stage (a source sent with `viewer`); empty in the app.
 let guards: Guard[] = [];
 installGuard(self, () => guards);
@@ -364,8 +365,8 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
 
 /** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent.
  *  No URL check here (kernel.py _open has one): the browser follows redirects under its own rules (mixed content, CORS,
- *  local network access) and what arrives stays in this tab. The viewer tier's address is guarded (fetchGuard.ts: no
- *  redirect, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature.
+ *  local network access) and what arrives stays in this tab. The viewer tier's address is guarded (fetchGuard.ts: a
+ *  redirect only from a listed host, checked, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature.
  *  `o.init`: a user's address (URL tab) goes without cookies or a referrer and past the cache (PUBLIC_GET), a link's
  *  without a redirect either (LINK_GET; a listed host's is followed and checked, linkFetch.ts); the deploy's own files and a bucket's object keep the defaults. `o.maxBytes`:
  *  a link's cap (TooLarge past it, whatever the server said). `o.link`: a link's address, its errors in the link check's
@@ -380,7 +381,8 @@ async function download(url: string, progress: (done: number, total: number | un
     if (o.maxBytes) res = capBody(res, o.maxBytes, url);
   } catch (e) {
     if (e instanceof TooLargeError) throw tooLarge(e);
-    // a redirect refused, no CORS, no answer
+    // a redirect refused, no CORS, no answer (the viewer tier's redirect in a link's words too)
+    if (e instanceof LinkRedirectError && !o.link) throw linkDownloadError(url, undefined, e.message) satisfies BackendErrorInfo;
     if (o.link) throw linkDownloadError(url, undefined, e instanceof LinkRedirectError ? e.message : undefined) satisfies BackendErrorInfo;
     throw { type: 'HTTPError', message: `Could not download ${shown}: ${e instanceof Error ? e.message : String(e)}` } satisfies BackendErrorInfo;
   }

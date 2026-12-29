@@ -182,7 +182,8 @@ class Viewer {
     } catch (e) {
       dataset.pending = null;
       dataset.error = null;
-      this.error = VIEWER_TEXT.cantOpen(d.title, firstLine(e));
+      // a download's refusal (LinkUnreachable) is a whole sentence, the host only
+      this.error = toErrorInfo(e).type === 'LinkUnreachable' ? firstLine(e) : VIEWER_TEXT.cantOpen(d.title, firstLine(e));
       this.phase = 'failed';
       return false;
     }
@@ -260,7 +261,7 @@ class Viewer {
       return this.fail(t.text, t.final);
     }
     const js = new JsReader(r.ds, c.url, c.name);
-    b.useZarr(js, pyAddress, { query: c.query, meta: this.meta });
+    b.useZarr(js, pyAddress, { query: c.query, meta: this.meta, blocked: blockedHosts() });
     if (python.lazy !== b) {
       python.attach(b);
       python.onReady(() => this.pythonArrived());
@@ -313,8 +314,8 @@ class Viewer {
   private async askH5ad(c: Extract<SrcChoice, { kind: 'h5ad' }>): Promise<void> {
     this.phase = 'boot';
     this.checking = true;
-    const h = await headSize(c.url, devFetch()).finally(() => (this.checking = false));
-    if (!h.ok) return this.fail(URL_ARGS_TEXT.cantReach(c.host, h.detail), false);
+    const h = await headSize(c.url, devFetch(), viewerMode.config?.blocked_hosts ?? []).finally(() => (this.checking = false));
+    if (!h.ok) return this.fail(URL_ARGS_TEXT.cantReach(c.host, h.detail), !!h.final);
     const refused = h.bytes > H5AD_MAX_BYTES ? VIEWER_TEXT.tooLargeFile(fmtSize(h.bytes), fmtSize(H5AD_MAX_BYTES)) : '';
     this.ask = { name: `${c.name}.h5ad`, host: c.host, url: c.shown, size: h.bytes > 0 ? fmtSize(h.bytes) : URL_ARGS_TEXT.sizeUnknown, refused };
   }
@@ -420,12 +421,15 @@ export function pyAddress(url: string): string {
   return url;
 }
 
+/** The deploy's blocked hosts (a copy: it crosses to the worker, whose guard checks a redirect's final address). */
+const blockedHosts = () => [...(viewerMode.config?.blocked_hosts ?? [])];
+
 /** The tier's address as Python stages it: a Zarr with format "zarr" and its `.zarr` name, read in place (never a
  *  download), its query added by the worker's guard to each request; an .h5ad downloaded under the viewer's cap. Both
- *  guarded (viewer/fetchGuard.ts: no redirect, no cookies or referrer, bytes capped). */
+ *  guarded (viewer/fetchGuard.ts: a redirect only from a listed host, no cookies or referrer, bytes capped). */
 export function pySource(c: Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }>, meta: ZarrMeta | null = null): DatasetSource {
-  if (c.kind === 'zarr') return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.zarr`, format: 'zarr', viewer: { query: c.query, meta } };
-  return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.h5ad`, viewer: { maxBytes: H5AD_MAX_BYTES } };
+  if (c.kind === 'zarr') return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.zarr`, format: 'zarr', viewer: { query: c.query, meta, blocked: blockedHosts() } };
+  return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.h5ad`, viewer: { maxBytes: H5AD_MAX_BYTES, blocked: blockedHosts() } };
 }
 
 /** The reader's fetch: a store's query (a signature, `?download=1`) added to each request; the dev fixtures mapped. */
@@ -458,7 +462,8 @@ function failText(f: Failure): { text: string; final: boolean } {
   const E = EMBED_TEXT;
   switch (f.code) {
     case 'unreachable':
-      return { text: URL_ARGS_TEXT.cantReach(f.host, E.unreachable), final: false };
+      // a redirect that isn't followed: asking again changes nothing
+      return { text: URL_ARGS_TEXT.cantReach(f.host, f.redirect ?? E.unreachable), final: !!f.redirect };
     case 'timeout':
       return { text: URL_ARGS_TEXT.cantReach(f.host, E.timeout(8)), final: false };
     case 'http':

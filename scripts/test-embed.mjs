@@ -12,6 +12,8 @@
 //   3D embeddings (§2.11): dims and cam (parse, clamp, write-back), the view link's 3D, small-3d resolved, the switch,
 //      the no-WebGL fallback, the camera's math and keys, the renderer on a fake WebGL2 context (no context, lost and
 //      restored, GL objects freed across view changes, the camera kept across a resize, the embed's gestures);
+//   redirects (url-args.md): followed only from a listed host, the final address checked (no bytes of a refused
+//      one), refused from any other and from look-alikes, chunk reads through them, the final address in nothing shown;
 //   6. the build: no Pyodide, no worker, no WebAssembly, no storage or cookies, no dev fixture mapping; embed.js a
 //      classic script; the CSP headers file (script-src 'self', connect-src https:, frame-ancestors *, no COOP/COEP);
 //      noindex in the page and the headers; embed.js run on a minimal page (no post to a Preview frame before its hello).
@@ -25,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { corsFetch } from './cors-fetch.mjs';
+import { FINAL, SIG, redirectFetch } from './redirect-fetch.mjs';
 import { ensureFixtures, serveFixtures } from './zarr-fixture-server.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -293,6 +296,87 @@ async function openFx(name, limits) {
   const evil = await openFx('evil-codec');
   const err = await evil.column('pseudotime').then(() => null, (e) => e);
   eq(E.readFailure(err, 'pseudotime').kind, 'refused', 'a refused read');
+}
+
+// ---------------------------------------------------------------- redirects (url-args.md Redirects)
+{
+  const HF = 'https://huggingface.co/datasets/u/r/resolve/main/';
+  const store = `${HF}small-csc.zarr`;
+  const via = (o = {}) => redirectFetch({ inner: cf(), from: HF, at: `${H}/`, ...o });
+  const open = (url, fetch, blocked = []) => E.openDataset(url, new URL(url).host, { blocked, fetch });
+  const direct = await openFx('small-csc');
+  const want = await direct.gene(7);
+  const wantCat = await direct.column('cell_type');
+
+  // a listed host whose every file is on a CDN: opened, its chunks read through the redirects
+  for (const [what, when] of [['every key', () => true], ['the chunks only', (k) => !k.endsWith('zarr.json')]]) {
+    const f = via({ when });
+    const o = await open(store, f);
+    ok(o.ok, `listed host, ${what} redirected: opened`);
+    const a = new E.Arrays(o.ds);
+    a.view();
+    eq([...(await a.gene(7, null))], [...want], `listed host, ${what}: a gene's chunks through the redirect`);
+    eq((await a.column('cell_type')).categories, wantCat.categories, `listed host, ${what}: a column`);
+    eq((await a.embedding('X_umap', [1, 2])).x.length, 2000, `listed host, ${what}: an embedding`);
+    ok(f.calls.length > 5 && f.calls.every((c) => c.redirect === 'follow' && c.url.startsWith(store)), `listed host, ${what}: ${f.calls.length} requests under the link, followed`);
+    ok(f.bodies.length > 0 && !FINAL.test(JSON.stringify(o.ds.summary)), `listed host, ${what}: the summary has the link, never the final address`);
+    eq(o.ds.summary.address, store, 'the address is the link');
+  }
+
+  // redirected to a private host, to http or to a host the deploy blocks: refused, the body canceled, no bytes used
+  const bad = [
+    ['https://10.0.0.1', []],
+    ['https://127.0.0.1.nip.io', []],
+    ['https://localhost', []],
+    ['http://cdn.example.net', []],
+    ['https://blocked.example.org', ['blocked.example.org']],
+  ];
+  for (const [to, blocked] of bad) {
+    const f = via({ to: () => to });
+    const o = await open(store, f, blocked);
+    eq(o.fail, { code: 'unreachable', host: 'huggingface.co', redirect: E.URL_ARGS_TEXT.redirectBlocked }, `redirected to ${to}: refused`);
+    ok(f.calls.length === 1 && f.bodies.every((b) => b.read === 0 && b.canceled), `redirected to ${to}: one request, the body canceled, no bytes used`);
+    // the metadata direct, the chunks redirected there: the read refused, nothing of it counted
+    const g = via({ to: () => to, when: (k) => !k.endsWith('zarr.json') });
+    const m = await open(store, g, blocked);
+    ok(m.ok, 'the metadata reads');
+    m.ds.newView();
+    const e = await m.ds.gene(7).then(() => null, (x) => x);
+    eq([e?.message, e?.code, e?.reason], [`Can't reach huggingface.co · ${E.URL_ARGS_TEXT.redirectBlocked}`, 'refused', 'redirect'], `a chunk redirected to ${to}: refused`);
+    ok(g.bodies.length > 0 && g.bodies.every((b) => b.read === 0 && b.canceled) && m.ds.viewStats().bytes === 0, `a chunk redirected to ${to}: no bytes used`);
+    eq(E.readFailure(e, 'gene7'), { kind: 'redirect', name: 'gene7', why: E.URL_ARGS_TEXT.redirectBlocked }, 'the band says the redirect, no Retry');
+    ok(!FINAL.test(`${e.message}\n${e.stack}`) && !e.message.includes(new URL(to).host), 'the error names the link’s host only');
+  }
+
+  // an unlisted host and look-alikes of listed ones: never followed
+  for (const base of ['https://data.example.org/', 'https://evilhuggingface.co/r/', 'https://huggingface.co.evil.org/r/', 'https://huggingface-co.org/r/', 'https://github.com.evil.net/r/']) {
+    const f = redirectFetch({ inner: cf(), from: base, at: `${H}/` });
+    const o = await open(`${base}small-csc.zarr`, f);
+    eq(o.fail, { code: 'unreachable', host: new URL(base).host, redirect: E.URL_ARGS_TEXT.redirects }, `${new URL(base).host} redirects: refused`);
+    eq(f.calls.map((c) => c.redirect), ['error', 'manual'], `${new URL(base).host}: asked with 'error', then 'manual' to name it`);
+    ok(f.bodies.length === 0, 'nothing followed');
+  }
+  // an unlisted host's chunk
+  {
+    const base = 'https://files.example.org/r/';
+    // the reader's own fetch, the redirect only past the metadata
+    const inner = (u, i) => cf()(u, i);
+    const f = redirectFetch({ inner, from: base, at: `${H}/`, when: (k) => !k.endsWith('zarr.json') });
+    const o = await open(`${base}small-csc.zarr`, f);
+    ok(o.ok, 'unlisted host, metadata direct: opened');
+    const e = await o.ds.column('cell_type').then(() => null, (x) => x);
+    eq(e?.message, `Can't reach files.example.org · ${E.URL_ARGS_TEXT.redirects}`, 'an unlisted host’s chunk redirect: refused in its words');
+    ok(f.bodies.length === 0 && f.calls.every((c) => c.redirect !== 'follow'), 'never followed');
+  }
+  // a listed host's answer that isn't the browser's own: unread, a failed request
+  {
+    const f = via({ type: 'default' });
+    eq((await open(store, f)).fail, { code: 'unreachable', host: 'huggingface.co' }, "a listed host's answer not of type cors: unreachable");
+  }
+  // a signed #src on a listed host: the followed reads keep it out of the answer too
+  eq(E.checkSrc(`${store}?${SIG}`, []).url, store, 'the store is read at its address without the query');
+  const s = readFileSync(join(root, 'src/embed/Embed.svelte'), 'utf8');
+  ok(s.includes('fail.redirect ?? T.unreachable') && s.includes('!fail.redirect &&') && s.includes("readFail.kind === 'redirect'"), 'the state and the band say the redirect, without Retry');
 }
 
 // ---------------------------------------------------------------- 5. dataset strings are text
