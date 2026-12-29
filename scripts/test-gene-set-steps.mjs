@@ -142,6 +142,17 @@ has(t, '% T. gondii · pct_counts_builtin_ME49', 'Writes: a genome');
 has(t, '% GFP · pct_counts_extra_GFP', 'Writes: an extra');
 eq(steps.values[GS].reference, 'reference:hp', 'reference sent');
 eq(steps.reasons(GS).blocked, null, 'Run on');
+// All / None of a group: one change (one `sets` sent)
+{
+  const setValue = steps.setValue;
+  const sent = [];
+  steps.setValue = (k, name, v) => (name === 'sets' && sent.push(v?.map((s) => s.id) ?? null), setValue.call(steps, k, name, v));
+  const both = ['gene_set:Mitochondrial', 'gene_set:Apicoplast'];
+  geneSetsUi.setMany(GS, both, false);
+  geneSetsUi.setMany(GS, both, true);
+  steps.setValue = setValue;
+  eq(sent, [null, both], 'gene sets: one value per click, in option order');
+}
 geneSetsUi.toggle(GS, 'gene_set:Mitochondrial');
 geneSetsUi.toggle(GS, 'gene_set:Apicoplast');
 geneSetsUi.setGenome(GS, false);
@@ -260,6 +271,27 @@ for (const c of enrichUi.contrastOptions(EN)) enrichUi.toggleContrast(EN, c);
 eq(steps.reasons(EN).blocked, 'Choose a contrast', 'no contrast');
 for (const c of enrichUi.contrastOptions(EN).slice(0, 3)) enrichUi.toggleContrast(EN, c);
 eq(steps.values[EN].contrasts.length, 3, 'three contrasts sent');
+// All / None: one change each; a disabled (not passed) contrast keeps its state
+{
+  const all = enrichUi.contrastOptions(EN);
+  const before = steps.values[EN].contrasts;
+  const setValue = steps.setValue;
+  const sent = [];
+  steps.setValue = (k, name, v) => (name === 'contrasts' && sent.push(v), setValue.call(steps, k, name, v));
+  enrichUi.setContrasts(EN, all, true);
+  enrichUi.setContrasts(EN, all, false);
+  eq([sent, enrichUi.contrastsOn(EN), steps.reasons(EN).blocked], [[[]], [], 'Choose a contrast'], "All sends sclab's () once; None sends nothing");
+  sent.length = 0;
+  enrichUi.setContrasts(EN, [all[2], all[0], all[1]], true);
+  eq(sent, [before], 'the ticked ones, in option order, once');
+  steps.setValue = setValue;
+  const colls = enrichUi.collections(refContext()).flatMap((g) => g.items);
+  enrichUi.setColls(EN, colls.map((c) => c.id), false);
+  eq(enrichUi.chosen(EN).length, 0, 'collections: None');
+  enrichUi.setColls(EN, colls.map((c) => c.id), true);
+  eq(enrichUi.chosen(EN).map((c) => c.id), colls.map((c) => c.id), 'collections: All');
+  await until(() => steps.values[EN].collections?.length === colls.length, 'collections sent again');
+}
 enrichUi.setMethod(EN, 'gsea');
 eq([enrichUi.of(EN).raw.min, enrichUi.of(EN).raw.max, steps.values[EN].min_size, steps.values[EN].max_size], ['15', '500', 15, 500], 'GSEA: set sizes reset');
 await settle(EN);
@@ -276,6 +308,15 @@ enrichUi.setFrom(EN, 'lists');
 eq(steps.reasons(EN).blocked, 'Choose a list or paste genes', 'Gene lists: none');
 enrichUi.toggleList(EN, 'gene_set:Apicoplast');
 eq([steps.reasons(EN).blocked, Object.keys(steps.values[EN].gene_lists)], [null, ['Apicoplast']], 'a list ticked');
+{
+  const lists = enrichUi.listSets(refContext()).flatMap((g) => g.sets).map((s) => s.id);
+  enrichUi.setLists(EN, lists, false);
+  eq(steps.values[EN].gene_lists, {}, 'lists: None');
+  enrichUi.setLists(EN, lists, true);
+  enrichUi.setLists(EN, lists.filter((id) => id !== 'gene_set:Apicoplast'), false);
+  enrichUi.setLists(EN, ['gene_set:Apicoplast'], true);
+  eq(Object.keys(steps.values[EN].gene_lists), ['Apicoplast'], 'lists: All, then back to one');
+}
 enrichUi.setPaste(EN, 'CD3E\nLYZ\nNOPE1');
 await until(() => enrichUi.of(EN).found, 'found');
 eq(enrichUi.of(EN).found, { found: 2, n: 3 }, 'pasted: found');

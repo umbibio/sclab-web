@@ -130,6 +130,11 @@ class GeneSetsUi {
     this.sel[key] = { ...(this.sel[key] ?? {}), [id]: !this.ticked(key, id) };
     this.apply(key);
   }
+  /** All / None of a group: one change */
+  setMany(key: string, ids: string[], on: boolean) {
+    this.sel[key] = { ...(this.sel[key] ?? {}), ...Object.fromEntries(ids.map((id) => [id, on])) };
+    this.apply(key);
+  }
   setGenome(key: string, on: boolean) {
     this.genome[key] = on;
     this.apply(key);
@@ -404,7 +409,10 @@ class EnrichUi {
     return this.contrastOptions(key).filter((c) => !off[c]);
   }
   toggleContrast(key: string, c: string) {
-    const off = { ...this.of(key).off, [c]: !this.of(key).off[c] };
+    this.setContrasts(key, [c], !!this.of(key).off[c]);
+  }
+  setContrasts(key: string, ids: string[], ticked: boolean) {
+    const off = { ...this.of(key).off, ...Object.fromEntries(ids.map((c) => [c, !ticked])) };
     this.put(key, { off });
     const on = this.contrastsOn(key);
     // all: sclab's () (every contrast); none: Run's reason, sclab keeps the last
@@ -421,6 +429,10 @@ class EnrichUi {
   }
   toggleList(key: string, id: string) {
     this.put(key, { lists: { ...this.of(key).lists, [id]: !this.of(key).lists[id] } });
+    this.applyLists(key);
+  }
+  setLists(key: string, ids: string[], on: boolean) {
+    this.put(key, { lists: { ...this.of(key).lists, ...Object.fromEntries(ids.map((id) => [id, on])) } });
     this.applyLists(key);
   }
   setPaste(key: string, text: string) {
@@ -503,9 +515,11 @@ class EnrichUi {
       .filter((c) => this.collOn(key, c));
   }
   toggleColl(key: string, c: CollOption) {
+    this.setColls(key, [c.id], !this.collOn(key, c));
+  }
+  setColls(key: string, ids: string[], on: boolean) {
     const all = this.collections(refContext()).flatMap((g) => g.items);
-    const sel = Object.fromEntries(all.map((x) => [x.id, this.collOn(key, x)]));
-    sel[c.id] = !sel[c.id];
+    const sel = Object.fromEntries(all.map((x) => [x.id, ids.includes(x.id) ? on : this.collOn(key, x)]));
     this.put(key, { coll: sel });
     void this.applyColl(key);
   }
