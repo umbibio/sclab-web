@@ -23,3 +23,8 @@ export const canSetAll = (checks: CheckState[], on: boolean): boolean => checks.
 
 /** each option's state after All (`on`) or None, in option order: the disabled ones keep theirs */
 export const setAll = (checks: CheckState[], on: boolean): boolean[] => checks.map((c) => (c.disabled ? c.on : on));
+
+/** a click on All or None: a button shown off stays focusable (aria-disabled), so its click does nothing */
+export function pressAll(checks: CheckState[], on: boolean, onset: (on: boolean) => void): void {
+  if (canSetAll(checks, on)) onset(on);
+}

@@ -1,6 +1,7 @@
 // "All · None" and the "3 of 12" count of the checkbox groups, in node, no DOM: the rules (src/lib/checkAll.ts), then
 // ParamField's multi-choice chips and CheckGroups' headings rendered: from 4 options, the count, the buttons off when
-// they would change nothing, disabled options, the accessible names. The bulk changes of the Gene sets and Enrichment
+// they would change nothing (aria-disabled, their click a no-op), disabled options, the accessible names; then Guided
+// Pseudotime's Categories and Fit categories over the mock backend. The bulk changes of the Gene sets and Enrichment
 // state are in test-gene-set-steps.mjs. Synthetic data only.
 //
 //   node scripts/test-check-all.mjs
@@ -24,10 +25,15 @@ await build({
   build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/check-all.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'ui.js' } } },
 });
 
-globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+globalThis.location = { protocol: 'http:', search: '?backend=mock', origin: 'http://localhost:5173', href: 'http://localhost:5173/?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { render, C, ParamField, CheckGroups } = await import(pathToFileURL(join(out, 'ui.js')).href);
+const sess = new Map();
+globalThis.sessionStorage = { getItem: (k) => sess.get(k) ?? null, setItem: (k, v) => sess.set(k, String(v)), removeItem: (k) => sess.delete(k) };
+globalThis.document = { getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
+Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
+const U = await import(pathToFileURL(join(out, 'ui.js')).href);
+const { render, C, ParamField, CheckGroups, PseudotimeSections, pseudotime, GP, dataset, runtime, steps, openPending } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -37,8 +43,12 @@ const eq = (got, want, what) => {
   if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
 };
 const html = (Comp, props) => render(Comp, { props }).body.replace(/<!--[^>]*-->/g, '');
-/** the "All · None" buttons as drawn: [accessible name, text, off] */
-const buttons = (h) => [...h.matchAll(/<button[^>]*aria-label="((?:Select all|Clear) [^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2], /\sdisabled/.test(m[0])]);
+/** the "All · None" buttons as drawn: [accessible name, text, off]; off is aria-disabled, never the native attribute */
+const buttons = (h) =>
+  [...h.matchAll(/<button[^>]*aria-label="((?:Select all|Clear) [^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => {
+    eq(/\sdisabled/.test(m[0]), false, `${m[1]}: focusable (no disabled attribute)`);
+    return [m[1], m[2], /\saria-disabled="true"/.test(m[0])];
+  });
 const counts = (h) => [...h.matchAll(/>(\d+ of \d+)</g)].map((m) => m[1]);
 const boxes = (h) => [...h.matchAll(/<input type="checkbox"[^>]*>/g)].map((m) => [/\schecked/.test(m[0]), /\sdisabled/.test(m[0])]);
 
@@ -51,6 +61,12 @@ eq(C.canSetAll([{ on: true }, { on: false, disabled: true }], true), false, 'All
 eq(C.canSetAll([{ on: false }, { on: true, disabled: true }], false), false, 'None off: no enabled option checked');
 eq([C.canSetAll([{ on: false, disabled: true }], true), C.canSetAll([{ on: true, disabled: true }], false)], [false, false], 'all disabled: both off');
 eq(C.CHECK_ALL_FROM, 4, 'from 4 options');
+const pressed = [];
+C.pressAll([{ on: true }, { on: true }], true, (on) => pressed.push(on));
+C.pressAll([{ on: false, disabled: true }], true, (on) => pressed.push(on));
+eq(pressed, [], 'a click on a button shown off does nothing');
+C.pressAll([{ on: true }, { on: true }], false, (on) => pressed.push(on));
+eq(pressed, [false], 'on a live one: once');
 
 // ---------------------------------------------------------------- ParamField
 const COLS = Array.from({ length: 12 }, (_, i) => `col_${i + 1}`);
@@ -107,6 +123,73 @@ const held = rows('e', 4, 1).map((r, i) => ({ ...r, disabled: i === 0 || i === 3
 h = list('Lists', [{ head: 'Human', rows: held }]);
 eq([buttons(h).map((b) => b[2]), counts(h)], [[false, true], ['1 of 4']], 'disabled rows: counted; only one checked, None off');
 eq(boxes(h).map((b) => b[1]), [true, false, false, true], 'and drawn disabled');
+
+// ---------------------------------------------------------------- Guided Pseudotime's categories
+const until = async (cond, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`timed out: ${what}`);
+};
+/** the panel answered for the values set (the debounced refresh) */
+const settle = async () => {
+  await new Promise((r) => setTimeout(r, 400));
+  await until(() => !steps.busy, 'idle');
+};
+await runtime.boot();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+await openPending(null);
+await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
+const key = steps.items.find((i) => i.step.name === GP).key;
+steps.pick(key);
+await until(() => !!steps.panels[key], 'GP panel');
+const gp = () => html(PseudotimeSections, { key });
+const catsOf = (name) => (steps.panels[key].params[name]?.options ?? []).map(([, v]) => v);
+
+pseudotime.setCellsKey(key, 'leiden');
+await settle();
+const all = catsOf('cells_values');
+const N = all.length;
+eq(N >= 4, true, `leiden has ${N} categories`);
+h = gp();
+eq(buttons(h), [['Select all Categories', 'All', true], ['Clear Categories', 'None', false]], 'Categories: the shared buttons, All off by default');
+eq(counts(h), [`${N} of ${N}`], 'and the count');
+eq(/<span aria-hidden="true">·<\/span>/.test(h), true, 'the · between them');
+pseudotime.setCellsAll(key, false);
+await settle();
+h = gp();
+eq([steps.values[key].cells_values, buttons(h).map((b) => b[2]), counts(h)], [[], [false, true], [`0 of ${N}`]], 'None');
+pseudotime.setCellsAll(key, true);
+await settle();
+eq([steps.values[key].cells_values, counts(gp())], [all, [`${N} of ${N}`]], 'All: every category, in order');
+
+// fewer than 4 categories: neither (the mock's columns all have more, so the panel's options are cut)
+const panel = steps.panels[key];
+const cut = (m) => ({ ...panel, params: { ...panel.params, cells_values: { ...panel.params.cells_values, options: panel.params.cells_values.options.slice(0, m) } } });
+steps.panels[key] = cut(3);
+h = gp();
+eq([/>Categories</.test(h), (h.match(/name="gp-cat-/g) ?? []).length, buttons(h), counts(h)], [true, 3, [], []], '3 categories: neither');
+steps.panels[key] = cut(4);
+h = gp();
+eq([buttons(h).length, counts(h)], [2, ['4 of 4']], '4: both');
+steps.panels[key] = panel;
+pseudotime.setCellsKey(key, null);
+
+// Principal curve's Fit categories
+pseudotime.setMode(key, 'auto');
+pseudotime.setOrderRep(key, 'X_umap');
+await settle();
+pseudotime.setAutoMethod(key, 'principal');
+await settle();
+pseudotime.setSubsetKey(key, 'order_fit', 'leiden');
+await settle();
+h = gp();
+eq(buttons(h), [['Select all Fit categories', 'All', true], ['Clear Fit categories', 'None', false]], 'Fit categories: the same');
+eq(counts(h), [`${N} of ${N}`], 'their count');
+pseudotime.setSubsetAll(key, 'order_fit', false, []);
+await settle();
+eq([buttons(gp()).map((b) => b[2]), counts(gp())], [[false, true], [`0 of ${N}`]], 'Fit categories: None');
 
 console.log(`test-check-all: ${n} checks passed`);
 process.exit(0);

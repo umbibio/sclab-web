@@ -1,15 +1,15 @@
 <!-- "All · None" at the right of a checkbox group's label line: two quiet link buttons, each off when it would change
-     nothing. One onset per click. -->
+     nothing (aria-disabled, not disabled: the pressed button keeps the focus). One onset per click. -->
 <script lang="ts">
-  import { canSetAll, CHECK_ALL_TEXT as T, type CheckState } from '../../checkAll';
+  import { canSetAll, CHECK_ALL_TEXT as T, pressAll, type CheckState } from '../../checkAll';
 
   let { label, checks, onset }: { label: string; checks: CheckState[]; onset: (on: boolean) => void } = $props();
 </script>
 
 <span class="allnone">
-  <button type="button" class="lnk" data-sc="link" aria-label={T.selectAll(label)} disabled={!canSetAll(checks, true)} onclick={() => onset(true)}>{T.all}</button>
+  <button type="button" class="lnk" data-sc="link" aria-label={T.selectAll(label)} aria-disabled={canSetAll(checks, true) ? undefined : true} onclick={() => pressAll(checks, true, onset)}>{T.all}</button>
   <span aria-hidden="true">·</span>
-  <button type="button" class="lnk" data-sc="link" aria-label={T.clear(label)} disabled={!canSetAll(checks, false)} onclick={() => onset(false)}>{T.none}</button>
+  <button type="button" class="lnk" data-sc="link" aria-label={T.clear(label)} aria-disabled={canSetAll(checks, false) ? undefined : true} onclick={() => pressAll(checks, false, onset)}>{T.none}</button>
 </span>
 
 <style>
@@ -32,7 +32,7 @@
     font: inherit;
     cursor: pointer;
   }
-  .lnk:disabled {
+  .lnk[aria-disabled='true'] {
     color: var(--sc-faint);
     cursor: not-allowed;
   }
