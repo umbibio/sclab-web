@@ -80,7 +80,10 @@ export interface DsRow {
   status: EntryStatus;
   section: Section;
   current: boolean;
+  /** changed since opened or exported: the warnings before it is lost */
   unsaved: boolean;
+  /** "Unsaved changes" as a status (datasets.unsavedShown: not beside "Session saved") */
+  unsavedShown: boolean;
   name: string;
   raw: boolean;
   line: string;
@@ -251,6 +254,7 @@ class DatasetsPage {
       section: sectionOf(status),
       current,
       unsaved: !!r && datasets.editOf(r) === 'Modified',
+      unsavedShown: !!r && datasets.unsavedShown(r),
       name: r?.name ?? e.name,
       raw: e.raw,
       line: lineageLine(e, records.list),
@@ -829,7 +833,7 @@ class DatasetsPage {
   // ------------------------------------------------------------ list ⋯
 
   exportList() {
-    const rows = this.sorted(this.rows).map((r) => ({ name: r.name, shape: r.shape, species: r.species.muted ? '' : r.species.text, reference: r.reference.muted ? '' : r.reference.text, status: statusTags(r.status, r.unsaved).map((t) => t.label).join(' · '), opened: r.opened }));
+    const rows = this.sorted(this.rows).map((r) => ({ name: r.name, shape: r.shape, species: r.species.muted ? '' : r.species.text, reference: r.reference.muted ? '' : r.reference.text, status: statusTags(r.status, r.unsavedShown).map((t) => t.label).join(' · '), opened: r.opened }));
     saveBlob('datasets.csv', new Blob([listCsv(rows)], { type: 'text/csv' }));
     toasts.push('success', T.exportedList);
   }
@@ -1240,7 +1244,7 @@ class DatasetsPage {
     const out: { label: string; value: string; note: string; warn: boolean; locate?: boolean }[] = [];
     const label = this.copyWords(row).label;
     if (row.status === 'copy-lost') out.push({ label, value: e.copy?.place === 'folder' ? T.copyLost : T.lost, note: '', warn: true });
-    else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
+    else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsavedShown ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsavedShown });
     else out.push({ label, value: T.none, note: '', warn: false });
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
     out.push({ label: T.source, value: this.sourceText(row) || '—', note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });

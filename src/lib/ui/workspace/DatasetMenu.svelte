@@ -1,6 +1,6 @@
 <!-- Dataset switcher (docs/contracts/dataset-switcher.md §1): a 384 px menu under the top bar's dataset button. Rows
      have two lines: the name (the current one with a check and accent text), then muted "8,057 × 18,210 · Saved", amber
-     "Unsaved changes", or "Not loaded"; a small location icon on the right (this browser or the server). Row tooltip:
+     "Unsaved changes" (not while the top bar says "Session saved"), or "Not loaded"; a small location icon on the right (this browser or the server). Row tooltip:
      the source. No row menu: a click switches (a Not loaded row runs the size check: datasets.loadNotLoaded); disabled
      while a step runs. ↑↓ (Home, End) move between the rows and the footer, Enter picks. Footer: Open dataset… (the
      loader replaces Analyze), Merge datasets… (needs 2 datasets), a divider, Manage datasets… (the Datasets page, where
@@ -66,7 +66,7 @@
       <span class="check" aria-hidden="true">{#if cur}<Icon name="check" size={16} />{/if}</span>
       <span class="text">
         <span class="name" class:cur>{d.name}</span>
-        <span class="sub" data-ds-line>{#if line.shape}<span class="sc-num">{line.shape}</span>{' · '}{/if}<span class:amber={line.amber}>{line.status}</span></span>
+        <span class="sub" data-ds-line>{#if line.shape}<span class="sc-num">{line.shape}</span>{#if line.status}{' · '}{/if}{/if}<span class:amber={line.amber}>{line.status}</span></span>
       </span>
       <span class="loc" title={loc === 'server' ? DS_TEXT.inKernel : DS_TEXT.inBrowser} data-loc={loc}>
         <Icon name={loc === 'server' ? 'server' : 'laptop'} size={14} />

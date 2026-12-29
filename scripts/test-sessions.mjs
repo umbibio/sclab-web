@@ -55,7 +55,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true, storage: { persisted: async () => true, persist: async () => true } }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, sessions, dataset, datasets, datasetsPage: dp, records, runtime, steps, toasts, ui, plots } = U;
+const { render, sessions, dataset, datasets, datasetsPage: dp, records, runtime, steps, toasts, ui, plots, selection, plotData } = U;
 const { SESSION_TEXT: T, SESSION_TIMING, SESSION_V, RESTORED_FILTERS_SELECT, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED } = U;
 
 let n = 0;
@@ -132,7 +132,7 @@ const rec = (over = {}) => ({
   eq(U.readSession({ ...r, front: 'zz' }).record.front, 'e1', 'a front not in the list: the first dataset');
   eq(SESSION_TIMING.COPY_IDLE_MS, 20000, 'a copy after 20 s idle');
   eq(SESSION_TIMING.COPY_GAP_MS, 180000, 'at most every 3 min');
-  eq([RESTORED_FILTERS_SELECT, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED], [true, false, true], "the designer's defaults of the three open questions");
+  eq([RESTORED_FILTERS_SELECT, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED], [false, false, false], "the user's answers to the three open questions");
   section('1. the record');
 }
 
@@ -1015,6 +1015,76 @@ let firstId = '';
   datasets.pickFile = pick0;
   await closeAll();
   section('15. a copy at once after Discard or a dropped from-source offer; missing restored columns quiet');
+}
+
+// ================================================================ 16. filters come back switched off; "Unsaved changes" not beside "Session saved"
+{
+  const closeAll = async () => {
+    if (datasets.current) {
+      await datasets.doUnload([datasets.current.id]);
+      await until(() => idle(), 'unloaded');
+    }
+    datasets.toStartPage();
+    sessions.watch();
+    await until(() => !sessions.active && !sessions.held, 'closed');
+  };
+  sessions.saveError = null;
+  await closeAll();
+  ui.screen = 'picker';
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/filters.h5ad' });
+  await U.openPending(null);
+  await until(() => idle() && datasets.current?.name === 'filters', 'opened');
+  sessions.watch();
+  await until(() => sessions.active && datasets.current.entry && records.get(datasets.current.entry), 'its session and entry');
+  await records.idle();
+  const entry = datasets.current.entry;
+  const sid = sessions.active.id;
+
+  const cat = selection.columns.find((c) => c.t === 'cat').name;
+  const num = selection.columns.find((c) => c.t === 'num').name;
+  const values = async () => {
+    selection.fetch(plotData.dataId(), [cat, num]);
+    await until(() => selection.dataOf(cat) && selection.dataOf(num), 'the columns read');
+  };
+  await values();
+  const value = selection.dataOf(cat).categories[0];
+  const [lo, top] = selection.dataOf(num).range;
+  const hi = (lo + top) / 2;
+  // a ticked category card and a number card as a drag makes it (bounds and their start)
+  selection.replace([{ column: cat, t: 'cat', values: [value], open: true }, { column: num, t: 'num', lo, hi, open: false, init: [lo, hi] }], []);
+  ok(selection.current?.count > 0, 'cells selected before closing');
+  await sessions.saveRecord();
+  await closeAll();
+  await sessions.resume(sid);
+  await until(() => idle() && !sessions.resuming && datasets.current?.entry === entry && selection.live?.cards.length, 'resumed with its cards');
+  await values();
+  eq(selection.live.cards, [{ column: cat, t: 'cat', values: [], open: true }, { column: num, t: 'num', lo: null, hi: null, open: false, init: [lo, hi] }], 'the cards back, switched off (the drawn range behind Reset)');
+  eq([selection.current, selection.live.shapes], [null, []], 'nothing selected');
+
+  // the export state: "Unsaved changes" not while the session is saved
+  sessions.watch();
+  dataset.summary = { ...dataset.summary, history: [...dataset.summary.history, { step: 'PCA', params: {}, status: 'success' }] };
+  const cur = datasets.current;
+  eq(datasets.editOf(cur), 'Modified', 'changed since opened');
+  await dp.refresh();
+  const row = () => dp.rows.find((r) => r.e.id === entry);
+  const menu = () => text(html(U.DatasetMenu));
+  ok(sessions.showsSaved && /^Session saved/.test(sessions.saveLine(Date.now())), 'the top bar says saved');
+  eq([datasets.rowLine(cur).status, datasets.rowLine(cur).amber], ['', false], 'the switcher row: the shape alone');
+  ok(!menu().includes('Unsaved changes') && !/ · *(Open dataset|$)/.test(menu()), `the switcher: no text, no dot left over (${menu()})`);
+  eq([row().unsavedShown, row().unsaved], [false, true], 'the Datasets row: not said; the warnings still know');
+  ui.section = 'datasets';
+  hasnt(text(html(U.DatasetsPage)), 'Unsaved changes', 'nor on the Datasets page');
+  // not saved: it says so again
+  sessions.saveError = { text: 'Not saved · x', action: { label: 'Retry', run() {} }, room: false };
+  eq(sessions.saveLine(Date.now()), 'Session not saved', 'the top bar: not saved');
+  eq([datasets.rowLine(cur).status, datasets.rowLine(cur).amber, row().unsavedShown], ['Unsaved changes', true, true], 'the row says "Unsaved changes"');
+  has(menu(), 'Unsaved changes', 'in the switcher');
+  has(text(html(U.DatasetsPage)), 'Unsaved changes', 'and on the Datasets page');
+  sessions.saveError = null;
+  ui.section = 'analyze';
+  await closeAll();
+  section('16. filters restored switched off; "Unsaved changes" not beside "Session saved"');
 }
 
 console.log(`sessions: ${n} checks passed`);
