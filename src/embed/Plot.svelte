@@ -3,12 +3,13 @@
   // Inline, plain scroll and one finger move the page; Ctrl/⌘ + scroll and two fingers zoom and pan. In the modal and
   // in fullscreen (`free`) plain scroll zooms and one finger pans. Violins by group and Trend: the app's Genes tab chart (a fixed y
   // axis, the groups fitted to the width beside it); Dot plot: the app's dot plot, cells fitted to the box (gene names
-  // on top), scrolling past the least cell size.
+  // on top), scrolling past the least cell size. A tap on a group's label names it (the tooltip); the figure's accessible
+  // description lists the groups ("Groups: …").
   import { onMount } from 'svelte';
   import type { View } from '../lib/plot/render';
   import { fmtValue } from '../lib/plot/encode';
   import { drawScatter, scatterRect, homeView, scatterHit, zoomAt, panBy, drawDistPlot, distNeeds, distHover, readTheme, type ScatterModel, type DistData } from './draw';
-  import { AXIS_W, genesTheme, genesPaint, genesHover, dotsLayout, drawDots, dotsHover, dotRadius, type GenesData, type GenesDrawn, type DotsData } from './draw';
+  import { AXIS_W, genesTheme, genesPaint, genesHover, dotsLayout, drawDots, dotsHover, dotsLabel, dotRadius, groupNamesOf, type GenesData, type GenesDrawn, type DotsData } from './draw';
   import type { DotLayout } from '../lib/plot/dotFigure';
   import type { DistGeometry } from '../lib/plot/dist1dDraw';
   import { EMBED_TEXT as T } from './text';
@@ -133,7 +134,9 @@
     } else if (dots && dL) {
       const t = dotsHover(dots, dL, x, y);
       dHov = t ? { gi: t.gi, ci: t.ci } : null;
-      tip = t ? { ...at, title: t.title, value: t.value } : null;
+      // a group's label: its full name
+      const g = t ? null : dotsLabel(dL, x, y);
+      tip = t ? { ...at, title: t.title, value: t.value } : g ? { ...at, title: g, value: '' } : null;
     }
   }
   function gLeave(e: PointerEvent) {
@@ -282,6 +285,10 @@
       tip = t ? { x: px, y: py, ...t } : null;
     }
   }
+  /** the accessible description: the group names in full (HANDOFF "Group labels …": Access) */
+  const groupsText = $derived(T.groupNames(groupNamesOf(dist, genes, dots)));
+  const uid = $props.id();
+
   function reset() {
     if (!scatter) return;
     view = homeView(scatter, scatterRect(scatter, w, h));
@@ -289,7 +296,8 @@
   }
 </script>
 
-<div class="pa" class:scroll={!!dist && distH > h} class:gp={!!genes || !!dots} bind:this={wrap} role="figure" aria-label={label}>
+<div class="pa" class:scroll={!!dist && distH > h} class:gp={!!genes || !!dots} bind:this={wrap} role="figure" aria-label={label} aria-describedby={groupsText ? `${uid}-groups` : undefined}>
+  {#if groupsText}<span id="{uid}-groups" class="vh" data-groups-desc>{groupsText}</span>{/if}
   {#if genes || dots}
     {#if genes}<canvas class="ax" bind:this={axCv} style:width={`${AXIS_W}px`} style:height={`${gh}px`}></canvas>{/if}
     <div class="gs" class:both={!!dots} bind:this={gsc}>
@@ -333,6 +341,17 @@
 </div>
 
 <style>
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
   .pa {
     position: relative;
     flex: 1 1 auto;

@@ -119,3 +119,13 @@ Build spec: `sclab-web-mockups/embed-viewer/SPEC.md` §2.11 and §4; the texts a
 | a one-finger drag across the plot, inline on touch | `Use two fingers to turn the plot` |
 | the band, no WebGL or a lost context; the off `3D`'s tooltip | `3D isn't available in this browser · showing 1 and 2` |
 | the end of the plot's accessible name | ` · 3D` |
+
+## Group labels (app and embed)
+
+Build spec: HANDOFF "Group labels in the app's violin, box and strip plots" (2026-12-28); the text is
+`GROUP_LABELS_TEXT` in `src/lib/plot/cutLabel.ts` (the embed's `EMBED_TEXT.groupNames` is the same function).
+
+| Where | Text |
+| --- | --- |
+| a plot's accessible description (1D violins and strips, the Genes tab's violins, the dot plot; the embed's too) | `Groups: T cells, B cells, NK` · past 50 names `Groups: <50 names> and 12 more` |
+| a cut label: hover, or a tap on touch (shown a moment) | the group's full name |

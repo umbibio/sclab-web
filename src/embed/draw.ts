@@ -369,6 +369,21 @@ export function drawDots(ctx: CanvasRenderingContext2D, d: DotsData, L: DotLayou
   drawDot(ctx, dpr, { w: L.W, h: L.H, L, M: d.M, scale: false, selGene: null, selGroups: [], hover, legend: false, theme: dotTheme(ctx.canvas) });
 }
 
+/** The group whose label is at (x, y): its full name (hover and tap name it), else null. */
+export function dotsLabel(L: DotLayout, x: number, y: number): string | null {
+  const t = dotTarget(L, x, y);
+  return t?.kind === 'group' ? t.name : null;
+}
+
+/** The plot's group names in full (the accessible description): the 1D plot's drawn groups, Violins by group's, the dot
+ *  plot's; [] for the rest. */
+export function groupNamesOf(dist: DistData | null, genes: GenesData | null, dots: DotsData | null): string[] {
+  if (dist?.model.groups) return dist.model.groups.map((g) => dist.model.input.group?.categories[g.code] ?? String(g.code));
+  if (genes && 'groups' in genes.res) return [...new Set(genes.res.groups.map((g) => g.group))];
+  if (dots) return dots.data.groups;
+  return [];
+}
+
 /** The cell at (x, y) and its tooltip (the dot plot's lines: group, % expressing, mean). */
 export function dotsHover(d: DotsData, L: DotLayout, x: number, y: number): { gi: number; ci: number; title: string; value: string } | null {
   const t = dotTarget(L, x, y);

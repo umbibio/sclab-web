@@ -2,10 +2,12 @@
 // the plot tab draw it at the device pixel ratio, a pinned snapshot (Views tab) redraws it at the PNG's dpi with the
 // legend beside it. Genes on x and groups on y unless swapped; dot area = fraction expressing (radius 0.45 x pitch x
 // sqrt(fraction)), color = mean on Oryel (0 to the largest mean, or 0–1 per gene when scaled). Pure drawing: the
-// component owns the data, the size and the hover.
+// component owns the data, the size and the hover. Groups across (swapped) follow the violins' group label rule
+// (cutLabel.ts: level or -45°, cut in the middle); gene names keep theirs.
 import type { DotPlotData, ResultInfo } from '../backend';
 import { fmtNum } from '../state/cellText';
 import { lut, stops } from './colormaps';
+import { BAND_MAX_FRAC, cutLabel, slantOf, type Slant } from './cutLabel';
 
 /** Cell size of the expanded plot (px). */
 export const DOT_PITCH = 22;
@@ -101,6 +103,11 @@ export interface DotLayout {
   top?: boolean;
   /** a full dot's radius (px); by default 0.45 x the smaller cell side */
   rmax?: number;
+  /** groups across (swapped): the group labels' rule (cutLabel.ts slantOf, as the violins'): at -45°, cut in the middle
+   *  to this length (px) ... */
+  colSlant?: number;
+  /** ... or level, cut in the middle to the slot (px) */
+  colCut?: number;
 }
 
 /** A full dot's radius (100% expressing). */
@@ -131,24 +138,46 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
   let py: number;
   let colRot: boolean;
   let colLabH: number;
+  // groups across (swapped): the group labels' rule, the violins' (level while each slot keeps 6 characters, else all at
+  // -45°, cut in the middle, the band at most 30% of the plot's height); gene names keep theirs (-60°, whole)
+  let slant: Slant | null = null;
+  const groupSlant = (room: number, plotH: number) => {
+    ctx.font = `600 12px ${theme.font}`;
+    return slantOf(ctx, cols, room, plotH);
+  };
   if (mini) {
     px = clamp((wAvail - rowLabW - 6) / nc, 6, 28);
-    colRot = colLabMax > px - 2;
-    colLabH = colRot ? Math.min(60, colLabMax * 0.866 + 8) : 16;
+    if (!genesOnX) {
+      slant = groupSlant(px - 2, hAvail);
+      colRot = !!slant;
+      colLabH = slant ? slant.h : 16;
+    } else {
+      colRot = colLabMax > px - 2;
+      colLabH = colRot ? Math.min(60, colLabMax * 0.866 + 8) : 16;
+    }
     py = clamp((hAvail - colLabH - 10) / nr, 3, 20); // fit the inspector space (28 groups in 160 px) so the gene labels stay in view
   } else {
     px = py = DOT_PITCH;
-    colRot = colLabMax > DOT_PITCH - 2;
-    colLabH = colRot ? Math.ceil(colLabMax * 0.866) + 14 : 20;
+    if (!genesOnX) {
+      // the plot's height: the box's, or the grid's with the band at most 30% of it (a snapshot draws the same)
+      slant = groupSlant(DOT_PITCH - 2, Math.max(hAvail, (nr * DOT_PITCH) / (1 - BAND_MAX_FRAC)));
+      colRot = !!slant;
+      colLabH = slant ? slant.h + 2 : 20;
+    } else {
+      colRot = colLabMax > DOT_PITCH - 2;
+      colLabH = colRot ? Math.ceil(colLabMax * 0.866) + 14 : 20;
+    }
     if (bandsOn && genesOnX) bandTop = 26;
     if (bandsOn && !genesOnX) bandRight = Math.ceil(meas(d.bands!.map((b) => b.label), false)) + 24;
   }
   // rotated column labels run down-left from their column: room for the first ones
-  if (colRot) rowLabW = Math.max(rowLabW, Math.ceil(Math.min(colLabMax, mini ? 69 : colLabMax) * 0.5 - px / 2) + 4);
+  if (slant) rowLabW = Math.max(rowLabW, Math.ceil(slant.len * Math.SQRT1_2 - px / 2) + 4);
+  else if (colRot) rowLabW = Math.max(rowLabW, Math.ceil(Math.min(colLabMax, mini ? 69 : colLabMax) * 0.5 - px / 2) + 4);
   const gy = bandTop + (mini ? Math.max(2, Math.ceil(7 - py / 2)) : 6); // room for the first 12 px row label
   const cw = Math.ceil(rowLabW + nc * px + bandRight + (mini ? 8 : 16));
   const ch = Math.ceil(gy + nr * py + colLabH + 4);
-  return { W: Math.max(Math.floor(wAvail), cw), H: Math.max(Math.floor(hAvail), ch), cw, ch, genesOnX, cols, rows, gx: rowLabW, gy, px, py, colRot, colLabH, bandsOn, mini };
+  const groupLab = genesOnX ? {} : slant ? { colSlant: slant.len } : { colCut: px - 2 };
+  return { W: Math.max(Math.floor(wAvail), cw), H: Math.max(Math.floor(hAvail), ch), cw, ch, genesOnX, cols, rows, gx: rowLabW, gy, px, py, colRot, colLabH, bandsOn, mini, ...groupLab };
 }
 
 export interface DotDraw {
@@ -272,7 +301,18 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
   for (let c = 0; c < L.cols.length; c += cstep) {
     lab(L.cols[c], L.genesOnX);
     const x = L.gx + (c + 0.5) * L.px;
-    if (L.colRot) {
+    if (L.colSlant) {
+      // a group at -45°, cut in the middle to the band and to the room left of its column (never "…" alone)
+      const t = cutLabel(ctx, L.cols[c], Math.min(L.colSlant, (x - 2) / Math.SQRT1_2));
+      if (t === '…') continue;
+      ctx.save();
+      ctx.translate(x, ly);
+      ctx.rotate(-Math.PI / 4);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(t, 0, 0);
+      ctx.restore();
+    } else if (L.colRot) {
       ctx.save();
       ctx.translate(x, ly);
       ctx.rotate(-Math.PI / 3);
@@ -283,7 +323,8 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     } else {
       ctx.textAlign = 'center';
       ctx.textBaseline = L.top ? 'bottom' : 'top';
-      ctx.fillText(L.genesOnX ? sh(L.cols[c]) : L.cols[c], x, ly);
+      const t = L.genesOnX ? sh(L.cols[c]) : L.colCut ? cutLabel(ctx, L.cols[c], L.colCut) : L.cols[c];
+      if (t !== '…') ctx.fillText(t, x, ly);
     }
   }
   // bands over the gene blocks (genes from the top N per contrast, grouped by the result's column)
@@ -411,7 +452,8 @@ export function dotTarget(L: DotLayout, x: number, y: number): DotTarget | null 
   // rotated column labels run down-left from the column: map the point back along the label
   if (!L.top && y > L.gy + gh && y < L.gy + gh + L.colLabH + 4) {
     const dy = y - (L.gy + gh + 6);
-    const cc = L.colRot ? Math.floor((x + dy * 0.577 - L.gx) / L.px) : c;
+    // genes at -60° (tan 30°), groups at -45° (tan 45°)
+    const cc = L.colRot ? Math.floor((x + dy * (L.colSlant ? 1 : 0.577) - L.gx) / L.px) : c;
     if (cc >= 0 && cc < L.cols.length) return { kind: L.genesOnX ? 'gene' : 'group', name: L.cols[cc], index: cc };
   }
   return null;

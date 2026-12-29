@@ -8,7 +8,8 @@
      (env.info genes_split): until then the select is off, "Needs sclab 0.5.0.dev62". While a step runs Python is busy:
      the tab keeps what it shows and asks once it is free. Pin: a new view (Genes view: gene, layer, X, Split by, display
      options), or on a tab bound to a view "Same as View 3" until it differs, then Update / New view (as the cell plot).
-     Not built: the SVG export, Focus. -->
+     Touch: a tap shows the tooltip of what is under it (a group's label: its full name) a moment. The chart's accessible
+     description lists the groups ("Groups: …", cutLabel.ts GROUP_LABELS_TEXT). Not built: the SVG export, Focus. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { fmtCount } from '../../nb';
@@ -18,6 +19,7 @@
   import { fmtAxis, inv } from '../../plot/scale';
   import { droppedNote } from '../../plot/scaleText';
   import HoverReadout, { type ReadoutTip } from './HoverReadout.svelte';
+  import { GROUP_LABELS_TEXT, LABEL_TAP_MS } from '../../plot/cutLabel';
   import type { Box } from '../../plot/labelBoxes';
   import { genesModel, genesRequest, genesSvg, genesTheme, splitLegend } from '../../plot/genesFigure';
   import {
@@ -367,6 +369,7 @@
 
   function move(e: PointerEvent) {
     if (!drawn || !cv || !area) return;
+    clearTimeout(tapT);
     const r = cv.getBoundingClientRect();
     const i = hitAt(drawn.m, drawn.G, e.clientX - r.left, e.clientY - r.top);
     const t = i >= 0 ? tipOf(drawn.m, i, tab.x, tab.split, strip, fitName(tab.o.fit)) : null;
@@ -380,11 +383,22 @@
     const { G, Ys } = drawn;
     pointer = { x: tx, y: ty, v: cy >= G.y0 && cy <= G.y1 ? inv(Ys.scale, Ys.V(cy)) : null };
   }
-  function leave() {
+  /** touch: a tap's tooltip stays a moment (no hover on touch; the finger's lift leaves the canvas) */
+  let tapT: ReturnType<typeof setTimeout> | undefined;
+  function leave(e?: PointerEvent) {
+    clearTimeout(tapT);
+    if (e?.pointerType === 'touch' && tip) {
+      tapT = setTimeout(() => leave(), LABEL_TAP_MS);
+      return;
+    }
     hov = -1;
     tip = null;
     pointer = null;
   }
+  $effect(() => () => clearTimeout(tapT));
+  /** the accessible description: the groups by their full names */
+  const groupsText = $derived(okCat ? GROUP_LABELS_TEXT.groups([...new Set(okCat.groups.map((g) => g.group))]) : '');
+  const uid = $props.id();
   // the pointer can rest on the canvas while its chart changes (another tab, a new request, violins to trend): the
   // tooltip described the old marks, so it goes with them
   $effect(() => {
@@ -670,9 +684,10 @@
   <div class="area" bind:this={area}>
     {#if chartOn}
       <div class="axcol"><canvas bind:this={axCv} aria-hidden="true"></canvas></div>
-      <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel}>
-        <canvas bind:this={cv} onpointermove={move} onpointerleave={leave}></canvas>
+      <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel} aria-describedby={groupsText ? `${uid}-groups` : undefined}>
+        <canvas bind:this={cv} onpointermove={move} onpointerdown={(e) => e.pointerType === 'touch' && move(e)} onpointerleave={leave}></canvas>
       </div>
+      {#if groupsText}<span id="{uid}-groups" class="visually-hidden" data-groups-desc>{groupsText}</span>{/if}
       {#if pointer}
         <!-- the y readout (a dashed line to the expression axis, its value there) and the group's or bin's tooltip -->
         <HoverReadout

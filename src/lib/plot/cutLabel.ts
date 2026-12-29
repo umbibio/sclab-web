@@ -80,3 +80,16 @@ export function slantOf(ctx: Measure, labels: readonly string[], room: number, p
   const len = Math.min(wide, cap);
   return { len, h: Math.ceil(len * Math.SQRT1_2) + 12 };
 }
+
+// ---------------------------------------------------------------- access (HANDOFF "Group labels …": Access)
+
+/** Group names the plot's accessible description lists at most; the rest are counted. */
+export const GROUPS_LISTED = 50;
+/** A tapped label's full name stays this long (ms; touch has no hover). */
+export const LABEL_TAP_MS = 2500;
+
+export const GROUP_LABELS_TEXT = {
+  /** the plot's accessible description: "Groups: a, b, c", past GROUPS_LISTED "… and 12 more"; '' without groups */
+  groups: (names: readonly string[]) =>
+    names.length ? `Groups: ${names.slice(0, GROUPS_LISTED).join(', ')}${names.length > GROUPS_LISTED ? ` and ${(names.length - GROUPS_LISTED).toLocaleString('en-US')} more` : ''}` : '',
+};

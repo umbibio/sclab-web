@@ -9,7 +9,8 @@
      cell plot's card (barcode, then `pointRows`: the group, the value, the color); split violins: the sub-group
      under the pointer (group, level with its swatch, n, median). While a range is dragged: the line
      and pill only. Touch:
-     press and hold 400 ms shows the same, release hides it. -->
+     press and hold 400 ms shows the same, release hides it; a tap on a group's label shows its full name a moment.
+     Grouped, the canvas's accessible description lists the groups ("Groups: …", cutLabel.ts GROUP_LABELS_TEXT). -->
 <script lang="ts">
   import { selMode } from '../../state/selMode.svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -21,6 +22,7 @@
   import HoverReadout, { type Pill, type ReadoutRow, type ReadoutTip } from './HoverReadout.svelte';
   import type { SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf } from '../../plot/selKeys';
+  import { GROUP_LABELS_TEXT, LABEL_TAP_MS } from '../../plot/cutLabel';
 
   let {
     input,
@@ -98,6 +100,10 @@
   let holdT: ReturnType<typeof setTimeout> | undefined;
   /** a touch held: the readout follows the finger until it lifts */
   let inspecting = $state(false);
+  /** touch: a tapped group label's full name, shown a moment (no hover on touch) */
+  let tapped = $state<{ x: number; y: number; text: string } | null>(null);
+  let tapT: ReturnType<typeof setTimeout> | undefined;
+  const uid = $props.id();
 
   $effect(() => {
     if (!wrap) return;
@@ -149,7 +155,8 @@
   function down(e: PointerEvent) {
     if (!geo || e.button !== 0) return;
     const p = local(e);
-    const code = oncat ? groupAt(geo, p.x, p.y) : null;
+    // a label: a click picks its group; a tap names it too (touch, with or without picking)
+    const code = oncat || e.pointerType === 'touch' ? groupAt(geo, p.x, p.y) : null;
     if (code != null) {
       press = { code, x: p.x, y: p.y };
       e.preventDefault();
@@ -206,11 +213,25 @@
     if (e.type !== 'pointerup') return;
     if (c && geo) {
       const p = local(e);
-      if (Math.hypot(p.x - c.x, p.y - c.y) < MOD_MOVE_PX && groupAt(geo, p.x, p.y) === c.code) oncat?.(c.code, opOf(e, undefined, selMode.mode));
+      if (Math.hypot(p.x - c.x, p.y - c.y) < MOD_MOVE_PX && groupAt(geo, p.x, p.y) === c.code) {
+        if (e.pointerType === 'touch') showName(c.code, p);
+        oncat?.(c.code, opOf(e, undefined, selMode.mode));
+      }
       return;
     }
     if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b), opOf(e, undefined, selMode.mode));
   }
+
+  /** touch: group `code`'s full name at `p` for LABEL_TAP_MS */
+  function showName(code: number, p: { x: number; y: number }) {
+    clearTimeout(tapT);
+    tapped = { ...p, text: input.group?.categories[code] ?? String(code) };
+    tapT = setTimeout(() => (tapped = null), LABEL_TAP_MS);
+  }
+  $effect(() => () => clearTimeout(tapT));
+
+  /** the accessible description: the groups drawn (every group of the model), by their full names */
+  const groupsText = $derived(model?.groups ? GROUP_LABELS_TEXT.groups(model.groups.map((g) => input.group?.categories[g.code] ?? String(g.code))) : '');
 
   // ---------------------------------------------------------------- the readout
 
@@ -289,6 +310,7 @@
   <canvas
     bind:this={cv}
     aria-label={label}
+    aria-describedby={groupsText ? `${uid}-groups` : undefined}
     class:sel={!!onrange}
     class:pick={overCat}
     title={overCat && tip ? tip : undefined}
@@ -309,7 +331,10 @@
   {/if}
   {#if readout}
     <HoverReadout w={Math.max(w, 1)} h={Math.max(ch, 1)} {pointer} lines={readout.lines} pills={readout.pills} tip={readout.tip} />
+  {:else if tapped}
+    <HoverReadout w={Math.max(w, 1)} h={Math.max(ch, 1)} pointer={tapped} lines={[]} pills={[]} tip={{ line: tapped.text }} />
   {/if}
+  {#if groupsText}<span id="{uid}-groups" class="visually-hidden" data-groups-desc>{groupsText}</span>{/if}
 </div>
 
 <style>

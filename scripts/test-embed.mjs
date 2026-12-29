@@ -1417,4 +1417,29 @@ function hostScript(code) {
   delete globalThis.cancelAnimationFrame;
 }
 
+// group labels (HANDOFF "Group labels …": Access): the figure's accessible description lists the groups in full (50,
+// then "and 12 more"); a dot plot's group label names its group (hover, and a tap: the same tooltip)
+{
+  const T = E.EMBED_TEXT;
+  eq(T.groupNames(['a', 'b c']), 'Groups: a, b c', 'description: the names in full');
+  const many = Array.from({ length: 62 }, (_, i) => `group_${i}`);
+  eq(T.groupNames(many), `Groups: ${many.slice(0, 50).join(', ')} and 12 more`, 'description: 50 names, then "and 12 more"');
+  eq(T.groupNames([]), '', 'description: none without groups');
+  const groups = ['gametocyte_STAGE_HR1', 'gametocyte_STAGE_HR2', '<b>x</b>'];
+  const data = { genes: ['G1', 'G2'], bands: null, groupby: 'stage', groups, n_cells: [], mean: new Float32Array(6).fill(1), fraction: new Float32Array(6).fill(0.5), values: 'layer' };
+  const d = E.dotsData(data);
+  eq(E.groupNamesOf(null, null, d), groups, "the dot plot's groups");
+  eq(E.groupNamesOf(null, { res: { groups: [{ group: 'a' }, { group: 'a' }, { group: 'b' }] } }, null), ['a', 'b'], 'Violins by group: each group once (split)');
+  eq(E.groupNamesOf(null, { res: { bins: {} } }, null), [], 'Trend: no groups');
+  const body = E.render(E.EmbedPlot, { props: { dots: d, label: 'Plot · Dot plot' } }).body;
+  const m = body.match(/aria-describedby="([^"]+)"[^>]*>\s*(?:<!--[^>]*-->)?\s*<span id="([^"]+)" class="vh[^"]*" data-groups-desc[^>]*>([^<]*)</);
+  ok(m && m[1] === m[2], 'the figure names its description (aria-describedby)');
+  eq(m?.[3], 'Groups: gametocyte_STAGE_HR1, gametocyte_STAGE_HR2, &lt;b>x&lt;/b>', 'the description: text, escaped');
+  const ctx = { font: '', measureText: (t) => ({ width: String(t).length * 7 }) };
+  const L = E.dotsLayout(ctx, d, 400, 300, { mono: 'm', font: 'f' });
+  eq(E.dotsLabel(L, 4, L.gy + 1.5 * L.py), groups[1], "a group's label: its full name");
+  eq(E.dotsLabel(L, L.gx + L.px / 2, L.gy + L.py / 2), null, 'a cell: not a label');
+  console.log('ok group labels: the description, a dot plot label names its group');
+}
+
 console.log(`test-embed: ${n} checks passed`);
