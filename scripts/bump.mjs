@@ -4,7 +4,9 @@
 //   npm run bump -- minor     0.1.0-dev.3 -> 0.2.0-dev.0   (also: patch, major)
 //   npm run bump -- release   0.1.0-dev.3 -> 0.1.0
 //
-// Needs a clean tree. Commits package.json, package-lock.json and src/py/sclab_web/_version.py ("Bump version: A → B") and makes an annotated tag
+// CHANGELOG.md: the "## Unreleased" section becomes "## B · YYYY-MM-DD" and a new empty one goes on top. An empty
+// Unreleased section stops the bump (CHANGELOG_EMPTY_OK=1 to bump anyway).
+// Needs a clean tree. Commits package.json, package-lock.json, CHANGELOG.md and src/py/sclab_web/_version.py ("Bump version: A → B") and makes an annotated tag
 // vB (BUMP_TRAILER: extra commit message lines); pushing stays manual: git push origin main vB
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -37,6 +39,18 @@ if (run('git', ['status', '--porcelain', '--untracked-files=no'])) throw new Err
 const tag = `v${to}`;
 if (run('git', ['tag', '-l', tag])) throw new Error(`tag ${tag} exists`);
 
+const clPath = join(root, 'CHANGELOG.md');
+const cl = readFileSync(clPath, 'utf8');
+const head = '\n## Unreleased\n';
+const at = cl.indexOf(head);
+if (at < 0) throw new Error('CHANGELOG.md has no "## Unreleased" section');
+const rest = cl.slice(at + head.length);
+const next = rest.search(/^## /m);
+const body = (next < 0 ? rest : rest.slice(0, next)).trim();
+if (!body && process.env.CHANGELOG_EMPTY_OK !== '1') throw new Error('CHANGELOG.md: Unreleased is empty (CHANGELOG_EMPTY_OK=1 to bump anyway)');
+const date = new Date().toISOString().slice(0, 10);
+writeFileSync(clPath, `${cl.slice(0, at)}${head}\n## ${to} · ${date}\n${rest}`);
+
 run('npm', ['version', to, '--no-git-tag-version']);
 // the PyPI package's version (PEP 440: 0.1.0-dev.18 -> 0.1.0.dev18), read by hatch and by sclab_web.kernel.hello
 const pep440 = to.replace(/-dev\.(\d+)$/, '.dev$1');
@@ -44,7 +58,7 @@ writeFileSync(
   join(root, 'src/py/sclab_web/_version.py'),
   `"""The package version: package.json's, in PEP 440 form. Written by scripts/bump.mjs; tests/py checks it."""\n\n__version__ = "${pep440}"\n# the same version as npm semver, what the web app (__APP_VERSION__) compares with\nNPM_VERSION = "${to}"\n`,
 );
-run('git', ['add', 'package.json', 'package-lock.json', 'src/py/sclab_web/_version.py']);
+run('git', ['add', 'package.json', 'package-lock.json', 'CHANGELOG.md', 'src/py/sclab_web/_version.py']);
 // BUMP_TRAILER: extra lines for the commit message (e.g. Co-Authored-By)
 const trailer = process.env.BUMP_TRAILER ? `\n\n${process.env.BUMP_TRAILER}` : '';
 run('git', ['commit', '-q', '-m', `Bump version: ${from} → ${to}${trailer}`]);
