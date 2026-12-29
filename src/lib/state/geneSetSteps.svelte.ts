@@ -131,6 +131,11 @@ class GeneSetsUi {
     this.sel[key] = { ...(this.sel[key] ?? {}), [id]: !this.ticked(key, id) };
     this.apply(key);
   }
+  /** All / None of a group: one change */
+  setMany(key: string, ids: string[], on: boolean) {
+    this.sel[key] = { ...(this.sel[key] ?? {}), ...Object.fromEntries(ids.map((id) => [id, on])) };
+    this.apply(key);
+  }
   setGenome(key: string, on: boolean) {
     this.genome[key] = on;
     this.apply(key);
@@ -409,7 +414,10 @@ class EnrichUi {
     return this.contrastOptions(key).filter((c) => !off[c]);
   }
   toggleContrast(key: string, c: string) {
-    const off = { ...this.of(key).off, [c]: !this.of(key).off[c] };
+    this.setContrasts(key, [c], !!this.of(key).off[c]);
+  }
+  setContrasts(key: string, ids: string[], ticked: boolean) {
+    const off = { ...this.of(key).off, ...Object.fromEntries(ids.map((c) => [c, !ticked])) };
     this.put(key, { off });
     const on = this.contrastsOn(key);
     // all: sclab's () (every contrast); none: Run's reason, sclab keeps the last
@@ -427,6 +435,13 @@ class EnrichUi {
   toggleList(key: string, id: string) {
     if (id.startsWith(TAG_PREFIX)) return void this.toggleTag(key, id.slice(TAG_PREFIX.length));
     this.put(key, { lists: { ...this.of(key).lists, [id]: !this.of(key).lists[id] } });
+    this.applyLists(key);
+  }
+  /** All / None of one group: the gene tags go their own way (their genes are read) */
+  setLists(key: string, ids: string[], on: boolean) {
+    const sets = ids.filter((id) => !id.startsWith(TAG_PREFIX));
+    for (const id of ids) if (id.startsWith(TAG_PREFIX) && id.slice(TAG_PREFIX.length) in this.of(key).tags !== on) void this.toggleTag(key, id.slice(TAG_PREFIX.length));
+    this.put(key, { lists: { ...this.of(key).lists, ...Object.fromEntries(sets.map((id) => [id, on])) } });
     this.applyLists(key);
   }
   /** the dataset's gene tags as Lists rows: "Periodic genes" · "412 genes" */
@@ -546,9 +561,11 @@ class EnrichUi {
       .filter((c) => this.collOn(key, c));
   }
   toggleColl(key: string, c: CollOption) {
+    this.setColls(key, [c.id], !this.collOn(key, c));
+  }
+  setColls(key: string, ids: string[], on: boolean) {
     const all = this.collections(refContext()).flatMap((g) => g.items);
-    const sel = Object.fromEntries(all.map((x) => [x.id, this.collOn(key, x)]));
-    sel[c.id] = !sel[c.id];
+    const sel = Object.fromEntries(all.map((x) => [x.id, ids.includes(x.id) ? on : this.collOn(key, x)]));
     this.put(key, { coll: sel });
     void this.applyColl(key);
   }

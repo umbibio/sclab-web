@@ -7,13 +7,17 @@
      with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). Glossary terms in the
      label are underlined inside a panel's glossary scope (StepPanel; GlossaryText). A Choice's option a queued or running
      step will write (the step queue's `promised`: value → that step's label) joins the options with a clock and the muted
-     suffix "· after PCA" (a native select's option: "◷ X_pca · after PCA"); it can be chosen like any other. -->
+     suffix "· after PCA" (a native select's option: "◷ X_pca · after PCA"); it can be chosen like any other.
+     A multi-choice group of 4 or more has "3 of 12" after its label and "All · None" at the line's right (an option in
+     `offOptions` keeps its state). -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
   import Icon from '../Icon.svelte';
   import GlossaryText from '../common/GlossaryText.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
+  import { CHECK_ALL_FROM, CHECK_ALL_TEXT, setAll } from '../../checkAll';
+  import AllNone from './AllNone.svelte';
 
   let {
     step,
@@ -94,6 +98,13 @@
     const rest = arr.filter((x) => !same(x, v));
     onchange(on ? [...rest, v] : rest);
   }
+  const offWhy = (v: unknown) => (typeof v === 'string' ? offOptions[v] : undefined);
+  /** the checkbox group's options as they stand, in option order */
+  const checks = $derived(multiple ? options.map(([, v]) => ({ on: arr.some((x) => same(x, v)), disabled: dis || !!offWhy(v) })) : []);
+  function setAllOpts(on: boolean) {
+    const next = setAll(checks, on);
+    onchange(options.filter((_, i) => next[i]).map(([, v]) => v));
+  }
   const range = $derived(Array.isArray(value) && value.length === 2 ? (value as [number | null, number | null]) : [null, null]);
 </script>
 
@@ -107,6 +118,9 @@
             <GlossaryText text={label} />
             {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
           </span>
+          {#if checks.length >= CHECK_ALL_FROM}
+            <span class="count sc-num">{CHECK_ALL_TEXT.count(checks.filter((c) => c.on).length, checks.length)}</span>
+          {/if}
         {:else}
           <label for={uid} class="lbl">
             <GlossaryText text={label} />
@@ -114,6 +128,7 @@
           </label>
         {/if}
         {#if reset}{@render resetBtn(reset)}{/if}
+        {#if multiple && checks.length >= CHECK_ALL_FROM}<AllNone {label} {checks} onset={setAllOpts} />{/if}
       </div>
     {/if}
 
@@ -195,8 +210,9 @@
         {#each options as [l, v] (l)}
           {@const on = arr.some((x) => same(x, v))}
           {@const by = after(v)}
-          <label data-sc="chip" class="chip {kind}" class:on data-promised={by ? '' : undefined}>
-            <input type="checkbox" name={uid} value={l} checked={on} disabled={dis} onchange={(e) => toggleOpt(v, e.currentTarget.checked)} />
+          {@const why = offWhy(v)}
+          <label data-sc="chip" class="chip {why ? 'disabled' : kind}" class:on data-promised={by ? '' : undefined} title={why}>
+            <input type="checkbox" name={uid} value={l} checked={on} disabled={dis || !!why} onchange={(e) => toggleOpt(v, e.currentTarget.checked)} />
             {#if by}<Icon name="clock" size={12} />{/if}
             {l}
             {#if by}<span class="after">{QUEUE_TEXT.promised(by)}</span>{/if}
@@ -306,6 +322,11 @@
     gap: var(--sc-s-1);
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink-2);
+  }
+  .count {
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
   }
   .help {
     display: inline-flex;

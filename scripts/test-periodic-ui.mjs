@@ -307,6 +307,15 @@ eq(
 enrichUi.toggleList('enrich', 'tag:periodic');
 await until(() => enrichUi.st.enrich?.tags.periodic?.length === 3, 'the tag’s genes');
 ok(enrichUi.tagRows('enrich')[1].on, 'ticked');
+// All · None on the Tags group (the tag with no genes is left out by CheckGroups)
+const tagIds = enrichUi.tagRows('enrich').filter((r) => r.n).map((r) => r.id);
+const ticks = () => enrichUi.tagRows('enrich').map((r) => r.on);
+enrichUi.setLists('enrich', tagIds, true);
+await until(() => enrichUi.st.enrich?.tags.highly_variable?.length === 3, 'All reads the other tag');
+eq(ticks(), [true, true, false], 'All ticks the tags');
+enrichUi.setLists('enrich', tagIds, false);
+eq(ticks(), [false, false, false], 'None unticks them');
+eq(Object.keys(enrichUi.of('enrich').lists), [], 'no tag among the lists');
 
 console.log(`test-periodic-ui: ${n} checks passed`);
 process.exit(0);

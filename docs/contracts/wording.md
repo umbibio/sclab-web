@@ -167,3 +167,16 @@ periodic-genes.md.
 | Enrichment › Lists | group `Tags` |
 | Columns panel (Genes) | `gene tag` · `Written by Periodic genes` |
 | Terms | the §0 rows: glossary.md |
+
+## All · None
+
+A checkbox group's label line: a multi-choice field (`ParamField`), each group's heading in the Gene sets and
+Enrichment checklists (`CheckGroups`; a group without a head uses the field's label), and Guided Pseudotime's
+`Categories`, `Fit categories` and `Start categories`. Shown from 4 options; the texts
+are `CHECK_ALL_TEXT` in `src/lib/checkAll.ts`.
+
+| Where | Text |
+| --- | --- |
+| right after the label, disabled options counted too | `3 of 12` |
+| at the line's right, two buttons (the `·` is text); off when it would change nothing (`aria-disabled`, still focusable) | `All` · `None` |
+| their accessible names | `Select all <label>` · `Clear <label>` |
