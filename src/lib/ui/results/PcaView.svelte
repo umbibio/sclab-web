@@ -71,6 +71,7 @@
     gap: var(--sc-s-3);
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-3);
   }
   .left {
@@ -92,6 +93,7 @@
   .pca.compact {
     flex-direction: column;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .compact .left,
   .compact .right {
