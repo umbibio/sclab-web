@@ -65,7 +65,7 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding-top: 96px;
+    padding-top: calc(var(--sc-s-12) * 2);
     box-sizing: border-box;
     background: var(--sc-scrim);
   }
