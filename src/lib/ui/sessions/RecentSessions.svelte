@@ -1,6 +1,6 @@
 <!-- The start page's "Recent sessions" (docs/contracts/sessions.md; spec §4): the card between Selected data and Stored
      datasets, most recently used first, up to 5. Two lines a row: the name (the marker slot after it, empty in phase 1),
-     Resume and ⋯ (Rename · Delete…) on the right; muted "8,057 × 18,210 · UMAP · Dec 28" and an amber tag when the front
+     Resume then ⋯ (Rename · Delete…, always shown, muted) on the right; muted "8,057 × 18,210 · UMAP · Dec 28" and an amber tag when the front
      dataset has one. The whole row resumes. Resuming: line 2 "Loading · 40 of 120 MB", no Resume. A failure: line 2 its
      text (danger), its actions in Resume's place. Bands at the top: the folder's, then the storage hint. Footer "All 12
      sessions →" or "Sessions →": Datasets › Sessions. No sessions: no card. -->
@@ -114,7 +114,14 @@
             {/if}
             {#if !busy}
               <span class="acts" data-session-menu>
-                <!-- ⋯ before Resume: Resume ends at the card's inner edge, with or without hover -->
+                {#if fail}
+                  {#each fail.actions as a, i (a.label)}
+                    <button type="button" class="btn btn-sm" data-sc={a.kind === 'primary' ? 'btn-primary' : 'btn-secondary'} data-session-fail-act={i === 0 ? rec.id : undefined} onclick={(e) => (e.stopPropagation(), a.run())}>{a.label}</button>
+                  {/each}
+                {:else}
+                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-session-act="resume" disabled={!!off} title={off || undefined} onclick={(e) => (e.stopPropagation(), resume(rec))}>{T.resume}</button>
+                {/if}
+                <!-- Resume first, ⋯ always shown at the card's inner edge (muted; findable on touch) -->
                 <span class="rel">
                   <button type="button" class="more" data-sc="btn-icon" data-session-more={rec.id} aria-label={T.actionsFor(rec.name)} title={T.actionsFor(rec.name)} aria-haspopup="menu" aria-expanded={sessions.menu === rec.id} onclick={(e) => toggle(e, rec.id)}>
                     <Icon name="ellipsis" size={16} />
@@ -126,13 +133,6 @@
                     </div>
                   {/if}
                 </span>
-                {#if fail}
-                  {#each fail.actions as a, i (a.label)}
-                    <button type="button" class="btn btn-sm" data-sc={a.kind === 'primary' ? 'btn-primary' : 'btn-secondary'} data-session-fail-act={i === 0 ? rec.id : undefined} onclick={(e) => (e.stopPropagation(), a.run())}>{a.label}</button>
-                  {/each}
-                {:else}
-                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-session-act="resume" disabled={!!off} title={off || undefined} onclick={(e) => (e.stopPropagation(), resume(rec))}>{T.resume}</button>
-                {/if}
               </span>
             {/if}
           </div>
@@ -256,19 +256,11 @@
     border: 0;
     border-radius: var(--sc-r-sm);
     background: transparent;
-    color: var(--sc-ink-2);
+    color: var(--sc-faint);
     cursor: pointer;
-    opacity: 0;
   }
-  .row:hover .more,
-  .row:focus-within .more,
   .row.menu-open .more {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    .more {
-      opacity: 1;
-    }
+    color: var(--sc-ink);
   }
   .more:hover {
     background: var(--sc-surface-2);
