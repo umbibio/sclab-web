@@ -421,7 +421,10 @@ def profile(adata, gene: str) -> dict:
 
     e = _need(adata)
     p = e["params"]
-    i = adata.var_names.get_loc(gene)
+    at = np.flatnonzero(adata.var_names == gene)  # a duplicated name: the first
+    if not at.size:
+        raise LookupError(f"gene '{gene}' missing")
+    i = int(at[0])
     tmin, tmax, period = float(p["tmin"]), float(p["tmax"]), float(p["period"])
     values = adata.varm["profile"]
     fitted = adata.varm["cosinor_fit"]
