@@ -8,8 +8,11 @@
 // or Edge on a computer); elsewhere a muted line says so.
 import { pageProfile } from '../backend';
 import { sizeText } from '../memory';
-import { listFolderCopies } from '../storage/folderCopies';
-import { itemsIn, moveItem, MoveError, type MoveItem } from '../storage/moves';
+import { fmtSize } from '../nb';
+import { folderCopyFile, listFolderCopies, listFolderCopiesAll } from '../storage/folderCopies';
+import { FileLibrary, opfsDir } from '../storage/library';
+import { storageLock } from '../storage/lock';
+import { itemsIn, moveItem, MoveError, type MoveItem, type MoveNote } from '../storage/moves';
 import { openSclab, readMarker, StorageRoot, type Place } from '../storage/place';
 import type { StoredCopy } from '../storage/copies';
 import { runtime } from './runtime.svelte';
@@ -50,6 +53,7 @@ export const PLACE_TEXT = {
   allow: 'Allow access',
   notConnected: 'Not connected',
   notSaved: (folder: string) => `Not saved · ${folder} isn't allowed`,
+  notSavedGone: (folder: string) => `Not saved · ${folder} isn't found · moved or deleted`,
   denied: (folder: string) => `Access to ${folder} was denied`,
   notFound: (folder: string) => `${folder} isn't found · moved or deleted`,
   chooseFolder: 'Choose folder…',
@@ -64,8 +68,26 @@ export const PLACE_TEXT = {
   changed: 'Changed outside sclab',
   retry: 'Retry',
   stop: 'Stop',
+  /** the end of a stored row's second line when both places hold data: "· in this browser" */
+  rowInBrowser: 'in this browser',
+  rowInFolder: (folder: string) => `in ${folder}`,
+  movingFiles: (name: string) => `Moving files · ${name}`,
+  movingRestore: 'Moving restore points',
+  /** a file dropped in the folder by hand: copied, left there */
+  leftIn: (name: string, where: string) => `${name} left in ${where}`,
+  /** invented: the other place holds another copy of the same dataset (both kept) */
+  differs: (name: string, where: string, other: string) => `${name} left in ${where} · another copy in ${other}`,
+  thisBrowser: 'this browser',
+  savingRestore: (size: string) => `Saving restore point · ${size}`,
+  restoreFailed: (reason: string) => `Restore point not saved · ${reason}`,
+  storedCopy: 'Stored copy',
+  deleteStored: 'Delete stored copy',
+  deleteStoredTitle: (name: string) => `Delete the stored copy of ${name}?`,
 };
 const T = PLACE_TEXT;
+
+/** A stored size: "28 B", "24 KB" under 1 MB (sizeText's "0 MB" says nothing there), else sizeText's. */
+export const placeSize = (bytes: number) => (bytes < 1e6 ? fmtSize(Math.max(0, Math.round(bytes))) : sizeText(bytes));
 
 /** 'granted': readable; 'prompt': Chrome needs a click to allow it again; 'denied': refused; 'not-found': moved or
  *  deleted. */
@@ -139,13 +161,16 @@ async function requestAccess(h: FileSystemDirectoryHandle): Promise<PermissionSt
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-/** A move: its items, how far it got, Stop asked. */
+/** A move: its items, how far it got (datasets: the counts say datasets; files and restore points move along). */
 interface Moving {
   to: Place;
   mode: 'copy' | 'move';
   items: MoveItem[];
   /** items done */
   done: number;
+  /** datasets done, of `datasets` */
+  doneDatasets: number;
+  datasets: number;
 }
 
 class StoragePlace {
@@ -167,8 +192,15 @@ class StoragePlace {
   moving = $state.raw<Moving | null>(null);
   /** the item moving and its bytes done */
   movingNow = $state.raw<{ item: MoveItem; done: number } | null>(null);
-  /** a move that stopped on a failure: "Moved 2 of 4 · the disk is full" and Retry */
-  failure = $state.raw<{ text: string; retry: () => Promise<unknown> } | null>(null);
+  /** a move that stopped on a failure: "Moved 2 of 4 · the disk is full" and Retry; a restore point not saved (Retry
+   *  null: nothing to retry now) */
+  failure = $state.raw<{ text: string; retry: (() => Promise<unknown>) | null } | null>(null);
+  /** what the last move left as it was ("<name> left in <folder>"), under the strip until the next move */
+  notes = $state.raw<string[]>([]);
+  /** a restore point being written to the folder for over 2 s: the strip's text */
+  saving = $state('');
+  /** the folder's files that can't be read (a record or a files.json entry): "<name> couldn't be read" */
+  unreadable = $state.raw<string[]>([]);
   /** the page's root (listing, moves); the worker has its own */
   readonly root = new StorageRoot();
   /** where the folder is kept between visits (tests: another) */
@@ -362,11 +394,12 @@ class StoragePlace {
     return this.allow();
   }
 
-  /** Save while the folder is active: allowed in this click, else the toast and false (nothing saved). */
-  async ensureSave(): Promise<boolean> {
-    if (this.active !== 'folder' || !this.saved || !this.shown) return true;
+  /** Save into `place` (a copy's own place, else the active one): the folder allowed in this click, else the toast and
+   *  false (nothing saved). A folder copy asks even when browser storage is active; a folder not found refuses. */
+  async ensureSave(place: Place = this.active): Promise<boolean> {
+    if (place !== 'folder' || !this.saved || !this.shown) return true;
     if (await this.ensure('folder')) return true;
-    toasts.push('warning', T.notSaved(this.name));
+    toasts.push('warning', this.access === 'not-found' ? T.notSavedGone(this.name) : T.notSaved(this.name));
     return false;
   }
 
@@ -378,16 +411,40 @@ class StoragePlace {
 
   // ------------------------------------------------------------ the folder's copies
 
-  /** The folder's dataset copies (none while it isn't readable: its state goes to `access`). */
+  /** The folder's dataset copies (none while it isn't readable: its state goes to `access`). A file that can't be read
+   *  (its record, a files.json entry) is skipped and named in `unreadable`; only the folder itself gone or not allowed
+   *  changes its state. */
   async folderCopies(): Promise<StoredCopy[]> {
     if (!this.granted || !this.shown) return [];
+    let out: StoredCopy[];
     try {
-      return await listFolderCopies(await this.root.dir('datasets', 'folder', true));
+      const { copies, bad } = await listFolderCopiesAll(await this.root.dir('datasets', 'folder', true));
+      const lib = new FileLibrary(opfsDir(await this.root.libRoot('folder')), (sha, n) => `/files/${sha}/${n}`, undefined, 'flat');
+      await lib.list().catch(() => []);
+      this.unreadable = [...bad, ...lib.unreadable];
+      out = copies;
     } catch (e) {
-      const n = (e as { name?: string; type?: string })?.name ?? (e as { type?: string })?.type;
-      this.access = n === 'NotAllowedError' || n === 'SecurityError' ? 'prompt' : 'not-found';
+      const x = e as { name?: string; type?: string };
+      const n = x?.name ?? x?.type;
+      if (n === 'NotAllowedError' || n === 'SecurityError') this.access = 'prompt';
+      else if (n === 'NotFoundError' || n === 'FolderLost') this.access = 'not-found';
+      else {
+        console.warn('storage folder: not read', e);
+        return [];
+      }
       this.push();
       return [];
+    }
+    return out;
+  }
+
+  /** A file dropped in the folder by hand (copy `id`), to open as a file is; null: not readable now. */
+  async droppedFile(id: string): Promise<File | null> {
+    if (!this.granted) return null;
+    try {
+      return await folderCopyFile(await this.root.dir('datasets', 'folder'), id);
+    } catch {
+      return null;
     }
   }
 
@@ -412,7 +469,8 @@ class StoragePlace {
     return this.run(items, from, to, mode, () => this.moveAll(to, mode));
   }
 
-  /** One dataset copy to the other place (an entry's Storage tab: Move to folder · Move to browser). */
+  /** One dataset copy to the other place (an entry's Storage tab: Move to folder · Move to browser): the copy in the
+   *  row's place (`to`'s other). */
   async moveCopy(id: string, to: Place): Promise<boolean> {
     if (to === 'folder' && !(await this.ensure('folder'))) return false;
     const from: Place = to === 'folder' ? 'browser' : 'folder';
@@ -427,7 +485,7 @@ class StoragePlace {
       const e = await navigator.storage?.estimate?.();
       if (e?.quota == null || e.usage == null) return '';
       const free = Math.max(0, e.quota - e.usage);
-      return free < bytes * 1.1 ? T.noRoom(sizeText(bytes), sizeText(free)) : '';
+      return free < bytes * 1.1 ? T.noRoom(placeSize(bytes), placeSize(free)) : '';
     } catch {
       return '';
     }
@@ -436,6 +494,7 @@ class StoragePlace {
   private async run(items: MoveItem[], from: Place, to: Place, mode: 'copy' | 'move', retry: () => Promise<unknown>): Promise<boolean> {
     if (this.moving) return false;
     this.failure = null;
+    this.notes = [];
     if (!items.length) return true;
     if (to === 'browser') {
       const no = await this.roomFor(items.reduce((s, i) => s + i.bytes, 0));
@@ -444,32 +503,50 @@ class StoragePlace {
         return false;
       }
     }
-    const m: Moving = { to, mode, items, done: 0 };
+    const datasets = items.filter((i) => i.kind === 'dataset').length;
+    const m: Moving = { to, mode, items, done: 0, doneDatasets: 0, datasets };
     this.stopReq = false;
     this.moving = m;
+    this.movingNow = { item: items[0], done: 0 };
+    const notes: string[] = [];
     try {
-      for (const it of items) {
-        if (this.stopReq) {
-          toasts.push('info', T.stopped(m.done, items.length));
-          return false;
+      // one writer of stored data: Python's storage calls wait for the move, the move for a save under way
+      return await storageLock.exclusive(async () => {
+        for (const it of items) {
+          if (this.stopReq) {
+            toasts.push('info', T.stopped(m.doneDatasets, datasets));
+            return false;
+          }
+          this.movingNow = { item: it, done: 0 };
+          let note: MoveNote | null;
+          try {
+            note = await moveItem(this.root, it, from, to, mode, (done) => (this.movingNow = { item: it, done }));
+          } catch (e) {
+            this.fail(m.doneDatasets, datasets, e, retry, it);
+            return false;
+          }
+          if (note) notes.push(this.noteText(note, from, to));
+          m.done++;
+          if (it.kind === 'dataset') m.doneDatasets++;
+          this.moving = { ...m };
         }
-        this.movingNow = { item: it, done: 0 };
-        try {
-          await moveItem(this.root, it, from, to, mode, (done) => (this.movingNow = { item: it, done }));
-        } catch (e) {
-          this.fail(m.done, items.length, e, retry, it);
-          return false;
-        }
-        m.done++;
-        this.moving = { ...m };
-      }
-      return true;
+        return true;
+      });
     } finally {
+      this.notes = notes;
       this.moving = null;
       this.movingNow = null;
       this.push(); // the worker opens its Files library again
       this.changed();
     }
+  }
+
+  private where(place: Place): string {
+    return place === 'folder' ? this.name : T.thisBrowser;
+  }
+
+  private noteText(n: MoveNote, from: Place, to: Place): string {
+    return n.kind === 'adopted' ? T.leftIn(n.name, this.where(from)) : T.differs(n.name, this.where(from), this.where(to));
   }
 
   private fail(done: number, n: number, e: unknown, retry: () => Promise<unknown>, it?: MoveItem) {
@@ -488,12 +565,21 @@ class StoragePlace {
   }
   private stopReq = false;
 
-  /** The strip's text ('' none). */
+  /** The strip's text ('' none): a dataset "Moving 2 of 4 · pbmc · 1.2 GB" (datasets counted), a file "Moving files ·
+   *  labels.csv", a restore point "Moving restore points"; a slow restore point "Saving restore point · 1.2 GB". */
   get strip(): string {
     const m = this.moving;
     const now = this.movingNow;
-    if (!m || !now) return '';
-    return T.moving(m.done + 1, m.items.length, now.item.name, sizeText(now.item.bytes));
+    if (!m || !now) return this.saving;
+    const it = now.item;
+    if (it.kind === 'file') return T.movingFiles(it.name);
+    if (it.kind !== 'dataset') return T.movingRestore;
+    return T.moving(m.doneDatasets + 1, m.datasets, it.name, placeSize(it.bytes));
+  }
+
+  /** Stop shows (a move; a restore point being saved has none). */
+  get stoppable(): boolean {
+    return !!this.moving;
   }
 
   /** The strip's share done (0–1). */
@@ -504,6 +590,27 @@ class StoragePlace {
     const total = m.items.reduce((s, i) => s + i.bytes, 0) || 1;
     const before = m.items.slice(0, m.done).reduce((s, i) => s + i.bytes, 0);
     return Math.min(1, (before + now.done) / total);
+  }
+
+  /** A restore point being written into the folder (steps.svelte.ts): over 2 s, the strip "Saving restore point ·
+   *  1.2 GB" until it ends; a failure: "Restore point not saved · <reason>" with Retry (`retry`: null when there is
+   *  nothing to retry any more). */
+  async restorePoint<T>(bytes: number | null, save: () => Promise<T>, retry: (() => Promise<unknown>) | null, ms = 2000): Promise<T> {
+    if (this.active !== 'folder' || !this.saved || !this.shown) return save();
+    const timer = setTimeout(() => (this.saving = bytes ? T.savingRestore(placeSize(bytes)) : T.savingRestore('…')), ms);
+    try {
+      const out = await save();
+      if (this.failure?.text.startsWith('Restore point not saved')) this.failure = null;
+      return out;
+    } catch (e) {
+      const x = e as { message?: string; type?: string };
+      const reason = x?.type === 'FolderLost' || x?.type === 'DiskFull' ? String(x.message) : String(x?.message ?? e);
+      this.failure = { text: T.restoreFailed(reason), retry: retry ? () => ((this.failure = null), retry()) : null };
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      this.saving = '';
+    }
   }
 
   // ------------------------------------------------------------ stop using the folder
@@ -537,7 +644,7 @@ class StoragePlace {
     if (!this.saved || !this.shown) return null;
     const f = copies.filter((c) => c.place === 'folder');
     const b = copies.filter((c) => c.place !== 'folder');
-    const sum = (l: StoredCopy[]) => sizeText(l.reduce((s, c) => s + c.bytes, 0));
+    const sum = (l: StoredCopy[]) => placeSize(l.reduce((s, c) => s + c.bytes, 0));
     return [...(f.length ? [T.inFolderUsage(f.length, this.name, sum(f))] : []), ...(b.length ? [T.inBrowserUsage(b.length, sum(b))] : [])];
   }
 

@@ -38,7 +38,7 @@ import {
   type Section,
 } from '../storage/records';
 import { browserCopies } from './browserCopies.svelte';
-import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
+import { placeSize, PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { dataset } from './dataset.svelte';
 import { dsInfo } from './datasetInfo.svelte';
 import { copyId, datasets, type DsRecord } from './datasets.svelte';
@@ -90,6 +90,8 @@ export interface DsRow {
   opened: number;
   /** a folder copy's tag: "Not connected", "Folder not found", "Changed outside sclab" ('' none) */
   placeTag: string;
+  /** a stored row's place when both places hold data: "in this browser", "in pbmc-lab" ('' otherwise) */
+  placeNote: string;
 }
 
 export interface MenuItem {
@@ -257,7 +259,37 @@ class DatasetsPage {
       reference: this.referenceOf(info, e),
       opened: Math.max(e.openedAt, r?.openedAt ?? 0),
       placeTag: this.placeTag(e, status),
+      placeNote: this.placeNote(e),
     };
+  }
+
+  /** Both places hold data (a folder connected): each stored row says where it is. */
+  private get twoPlaces(): boolean {
+    const c = browserCopies.data?.copies ?? [];
+    return !!storagePlace.saved && storagePlace.shown && c.some((x) => x.place === 'folder') && c.some((x) => x.place !== 'folder');
+  }
+
+  /** "in this browser" or "in pbmc-lab" for a stored row while both places hold data; '' otherwise. */
+  placeNote(e: DatasetEntry): string {
+    if (!e.copy || e.copyLost || !this.twoPlaces) return '';
+    return e.copy.place === 'folder' ? PLACE_TEXT.rowInFolder(storagePlace.name) : PLACE_TEXT.rowInBrowser;
+  }
+
+  /** Its Load is off: its folder isn't found (the tooltip "Folder not found"). */
+  loadOff(row: DsRow): boolean {
+    return row.placeTag === PLACE_TEXT.folderNotFound && this.action(row).label === T.load;
+  }
+
+  /** The copy's words by place: "Browser copy" / "Delete browser copy" / "Delete the browser copy of x?" for browser
+   *  storage; "Stored copy" / "Delete stored copy" / "Delete the stored copy of x?" for the folder. */
+  copyWords(row: DsRow): { label: string; delete: string; title: string } {
+    if (row.e.copy?.place === 'folder') return { label: PLACE_TEXT.storedCopy, delete: PLACE_TEXT.deleteStored, title: PLACE_TEXT.deleteStoredTitle(row.name) };
+    return { label: T.browserCopy, delete: T.deleteCopy, title: T.deleteCopyTitle(row.name) };
+  }
+
+  /** Delete stored copy is offered: a copy that is there, not a file dropped in the folder by hand. */
+  canDeleteCopy(row: DsRow): boolean {
+    return !!row.e.copy && !row.e.copyLost && !row.e.copy.adopted;
   }
 
   /** A folder copy's tag (storagePlace): its folder not readable, or its file changed outside sclab. */
@@ -290,10 +322,11 @@ class DatasetsPage {
     };
   }
 
-  /** Move to folder · Move to browser (an entry's Storage tab). */
+  /** Move to folder · Move to browser (an entry's Storage tab): the copy in this row's place. */
   async moveCopy(row: DsRow, to: 'browser' | 'folder') {
     const e = row.e;
     if (!e.copy || storagePlace.moving) return;
+    if ((e.copy.place === 'folder' ? 'browser' : 'folder') !== to) return;
     if (to === 'browser' && !(await storagePlace.ensure('folder'))) return;
     await storagePlace.moveCopy(e.copy.id, to);
   }
@@ -378,6 +411,17 @@ class DatasetsPage {
     return { text, atRisk: d?.persisted === false };
   }
 
+  /** The Storage tab's place section: browser storage's line (and its "may clear" note), or for a copy in the folder
+   *  "Stored in pbmc-lab" with the folder's own line (the browser's note doesn't apply). */
+  storageOf(row: DsRow): { heading: string; text: string; atRisk: boolean; folder: boolean } {
+    if (row.e.copy?.place !== 'folder') {
+      const s = this.storage;
+      return { heading: T.thisBrowser, text: s.text, atRisk: s.atRisk, folder: false };
+    }
+    const c = (browserCopies.data?.copies ?? []).filter((x) => x.place === 'folder');
+    return { heading: PLACE_TEXT.storedIn(storagePlace.name), text: PLACE_TEXT.folderLine(c.length, placeSize(c.reduce((s, x) => s + x.bytes, 0))), atRisk: false, folder: true };
+  }
+
   async keep() {
     await browserCopies.keep();
   }
@@ -387,7 +431,7 @@ class DatasetsPage {
     if (datasets.noStore) return;
     await browserCopies.refresh();
     const d = browserCopies.data;
-    if (d) records.syncCopies(d.copies, (id) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id), { key: storagePlace.key, read: browserCopies.folderRead });
+    if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: storagePlace.key, read: browserCopies.folderRead });
   }
 
   // ------------------------------------------------------------ actions
@@ -501,6 +545,16 @@ class DatasetsPage {
     const { e } = row;
     // a folder copy: its folder allowed in this click (Load asks, then loads); a folder not found can't load
     if (this.inFolder(e) && row.status !== 'open' && !(await storagePlace.ensure('folder'))) return;
+    // a file dropped in the folder by hand, not in this session: opened as a file is (the size and memory checks, the
+    // loader), linked to its entry; the file itself is never written
+    if (!row.r && e.copy?.adopted && e.copy.place === 'folder' && !e.copyLost) {
+      const file = await storagePlace.droppedFile(e.copy.id);
+      if (file) {
+        if (datasets.rowError && datasets.rowError.id === e.id) datasets.rowError = null;
+        await this.readAgain(e, { kind: 'file', file });
+        return;
+      }
+    }
     let r = row.r;
     if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
     if (datasets.rowError && datasets.rowError.id === r?.id) datasets.rowError = null;
@@ -681,7 +735,7 @@ class DatasetsPage {
     if (c.kind === 'delete-copy') {
       const bytes = row.e.copy?.bytes ?? row.r?.copy ?? 0;
       const line = [T.freed(sizeText(bytes)), ...(row.status === 'open' ? [T.loses(row.name)] : [])].join(' · ');
-      return { title: T.deleteCopyTitle(row.name), line, buttons: [cancel, { label: T.delete, run: () => void this.doDeleteCopy(c.id), kind: 'danger' }] };
+      return { title: this.copyWords(row).title, line, buttons: [cancel, { label: T.delete, run: () => void this.doDeleteCopy(c.id), kind: 'danger' }] };
     }
     return null;
   }
@@ -705,7 +759,8 @@ class DatasetsPage {
       records.remove(id);
       return;
     }
-    if (row.e.copy) await runtime.backend.call('snapshot.delete', { id: row.e.copy.id, dir: 'datasets' }).catch(() => {});
+    // its copy in its own place; a file dropped in the folder by hand keeps its file (its record goes)
+    if (row.e.copy) await runtime.backend.call('snapshot.delete', { id: row.e.copy.id, dir: 'datasets', place: row.e.copy.place === 'folder' ? 'folder' : 'browser', record_only: true }).catch(() => {});
     records.remove(id);
     datasets.stored++;
     toasts.push('info', T.removed(row.name));
@@ -717,12 +772,15 @@ class DatasetsPage {
     const row = this.row(id);
     const c = row?.e.copy;
     if (!row || !c) return;
-    const stored: StoredCopy = { id: c.id, name: row.name, n_obs: null, n_vars: null, bytes: c.bytes, saved_at: c.saved_at };
+    // never a file dropped in the folder by hand (not offered)
+    if (c.adopted) return;
+    const stored: StoredCopy = { id: c.id, name: row.name, n_obs: null, n_vars: null, bytes: c.bytes, saved_at: c.saved_at, ...(c.place === 'folder' ? { place: 'folder' as const } : {}) };
     if (row.r) {
       datasets.askDeleteCopy(stored);
       await datasets.deleteStored();
     } else {
-      await runtime.backend.call('snapshot.delete', { id: c.id, dir: 'datasets' }).catch(() => {});
+      // the copy in this row's place only
+      await runtime.backend.call('snapshot.delete', { id: c.id, dir: 'datasets', place: c.place === 'folder' ? 'folder' : 'browser' }).catch(() => {});
       toasts.push('info', T.deletedCopy(sizeText(c.bytes)));
     }
     records.dropCopy(id);
@@ -1062,7 +1120,9 @@ class DatasetsPage {
   async setSamples(row: DsRow, set: Record<string, SampleSpecies[]>) {
     const keys = this.samples(row)?.rows.map((r) => r.id) ?? [];
     const all = Object.fromEntries(keys.map((k) => [k, set[k] ?? this.sampleSpecies(row, k)]));
-    records.update(row.id, (x) => void (x.sampleSpecies = { ...(x.sampleSpecies ?? {}), ...($state.snapshot(set) as Record<string, SampleSpecies[]>) }));
+    records.update(row.id, (x) => {
+      x.sampleSpecies = { ...(x.sampleSpecies ?? {}), ...($state.snapshot(set) as Record<string, SampleSpecies[]>) };
+    });
     const strains = Object.fromEntries(keys.map((k) => [k, [...new Set(all[k].map((x) => x.strain).filter(Boolean))] as string[]]));
     if (!keys.length || Object.values(strains).some((v) => v.length > 1)) return;
     const map = Object.fromEntries(keys.map((k) => [k, strains[k][0] ?? null]));
@@ -1132,9 +1192,10 @@ class DatasetsPage {
     const e = row.e;
     const copy = e.copy && !e.copyLost ? e.copy : row.r?.copy != null && !e.copyLost ? { bytes: row.r.copy, saved_at: '' } : null;
     const out: { label: string; value: string; note: string; warn: boolean; locate?: boolean }[] = [];
-    if (row.status === 'copy-lost') out.push({ label: T.browserCopy, value: T.lost, note: '', warn: true });
-    else if (copy) out.push({ label: T.browserCopy, value: sizeText(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
-    else out.push({ label: T.browserCopy, value: T.none, note: '', warn: false });
+    const label = this.copyWords(row).label;
+    if (row.status === 'copy-lost') out.push({ label, value: e.copy?.place === 'folder' ? T.copyLost : T.lost, note: '', warn: true });
+    else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
+    else out.push({ label, value: T.none, note: '', warn: false });
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
     out.push({ label: T.source, value: row.src || '—', note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
     const bytes = row.r?.bytes || e.bytes;

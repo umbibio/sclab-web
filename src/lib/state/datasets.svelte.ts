@@ -88,6 +88,8 @@ export interface DsRecord {
   backing?: Backing;
   /** its browser copy's id when not this page's own (opened from "In this browser") */
   copyKey?: string;
+  /** where its stored copy is (storage/place.ts; absent: its entry says, else browser storage) */
+  copyAt?: 'browser' | 'folder';
   /** opened from storage: the source its copy's record named (no source to read; the generated code's) */
   storedSource?: CopySource;
   /** opened from storage, not read yet */
@@ -415,7 +417,7 @@ class Datasets {
     return r.backing ?? 'ok';
   }
 
-  /** Its browser copy is gone (the record still says it had one, so nothing reads its source in its place unasked). */
+  /** Its stored copy is gone (the record still says it had one, so nothing reads its source in its place unasked). */
   private copyGone(r: DsRecord): boolean {
     return r.backing === 'copy-lost' && r.id !== this.currentId;
   }
@@ -430,7 +432,7 @@ class Datasets {
     let stored: Set<string> | null = null;
     if (!this.noStore && this.list.some((d) => d.copy != null)) {
       try {
-        stored = new Set((await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).map((s) => s.id));
+        stored = new Set((await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).map((s) => `${s.place ?? 'browser'}:${s.id}`));
       } catch {
         /* storage can't be read now: nothing learned */
       }
@@ -442,7 +444,7 @@ class Datasets {
       const p = probed.find((x) => x.id === r.id && x.source === r.source);
       if (p && this.readsSource(r)) this.setBacking(r, p.ok ? 'ok' : 'source-missing');
       else if (stored && r.copy != null && !this.unreachable(r)) {
-        const has = stored.has(copyId(r));
+        const has = stored.has(`${this.copyPlace(r)}:${copyId(r)}`);
         if (r.id === this.currentId) {
           if (!has) r.copyHist = -1;
           this.setBacking(r, 'ok');
@@ -462,7 +464,8 @@ class Datasets {
     if (!this.noStore && r.copy != null && !this.unreachable(r)) {
       const writes = this.writes;
       try {
-        const has = (await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).some((s) => s.id === copyId(r));
+        const at = this.copyPlace(r);
+        const has = (await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).some((s) => s.id === copyId(r) && (s.place ?? 'browser') === at);
         if (writes === this.writes) this.setBacking(r, has ? 'ok' : 'copy-lost');
       } catch {
         /* storage can't be read now: the load says */
@@ -505,7 +508,7 @@ class Datasets {
     return state === 'ok' ? null : { status: backingStatus(state), dis: this.block, ...this.wayOut(r, state) };
   }
 
-  /** "Can't load pbmc · its browser copy is gone" · "… · source file not found", with the way out. */
+  /** "Can't load pbmc · its stored copy is gone" · "… · source file not found", with the way out. */
   private loadError(r: DsRecord, state: Backing) {
     const text = state === 'copy-lost' ? BACKING_TEXT.loadCopy(r.name) : BACKING_TEXT.loadSource(r.name);
     toasts.push('error', text, this.wayOut(r, state, () => void this.loadNotLoaded(r.id)));
@@ -571,16 +574,18 @@ class Datasets {
 
   // ---------------------------------------------------------------- "In this browser" (state/browserCopies.svelte.ts)
 
-  /** The session dataset that uses stored copy `key`. */
-  sessionOf(key: string): DsRecord | undefined {
-    return this.list.find((d) => d.copy != null && copyId(d) === key && !this.copyGone(d));
+  /** The session dataset that uses stored copy `key` (in `place`, when given). */
+  sessionOf(key: string, place?: 'browser' | 'folder'): DsRecord | undefined {
+    return this.list.find((d) => d.copy != null && copyId(d) === key && (!place || this.copyPlace(d) === place) && !this.copyGone(d));
   }
 
   /** Open a stored copy: the session dataset that uses it, else a new one read from it ("Opened <name> from this
    *  browser"). */
   async openStored(c: StoredCopy): Promise<void> {
     if (this.block || this.noStore) return;
-    const used = this.sessionOf(c.id);
+    const at = c.place === 'folder' ? 'folder' : 'browser';
+    const entryOf = () => records.list.find((e) => e.copy?.id === c.id && (e.copy.place === 'folder' ? 'folder' : 'browser') === at);
+    const used = this.sessionOf(c.id, at);
     if (used) {
       this.pick(used.id, 'datasets');
       return;
@@ -599,6 +604,7 @@ class Datasets {
       openHistLen: 0,
       copy: c.bytes,
       copyKey: c.id,
+      copyAt: at,
       copyHist: 0,
       baseHist: 0,
       savedHist: null,
@@ -610,7 +616,7 @@ class Datasets {
       adopting: true,
       openedAt: Date.now(),
       savedAt: null,
-      ...(records.list.find((e) => e.copy?.id === c.id) ? { entry: records.list.find((e) => e.copy?.id === c.id)!.id, name: records.list.find((e) => e.copy?.id === c.id)!.name } : {}),
+      ...(entryOf() ? { entry: entryOf()!.id, name: entryOf()!.name } : {}),
     };
     this.list = [...this.list, rec];
     await this.switchTo(rec.id, false, true);
@@ -628,7 +634,8 @@ class Datasets {
   /** A stored copy listed for the session without reading it (the Datasets page's Load, Download, Duplicate of an entry
    *  not in this session): its session dataset, linked to `entry`. */
   listStored(c: StoredCopy, entry: string): DsRecord {
-    const had = this.list.find((d) => d.entry === entry) ?? this.sessionOf(c.id);
+    const at = c.place === 'folder' ? 'folder' : 'browser';
+    const had = this.list.find((d) => d.entry === entry) ?? this.sessionOf(c.id, at);
     if (had) return had;
     const rec: DsRecord = {
       id: `d${++this.seq}`,
@@ -644,6 +651,7 @@ class Datasets {
       openHistLen: 0,
       copy: c.bytes,
       copyKey: c.id,
+      copyAt: at,
       copyHist: 0,
       baseHist: 0,
       savedHist: null,
@@ -672,17 +680,21 @@ class Datasets {
     const d = this.dialog;
     this.dialog = null;
     if (d?.kind !== 'delete-copy' || this.block) return;
-    const r = this.sessionOf(d.copy.id);
+    // only the copy in its own place (the row's): the other place's copy of the same id stays
+    const at = d.copy.place === 'folder' ? 'folder' : 'browser';
+    const r = this.sessionOf(d.copy.id, at);
     this.writes++;
-    await this.deleteCopy(d.copy.id);
-    if (r && r.id === this.currentId) Object.assign(r, { copy: null, copyHist: 0 });
-    else if (r) Object.assign(r, { copy: null, copyHist: 0, backing: 'ok' as Backing });
-    for (const e of records.list.filter((x) => x.copy?.id === d.copy.id)) records.dropCopy(e.id);
+    await this.deleteCopy(d.copy.id, at);
+    if (r && r.id === this.currentId) Object.assign(r, { copy: null, copyHist: 0, copyAt: undefined });
+    else if (r) Object.assign(r, { copy: null, copyHist: 0, copyAt: undefined, backing: 'ok' as Backing });
+    for (const e of records.list.filter((x) => x.copy?.id === d.copy.id && (x.copy.place === 'folder' ? 'folder' : 'browser') === at)) records.dropCopy(e.id);
     toasts.push('info', BROWSER_TEXT.deleted(sizeText(d.copy.bytes)));
   }
 
-  private async deleteCopy(id: string): Promise<void> {
-    await runtime.backend.call('snapshot.delete', { id, dir: COPY_DIR }).catch(() => {});
+  /** Delete stored copy `id` in `place` only. `recordOnly` (Remove from list): a file dropped in the folder by hand
+   *  keeps its file. */
+  private async deleteCopy(id: string, place: 'browser' | 'folder', recordOnly = false): Promise<void> {
+    await runtime.backend.call('snapshot.delete', { id, dir: COPY_DIR, place, ...(recordOnly ? { record_only: true } : {}) }).catch(() => {});
     this.stored++;
   }
 
@@ -696,7 +708,7 @@ class Datasets {
   private annotate(r: DsRecord, patch: { name?: string; source?: CopyMeta['source']; meta?: CopyMeta }) {
     if (this.noStore) return;
     void runtime.backend
-      .call('snapshot.annotate', { id: copyId(r), ...patch })
+      .call('snapshot.annotate', { id: copyId(r), place: this.copyPlace(r), ...patch })
       .then(() => this.stored++)
       .catch(() => {});
   }
@@ -983,7 +995,7 @@ class Datasets {
       toasts.push('info', rows.length === 1 ? LIVE_TEXT.unloaded(rows[0].name, freed) : LIVE_TEXT.unloadedN(rows.length, freed));
     } catch (e) {
       a.busy = false;
-      toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+      if (toErrorInfo(e).type !== 'NotSaved') toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
       return;
     }
     this.memAsk = null;
@@ -1223,11 +1235,19 @@ class Datasets {
     return this.editOf(r) === 'Modified' || !r.source || (r.copy != null && r.copyHist !== n);
   }
 
-  /** Where `r`'s copy is (its entry says), else where a new one goes (the active place). */
+  /** Where `r`'s copy is: its entry says (a move updates it), else where it was written or opened from, else where a
+   *  new one goes (the active place). */
   copyPlace(r: DsRecord): 'browser' | 'folder' {
     const e = r.entry ? records.get(r.entry) : undefined;
     if (e?.copy && e.copy.id === copyId(r)) return e.copy.place === 'folder' ? 'folder' : 'browser';
+    if (r.copyAt && (r.copy != null || r.copyKey)) return r.copyAt;
     return r.copy != null ? 'browser' : storagePlace.active;
+  }
+
+  /** Its copy is a file dropped in the folder by hand (never written over: a save makes a copy of sclab's). */
+  private copyAdopted(r: DsRecord): boolean {
+    const e = r.entry ? records.get(r.entry) : undefined;
+    return !!e?.copy?.adopted && e.copy.id === copyId(r) && this.copyPlace(r) === 'folder';
   }
 
   /** Its copy is in the folder, which can't be read now (not allowed yet, not found): not known to be lost. */
@@ -1238,21 +1258,26 @@ class Datasets {
   /** A save into the folder asks for its permission in the click; declined: nothing saved ("Not saved · <folder>
    *  isn't allowed"). */
   private async allowSave(place: 'browser' | 'folder') {
-    if (place === 'folder' && !(await storagePlace.ensureSave())) throw Object.assign(new Error(PLACE_TEXT.notSaved(storagePlace.name)), { type: 'NotSaved' });
+    // refused: the toast is ensureSave's (one toast; callers leave NotSaved unsaid)
+    if (place === 'folder' && !(await storagePlace.ensureSave('folder'))) throw new BackendError({ type: 'NotSaved', message: storagePlace.access === 'not-found' ? PLACE_TEXT.notSavedGone(storagePlace.name) : PLACE_TEXT.notSaved(storagePlace.name) });
   }
 
-  /** Write the current dataset to browser storage (replacing its copy). */
+  /** Write the current dataset to its stored copy (where it is; a new one: the active place). */
   private async writeCopy(r: DsRecord) {
-    await this.allowSave(this.copyPlace(r));
+    // a file dropped in the folder by hand is never written over: a new copy of sclab's instead
+    if (this.copyAdopted(r)) Object.assign(r, { copyKey: undefined, copyAt: undefined, copy: null });
+    const place = this.copyPlace(r);
+    await this.allowSave(place);
     const st = await runtime.backend.call('snapshot.status', {});
-    if (!st.available) throw new Error(`Can't save ${r.name} · no browser storage · export it first`);
+    if (!st.available && place === storagePlace.active) throw new Error(`Can't save ${r.name} · no browser storage · export it first`);
     this.writes++;
-    const info = await runtime.backend.call('snapshot.save', { id: copyId(r), dir: COPY_DIR, meta: this.copyMeta(r) });
+    const info = await runtime.backend.call('snapshot.save', { id: copyId(r), dir: COPY_DIR, meta: this.copyMeta(r), place });
     this.writes++;
     r.copy = info.bytes;
+    r.copyAt = place;
     r.copyHist = doneLen(dataset.summary?.history);
     r.backing = 'ok';
-    records.copySaved(r, { id: copyId(r), bytes: info.bytes });
+    records.copySaved(r, { id: copyId(r), bytes: info.bytes, ...(place === 'folder' ? { place: 'folder' as const, folder: storagePlace.key } : {}) });
     this.stored++;
     this.seed(r);
     void storagePersist.afterSave();
@@ -1325,6 +1350,7 @@ class Datasets {
         {
           id: copyId(r),
           dir: COPY_DIR,
+          place: this.copyPlace(r),
           workflow: workflows.ref,
           name: r.name,
           source: this.codeSource(r),
@@ -1721,6 +1747,7 @@ class Datasets {
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
     const hadCopy = r.copy != null;
+    const at = this.copyPlace(r);
     steps.dropBefore(id); // its History before a start over goes with it
     if (r.source) {
       this.toNotLoaded(r);
@@ -1731,7 +1758,7 @@ class Datasets {
     }
     this.currentId = null;
     await this.toNone();
-    if (hadCopy) await this.deleteCopy(copyId(r));
+    if (hadCopy) await this.deleteCopy(copyId(r), at, true);
     log.event(`Unloaded ${r.name}`);
   }
 
@@ -1818,6 +1845,7 @@ class Datasets {
     return {
       id: copyId(r),
       dir: COPY_DIR,
+      place: this.copyPlace(r),
       name: r.name,
       done: () => {
         r.savedHist = hist;
@@ -1938,7 +1966,7 @@ class Datasets {
       const live = others.filter((x) => this.isLive(x));
       if (live.length) freed += await this.unloadLive(live);
     } catch (e) {
-      toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+      if (toErrorInfo(e).type !== 'NotSaved') toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
       return;
     }
     if (cur) {
@@ -1948,7 +1976,7 @@ class Datasets {
         try {
           await this.writeCopy(cur);
         } catch (e) {
-          toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+          if (toErrorInfo(e).type !== 'NotSaved') toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
           return;
         }
       }
@@ -2004,7 +2032,7 @@ class Datasets {
     this.list = this.list.filter((x) => !rows.includes(x));
     for (const x of rows) {
       steps.dropBefore(x.id); // its History before a start over goes with it
-      if (x.copy != null) void this.deleteCopy(copyId(x));
+      if (x.copy != null) void this.deleteCopy(copyId(x), this.copyPlace(x), true);
       if (x.entry) records.remove(x.entry);
       log.event(`Removed ${x.name}`);
     }
@@ -2142,24 +2170,28 @@ class Datasets {
         const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
         Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
       } else if (cur) {
-        await this.allowSave(storagePlace.active);
+        const place = storagePlace.active;
+        await this.allowSave(place);
         this.writes++;
-        const info = await runtime.backend.call('snapshot.save', { id: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name) });
-        Object.assign(copy, { copy: info.bytes, copyHist: doneLen(s?.history) });
+        const info = await runtime.backend.call('snapshot.save', { id: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name), place });
+        Object.assign(copy, { copy: info.bytes, copyHist: doneLen(s?.history), copyAt: place });
         void storagePersist.afterSave();
       } else {
-        await this.allowSave(storagePlace.active);
+        const place = storagePlace.active;
+        const from = this.copyPlace(r);
+        await this.allowSave(place);
+        if (from === 'folder' && place !== 'folder') await this.allowSave(from);
         this.writes++;
-        const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name) });
-        Object.assign(copy, { copy: info.bytes, copyHist: r.copyHist });
+        const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: copyId(copy), dir: COPY_DIR, meta: this.copyMeta(r, name), from_place: from, place });
+        Object.assign(copy, { copy: info.bytes, copyHist: r.copyHist, copyAt: place });
         void storagePersist.afterSave();
       }
     } catch (e) {
       if (steps.datasetJobIs(t)) steps.endDatasetJob();
       const err = toErrorInfo(e);
       const missing = !cur && !this.noStore ? this.noteMissing(r, err, 'copy') : null;
-      if (missing) toasts.push('error', DS_TEXT.cantDuplicate(r.name, 'its browser copy is gone'), this.wayOut(r, missing.backing));
-      else if (err.type !== 'Stopped') toasts.push('error', DS_TEXT.cantDuplicate(r.name, firstLine(err.message) || err.type), { label: 'Open log', run: () => ui.openLog('errors') });
+      if (missing) toasts.push('error', DS_TEXT.cantDuplicate(r.name, 'its stored copy is gone'), this.wayOut(r, missing.backing));
+      else if (err.type !== 'Stopped' && err.type !== 'NotSaved') toasts.push('error', DS_TEXT.cantDuplicate(r.name, firstLine(err.message) || err.type), { label: 'Open log', run: () => ui.openLog('errors') });
       return null;
     }
     // the dataset History & tables shows before a start over goes with it too
@@ -2314,7 +2346,7 @@ class Datasets {
           await runtime.backend.call('merge.stage', {
             key: d.id,
             name: d.name,
-            ...(d.copy != null ? { snapshot: copyId(d) } : { source: plainSource(d.source!), max_barcodes: d.maxBarcodes }),
+            ...(d.copy != null ? { snapshot: copyId(d), snapshot_place: this.copyPlace(d) } : { source: plainSource(d.source!), max_barcodes: d.maxBarcodes }),
           });
         } catch (e) {
           const missing = this.noteMissing(d, toErrorInfo(e), from, 'merge');
@@ -2336,7 +2368,7 @@ class Datasets {
     }
   }
 
-  /** "Can't merge · pbmc's browser copy is gone" · "… source file isn't found": no preview, the form as it was. */
+  /** "Can't merge · pbmc's stored copy is gone" · "… source file isn't found": no preview, the form as it was. */
   private mergeGone(m: MergeForm, d: DsRecord, state: Backing) {
     const error = state === 'copy-lost' ? BACKING_TEXT.mergeCopy(d.name) : BACKING_TEXT.mergeSource(d.name);
     Object.assign(m, { busy: '', preview: null, previewKey: '', error, fix: d.id });

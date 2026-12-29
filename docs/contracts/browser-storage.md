@@ -41,7 +41,7 @@ profile after the first copy is saved (`sclab.persistAskedOnSave`), besides the 
 | State | Meaning | Tag · status line · action |
 | --- | --- | --- |
 | `ok` | in memory, in storage, or readable | |
-| `copy-lost` | its browser copy is gone | "Stored copy lost" · "Stored copy lost · open the source again" · "Open source again" (no source: "Open…") |
+| `copy-lost` | its stored copy is gone | "Stored copy lost" · "Stored copy lost · open the source again" · "Open source again" (no source: "Open…") |
 | `source-missing` | a picked file or folder can't be read (moved, deleted, rewritten) | "Source file not found" · "Source file not found · locate it" · "Locate file…" (a folder: "Open…") |
 
 Checked when Python starts or restarts, when the Datasets page opens, and for the dataset concerned on Open, Load and
@@ -57,9 +57,9 @@ browser's own words go to the log only.
 
 | When | Text | Action |
 | --- | --- | --- |
-| Load | `Can't load <name> · its browser copy is gone` | Open source again / Open… |
+| Load | `Can't load <name> · its stored copy is gone` | Open source again / Open… |
 | Load | `Can't load <name> · source file not found` | Locate file… |
-| Merge | `Can't merge · <name>'s browser copy is gone` | Open source again / Open… |
+| Merge | `Can't merge · <name>'s stored copy is gone` | Open source again / Open… |
 | Merge | `Can't merge · <name>'s source file isn't found` | Locate file… |
 
 A merge checks every input before it reads any. "Open source again" there reads that input from its source for the

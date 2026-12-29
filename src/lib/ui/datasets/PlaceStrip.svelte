@@ -1,6 +1,8 @@
 <!-- A move between browser storage and the folder (HANDOFF "Moving"; progress-strip.md's look): "Moving 2 of 4 · pbmc ·
-     1.2 GB", a 2 px bar along its bottom and Stop (ends after the item in progress); a failure: "Moved 2 of 4 · <reason>"
-     with Retry. State: state/storagePlace.svelte.ts. -->
+     1.2 GB" (datasets counted; "Moving files · <name>", "Moving restore points"), a 2 px bar along its bottom and Stop
+     (ends after the item in progress); a failure: "Moved 2 of 4 · <reason>" with Retry; a restore point written to the
+     folder for over 2 s: "Saving restore point · 1.2 GB" (no Stop), its failure "Restore point not saved · <reason>";
+     after a move, what it left as it was ("<name> left in <folder>"). State: state/storagePlace.svelte.ts. -->
 <script lang="ts">
   import { PLACE_TEXT as T, storagePlace as sp } from '../../state/storagePlace.svelte';
 </script>
@@ -8,13 +10,19 @@
 {#if sp.strip}
   <div class="strip" role="status" data-place-strip>
     <span class="text sc-num">{sp.strip}</span>
-    <button type="button" class="quiet" data-sc="btn-quiet" onclick={() => sp.stopMove()}>{T.stop}</button>
-    <span class="bar" style="width:{Math.round(sp.stripShare * 100)}%"></span>
+    {#if sp.stoppable}<button type="button" class="btn btn-sm" data-sc="btn-quiet" data-place-stop-move onclick={() => sp.stopMove()}>{T.stop}</button>{/if}
+    {#if sp.stoppable}<span class="bar" style="width:{Math.round(sp.stripShare * 100)}%"></span>{/if}
   </div>
 {:else if sp.failure}
+  {@const retry = sp.failure.retry}
   <div class="strip fail" role="alert" data-place-failure>
     <span class="text sc-num">{sp.failure.text}</span>
-    <button type="button" class="quiet" data-sc="btn-quiet" onclick={() => sp.failure?.retry()}>{T.retry}</button>
+    {#if retry}<button type="button" class="btn btn-sm" data-sc="btn-quiet" data-place-retry onclick={() => void retry()}>{T.retry}</button>{/if}
+  </div>
+{/if}
+{#if !sp.strip && sp.notes.length}
+  <div class="notes" role="status" data-place-notes>
+    {#each sp.notes as n (n)}<span>{n}</span>{/each}
   </div>
 {/if}
 
@@ -41,8 +49,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .quiet {
+  .notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-half);
     font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
   }
   .bar {
     position: absolute;

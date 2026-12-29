@@ -37,8 +37,8 @@ class BrowserCopies {
       const own = await this.read();
       const read = storagePlace.granted;
       const folder = await storagePlace.folderCopies();
-      const ids = new Set(folder.map((c) => c.id));
-      const data: StoredCopies = { ...own, copies: [...folder, ...own.copies.filter((c) => !ids.has(c.id))].sort((a, b) => b.saved_at.localeCompare(a.saved_at)) };
+      // both places may hold a copy of one id (a copy, a move that found one there): each is listed with its place
+      const data: StoredCopies = { ...own, copies: [...folder, ...own.copies].sort((a, b) => b.saved_at.localeCompare(a.saved_at)) };
       this.folderRead = read && storagePlace.granted;
       if (seq !== this.seq) return;
       this.data = data;

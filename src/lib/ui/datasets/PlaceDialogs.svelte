@@ -2,8 +2,8 @@
      Copy · Move) and "Stop using <folder>?" (its option "Move its data to this browser first", off when it doesn't fit,
      with the reason; Cancel · Stop using). State: state/storagePlace.svelte.ts. -->
 <script lang="ts">
-  import { sizeText } from '../../memory';
-  import { PLACE_TEXT as T, storagePlace as sp } from '../../state/storagePlace.svelte';
+
+  import { PLACE_TEXT as T, placeSize, storagePlace as sp } from '../../state/storagePlace.svelte';
   import Icon from '../Icon.svelte';
 
   let primary = $state<HTMLButtonElement | null>(null);
@@ -27,7 +27,7 @@
         <h2 id="sc-place-move">{T.moveTitle(sp.name)}</h2>
         <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => sp.answerMove('not-now')}><Icon name="x" size={16} /></button>
       </div>
-      <p class="dbody sc-num">{T.moveBody(sp.moveAsk.n, sizeText(sp.moveAsk.bytes))}</p>
+      <p class="dbody sc-num">{T.moveBody(sp.moveAsk.n, placeSize(sp.moveAsk.bytes))}</p>
       <div class="dfoot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => sp.answerMove('not-now')}>{T.notNow}</button>
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => sp.answerMove('copy')}>{T.copy}</button>

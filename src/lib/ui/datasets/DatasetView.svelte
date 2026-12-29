@@ -7,6 +7,7 @@
   import { DSP_TEXT as T, statusTags, whenText } from '../../storage/records';
   import { datasetsPage as dp, TABS, type MenuItem } from '../../state/datasetsPage.svelte';
   import { browserCopies } from '../../state/browserCopies.svelte';
+  import { PLACE_TEXT } from '../../state/storagePlace.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import Icon from '../Icon.svelte';
   import PlaceStrip from './PlaceStrip.svelte';
@@ -18,7 +19,9 @@
   const act = $derived(dp.action(row));
   const banner = $derived(dp.noData(row));
   const headAct = $derived(!banner && !(dp.tab === 'summary' && row.status !== 'open'));
-  const store = $derived(dp.storage);
+  const store = $derived(dp.storageOf(row));
+  const words = $derived(dp.copyWords(row));
+  const off = $derived(dp.loadOff(row));
   let nameEl = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
@@ -69,8 +72,14 @@
     <div class="title-row">
       <input bind:this={nameEl} class="field name" data-sc="field" type="text" name="dataset-name" aria-label={T.name} spellcheck="false" autocomplete="off" value={row.name} onchange={commitName} title={row.name} />
       {@render statusTagsOf()}
+      {#if row.placeTag}
+        <span class="tag" class:tag-warn={row.placeTag !== PLACE_TEXT.notConnected} class:tag-muted={row.placeTag === PLACE_TEXT.notConnected} data-dsv-place-tag>
+          {#if row.placeTag !== PLACE_TEXT.notConnected}<Icon name="triangle-alert" size={14} />{/if}
+          {row.placeTag}
+        </span>
+      {/if}
       <span class="grow"></span>
-      {#if headAct}<button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-act onclick={act.run}>{act.label}</button>{/if}
+      {#if headAct}<button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsv-act disabled={off} title={off ? row.placeTag : undefined} onclick={act.run}>{act.label}</button>{/if}
       <span class="rel" data-dsp-menu>
         <button type="button" class="more" data-sc="btn-icon" aria-label={T.dsActions} title={T.dsActions} aria-haspopup="menu" aria-expanded={dp.menu === 'ds'} onclick={() => dp.toggleMenu('ds')}>
           <Icon name="ellipsis" size={16} />
@@ -104,7 +113,7 @@
     {:else}
       {@const rows = dp.storageRows(row)}
       {@const canDownload = row.status === 'open' || row.status === 'stored'}
-      {@const canDelete = !!row.e.copy && !row.e.copyLost}
+      {@const canDelete = dp.canDeleteCopy(row)}
       <div class="form">
         <section class="sec" aria-labelledby="dsv-this">
           <h2 id="dsv-this">{T.thisDataset}</h2>
@@ -133,17 +142,18 @@
           <div class="btns">
             {#if canDownload || canDelete}
               {#if canDownload}<button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => void dp.download(row)}>{T.download}</button>{/if}
-              {#if canDelete}<button type="button" class="btn btn-sm danger-text" data-sc="btn-secondary" data-dsv-delete-copy onclick={() => dp.askDeleteCopy(row)}>{T.deleteCopy}</button>{/if}
+              {#if canDelete}<button type="button" class="btn btn-sm danger-text" data-sc="btn-secondary" data-dsv-delete-copy onclick={() => dp.askDeleteCopy(row)}>{words.delete}</button>{/if}
             {:else}<span class="muted">{T.nothingStored}</span>{/if}
           </div>
         </section>
         <section class="sec" aria-labelledby="dsv-browser">
-          <h2 id="dsv-browser">{T.thisBrowser}</h2>
+          <h2 id="dsv-browser" data-dsv-place-heading>{store.heading}</h2>
           <div class="irow">
             <span class="lab">{T.allDatasets}</span>
             <span class="val">
               <span class="sc-num">{store.text}</span>
-              {#if browserCopies.data?.persisted === false}
+              {#if store.folder}<!-- the folder: nothing for the browser to clear -->
+              {:else if browserCopies.data?.persisted === false}
                 <span class="note amber">{T.mayClear}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>
               {:else}<span class="note">{T.keptBy}</span>{/if}
             </span>

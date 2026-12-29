@@ -410,13 +410,13 @@ eq(lastToast(), 'Found 3 stored datasets in from-laptop', 'existing sclab data u
 eq([kept.v.name, kept.v.active, kept.v.dir.path], ['from-laptop', 'folder', 'home/from-laptop/sclab'], 'the handle kept (IndexedDB), never in the folder');
 eq(sp.moveAsk?.n, 4, 'browser storage holds data: the Move dialog');
 let d = text(html(PlaceDialogs));
-ok(d.includes('Move browser storage to from-laptop?') && /4 datasets · \d+ MB · Files and snapshots included/.test(d) && d.includes('Not now') && d.includes('Copy') && d.includes('Move'), 'the dialog: title, body, Not now · Copy · Move');
+ok(d.includes('Move browser storage to from-laptop?') && /4 datasets · \d+ (B|KB|MB) · Files and snapshots included/.test(d) && d.includes('Not now') && d.includes('Copy') && d.includes('Move'), 'the dialog: title, body, Not now · Copy · Move');
 sp.answerMove('not-now');
 eq([sp.moveAsk, (await listCopiesIn(opfsDs)).length], [null, 4], 'Not now: browser data where it is');
 // listed from both places, the usage lines
 await dp.refresh();
 eq(bc.data.copies.length, 7, 'the Datasets list: both places');
-eq(dp.storage.lines.map((l) => l.replace(/\u00a0/g, ' ').replace(/[\d.]+ MB/, 'x MB')), ['3 stored in from-laptop · x MB', '4 stored in this browser · x MB'], 'usage lines by place');
+eq(dp.storage.lines.map((l) => l.replace(/\u00a0/g, ' ').replace(/[\d.]+ (B|KB|MB)/, 'x MB')), ['3 stored in from-laptop · x MB', '4 stored in this browser · x MB'], 'usage lines by place');
 const fromFolder = records.list.filter((e) => e.copy?.place === 'folder');
 eq([fromFolder.length, new Set(fromFolder.map((e) => e.copy.folder)).size, fromFolder[0].copy.folder], [3, 1, kept.v.key], "the folder's entries: their place and folder");
 eq(sp.filesHead, 'In from-laptop', 'the Files page: In <folder>');
@@ -434,7 +434,7 @@ failWrite = (p) => {
   return p.includes(`(${third.id.split('-').pop()})`) ? 'QuotaExceededError' : null;
 };
 ok(!(await sp.moveAll('folder', 'move')), 'the move stops at the failing item');
-eq(seen.replace(/[\d.]+ MB/, 'x MB'), `Moving 1 of 4 · ${items[0].name} · x MB`, 'the strip: Moving 1 of 4 · <name> · <size>');
+eq(seen.replace(/[\d.]+ (B|KB|MB)/, 'x MB'), `Moving 1 of 4 · ${items[0].name} · x MB`, 'the strip: Moving 1 of 4 · <name> · <size>');
 eq(sp.failure.text, 'Moved 2 of 4 · the disk is full', 'Moved 2 of 4 · the disk is full');
 eq((await MV.itemsIn(sp.root, 'browser')).map((i) => i.id), items.slice(2).map((i) => i.id), 'items moved stay moved, the rest where they were');
 h = text(html(PlaceBand)) + text(html(StoragePlaceRow));

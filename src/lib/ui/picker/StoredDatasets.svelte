@@ -1,8 +1,9 @@
-<!-- The start page's "Stored in this browser" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
+<!-- The start page's "Stored datasets" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
      data", review 2026-12-27): the Datasets page's Stored entries (a browser copy), most recently opened first, up to 5,
      in the right column under Selected data. Two lines a row: the name with Load on the right; muted "18,518 × 8,799 ·
      120 MB · Dec 26" (the day's tooltip: the full time). Load is the Datasets page's Load (datasetsPage.load), the whole
-     row too. Loading: line 2 reads "Loading · 40 of 120 MB"; then Analyze. A failed load: line 2 "Can't load <name> ·
+     row too. Both places holding data (a folder connected): line 2 ends with its place, "· in this browser" or "· in
+     pbmc-lab". Loading: line 2 reads "Loading · 40 of 120 MB"; then Analyze. A failed load: line 2 "Can't load <name> ·
      <detail>", Retry in Load's place. Footer "All 12 datasets →" (more than 5) or "Datasets →": the Datasets page. None
      stored: no section. -->
 <script lang="ts">
@@ -67,7 +68,7 @@
           {:else if err}
             <span class="l2 err" role="alert" data-stored-error>{err}</span>
           {:else}
-            <span class="l2" data-stored-facts>{#if facts}<span class="sc-num">{facts}</span>{' · '}{/if}<span class="sc-num" title={whenText(row.opened)} data-stored-when>{dayText(row.opened)}</span></span>
+            <span class="l2" data-stored-facts>{#if facts}<span class="sc-num">{facts}</span>{' · '}{/if}<span class="sc-num" title={whenText(row.opened)} data-stored-when>{dayText(row.opened)}</span>{#if row.placeNote}<span data-stored-place>{' · '}{row.placeNote}</span>{/if}</span>
           {/if}
         </li>
       {/each}

@@ -3,15 +3,15 @@
      folder…. A browser without a folder picker: A folder is off and a muted line says why. A foreign sclab/ picked: its
      line. A move's strip under it. Not shown on hub or kernel setups. State: state/storagePlace.svelte.ts. -->
 <script lang="ts">
-  import { sizeText } from '../../memory';
   import { browserCopies } from '../../state/browserCopies.svelte';
-  import { PLACE_TEXT as T, storagePlace as sp } from '../../state/storagePlace.svelte';
+  import { PLACE_TEXT as T, placeSize, storagePlace as sp } from '../../state/storagePlace.svelte';
   import PlaceStrip from '../datasets/PlaceStrip.svelte';
   import PlaceBand from '../datasets/PlaceBand.svelte';
 
   const folderCopies = $derived((browserCopies.data?.copies ?? []).filter((c) => c.place === 'folder'));
-  const line = $derived(T.folderLine(folderCopies.length, sizeText(folderCopies.reduce((s, c) => s + c.bytes, 0))));
-  const usage = $derived(browserCopies.data ? sp.usageLines(browserCopies.data.copies) : null);
+  const line = $derived(T.folderLine(folderCopies.length, placeSize(folderCopies.reduce((s, c) => s + c.bytes, 0))));
+  // the folder's line says its own usage: only the browser's line under it
+  const usage = $derived(browserCopies.data ? sp.usageLines(browserCopies.data.copies.filter((c) => c.place !== 'folder')) : null);
   const busy = $derived(!!sp.moving);
 
   function pick(place: 'browser' | 'folder') {
@@ -54,6 +54,7 @@
       {/if}
     {/if}
     {#if sp.error}<p class="err" role="alert" data-place-error>{sp.error}</p>{/if}
+    {#each sp.granted ? sp.unreadable : [] as u (u)}<p class="err" data-place-unreadable>{T.unreadable(u)}</p>{/each}
     <PlaceBand />
     <PlaceStrip />
   </div>

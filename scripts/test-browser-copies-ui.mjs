@@ -203,7 +203,7 @@ const rowFor = (r) => dp.rowOf(records.ensure(r), r);
   calls.length = 0;
   datasets.pick(P.id);
   await until(() => msg()?.text.startsWith("Can't load pbmc"), 'the load error');
-  eq([lastToast(), msg().act.label, datasets.currentId, called('snapshot.restore').length], ["Can't load pbmc · its browser copy is gone", 'Open source again', K.id, 0], 'typed, with its way out');
+  eq([lastToast(), msg().act.label, datasets.currentId, called('snapshot.restore').length], ["Can't load pbmc · its stored copy is gone", 'Open source again', K.id, 0], 'typed, with its way out');
   msg().act.run();
   await until(() => idle() && datasets.currentId === P.id, 'Open source again');
 
@@ -212,7 +212,7 @@ const rowFor = (r) => dp.rowOf(records.ensure(r), r);
   await datasets.switchTo(K.id, true);
   copyGone(P);
   await datasets.switchTo(P.id, false);
-  eq([lastToast(), msg().act.label, datasets.currentId], ["Can't load pbmc · its browser copy is gone", 'Open source again', K.id], 'a failed load: typed, back on kidney');
+  eq([lastToast(), msg().act.label, datasets.currentId], ["Can't load pbmc · its stored copy is gone", 'Open source again', K.id], 'a failed load: typed, back on kidney');
 
   // the page's check; a dataset without a source: "Open…"
   const O = rec('Unnamed dataset');
@@ -281,7 +281,7 @@ let L;
   datasets.openMerge([K.id, P.id]);
   calls.length = 0;
   await datasets.previewMerge();
-  eq([datasets.merge.error, datasets.mergeFix.label], ["Can't merge · pbmc's browser copy is gone", 'Open source again'], 'the merge error and its way out');
+  eq([datasets.merge.error, datasets.mergeFix.label], ["Can't merge · pbmc's stored copy is gone", 'Open source again'], 'the merge error and its way out');
   eq([called('merge.stage').length, called('merge.preview').length, datasets.canCreate], [0, 0, false], 'the merge does not start: nothing read');
   has(text(html(MergeDialog)), 'Open source again', 'the button in the dialog');
   eq([Object.keys(datasets.merge.sel).sort(), datasets.currentId], [[K.id, P.id].sort(), B.id], 'the inputs and the current dataset as they were');
