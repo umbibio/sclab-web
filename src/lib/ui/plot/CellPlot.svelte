@@ -32,7 +32,7 @@
      Legend (keyboard shortcuts decision 2026-12-20, with or without Split by): hovering (or focusing) a row highlights
      its category (the others grey); a click selects its cells (the column the legend shows), Shift adds, Alt removes,
      Mod (⌘ on Mac, Ctrl elsewhere) keeps the overlap, as a drag. The NA row works the same on the cells without a
-     value (lit in ink while highlighted); a selection with it is kept as a mask. Violins draw no missing value: there
+     value (lit in ink while highlighted), which sclab takes as isna. Violins draw no missing value: there
      hovering the NA row changes nothing and its tooltip says so (a click still selects).
      The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
      tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
