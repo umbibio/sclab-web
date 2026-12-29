@@ -1,6 +1,6 @@
 // PC subsets (docs/contracts/pca-tools.md): the embedding key sclab's select_pcs writes, how a subset reads
 // everywhere (pcsText), the subset field's text, and the PCA view's strings. No app state.
-import { isInternalColumn } from './internalColumns';
+import { isInternalColumn } from './internalColumns.ts';
 
 /** select_pcs on X_pca: "X_pca_pcs_1-5_7" */
 const KEY = /^X_pca_pcs_(\d+(?:-\d+)?(?:_\d+(?:-\d+)?)*)$/;
