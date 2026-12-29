@@ -373,8 +373,12 @@ def test_the_app_takes_the_place_of_sclabs_step(tmp_path):
     assert [p["name"] for p in listed[0]["params"]] == ["time_key", "n", "layer", "n_harmonics", "alpha"]
     assert listed[0]["category"] == "analysis"
     n, alpha = listed[0]["params"][1], listed[0]["params"][4]
-    assert (n["default"], n["min"], alpha["default"], alpha["min"], alpha["max"]) == (10, 4, 0.05, 0.0, 1.0)
-    assert alpha["label"] == "Adjusted p below"
+    assert (n["default"], n["min"]) == (10, 4)
+    # a number field in the workflow editor (no bounds: two would make it a slider)
+    assert (alpha["label"], alpha["default"], alpha["min"], alpha["max"]) == ("Adjusted p below", 0.05, None, None)
+    # its bounds are a new run's checks
+    assert panel(alpha=0.0001)["reason"] is None
+    assert panel(alpha=0)["reason"] == panel(alpha=1.5)["reason"] == "Check Adjusted p below"
 
 
 def test_the_apps_step_is_sclabs_with_the_panels_checks(tmp_path):
@@ -389,7 +393,7 @@ def test_the_apps_step_is_sclabs_with_the_panels_checks(tmp_path):
     assert list(ours) == [p.name for p in PeriodicGenes.params]
     for p in PeriodicGenes.params:
         if p.name == "alpha":
-            assert dataclasses.replace(ours["alpha"], label=p.label) == p
+            assert dataclasses.replace(ours["alpha"], label=p.label, min=p.min, max=p.max) == p
         elif p.name != "time_key":  # the periodic times only: the app's
             assert ours[p.name] is p, p.name
     assert ours["layer"].options.name == PeriodicGenes.params[3].options.name

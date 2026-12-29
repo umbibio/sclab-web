@@ -404,20 +404,32 @@ eq(editorText('attach_metadata', [data('path', 'Table', 'File')], {}), 'No param
 eq(editorText('attach_metadata', [data('path', 'Table', 'File')], { path: '/files/meta.csv' }), 'Table meta.csv', "a file's name");
 eq(
   editorText('gene_set_scores', [data('sets', 'Gene sets'), data('reference', 'Reference'), data('registry', 'Genome registry')], {
-    sets: [{ id: 'a', name: 'Cell cycle', genes: ['g1', 'g2'] }],
+    sets: [
+      { id: 'a', name: 'Cell cycle', genes: ['g1', 'g2'] },
+      { id: 'b', name: 'Hypoxia', genes: Array.from({ length: 40 }, (_, i) => `h${i}`) },
+    ],
     reference: 'ref1',
   }),
-  'Gene sets Cell cycle (2 genes) Reference ref1',
+  'Gene sets Cell cycle · 2 genes, Hypoxia · 40 genes Reference ref1',
   'gene sets by name',
 );
 eq(
   editorText('enrichment', [data('gene_lists', 'Gene lists'), data('background', 'Background')], { gene_lists: { up: ['g1'] }, background: ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'] }),
-  'Gene lists up (1 gene) Background g1, g2, g3, g4, g5 and 2 more',
+  'Gene lists up · 1 gene Background g1, g2, g3, g4, g5 and 2 more',
   'lists',
 );
-eq(editorText('set_layer_roles', [data('roles', 'Roles')], { roles: { X: 'lognorm', counts: 'counts' } }), 'Roles X: Log-normalized, counts: Raw counts', 'layer roles');
+eq(editorText('set_layer_roles', [data('roles', 'Roles')], { roles: { X: 'lognorm', counts: 'counts' } }), 'Roles X: log-normalized · counts: raw counts', 'layer roles');
+eq(editorText('gene_set_scores', [data('sets', 'Gene sets')], { sets: [] }), 'Gene sets None', 'set, and empty');
 const set = (readOnly) => render(SlotDefaults, { props: { step: { name: 'sctype', label: 'scType', params: [data('markers_path', 'Markers file', 'File')] }, inst: 's', values: { markers_path: 'm.csv' }, errors: {}, readOnly, onparam: () => {} } }).body;
 eq([set(false).includes('Reset Markers file'), set(true).includes('Reset Markers file')], [true, false], 'a set value has its reset');
+
+// Periodic genes' alpha there (the schema as steps.list gives it, without bounds): a number field, not a slider
+const alphaParam = { type: 'Float', name: 'alpha', label: 'Adjusted p below', help: '', default: 0.05, min: null, max: null, step: null };
+const alphaForm = render(SlotDefaults, { props: { step: { name: 'periodic_genes', label: 'Periodic genes', params: [alphaParam] }, inst: 'pg', values: { alpha: 0.0001 }, errors: {}, readOnly: false, onparam: () => {} } }).body;
+const alphaInput = alphaForm.match(/<input[^>]*>/g) ?? [];
+eq(alphaInput.length, 1, 'one field');
+ok(/type="number"/.test(alphaInput[0]) && /value="0\.0001"/.test(alphaInput[0]) && /step="any"/.test(alphaInput[0]), 'a number field that takes 0.0001');
+ok(!/ (min|max)=/.test(alphaInput[0]), 'no bounds');
 
 console.log(`test-periodic-ui: ${n} checks passed`);
 process.exit(0);

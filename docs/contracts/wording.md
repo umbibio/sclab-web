@@ -236,10 +236,11 @@ is `valueText` in `src/lib/ui/workflows/valueText.ts`.
 | a selection | History's words: `total_counts ≥ 500 + lasso on UMAP` · `cell mask · 4,305 cells` |
 | Components | `UMAP 1, UMAP 3` · no embedding set `1, 3` |
 | Path | `Drawn · 24 points · UMAP 1 × UMAP 2` · `Auto` |
-| gene sets, lists, collections | their names: `Cell cycle (97 genes)` |
-| Roles | `X: Log-normalized, counts: Raw counts` |
+| gene sets, lists | `Cell cycle · 2 genes` · several `Cell cycle · 2 genes, Hypoxia · 40 genes` |
+| collections, gene tables | the same: `GO BP · 3 sets` · `Human · 62,700 genes` |
+| Roles | `X: log-normalized · counts: raw counts` (the `?open` dialog line's form) |
 | a list past 5 names | `g1, g2, g3, g4, g5 and 2 more` |
-| a value that can't be listed | `3 items` · `2 keys` (new) · empty `none` |
+| a value that can't be listed | `3 items` · `2 keys` (new) · empty `None` |
 
 ## All · None
 

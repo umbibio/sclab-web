@@ -332,7 +332,7 @@ def _estimate_bytes(params: dict, n_obs: int, n_vars: int) -> int:
 
 def _step_classes():
     """The step class (built lazily: sclab is imported on first use): sclab's ``PeriodicGenes`` with the panel's checks
-    and the time digests. Its params, ``to_code``, ``inputs`` and ``outputs`` are sclab's, but for Time and a label."""
+    and the time digests. Its params, ``to_code``, ``inputs`` and ``outputs`` are sclab's, but for Time and alpha's label and bounds."""
     from sclab.dataset.processor import schema
     from sclab.examples.processor_steps import PeriodicGenes as SclabStep
 
@@ -351,7 +351,9 @@ def _step_classes():
         # the periodic times only, the newest first chosen
         "time_key": schema.Choice("time_key", "Time", schema.Source(times, "PeriodicTimes"),
                                   schema.Source(newest, "NewestPeriodicTime")),
-        "alpha": replace(theirs["alpha"], label="Adjusted p below"),  # the app's words (wording.md)
+        # the app's words (wording.md), and no min/max: a number field, not the slider sclab's two bounds make, so that
+        # 1e-5 can be typed (reason() holds a new run to above 0, up to 1)
+        "alpha": replace(theirs["alpha"], label="Adjusted p below", min=None, max=None),
     }
 
     class PeriodicGenes(SclabStep):

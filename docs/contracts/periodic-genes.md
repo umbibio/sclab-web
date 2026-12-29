@@ -8,7 +8,8 @@ Texts: wording.md. Code: src/py/sclab_web/periodic.py, src/lib/periodic.ts, src/
 The app's step subclasses sclab's `PeriodicGenes` (dev107) and takes its place (its instance leaves the event broker):
 same name `periodic_genes`, description `Periodic Genes` (the History entry's `step`; shown as "Periodic genes"), so
 History replays both ways. Params, `to_code`, `inputs` and `outputs` are sclab's, but for Time (periodic times only,
-the newest first) and `alpha`'s label (`Adjusted p below`). The app's adds the panel's checks and the time digests. The
+the newest first) and `alpha`'s label (`Adjusted p below`) and bounds (none, so the workflow editor keeps a number
+field; above 0, up to 1 is checked for a new run). The app's adds the panel's checks and the time digests. The
 panel runs `cosinor` (`steps.list` leaves out `method` and `min_pct_power_below`); a replayed `periodogram` entry runs,
 and lists no result.
 
