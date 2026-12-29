@@ -1,5 +1,6 @@
 // PC subsets (docs/contracts/pca-tools.md): the embedding key sclab's select_pcs writes, how a subset reads
 // everywhere (pcsText), the subset field's text, and the PCA view's strings. No app state.
+import { isInternalColumn } from './internalColumns';
 
 /** select_pcs on X_pca: "X_pca_pcs_1-5_7" */
 const KEY = /^X_pca_pcs_(\d+(?:-\d+)?(?:_\d+(?:-\d+)?)*)$/;
@@ -42,7 +43,6 @@ export const PCA_TEXT = {
   components: (n: number) => `${n} ${n === 1 ? 'component' : 'components'}`,
   pc: 'PC',
   variance: 'Variance',
-  topGenes: 'Top genes',
   topColumn: 'Top column',
   computing: 'Computing summaries',
   // loadings
@@ -57,6 +57,8 @@ export const PCA_TEXT = {
   // columns
   columnsHead: 'Columns',
   grid: 'PCs × columns',
+  gridPc: (pc: number) => `PC ${pc}`,
+  gridFirst: 'PCs 1–10 · Expand for all',
   column: 'Column',
   type: 'Type',
   r: 'r',
@@ -94,7 +96,7 @@ export const PCA_TEXT = {
   notApplied: 'Not applied',
   badNumbers: (n: number) => `Use numbers and ranges from 1 to ${n}`,
   tooFew: 'Choose at least 2 PCs',
-  saved: (pcs: readonly number[]) => `Saved PC subset · ${pcsText(pcs)} · choose it in Neighbors, UMAP or Guided Pseudotime`,
+  saved: (pcs: readonly number[]) => `Saved PC subset · ${pcsText(pcs)} · choose it in Neighbors, Integration or Guided Pseudotime`,
   usedBy: (steps: readonly string[]) => `Used by ${steps.join(', ')}`,
   line: (pcs: readonly number[] | null) => `PC subset · ${pcs ? pcsText(pcs) : 'none'}`,
   all: (n: number) => `PCA · all ${n}`,
@@ -153,13 +155,21 @@ export function parsePcs(text: string, n: number): { pcs: number[]; error: strin
 export const strength = (kind: 'numeric' | 'categorical', v: number | null): number => (v === null ? 0 : kind === 'numeric' ? v * v : v);
 
 /** A Pearson's r or an R² with 2 decimals, the sign as a minus. */
-export const statValue = (v: number | null): string => (v === null ? '—' : v.toFixed(2).replace('-', '−'));
+export const statValue = (v: number | null): string => (v === null ? '—' : v.toFixed(2).replace(/^-(0\.00)$/, '$1').replace('-', '−'));
 
-/** A component's strongest column: "leiden · R² 0.82", "total_counts · r −0.71"; '' without columns. */
-export function topColumn(columns: readonly { key: string; kind: 'numeric' | 'categorical'; values: (number | null)[] }[], i: number): string {
+/** A component's strongest column, `value` as "R² 0.82" or "r −0.71"; null when none reaches |r| 0.1 or R² 0.05.
+ *  The app's own columns don't count. */
+export function topColumn(
+  columns: readonly { key: string; kind: 'numeric' | 'categorical'; values: (number | null)[] }[],
+  i: number,
+): { key: string; value: string } | null {
   let best: (typeof columns)[number] | null = null;
-  for (const c of columns) if (c.values[i] !== null && (!best || strength(c.kind, c.values[i]) > strength(best.kind, best.values[i]))) best = c;
-  return best ? `${best.key} · ${best.kind === 'numeric' ? PCA_TEXT.r : PCA_TEXT.r2} ${statValue(best.values[i])}` : '';
+  for (const c of columns) {
+    const v = c.values[i];
+    if (v === null || isInternalColumn(c.key) || (c.kind === 'numeric' ? Math.abs(v) < 0.1 : v < 0.05)) continue;
+    if (!best || strength(c.kind, v) > strength(best.kind, best.values[i])) best = c;
+  }
+  return best ? { key: best.key, value: `${best.kind === 'numeric' ? PCA_TEXT.r : PCA_TEXT.r2} ${statValue(best.values[i])}` } : null;
 }
 
 // ---- History

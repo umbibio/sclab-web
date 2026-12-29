@@ -92,7 +92,7 @@ class PcaViews {
       this.summary = summary;
       this.pc = Math.min(Math.max(1, this.pc), summary.n);
       const [loads, found] = await Promise.all([
-        summary.top ? runtime.backend.call('pca.loadings', { pc: this.pc, n: this.top }) : Promise.resolve(null),
+        summary.loadings ? runtime.backend.call('pca.loadings', { pc: this.pc, n: this.top }) : Promise.resolve(null),
         runtime.backend.call('pca.enrichment', { pc: this.pc }),
       ]);
       if (n !== this.seq) return;

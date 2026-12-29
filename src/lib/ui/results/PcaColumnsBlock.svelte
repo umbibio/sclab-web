@@ -1,15 +1,19 @@
-<!-- Components × obs columns (docs/contracts/pca-tools.md): a grid of the first 20 components shaded by strength (R² of
-     a category, r² of a number), then the selected component's table, strongest first, and the columns without a
-     number. A square selects its component and colors the cell plot by its column. -->
+<!-- Components × obs columns (docs/contracts/pca-tools.md): a grid of the first 20 components (`compact`: 10) shaded by
+     strength (R² of a category, r² of a number), its header numbering every 5th and naming the one under the pointer or
+     focus; then the selected component's table, strongest first, and the columns without a number. A square selects its
+     component and colors the cell plot by its column. -->
 <script lang="ts">
   import { PCA_TEXT, statValue, strength } from '../../pcs';
   import { pcaViews } from '../../state/pcaView.svelte';
   import { pickEntity, type Origin } from './actions';
 
-  let { from = 'inspector' }: { from?: Origin } = $props();
+  let { from = 'inspector', compact = false }: { from?: Origin; compact?: boolean } = $props();
 
   const s = $derived(pcaViews.summary);
-  const across = $derived(Array.from({ length: Math.min(20, s?.n ?? 0) }, (_, i) => i + 1));
+  const across = $derived(Array.from({ length: Math.min(compact ? 10 : 20, s?.n ?? 0) }, (_, i) => i + 1));
+  /** the component whose column is under the pointer or focus; 0: none */
+  let hover = $state(0);
+  const headText = (pc: number) => (hover ? (pc === hover ? PCA_TEXT.gridPc(pc) : '') : pc === 1 || pc % 5 === 0 ? String(pc) : '');
   const table = $derived.by(() => {
     const i = pcaViews.pc - 1;
     return [...(s?.columns ?? [])].sort((a, b) => strength(b.kind, b.values[i]) - strength(a.kind, a.values[i]));
@@ -23,9 +27,17 @@
   <h3>{PCA_TEXT.columnsHead}</h3>
   {#if s?.columns.length}
     <div class="scroll">
-      <div class="matrix" role="group" aria-label={PCA_TEXT.grid} style="grid-template-columns: minmax(64px, 120px) repeat({across.length}, 14px)">
+      <div
+        class="matrix"
+        class:compact
+        role="group"
+        aria-label={PCA_TEXT.grid}
+        style="grid-template-columns: minmax({compact ? 0 : 64}px, 120px) repeat({across.length}, 14px)"
+        onpointerleave={() => (hover = 0)}
+        onfocusout={() => (hover = 0)}
+      >
         <span class="corner">{PCA_TEXT.grid}</span>
-        {#each across as pc (pc)}<span class="pcn sc-num" class:on={pc === pcaViews.pc}>{pc}</span>{/each}
+        {#each across as pc (pc)}<span class="pcn sc-num" class:on={pc === pcaViews.pc} class:hl={pc === hover} data-head={pc}>{headText(pc)}</span>{/each}
         {#each s.columns as c (c.key)}
           <span class="rowname" title={c.key}>{c.key}</span>
           {#each across as pc (pc)}
@@ -33,9 +45,12 @@
               type="button"
               class="sq"
               class:on={pc === pcaViews.pc}
+              class:hl={pc === hover}
               data-sc="btn-icon"
               title="{c.key} · PC {pc} · {stat(c.kind, c.values[pc - 1])}"
               aria-label="{c.key} · PC {pc} · {stat(c.kind, c.values[pc - 1])}"
+              onpointerenter={() => (hover = pc)}
+              onfocus={() => (hover = pc)}
               onclick={(e) => {
                 pcaViews.select(pc);
                 pick(c.key, e.ctrlKey || e.metaKey);
@@ -45,6 +60,7 @@
         {/each}
       </div>
     </div>
+    {#if compact && s.n > 10}<p class="muted">{PCA_TEXT.gridFirst}</p>{/if}
     <table>
       <thead>
         <tr><th>{PCA_TEXT.column}</th><th>{PCA_TEXT.type}</th><th class="n">{PCA_TEXT.r}</th><th class="n">{PCA_TEXT.r2}</th></tr>
@@ -84,6 +100,10 @@
     gap: 1px;
     align-items: center;
     width: max-content;
+    padding-right: var(--sc-s-3);
+  }
+  .matrix.compact {
+    width: auto;
   }
   .corner,
   .rowname {
@@ -99,10 +119,11 @@
   }
   .pcn {
     font-size: var(--sc-fs-sm);
-    text-align: center;
-    writing-mode: vertical-rl;
+    min-height: 1lh;
+    white-space: nowrap;
     justify-self: center;
   }
+  .pcn.hl,
   .pcn.on {
     color: var(--sc-ink);
     font-weight: var(--sc-fw-semibold);
@@ -120,6 +141,9 @@
   }
   .sq.on {
     border-color: var(--sc-ink);
+  }
+  .sq.hl {
+    border-color: var(--sc-accent-9);
   }
   .shade {
     position: absolute;

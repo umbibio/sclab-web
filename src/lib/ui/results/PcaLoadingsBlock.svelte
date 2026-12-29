@@ -1,5 +1,5 @@
 <!-- The selected component's loadings (docs/contracts/pca-tools.md): its variance, then + genes and − genes with a
-     bar from the center line. A gene click colors the cell plot by it (the click rule; Cmd/Ctrl: a Genes tab). -->
+     bar from the zero line. A gene click colors the cell plot by it (the click rule; Cmd/Ctrl: a Genes tab). -->
 <script lang="ts">
   import { PCA_TEXT } from '../../pcs';
   import { enrichmentViews } from '../../state/enrichmentView.svelte';
@@ -21,7 +21,7 @@
 <section aria-label={PCA_TEXT.loadings}>
   <div class="head">
     <h3 class="sc-num">{PCA_TEXT.head(pcaViews.pc, s?.ratio?.[pcaViews.pc - 1] ?? null)}</h3>
-    {#if s?.top}
+    {#if s?.loadings}
       <label class="top">
         {PCA_TEXT.top}
         <select class="field" data-sc="field" name="pca-top" value={String(pcaViews.top)} onchange={(e) => pcaViews.setTop(Number(e.currentTarget.value))}>
@@ -30,7 +30,7 @@
       </label>
     {/if}
   </div>
-  {#if s && !s.top}
+  {#if s && !s.loadings}
     <p class="muted">{PCA_TEXT.noLoadings}</p>
   {:else if loads}
     <div class="poles" class:compact>
@@ -144,13 +144,22 @@
   }
   .axis {
     position: relative;
-    height: 8px;
-    background: linear-gradient(var(--sc-line-strong), var(--sc-line-strong)) center / 1px 100% no-repeat;
+    align-self: stretch;
+  }
+  /* zero: over the bars, unbroken down the pole */
+  .axis::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    background: var(--sc-line-strong);
   }
   .bar {
     position: absolute;
-    top: 1px;
-    bottom: 1px;
+    top: calc(50% - 3px);
+    height: 6px;
     left: 50%;
     background: var(--sc-de-up);
   }

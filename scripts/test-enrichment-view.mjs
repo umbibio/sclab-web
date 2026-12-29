@@ -108,6 +108,16 @@ const named = U.N.nameEnrichmentResults([
 eq(named, ['Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'Enrichment · ORA · GO BP + Bradyzoite markers', 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers (2)', 'mine', 'DE · leiden'], 'names: collide with species, no collision short, repeats (2), typed Name and other kinds kept');
 eq(U.N.defaultName('gsea', E1.collections, SP), 'Enrichment · GSEA · GO BP + Bradyzoite markers', 'default name: no collision');
 eq(U.N.defaultName('ora', E.collections, SP), 'Enrichment · ORA · GO BP · Human + GO BP · T. gondii + Bradyzoite markers', 'default name: collision');
+eq(
+  [
+    U.N.tabTitle(RI(E, 'Enrichment · ORA · GO BP + x'), SP),
+    U.N.tabTitle(RI(E, 'PCA enrichment · GO BP + x (2)'), SP),
+    U.N.tabTitle(RI(E1, 'Enrichment · ORA · GO BP + Bradyzoite markers'), SP),
+    U.N.tabTitle(RI(E, 'mine', { name: 'mine' }), SP),
+  ],
+  ['Enrichment · GO BP · Human + 2 more', 'Enrichment · GO BP · Human + 2 more (2)', 'Enrichment · ORA · GO BP + Bradyzoite markers', 'mine'],
+  'tab titles: three or more collections are counted, a typed Name kept',
+);
 eq(U.enrichmentMeta(E), '3 lists · 2,416 tests · 42 significant', 'meta');
 eq(U.exportFileName('Enrichment · ORA · GO BP'), 'enrichment_ora_go_bp.tsv', 'export file name');
 const ora = { kind: 'enrichment', params: { method: 'ora', de_key: 'differential_expression', direction: 'both', padj: 0.05, logfc: 1, alternative: 'greater', min_size: 3, max_size: 0, alpha: 0.05 }, enrichment: E };

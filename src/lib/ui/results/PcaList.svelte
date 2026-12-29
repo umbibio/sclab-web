@@ -1,8 +1,7 @@
 <!-- The PCA view's components (docs/contracts/pca-tools.md): in the subset (checkbox), "PC 1", its variance (bar and
-     percent), the first genes of each pole and the strongest obs column. A row click selects it for the detail. -->
+     percent) and the strongest obs column. A row click selects it for the detail. -->
 <script lang="ts">
   import { PCA_TEXT, percent, topColumn } from '../../pcs';
-  import { geneLabels } from '../../state/geneLabels.svelte';
   import { pcaViews } from '../../state/pcaView.svelte';
 
   let { compact = false }: { compact?: boolean } = $props();
@@ -11,16 +10,7 @@
   const ticked = $derived(new Set(pcaViews.parsed.pcs));
   const most = $derived(Math.max(1e-12, ...(s?.ratio ?? []).map((v) => v ?? 0)));
   const rows = $derived(
-    Array.from({ length: s?.n ?? 0 }, (_, i) => {
-      const top = s!.top?.[i];
-      return {
-        pc: i + 1,
-        ratio: s!.ratio?.[i] ?? null,
-        plus: top?.plus.map((g) => geneLabels.short(g)).join(', ') ?? '',
-        minus: top?.minus.map((g) => geneLabels.short(g)).join(', ') ?? '',
-        column: topColumn(s!.columns, i),
-      };
-    }),
+    Array.from({ length: s?.n ?? 0 }, (_, i) => ({ pc: i + 1, ratio: s!.ratio?.[i] ?? null, column: topColumn(s!.columns, i) })),
   );
 </script>
 
@@ -28,7 +18,7 @@
   <div class="cap">{PCA_TEXT.components(s?.n ?? 0)}</div>
   {#if !compact}
     <div class="grid head" aria-hidden="true">
-      <span></span><span>{PCA_TEXT.pc}</span><span>{PCA_TEXT.variance}</span><span>{PCA_TEXT.topGenes}</span><span>{PCA_TEXT.topColumn}</span>
+      <span></span><span>{PCA_TEXT.pc}</span><span>{PCA_TEXT.variance}</span><span>{PCA_TEXT.topColumn}</span>
     </div>
   {/if}
   <div role="list">
@@ -52,10 +42,11 @@
             <span class="pct sc-num">{percent(r.ratio)}</span>
           {/if}
         </span>
-        <span class="genes" title={[r.plus, r.minus].filter(Boolean).join(' · ')}>
-          {r.plus}{#if r.minus}<span class="minus">{r.plus ? ' · ' : ''}{r.minus}</span>{/if}
-        </span>
-        <span class="col" title={r.column}>{r.column}</span>
+        {#if r.column}
+          <span class="col" title="{r.column.key} · {r.column.value}"><span class="name">{r.column.key}</span><span class="sc-num">{r.column.value}</span></span>
+        {:else}
+          <span class="col">—</span>
+        {/if}
       </div>
     {/each}
   </div>
@@ -75,7 +66,7 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: 16px 40px 72px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 16px 40px 72px minmax(0, 1fr);
     align-items: center;
     column-gap: var(--sc-s-2);
     padding: 0 var(--sc-s-1);
@@ -85,7 +76,6 @@
     grid-template-columns: 16px 40px minmax(0, 1fr);
     padding-block: var(--sc-s-half);
   }
-  .compact .genes,
   .compact .col {
     grid-column: 2 / -1;
   }
@@ -133,14 +123,16 @@
   .pct {
     flex: 0 0 auto;
   }
-  .genes,
   .col {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .minus {
-    color: var(--sc-muted);
   }
 </style>

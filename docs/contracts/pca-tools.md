@@ -31,7 +31,7 @@ generated code has the sclab calls.
 
 | Method | Params | Returns |
 | --- | --- | --- |
-| `pca.summary` | | `n`, `ratio`, `top` (first 3 genes per pole and PC; null without loadings), `columns` (`key`, `kind`, `values`: Pearson's r of a number, R² of a category), `left_out` |
+| `pca.summary` | | `n`, `ratio`, `loadings` (whether `pca.loadings` answers), `columns` (`key`, `kind`, `values`: Pearson's r of a number, R² of a category), `left_out` |
 | `pca.loadings` | `pc`, `n` = 20 | `plus`, `minus`: `[[gene, loading]]` |
 | `pca.enrichment` | `pc` | null, or per pole the number of significant terms and the 5 of lowest q; from the newest "PCA enrichment" after the last PCA that covers the component |
 

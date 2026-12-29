@@ -229,8 +229,10 @@ export interface EnrichmentTab {
   kind: 'enrichment';
   /** the result's uns key */
   key: string;
-  /** the result's name ("Enrichment · ORA · GO BP"), kept in step with results.list */
+  /** the result's name ("Enrichment · ORA · GO BP"), the tab's tooltip; kept in step with results.list */
   name: string;
+  /** the tab's label: the name, shortened over many collections (enrichmentNames tabTitle) */
+  title: string;
 }
 
 /** Periodic genes' Profile or Peak times, expanded: one of each per result; Profile draws the result's picked gene. */
@@ -705,6 +707,7 @@ class Plots {
 
   /** The tab's tooltip: its name, with the pinned view it is bound to when the name doesn't say ("CD3E · by leiden · View 3"). */
   tip(t: PlotTab): string {
+    if (t.kind === 'enrichment') return t.name;
     const l = this.label(t);
     return t.kind === 'genes' && t.view && t.view.name !== l ? `${l} · ${t.view.name}` : l;
   }
@@ -733,7 +736,7 @@ class Plots {
     if (t.kind === 'variance') return 'PCA · variance ratio';
     if (t.kind === 'pca') return PCA_TEXT.tab;
     if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
-    if (t.kind === 'enrichment') return t.name;
+    if (t.kind === 'enrichment') return t.title;
     if (t.kind === 'peaks') return PE_TEXT.peaks;
     if (t.kind === 'profile') {
       const gene = this.profileGene(t.key);
@@ -985,10 +988,10 @@ class Plots {
 
   /** An Enrichment result's view in its own tab, shown (the open one focused). Use enrichmentView's openEnrichment,
    *  which also sets the view's filters. */
-  openEnrichment(key: string, name: string): string {
-    const id = this.open({ kind: 'enrichment', key, name }, false);
+  openEnrichment(key: string, name: string, title: string): string {
+    const id = this.open({ kind: 'enrichment', key, name, title }, false);
     const t = this.tabs.find((x) => x.id === id);
-    if (t?.kind === 'enrichment') t.name = name;
+    if (t?.kind === 'enrichment') Object.assign(t, { name, title });
     return id;
   }
 

@@ -23,7 +23,6 @@ PCA_TITLE = "PCA"  # the History step of sclab's PCA
 KEY = "pca"  # the result's key in results.list
 ENRICH_KEY = "pc_enrichment"  # sclab's uns key; later runs are numbered
 TOP_TERMS = 5  # per pole in the view
-TOP_GENES = 3  # per pole in the PC list
 # the params of a History entry that name the representation a step read
 _REP_PARAMS = ("use_rep", "order_rep")
 # steps without "key_added" whose output is named after the input (Integration: obsm["<use_rep>_<flavor>"]), so that a
@@ -222,10 +221,6 @@ def view(adata, history=()) -> dict:
         return _CACHE[2]
     from sclab.tools.pca import pc_obs_association
 
-    top = None
-    if has_loadings(adata):
-        found = _top(adata, TOP_GENES)
-        top = [{p: [g for g, _ in found.get(pc, {}).get(p, [])] for p in ("plus", "minus")} for pc in range(1, k + 1)]
     table = pc_obs_association(adata)
     # numbers: Pearson's r; categories: R² (both over the PCs 1..k)
     table = table[table["stat"] != "spearman"]
@@ -236,7 +231,7 @@ def view(adata, history=()) -> dict:
     out = {
         "n": k,
         "ratio": _ratio(adata, k),
-        "top": top,
+        "loadings": has_loadings(adata),
         "columns": columns,
         "left_out": [str(c) for c in adata.obs.columns if str(c) not in used],
     }

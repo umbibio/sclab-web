@@ -107,9 +107,7 @@ def test_result_summary_and_loadings(tmp_path):
 
     s = call("pca.summary")
     assert s["n"] == 8 and len(s["ratio"]) == 8 and s["ratio"][0] > s["ratio"][1] > 0.1
-    first = s["top"][0]
-    assert {frozenset(first["plus"]), frozenset(first["minus"])} <= {
-        frozenset(c) for c in _triples(range(0, 5)) + _triples(range(5, 10))}
+    assert s["loadings"]
     columns = {c["key"]: c for c in s["columns"]}
     assert columns["group"]["kind"] == "categorical" and columns["group"]["values"][0] > 0.99
     assert columns["depth"]["kind"] == "numeric" and abs(columns["depth"]["values"][1]) > 0.99
@@ -123,18 +121,12 @@ def test_result_summary_and_loadings(tmp_path):
     assert "1 to 8" in fail("pca.loadings", pc=9)
 
 
-def _triples(genes):
-    import itertools
-
-    return [[f"gene{i}" for i in c] for c in itertools.combinations(genes, 3)]
-
-
 def test_no_loadings(tmp_path):
     a = make()
     a.obsm["X_pca"] = np.random.default_rng(1).standard_normal((N_CELLS, 4)).astype(np.float32)
     open_(a, tmp_path)
     s = call("pca.summary")
-    assert s["top"] is None and s["ratio"] is None and s["n"] == 4 and s["columns"]
+    assert s["loadings"] is False and s["ratio"] is None and s["n"] == 4 and s["columns"]
     assert "No loadings" in fail("pca.loadings", pc=1)
     (info,) = [r for r in call("results.list") if r["kind"] == "pca"]
     assert info["history_id"] is None

@@ -49,8 +49,8 @@
     <div class="right">
       {#if pcaViews.loading}<p class="muted" role="status">{PCA_TEXT.computing}</p>{/if}
       <PcaLoadingsBlock {from} {compact} />
-      <PcaColumnsBlock {from} />
-      {#if s.top}<PcaGeneSetsBlock />{/if}
+      <PcaColumnsBlock {from} {compact} />
+      {#if s.loadings}<PcaGeneSetsBlock />{/if}
     </div>
   {/if}
 </div>

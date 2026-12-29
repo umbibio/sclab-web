@@ -10,6 +10,7 @@
   import { refContext } from '../../state/geneSetSteps.svelte';
   import { pcaViews, writeLock, type PcChoice } from '../../state/pcaView.svelte';
   import { ui } from '../../state/ui.svelte';
+  import Icon from '../Icon.svelte';
   import CheckGroups from '../workspace/CheckGroups.svelte';
 
   const ctx = $derived(refContext());
@@ -47,7 +48,10 @@
         {#each pole.terms as t (t.set_id)}
           {@const id = rowId(pole.sign, t.set_id)}
           {@const text = PCA_TEXT.term(t.set_name, q(t.q), t.genes.length)}
-          <button type="button" class="term" data-sc="row" aria-expanded={pcaViews.open === id} title={text} onclick={() => (pcaViews.open = pcaViews.open === id ? '' : id)}>{text}</button>
+          <button type="button" class="term" data-sc="row" aria-expanded={pcaViews.open === id} title={text} onclick={() => (pcaViews.open = pcaViews.open === id ? '' : id)}>
+            <Icon name={pcaViews.open === id ? 'chevron-down' : 'chevron-right'} size={14} />
+            <span class="ttext">{text}</span>
+          </button>
           {#if pcaViews.open === id}
             <div class="genes">
               {#each t.genes as g (g)}<span class="chip" title={g}>{geneLabels.short(g)}</span>{/each}
@@ -134,7 +138,9 @@
     font-weight: var(--sc-fw-medium);
   }
   .term {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
     width: 100%;
     min-height: 26px;
     padding: 0 var(--sc-s-1);
@@ -145,10 +151,13 @@
     font-family: inherit;
     font-size: var(--sc-fs-sm);
     text-align: left;
+    cursor: pointer;
+  }
+  .ttext {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
   }
   .genes {
     display: flex;

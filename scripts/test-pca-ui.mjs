@@ -80,7 +80,20 @@ const columns = [
   { key: 'leiden', kind: 'categorical', values: [0.82, 0.1, null] },
   { key: 'total_counts', kind: 'numeric', values: [0.3, -0.71, null] },
 ];
-eq([topColumn(columns, 0), topColumn(columns, 1), topColumn(columns, 2), topColumn([], 0)], ['leiden · R² 0.82', 'total_counts · r −0.71', '', ''], 'the strongest column');
+eq(
+  [topColumn(columns, 0), topColumn(columns, 1), topColumn(columns, 2), topColumn([], 0)],
+  [{ key: 'leiden', value: 'R² 0.82' }, { key: 'total_counts', value: 'r −0.71' }, null, null],
+  'the strongest column',
+);
+const col = (key, kind, v) => ({ key, kind, values: [v] });
+eq(topColumn([col('n', 'numeric', -0.099), col('g', 'categorical', 0.049)], 0), null, 'under |r| 0.1 and R² 0.05: none');
+eq(topColumn([col('g', 'categorical', 0.04), col('n', 'numeric', -0.1)], 0), { key: 'n', value: 'r −0.10' }, 'at the limit, over a weaker category');
+eq(
+  topColumn([col('drawn_path', 'numeric', 0.99), col('drawn_path_residue', 'numeric', 0.98), col('pseudotime_path_residue', 'numeric', 0.97), col('X_exact', 'categorical', 0.96), col('total_counts', 'numeric', 0.5)], 0),
+  { key: 'total_counts', value: 'r 0.50' },
+  "the app's own columns are passed over, QC sums are not",
+);
+eq([statValue(-0.001), statValue(0.001), statValue(-0.006)], ['0.00', '0.00', '−0.01'], 'no minus zero');
 eq(repList(['X_harmony', 'X_pca_pcs_2-3', 'X_pca'], 30, true, basisName).map((o) => o.label), ['PCA · all 30', 'PCA · PCs 2–3', basisName('X_harmony')], 'representations with subsets');
 eq(repList(['X_harmony', 'X_pca'], 30, false, basisName).map((o) => o.key), ['X_harmony', 'X_pca'], 'without: as listed');
 eq([basisName(KEY), componentName(KEY, 5), componentName('X_pca_pcs_2-3', 0)], ['PCA · PCs 1–5, 7', 'PC7', 'PC2'], "a subset's names keep PCA's numbers");
@@ -118,7 +131,7 @@ const N = 30;
 const summaryRpc = {
   n: N,
   ratio: Array.from({ length: N }, (_, i) => 0.124 / (i + 1)),
-  top: Array.from({ length: N }, () => ({ plus: ['G1', 'G2', 'G3'], minus: ['G4', 'G5', 'G6'] })),
+  loadings: true,
   columns: [
     { key: 'leiden', kind: 'categorical', values: Array(N).fill(0.82) },
     { key: 'total_counts', kind: 'numeric', values: Array(N).fill(-0.4) },
@@ -164,9 +177,10 @@ await pcaViews.load();
 // ================================================================ the view
 const show = (C, props = {}) => text(render(C, { props }).body);
 let t = show(PcaView);
-for (const s of ['30 components', 'PC', 'Variance', 'Top genes', 'Top column', '12.4%', 'G1, G2, G3', 'leiden · R² 0.82', 'PC subset', '6 of 30', 'none', 'Save subset']) {
-  if (s !== '6 of 30') has(t, s, `the view: ${s}`);
-}
+for (const s of ['30 components', 'PC', 'Variance', 'Top column', '12.4%', 'leiden', 'R² 0.82', 'PC subset · none', 'Save subset']) has(t, s, `the view: ${s}`);
+ok(!t.includes('Top genes leave') && !t.includes('G1, G2, G3') && !t.includes('PCs 1–10 · Expand for all'), 'no top genes in the list, no cap line in the full view');
+const heads = (C) => [...render(C, { props: {} }).body.matchAll(/data-head="\d+"[^>]*>(?:<!--[^>]*-->)*([^<]*)/g)].map((m) => m[1]);
+eq(heads(PcaView), Array.from({ length: 20 }, (_, i) => (i === 0 || (i + 1) % 5 === 0 ? String(i + 1) : '')), 'grid header: every 5th PC of 20');
 for (const s of ['PC 1 · 12.4% of variance', 'Top', '+ genes', '− genes', 'Copy genes', '0.210', '−0.190']) has(t, s, `loadings: ${s}`);
 ok(!t.includes('No genes'), 'both poles have genes');
 pcaViews.loads = { plus: loads.plus, minus: [] };
@@ -177,7 +191,9 @@ for (const s of ['Gene sets', 'No enrichment of top genes yet', 'PCs', 'PC 1', '
 const compact = show(PcaCompact);
 for (const s of ['30 components', 'PC 1 · 12.4% of variance', 'PCs × columns', 'Gene sets']) has(compact, s, `compact: ${s}`);
 ok(!compact.includes('Top column'), 'compact: no column heads');
-numbers = { ...summaryRpc, top: null };
+has(compact, 'PCs 1–10 · Expand for all', 'compact: the grid stops at PC 10');
+eq(heads(PcaCompact), ['1', '', '', '', '5', '', '', '', '', '10'], 'compact: 10 components');
+numbers = { ...summaryRpc, loadings: false };
 pcaViews.reset();
 await pcaViews.load();
 t = show(PcaView);
@@ -217,12 +233,12 @@ pcaViews.toggle(3);
 pcaViews.toggle(5);
 eq([pcaViews.text, pcaViews.notApplied], ['1–3, 5', true], 'the checkboxes write the field');
 t = show(PcaView);
-for (const s of ['4 of 30', 'Not applied', 'Subset · 4']) has(t, s, `edited: ${s}`);
+for (const s of ['PC subset · 4 of 30', 'Not applied', 'Subset · 4']) has(t, s, `edited: ${s}`);
 pcaViews.setText('1-5, 7');
 eq(writeLock(), '', 'can write');
 ok(await pcaViews.save(), 'saved');
 eq(calls.filter(([m]) => m === 'step.run').map(([, p]) => p), [{ step: 'pc_subset', params: { pcs: [1, 2, 3, 4, 5, 7] } }], 'Save subset runs the step');
-ok(toasts.items.some((m) => m.text === 'Saved PC subset · PCs 1–5, 7 · choose it in Neighbors, UMAP or Guided Pseudotime'), "the toast");
+ok(toasts.items.some((m) => m.text === 'Saved PC subset · PCs 1–5, 7 · choose it in Neighbors, Integration or Guided Pseudotime'), "the toast");
 eq([pcaViews.text, pcaViews.notApplied], ['1–5, 7', false], 'the field shows the saved subset');
 pcaViews.setText('2, 3');
 ok(await pcaViews.save(), 'a second subset');

@@ -597,8 +597,8 @@ export interface PcaSummary {
   n: number;
   /** explained variance ratio per component; null without one */
   ratio: (number | null)[] | null;
-  /** the first 3 genes of each pole per component; null without loadings */
-  top: { plus: string[]; minus: string[] }[] | null;
+  /** there are loadings (`pca.loadings` answers) */
+  loadings: boolean;
   /** per obs column: Pearson's r (numeric) or R² (categorical) per component */
   columns: { key: string; kind: 'numeric' | 'categorical'; values: (number | null)[] }[];
   /** obs columns without a number (constant, all missing, too many levels) */

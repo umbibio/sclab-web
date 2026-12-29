@@ -1,5 +1,5 @@
-<!-- The PCA view's subset bar (docs/contracts/pca-tools.md): the field ("1–5, 7", the same value as the list's
-     checkboxes), "6 of 30", Save subset, its errors and "Not applied", then the saved subsets. -->
+<!-- The PCA view's subset bar (docs/contracts/pca-tools.md): "PC subset · 6 of 30", the field ("1–5, 7", the same value
+     as the list's checkboxes) with Save subset, a line kept for its error or "Not applied", then the saved subsets. -->
 <script lang="ts">
   import { PCA_TEXT } from '../../pcs';
   import { pcaViews, pcSubsets, writeLock } from '../../state/pcaView.svelte';
@@ -11,14 +11,15 @@
 </script>
 
 <div class="bar">
-  <label class="row">
-    <span class="lbl">{PCA_TEXT.subset}</span>
+  <div class="lbl">{PCA_TEXT.subset} · <span class="count sc-num">{parsed.pcs.length ? PCA_TEXT.of(parsed.pcs.length, pcaViews.n) : PCA_TEXT.none}</span></div>
+  <div class="row">
     <input
       class="field sc-num"
       class:bad={!!parsed.error}
       data-sc="field"
       type="text"
       name="pc-subset"
+      aria-label={PCA_TEXT.subset}
       spellcheck="false"
       autocomplete="off"
       placeholder={PCA_TEXT.placeholder}
@@ -27,7 +28,6 @@
       oninput={(e) => pcaViews.setText(e.currentTarget.value)}
       onkeydown={(e) => e.key === 'Enter' && void pcaViews.save()}
     />
-    <span class="count sc-num">{parsed.pcs.length ? PCA_TEXT.of(parsed.pcs.length, pcaViews.n) : PCA_TEXT.none}</span>
     <button
       type="button"
       class="btn btn-sm"
@@ -36,9 +36,10 @@
       title={lock || undefined}
       onclick={() => void pcaViews.save()}>{PCA_TEXT.save}</button
     >
-  </label>
-  {#if parsed.error}<p class="err" role="alert">{parsed.error}</p>{/if}
-  {#if pcaViews.notApplied && !parsed.error}<p class="muted">{PCA_TEXT.notApplied}</p>{/if}
+  </div>
+  <p class="msg">
+    {#if parsed.error}<span class="err" role="alert">{parsed.error}</span>{:else if pcaViews.notApplied}<span class="muted">{PCA_TEXT.notApplied}</span>{/if}
+  </p>
   {#if stale}<p class="warn">{PCA_TEXT.older}</p>{/if}
   <PcSubsets />
 </div>
@@ -52,32 +53,36 @@
   }
   .row {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--sc-s-2);
   }
   .lbl {
-    flex: 0 0 auto;
     color: var(--sc-ink-2);
     font-size: var(--sc-fs-md);
     font-weight: var(--sc-fw-medium);
   }
   .field {
-    flex: 1 1 96px;
+    flex: 1 1 0;
+    min-width: 0;
     width: auto;
     height: var(--sc-h-sm);
+  }
+  .row button {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
   .bad {
     border-color: var(--sc-warn);
   }
   .count {
-    flex: 0 0 auto;
     color: var(--sc-muted);
-    font-size: var(--sc-fs-sm);
   }
   p {
     margin: 0;
     font-size: var(--sc-fs-sm);
+  }
+  .msg {
+    min-height: 1lh;
   }
   .err,
   .warn {

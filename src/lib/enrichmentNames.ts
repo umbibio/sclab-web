@@ -59,3 +59,13 @@ export function nameEnrichmentResults(list: readonly ResultInfo[], genome: (id: 
     return name === r.name ? r : { ...r, name };
   });
 }
+
+/** An Enrichment tab's title: a run without a Name over three or more collections is "Enrichment · GO BP + 2 more"
+ *  (a " (2)" kept); any other result's is its name, which is the tab's tooltip either way. */
+export function tabTitle(r: ResultInfo, genome: (id: string) => string): string {
+  const colls = r.enrichment?.collections ?? [];
+  const labels = collectionLabels(colls, genome);
+  const parts = [...new Set(colls.map((c) => labels[c.id]))];
+  if (parts.length < 3 || String(r.params?.name ?? '').trim()) return r.name;
+  return `Enrichment · ${parts[0]} + ${parts.length - 1} more${/ \(\d+\)$/.exec(r.name)?.[0] ?? ''}`;
+}
