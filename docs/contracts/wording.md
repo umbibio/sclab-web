@@ -312,3 +312,27 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | sizes under 1 MB | `28 B` · `24 KB` (not `0 MB`) |
 | usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
 | Files page header | `In <folder>` · `In this browser` |
+
+## Find genes (gene set dialog)
+
+Build spec: HANDOFF "Find genes in the gene set dialog" (2026-12-29); the texts are the `find…` entries of `REF_TEXT` in
+`src/lib/references.ts`, the query rules `src/lib/geneFind.ts`. `<component>` is the component's short label (`ME49`,
+`GRCh38`).
+
+| Where | Text |
+| --- | --- |
+| the collapsible section above the Genes box, and the field's label | `Find genes` |
+| the field's placeholder | `surface antigen · "exact phrase" · SAG OR SRS · -pseudo · SRS*` · with Regex on `Regular expression · case is ignored` |
+| the toggle chips | `ID` · `Name` · `Description` · `Regex` |
+| the `?` tooltip, one line each | `words · all must match` · `"…" · exact phrase` · `OR · either` · `-word · exclude` · `* · any characters` · `Matches anywhere in the field` · `Case is ignored`; with Regex on the one line `Regular expression · case is ignored` |
+| the count line | `128 match · 12 already in the set` · empty query `8,322 genes in ME49` |
+| All · None | `116 of 116` |
+| a gene already in the set | `in set` |
+| past 200 rows | `Show all 1,240` |
+| the button and, for 3 s, the line after it | `Add 116 genes` · `Added 116 genes` |
+| no gene table for the component | `ME49's gene table isn't loaded` · `Load gene table` (none when the component has no annotation release) |
+| no match | `No match` |
+| unclosed quote | `Unclosed quote` |
+| invalid regex | `Invalid pattern · Unterminated group` (the browser's reason) |
+| over 2,000 matches (amber) | `2,431 match · check the pattern before adding` |
+| the search took over 2 s | `Search stopped after 2 s · simplify the pattern` |

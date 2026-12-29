@@ -1,20 +1,22 @@
-<!-- New gene set / Edit gene set (layouts/genomes-library-mock.md, "Gene set dialog"; 520 px): Name, Kind QC |
-     Enrichment, Component, Genes with its muted count (one ID or name per line; "X*" matches names by prefix), the amber
+<!-- New gene set / Edit gene set (layouts/genomes-library-mock.md, "Gene set dialog"; 520 px, 760 with Find genes open):
+     Name, Kind QC | Enrichment, Component, Find genes (FindGenes.svelte), Genes with its muted count (one ID or name per line; "X*" matches names by prefix), the amber
      line of genes not in the component's gene table (sclab's parse_gene_list and match, as the list changes), or why the
      table couldn't be read; Delete
      (edit only), Cancel, Save / Add (no name, no gene found or a check pending: disabled). State: SetDraft in
      state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { REF_TEXT as T } from '../../references';
+  import { findSection } from '../../state/geneFind.svelte';
   import { genomesPage as pg, type SetDraft } from '../../state/genomesPage.svelte';
   import Icon from '../Icon.svelte';
+  import FindGenes from './FindGenes.svelte';
 
   let { d }: { d: SetDraft } = $props();
   const ck = $derived(d.check);
 </script>
 
 <div class="scrim">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="gn-gs-title" data-gene-set-dialog>
+  <div class="dlg" class:wide={findSection.open && pg.componentOpts.length > 0} role="dialog" aria-modal="true" aria-labelledby="gn-gs-title" data-gene-set-dialog>
     <div class="dhead">
       <h2 id="gn-gs-title">{d.mode === 'edit' ? T.editSetTitle : T.newSetTitle}</h2>
       <button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.close} title={T.close} onclick={() => (pg.gs = null)}><Icon name="x" size={16} /></button>
@@ -35,6 +37,7 @@
           {#each pg.componentOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
+      {#if pg.componentOpts.length}<FindGenes {d} />{/if}
       <label class="lab"><span class="row"><span>{T.genesLabel}</span><span class="mut" data-gs-count>{T.genes(ck.n)}</span></span>
         <textarea class="field mono area" data-sc="field" name="gene-set-genes" rows="8" spellcheck="false" value={d.text} oninput={(e) => d.setText(e.currentTarget.value)}></textarea>
         <span class="mut">{T.genesHint}</span>
@@ -73,6 +76,10 @@
     border-radius: var(--sc-r-xl);
     background: var(--sc-surface);
     box-shadow: var(--sc-shadow-2);
+  }
+  .dlg.wide {
+    width: 760px;
+    max-width: calc(100vw - 48px);
   }
   .dhead {
     display: flex;
@@ -168,5 +175,19 @@
   }
   .danger {
     color: var(--sc-danger);
+  }
+  @media (max-width: 599px) {
+    .scrim {
+      padding-top: 0;
+    }
+    .dlg,
+    .dlg.wide {
+      width: 100%;
+      max-width: 100%;
+      height: 100%;
+      max-height: 100%;
+      border: 0;
+      border-radius: 0;
+    }
   }
 </style>

@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Find genes in the New / Edit gene set dialog: search a genome's gene table by ID, name and description (words, exact phrases, OR, exclusions, wildcards or a regular expression) and add the selected genes to the set.
 - Self-hosted builds: `npm run build:pyodide` takes extra local wheels (`--extra-wheel`, `SCLAB_EXTRA_WHEELS`), so plugins load in the browser at boot.
 - Periodic genes step: cosinor fits along a periodic pseudotime, with Profile, Peak times and gene tags you can use wherever genes are chosen.
 - PCA tools: component variance, loadings, column associations and enrichment per pole.
