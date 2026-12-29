@@ -549,7 +549,7 @@ class Results {
           if (!page.rows.length || offset + page.rows.length >= page.total) break;
         }
       }
-      const keep = [...this.visibleColumns(info, 'full').map((c) => c.name), ...(kindOf(info).csvExtra ?? [])].filter((c) => columns.includes(c));
+      const keep = this.visibleColumns(info, 'full').map((c) => c.name).filter((c) => columns.includes(c));
       const at = keep.map((c) => columns.indexOf(c));
       rows = rows.map((r) => at.map((i) => r[i]));
       // a gene column: gene_id and symbol (and description when the dataset has them) in its place (gene-names.md §6)

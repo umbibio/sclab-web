@@ -79,7 +79,6 @@
     {#if more}
       <div class="fld">
         {@render numf('n_harmonics', PE_TEXT.harmonics, harmonicsErr, 'numeric')}
-        {#if !harmonicsErr && Number(val('n_harmonics')) > 1}<span class="hint">{PE_TEXT.firstHarmonic}</span>{/if}
       </div>
       <div class="fld">
         <label class="lbl" for="p-{key}-layer">{PE_TEXT.layer}</label>

@@ -52,8 +52,6 @@ export interface KindSpec {
   searchPlaceholder: string | null;
   /** the header's Export menu and Delete (scType's labels are data columns: neither) */
   exportable: boolean;
-  /** columns a CSV carries though the table doesn't show them */
-  csvExtra?: string[];
   deletable: boolean;
   /** Adjusted p-value cut-offs of the "padj ≤" selector (the first is the default); the cut-off filters the table and
    *  sets the volcano's threshold line. null: no such selector. */
@@ -185,13 +183,14 @@ const PERIODIC: KindSpec = {
   searchPlaceholder: PE_TEXT.search,
   exportable: true,
   deletable: false,
-  csvExtra: ['cosinor_phase'],
   padj: null,
   hasPValues: () => false,
   defaultSort: () => ({ column: 'cosinor_padj', desc: false }),
   columns: [
     { name: 'gene', label: () => 'Gene', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
     { name: 'cosinor_amplitude', label: () => 'Amplitude', format: 'num', firstSort: 'desc', w: '72px', wf: '96px' },
+    // one of the two is in a result: the full curve's peak, else (before sclab dev107) the first harmonic's
+    { name: 'cosinor_curve_peak_time', label: () => 'Peak time', format: 'time', firstSort: 'asc', w: '72px', wf: '96px' },
     { name: 'cosinor_peak_time', label: () => 'Peak time', format: 'time', firstSort: 'asc', w: '72px', wf: '96px' },
     { name: 'cosinor_padj', label: () => 'adj. p-value', short: 'adj. p', format: 'p', firstSort: 'asc', w: '72px', wf: '96px' },
     { name: 'cosinor_r_squared', label: () => 'R²', format: 'num', firstSort: 'desc', w: '64px', wf: '72px', full: true },

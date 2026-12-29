@@ -3165,7 +3165,7 @@ def session_replay(entries: list):
         _replay_start_over(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
-    with citations.replaying(session) as on_step:
+    with citations.replaying(session) as on_step, periodic.replaying():
         try:
             session.replay(entries, on_step=on_step)
         except ValueError as e:  # an entry recorded with an R backend while R is off (sclab dev76): UsesR
@@ -3196,7 +3196,7 @@ def _replay_start_over(session, todo: list) -> None:
             start_over.replay(session.adata.obs, e.get("params") or {})
             session.processor.append_to_step_history(_START_OVER, dict(e.get("params") or {}), "success", None, shape)
             continue
-        with citations.replaying(session) as on_step:
+        with citations.replaying(session) as on_step, periodic.replaying():
             try:
                 session.replay(list(read_step_history(session.adata)) + [e], on_step=on_step)
             except ValueError as err:

@@ -92,7 +92,7 @@
       peak: d.peak_time === null ? null : x(d.peak_time),
     };
   });
-  const caption = $derived(shown ? profileCaption(geneLabels.short(shown.gene), shown.peak_time, shown.amplitude, shown.padj, units) : '');
+  const caption = $derived(shown ? profileCaption(geneLabels.short(shown.gene), shown.peak_time, shown.amplitude, shown.padj, units, shown.peak_value) : '');
 </script>
 
 <div class="pf" data-profile={shown?.gene ?? ''}>

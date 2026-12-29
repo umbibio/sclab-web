@@ -642,7 +642,10 @@ export interface PeriodicProfile {
   values: number[];
   fit_times: number[];
   fit: number[];
+  /** the full curve's peak (the first harmonic's for a result from before sclab dev107) */
   peak_time: number | null;
+  /** the curve's value there, with Harmonics above 1; else null */
+  peak_value: number | null;
   amplitude: number | null;
   padj: number | null;
 }

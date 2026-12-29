@@ -52,6 +52,9 @@ export interface GenesOption {
 
 const count = (n: number) => n.toLocaleString('en-US');
 
+/** A Genes choice value's place: all genes, highly variable, periodic, then the other tags. */
+export const genesRank = (value: unknown): number => (value === null ? 0 : value === HVG_COLUMN ? 1 : value === PERIODIC_COLUMN ? 2 : 3);
+
 /** "All genes · 18,204", "Highly variable genes · 2,000", "Periodic genes · 412", then the other tags "<column> · <n>". */
 export function genesChoice(nVars: number, tags: readonly GeneTag[]): GenesOption[] {
   const rank = (c: string) => (c === HVG_COLUMN ? 0 : c === PERIODIC_COLUMN ? 1 : 2);

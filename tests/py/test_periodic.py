@@ -42,17 +42,17 @@ def clean():
     call("dataset.close")
 
 
-def make(planted=True, periodic_time=True, with_time=True, seed=0):
+def make(planted=True, periodic_time=True, with_time=True, seed=0, n_cells=N_CELLS):
     """Counts of N_GENES over a pseudotime in [0, 1): the first PLANTED follow a cosine peaking at PEAKS, the rest
     (and all of them without ``planted``) are flat."""
     rng = np.random.default_rng(seed)
-    t = rng.uniform(0, 1, N_CELLS)
-    mu = np.tile(rng.uniform(3, 8, N_GENES), (N_CELLS, 1))
+    t = rng.uniform(0, 1, n_cells)
+    mu = np.tile(rng.uniform(3, 8, N_GENES), (n_cells, 1))
     if planted:
         for g, peak in enumerate(PEAKS):
             mu[:, g] *= 1 + 0.8 * np.cos(2 * np.pi * (t - peak))
     counts = sp.csr_matrix(rng.poisson(mu).astype(np.float32))
-    adata = ad.AnnData(X=counts.copy(), obs=pd.DataFrame(index=[f"c{i}" for i in range(N_CELLS)]),
+    adata = ad.AnnData(X=counts.copy(), obs=pd.DataFrame(index=[f"c{i}" for i in range(n_cells)]),
                        var=pd.DataFrame(index=[f"g{i}" for i in range(N_GENES)]))
     total = np.asarray(counts.sum(axis=1)).ravel()
     adata.X = sp.csr_matrix(np.log1p(counts.multiply(1e4 / total[:, None]).toarray()).astype(np.float32))
@@ -191,11 +191,16 @@ def test_run_tags_the_planted_genes(tmp_path):
     assert info["groups"] == ["periodic", "all"]
 
     table = call("result.table", key="periodic_genes", group="periodic")
-    assert table["total"] == n and table["columns"][0] == "gene" and "cosinor_phase" in table["columns"]
+    assert table["total"] == n and table["columns"] == [
+        "gene", "cosinor_amplitude", "cosinor_curve_peak_time", "cosinor_padj", "cosinor_r_squared",
+        "cosinor_pvalue", "cosinor_intercept"]
+    assert [c["name"] for c in info["columns"]] == table["columns"]
+    # the first harmonic's peak time and the phase stay in var
+    assert {"cosinor_peak_time", "cosinor_phase"} <= set(rpc.S.adata.var.columns)
     padj = [r[table["columns"].index("cosinor_padj")] for r in table["rows"]]
     assert padj == sorted(padj)
     assert call("result.table", key="periodic_genes", group="all")["total"] == N_GENES
-    at = table["columns"].index("cosinor_peak_time")
+    at = table["columns"].index("cosinor_curve_peak_time")
     everything = call("result.table", key="periodic_genes", group="all", limit=1000)
     peak = {r[0]: r[at] for r in everything["rows"]}
     for g, want in enumerate(PEAKS):
@@ -418,6 +423,60 @@ def test_the_panel_runs_cosinor(tmp_path):
     assert panel()["params"]["method"]["value"] == "cosinor"
 
 
+def sclab_entry(adata, **params):
+    session = plain_session(adata)
+    entry = session.run("periodic_genes", {"time_key": "pseudotime", **params})
+    entry.pop("plot", None)
+    assert entry["status"] == "success", entry
+    return session, entry
+
+
+def test_replay_is_not_held_to_the_panels_checks(tmp_path):
+    session, entry = sclab_entry(make(n_cells=6000), n=120, alpha=0)
+    open_(make(n_cells=6000), tmp_path)
+    assert panel(n=120)["reason"] == "Check Bins" and panel(n=10, alpha=0)["reason"] == "Check Adjusted p below"
+    assert "Check Bins" in fail("step.run", step="periodic_genes", params={"n": 120, "alpha": 0})
+    call("session.replay", entries=[entry])
+    got = call("dataset.summary")["history"][-1]
+    assert got["status"] == "success" and got["params"] == entry["params"]
+    assert (got["params"]["n"], got["params"]["alpha"]) == (120, 0)
+    assert list(rpc.S.adata.var["periodic"]) == list(session.adata.var["periodic"])
+    assert listed()["periodic_genes"]["periodic"]["bins"] == 120
+    # the panel's checks are back after the replay
+    assert panel(n=120)["reason"] == "Check Bins"
+
+
+def test_replay_of_a_time_with_no_record(tmp_path):
+    def data():
+        a = make()
+        del a.uns["pseudotime"]
+        return a
+
+    session, entry = sclab_entry(data())
+    open_(data(), tmp_path)
+    assert panel()["reason"] == periodic.NEEDS_TIME
+    call("session.replay", entries=[entry])
+    assert call("dataset.summary")["history"][-1]["status"] == "success"
+    assert list(rpc.S.adata.var["periodic"]) == list(session.adata.var["periodic"])
+    info = listed()["periodic_genes"]["periodic"]
+    assert info["stale"] is False and info["t_units"] is None
+    assert len(call("periodic.profile", gene="g0")["times"]) == 10
+    assert sum(call("periodic.peaks", group="all")["counts"]) == N_GENES
+    path = str(tmp_path / "saved.h5ad")
+    rpc.S.adata.write_h5ad(path)
+    call("dataset.close")
+    call("dataset.open", path=path, name="saved.h5ad")
+    assert listed()["periodic_genes"]["periodic"]["stale"] is False
+    rpc.S.adata.obs["pseudotime"] = (rpc.S.adata.obs["pseudotime"] + 0.3) % 1
+    assert listed()["periodic_genes"]["periodic"]["stale"] is True
+
+
+def test_replay_refuses_what_sclab_refuses(tmp_path):
+    _, entry = sclab_entry(make())
+    open_(make(periodic_time=False), tmp_path)
+    assert periodic.NEEDS_PERIODIC in fail("session.replay", entries=[entry])
+
+
 # ---------------------------------------------------------------- sclab's errors, by code
 
 
@@ -427,22 +486,26 @@ def test_sclabs_errors_by_code(tmp_path):
     a = make()
     params = {"time_key": "pseudotime", "n": 10, "n_harmonics": 2}
     assert periodic.error_reason(NotPeriodicError("x"), a, params) == periodic.NEEDS_PERIODIC
-    assert periodic.error_reason(TooFewCellsPerBinError("x"), a, params) == periodic.NO_BIN
+    assert periodic.error_reason(TooFewCellsPerBinError("x"), a, params) == periodic.SOME_BINS
+    assert periodic.error_reason(TooFewCellsPerBinError("x"), a, {**params, "n": 100}) == periodic.NO_BIN
     assert periodic.error_reason(TooFewBinsError("x"), a, params) == periodic.too_few_bins(2, 10)
+    assert periodic.error_reason(TooFewBinsError("x"), a, {**params, "n": 120}) == periodic.too_few_bins(2, 0)
     assert periodic.error_reason(ValueError("is not periodic"), a, params) is None
 
 
-def test_an_error_of_the_run_reads_as_the_apps_reason(tmp_path):
-    # a periodogram needs every bin: the panel's checks let it through, sclab refuses
+@pytest.mark.parametrize("n, reason", [(10, periodic.SOME_BINS), (100, periodic.NO_BIN)])
+def test_an_error_of_the_run_reads_as_the_apps_reason(tmp_path, n, reason):
+    # a periodogram needs every bin
     a = make()
     t = a.obs["pseudotime"].to_numpy()
-    a.obs["pseudotime"] = np.where(t < 0.5, t, t / 2)
+    if n == 10:  # half the bins stay empty; at 100 bins of 9 cells none reaches 30
+        a.obs["pseudotime"] = np.where(t < 0.5, t, t / 2)
     open_(a, tmp_path)
     entry = {"step": periodic.ENTRY, "status": "success",
-             "params": {"time_key": "pseudotime", "method": "periodogram", "n": 10, "layer": "counts",
+             "params": {"time_key": "pseudotime", "method": "periodogram", "n": n, "layer": "counts",
                         "min_pct_power_below": 0.75}}
-    assert periodic.NO_BIN in fail("session.replay", entries=[entry])
-    assert call("dataset.summary")["history"][-1]["error"] == f"ValueError: {periodic.NO_BIN}"
+    assert reason in fail("session.replay", entries=[entry])
+    assert call("dataset.summary")["history"][-1]["error"] == f"ValueError: {reason}"
 
 
 # ---------------------------------------------------------------- the recorded bins
@@ -496,3 +559,49 @@ def test_integration_offers_periodic_and_other_tags(tmp_path):
     assert len(values) == len(set(values))
     out = call("step.run", step="integration", params={"flavor": "cca", "group_by": "batch", "mask_var": "mt"})
     assert out["entry"]["status"] == "success" and out["entry"]["params"]["mask_var"] == "mt"
+
+
+# ---------------------------------------------------------------- Peak time: the full curve's
+
+
+def gap(a, b):
+    d = np.abs(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)) % 1
+    return np.minimum(d, 1 - d)
+
+
+def test_one_harmonic_gives_the_first_harmonics_peak_time(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={})
+    var = rpc.S.adata.var
+    assert gap(var["cosinor_curve_peak_time"], var["cosinor_peak_time"]).max() <= 1e-3  # a grid of 1000 per cycle
+    pr = call("periodic.profile", gene="g0")
+    assert pr["peak_time"] == var["cosinor_curve_peak_time"].iloc[0] and pr["peak_value"] is None
+
+
+def test_peak_time_is_the_full_curves(tmp_path):
+    open_(make(), tmp_path)
+    call("step.run", step="periodic_genes", params={"n_harmonics": 2})
+    var = rpc.S.adata.var
+    pr = call("periodic.profile", gene="g0")
+    assert pr["peak_time"] == var["cosinor_curve_peak_time"].iloc[0]
+    assert pr["peak_value"] == pytest.approx(var["cosinor_curve_peak_value"].iloc[0])
+    assert pr["peak_value"] == pytest.approx(max(pr["fit"]), abs=1e-2)
+    # set the two apart: table, range filter (also over the end) and histogram follow the curve's
+    var["cosinor_curve_peak_time"] = np.where(np.arange(N_GENES) < 3, 0.95, 0.5)
+    var["cosinor_peak_time"] = 0.25
+    everything = call("result.table", key="periodic_genes", group="all", limit=1000)
+    at = everything["columns"].index("cosinor_curve_peak_time")
+    assert {r[at] for r in everything["rows"]} == {0.95, 0.5}
+    wrapped = call("result.table", key="periodic_genes", group="all", peak=[0.9, 0.1], limit=1000)
+    assert sorted(r[0] for r in wrapped["rows"]) == ["g0", "g1", "g2"]
+    assert call("result.table", key="periodic_genes", group="all", peak=[0.2, 0.3])["total"] == 0
+    counts = call("periodic.peaks", group="all")["counts"]
+    assert (counts[47], counts[25], sum(counts)) == (3, N_GENES - 3, N_GENES)
+    # a result from before sclab dev107: the first harmonic's
+    del var["cosinor_curve_peak_time"], var["cosinor_curve_peak_value"]
+    old = call("result.table", key="periodic_genes", group="all", peak=[0.2, 0.3], limit=1000)
+    assert old["total"] == N_GENES and "cosinor_peak_time" in old["columns"]
+    assert [c["name"] for c in listed()["periodic_genes"]["columns"]] == old["columns"]
+    pr = call("periodic.profile", gene="g0")
+    assert pr["peak_time"] == 0.25 and pr["peak_value"] is None
+    assert call("periodic.peaks", group="all")["counts"][12] == N_GENES
