@@ -9,9 +9,10 @@ role makes it a layer.
   opened yet, the matrix itself once in memory): "counts" (non-negative integers), "lognorm_reversible" (log1p of
   counts scaled per cell: expm1 of a row divided by its smallest value, or that value over k = 2..5, gives whole
   numbers), "lognorm" (non-negative, non-integer, expm1 row sums near-constant, or under a shared ceiling:
-  ``_under_ceiling``; or the same of log2(1 + y), ``log_base`` 2) and "other" (negatives: scaled; or anything
-  else). ``dataset.inspect`` reports it (``file_info``) with the inferred roles, for files not saved by
-  sclab with more than one matrix or whose X isn't raw counts (the size check's "Layer roles");
+  ``_under_ceiling``; or the same of log2(1 + y), ``log_base`` 2) and "other" (negatives: scaled; normalized but not
+  logged: values past 16, row sums themselves near-constant as proportions', or none past 1; or anything else).
+  ``dataset.inspect`` reports it (``file_info``) with the inferred roles, for files not saved by sclab with more than
+  one matrix or whose X isn't raw counts (the size check's "Layer roles");
 - the roles at open (``dataset.open`` / ``view`` / ``load``'s ``roles`` and ``analyze``, ``apply_roles``): each
   matrix is Raw counts, Log-normalized, Scaled or Ignore; Analyze with names the matrix X is: a layer becomes X as a
   reference (nothing is copied; the file's X, if any, is kept as the layer "X_file"). The Raw counts one is the
@@ -98,6 +99,7 @@ _CEIL_OVER = 0.01  # ... with no row more than 1% above it (at least a tenth of 
 _CEIL_FLOOR = 0.5  # ... and none below half of it ...
 _CEIL_MIN = 100.0  # ... at a target of 100 or more
 _LN2 = 0.6931471805599453
+_LINEAR_TOP = 1.0  # no value past 1 (proportions, data in [0, 1]): not log data without the exact inversion
 
 AUTO = object()  # a parameter not given
 
@@ -168,10 +170,15 @@ def _classify_csr(data, indptr) -> dict:
     # log data has values up to _LOG_MAX; past it (CPM, TPM, counts scaled but not logged) expm1 overflows and the
     # tests below would pass on infinities: not log data
     top = float(data.max())
+    # normalized but not logged (proportions: counts / total; data in [0, 1]): the row sums themselves near-constant,
+    # or no value past 1. Not log data unless the exact inversion says so (log1p of proportions inverts)
+    linear = top <= _LINEAR_TOP or _sums_constant(np.add.reduceat(data, indptr[np.flatnonzero(np.diff(indptr))]))
     if top <= _LOG_MAX:
         frac, sums, constant, target = _log_facts(data, indptr)
         if frac >= _REVERSIBLE_MIN:
             return {"kind": "lognorm_reversible", "reversible_fraction": round(frac, 4), "target_sum": target}
+        if linear:
+            return {"kind": "other"}
         if constant:
             return {"kind": "lognorm", "target_sum": target}
         if top >= _LOG_TOP_MIN and _under_ceiling(sums):
@@ -179,7 +186,7 @@ def _classify_csr(data, indptr) -> dict:
     # log2(1 + y) (scater's logNormCounts, Bioconductor's logcounts): the same tests on its natural-log equivalent,
     # ln(1 + y) = v * ln 2. Never "lognorm_reversible": Rebuild counts inverts with expm1
     top2 = top * _LN2
-    if top2 <= _LOG_MAX:
+    if top2 <= _LOG_MAX and not linear:
         frac2, sums2, constant2, _ = _log_facts(data * _LN2, indptr)
         if frac2 >= _REVERSIBLE_MIN or constant2 or (top2 >= _LOG_TOP_MIN and _under_ceiling(sums2)):
             return {"kind": "lognorm", "target_sum": None, "log_base": 2}
@@ -196,9 +203,16 @@ def _log_facts(data, indptr):
     frac = float(exact.mean()) if n else 0.0
     rows = np.flatnonzero(np.diff(indptr))
     sums = np.add.reduceat(np.expm1(data), indptr[rows]) if rows.size else np.zeros(0)
+    constant = _sums_constant(sums)
+    return frac, sums, constant, (_nice(float(np.median(sums))) if constant else None)
+
+
+def _sums_constant(sums) -> bool:
+    """Row sums (rows with values) within _SUM_SPREAD of their median."""
+    import numpy as np
+
     med = float(np.median(sums)) if sums.size else 0.0
-    constant = med > 0 and float(sums.max() - sums.min()) <= _SUM_SPREAD * med
-    return frac, sums, constant, (_nice(med) if constant else None)
+    return med > 0 and float(sums.max() - sums.min()) <= _SUM_SPREAD * med
 
 
 def _under_ceiling(sums) -> bool:

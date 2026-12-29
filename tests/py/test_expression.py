@@ -325,6 +325,28 @@ def test_kind_not_log(what):
     assert expression._classify_csr(m.data, m.indptr)["kind"] == "other"
 
 
+@pytest.mark.parametrize("what", ["proportions", "proportions_trimmed", "proportions_f64", "minmax"])
+def test_kind_normalized_not_logged(what):
+    # counts / total with no log (row sums 1), the same with genes dropped after (no value past 1), data in [0, 1]:
+    # never Log-normalized (the near-constant expm1 sums passed them before)
+    c = _counts()
+    p = c / c.sum(1, keepdims=True)
+    x = {"proportions": p, "proportions_trimmed": p[:, : G - 5], "proportions_f64": p, "minmax": c / c.max()}[what]
+    m = sp.csr_matrix(x if what == "proportions_f64" else x.astype(np.float32))
+    assert expression._classify_csr(m.data, m.indptr) == {"kind": "other"}
+
+
+def test_kind_log_data_still_log():
+    # the other way: log data keeps its kind next to the guard (log1p of proportions inverts exactly: a log signature)
+    c = _counts()
+    for x, kind in ((_lognorm(c), "lognorm_reversible"), (_lognorm(c, target=1.0), "lognorm_reversible"), (_cxg_x(c), "lognorm")):
+        m = sp.csr_matrix(x.astype(np.float32))
+        assert expression._classify_csr(m.data, m.indptr)["kind"] == kind
+    x = np.log2(1 + c / (c.sum(1, keepdims=True) / c.sum(1).mean()))
+    m = sp.csr_matrix(x.astype(np.float32))
+    assert expression._classify_csr(m.data, m.indptr)["kind"] == "lognorm"
+
+
 def test_infer_cellxgene(tmp_path):
     # adata.raw integer counts, X log-normalized (reversible, or under a ceiling): raw Raw counts, X Log-normalized
     c = _counts()
@@ -337,8 +359,8 @@ def test_infer_cellxgene(tmp_path):
     _, e = _infer(tmp_path, {"logcounts": _lognorm(c)}, x=_cxg_x(c), raw=(c, GENES))
     assert e["roles"] == {"logcounts": "lognorm", "raw": "counts"} and e["analyze"] == "logcounts"
     assert _rows(e)["X"] == (None, None)
-    # X not log data (CPM, scaled), or X integer too: nothing from content
-    for x in (c / c.sum(1, keepdims=True) * 1e6, _scaled(c), c):
+    # X not log data (CPM, proportions, scaled), or X integer too: nothing from content
+    for x in (c / c.sum(1, keepdims=True) * 1e6, c / c.sum(1, keepdims=True), _scaled(c), c):
         _, e = _infer(tmp_path, {}, x=x, raw=(c, GENES))
         assert e["roles"] == {} and e["analyze"] is None
 
