@@ -872,8 +872,8 @@ function hostScript(code) {
   eq(E.shownParams(s3, { ...base, cam: '30,20,1' }).cam, undefined, 'the default camera is not written');
   eq([E.shownParams(s3, { ...base, intro: '0' }).intro, E.shownParams(s3, { ...base, intro: '1' }).intro, E.shownParams(s3, base).intro], ['0', undefined, undefined], 'intro=0 written back (Explore, the view message), never intro=1');
   eq(E.shownParams({ ...s3, dims: [1, 2] }, base), { src: base.src, plot: 'embedding', basis: 'X_umap3d', dims: '1,2', color: 'cell_type' }, '2D of a 3-component basis: dims=1,2, no camera');
-  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2, 3] }, base).dims, '1,2,3', '3D of a longer basis: dims=1,2,3');
-  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2] }, base).dims, undefined, '2D of a longer basis: the default, not written');
+  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2, 3] }, base).dims, undefined, '3D of a longer basis: the default, not written');
+  eq(E.shownParams({ ...s3, basis: 'X_pca', comps: 20, dims: [1, 2] }, base).dims, '1,2', '2D of a longer basis: dims=1,2');
 
   // the view link's payload: the app's Dimensions and Z; the camera beside it (the payload has none: view-links.md)
   const L = (plot) => E.readParams(`#${E.encodeFragment({ kind: 'plot', name: 'x', fp: '', plot })}`, '').params;
@@ -881,6 +881,7 @@ function hostScript(code) {
   eq(L({ data_key: 'X_pca', n_dimensions: '3D', selected_axes_1: 'X_PCA 2', selected_axes_2: 'X_PCA 3', selected_axes_3: 'X_PCA 1' }).dims, '2,3,1', 'payload 3D, other components → dims=2,3,1');
   eq(L({ data_key: 'X_umap3d', n_dimensions: '3D' }).dims, '1,2,3', "payload 3D without axes: the first three (the app's)");
   eq(L({ data_key: 'X_umap3d', selected_axes_1: 'X_UMAP3D 1', selected_axes_2: 'X_UMAP3D 2' }).dims, '1,2', 'a 2D payload of a 3-component basis stays 2D');
+  eq(L({ data_key: 'X_pca', selected_axes_1: 'X_PCA 1', selected_axes_2: 'X_PCA 2' }).dims, '1,2', "a 2D payload of PCA stays 2D (the link's dims win)");
   const l3 = E.shownLink(s3, 'x', null);
   eq([l3.plot.n_dimensions, l3.plot.selected_axes_1, l3.plot.selected_axes_2, l3.plot.selected_axes_3], ['3D', 'X_UMAP3D 1', 'X_UMAP3D 2', 'X_UMAP3D 3'], "3D → the payload's Dimensions and Z");
   ok(!('camera' in l3.plot) && !('cam' in l3.plot), 'no camera in the payload');
@@ -899,19 +900,22 @@ function hostScript(code) {
     return [r.basis, r.dims, r.comps, E.hasDimsSwitch(r)];
   };
   eq(v({}), ['X_umap', [1, 2], 2, false], 'default: X_umap, 2D, no switch');
-  eq(v({ basis: 'umap3d' }), ['X_umap3d', [1, 2, 3], 3, true], 'a basis of exactly 3 components opens in 3D, with the switch');
+  eq(v({ basis: 'umap3d' }), ['X_umap3d', [1, 2, 3], 3, true], 'a basis of 3 components opens in 3D, with the switch');
   eq(v({ basis: 'X_umap3d', dims: '1,2' }), ['X_umap3d', [1, 2], 3, true], 'dims=1,2: 2D');
   eq(v({ basis: 'X_umap3d', dims: '3,1,2' }), ['X_umap3d', [3, 1, 2], 3, true], 'dims=3,1,2');
-  eq(v({ basis: 'X_pca' }), ['X_pca', [1, 2], 20, true], 'a longer basis opens as 1,2, with the switch');
+  eq(v({ basis: 'X_pca' }), ['X_pca', [1, 2, 3], 20, true], 'PCA, 20 components: opens in 3D, with the switch');
+  eq(v({ basis: 'X_pca', dims: '1,2' }), ['X_pca', [1, 2], 20, true], "PCA with dims=1,2: 2D (the parameter wins)");
+  eq(v({ basis: 'X_pca', dims: '2,3' }), ['X_pca', [2, 3], 20, true], 'PCA with dims=2,3: 2D on those');
   eq(v({ basis: 'X_pca', dims: '2,3,4' }), ['X_pca', [2, 3, 4], 20, true], 'other components by link');
   eq(v({ basis: 'X_umap', dims: '1,2,3' }), ['X_umap', [1, 2], 2, false], 'dims past a 2-component basis: its default');
-  eq(v({ basis: 'X_pca', dims: '1,2,21' }), ['X_pca', [1, 2], 20, true], 'a component past the basis: the default');
+  eq(v({ basis: 'X_pca', dims: '1,2,21' }), ['X_pca', [1, 2, 3], 20, true], 'a component past the basis: the default');
   eq(E.hasDimsSwitch(R({ plot: 'scatter' }).shown), false, 'no switch off the embedding');
   eq(R({ basis: 'X_umap3d', cam: '10,10,2' }).missing, [], 'cam is no name the data could lack');
   // the switch: 3D is 1,2,3, 2D is 1,2, each left out where it is the basis's default
   const u3 = R({ basis: 'X_umap3d' }).shown;
   const pc = R({ basis: 'X_pca' }).shown;
-  eq([E.dimsParam(u3, '3D'), E.dimsParam(u3, '2D'), E.dimsParam(pc, '3D'), E.dimsParam(pc, '2D')], [undefined, '1,2', '1,2,3', undefined], 'the switch writes dims off the default only');
+  eq([E.dimsParam(u3, '3D'), E.dimsParam(u3, '2D'), E.dimsParam(pc, '3D'), E.dimsParam(pc, '2D')], [undefined, '1,2', undefined, '1,2'], 'the switch writes dims off the default only');
+  eq([E.defaultDims(2), E.defaultDims(3), E.defaultDims(50)], [[1, 2], [1, 2, 3], [1, 2, 3]], 'the default: 3D from 3 components up');
   // no WebGL or a lost context: components 1 and 2 in 2D, the note
   eq([E.drawnDims(u3, false), E.drawnDims(u3, true), E.drawnDims(R({ basis: 'X_pca', dims: '2,3,4' }).shown, false), E.drawnDims(pc, false)], [[1, 2], [1, 2, 3], [1, 2], [1, 2]], 'no WebGL: 1 and 2 drawn');
   eq([T.no3d, T.dims2, T.dims3, T.dimensions, T.resetView, T.twoFingersTurn, T.label3d], ["3D isn't available in this browser · showing 1 and 2", '2D', '3D', 'Dimensions', 'Reset view', 'Use two fingers to turn the plot', ' · 3D'], 'the 3D strings (SPEC §4)');

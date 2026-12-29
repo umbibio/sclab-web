@@ -32,7 +32,6 @@ export { headSize } from '../src/lib/viewer/source';
 export { URL_ARGS_TEXT } from '../src/lib/urlArgs';
 export { logParts } from '../src/lib/ui/history/bugReport';
 export { log } from '../src/lib/state/log.svelte';
-export { dim3Reason } from '../src/lib/state/plots.svelte';
 export { default as AboutColumn } from '../src/lib/ui/viewer/AboutColumn.svelte';
 export { default as AnalyzePanel } from '../src/lib/ui/viewer/AnalyzePanel.svelte';
 export { phaseRows, bootCauses, headline } from '../src/lib/ui/boot/bootModel';

@@ -156,6 +156,10 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.5, §3.10, §3.1
 Build spec: `sclab-web-mockups/embed-viewer/SPEC.md` §2.11 and §4; the texts are `EMBED_TEXT` in `src/embed/text.ts`
 (with every other string of the embed).
 
+An embedding of a basis with 3 or more components, PCA included, opens in 3D (`dims` 1,2,3; user decision 2026-12-29,
+as in the app). An explicit `dims` wins, a view link's payload always says its own. The switch shows only for such a
+basis.
+
 | Where | Text |
 | --- | --- |
 | the Dimensions switch (accessible name `Dimensions`; its row in Options) | `2D` · `3D` |

@@ -170,7 +170,7 @@ export function fromLink(l: ViewLinkData): Params {
     p.basis = dk;
     const a = compIndex(dk, c.selected_axes_1);
     const b = compIndex(dk, c.selected_axes_2);
-    // always said: a basis of exactly 3 components opens in 3D unless the view says 2D (the app's 3D axes default to
+    // always said: a basis of 3 or more components opens in 3D unless the view says 2D (the app's 3D axes default to
     // the first three, as its own links read them). The payload has no camera (view-links.md): `cam` goes beside it.
     if (c.n_dimensions === '3D') {
       const z = compIndex(dk, c.selected_axes_3);
@@ -203,8 +203,8 @@ export interface Shown {
   layer: string | null;
 }
 
-/** A basis's default components: 1, 2, 3 (3D) for exactly three, else 1, 2 (SPEC §2.11). */
-export const defaultDims = (comps: number): [number, number] | [number, number, number] => (comps === 3 ? [1, 2, 3] : [1, 2]);
+/** A basis's default components: 1, 2, 3 (3D) for three or more, PCA included, else 1, 2 (SPEC §2.11). */
+export const defaultDims = (comps: number): [number, number] | [number, number, number] => (comps >= 3 ? [1, 2, 3] : [1, 2]);
 
 /** Whether the view has the 2D | 3D switch (§2.11): an embedding of a basis with 3 or more components. */
 export const hasDimsSwitch = (s: Shown | null | undefined): boolean => !!s && s.plot === 'embedding' && s.comps >= 3;

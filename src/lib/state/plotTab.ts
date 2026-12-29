@@ -5,7 +5,7 @@
 import type { DatasetSummary } from '../backend';
 import type { AxisScale } from '../plot/scale';
 import { moreLabel } from './preprocessPanel';
-import { autoDataKey, defaultAxes, embeddings, freshControls, numericColumns, resolveDims, type Dims, type GeneSpec, type PlotControls } from './plots.svelte';
+import { autoDataKey, defaultAxes, embeddings, freshControls, numericColumns, onBasis, resolveDims, type Dims, type GeneSpec, type PlotControls } from './plots.svelte';
 
 export type AxesSide = 'embedding' | 'metadata';
 export type ColorSide = 'metadata' | 'gene';
@@ -47,7 +47,10 @@ export interface MetaAxes {
   scale_2: AxisScale;
 }
 
-/** What each side held when it was left. `geneSide`: the Gene side was picked with no gene yet, while the plot shows
+/** The user's 2D or 3D pick by basis (an obsm key): that basis opens so the next time (plots.pickDims). */
+export type BasisDims = Partial<Record<string, '2D' | '3D'>>;
+
+/** What each side held when it was left. `dims`: BasisDims. `geneSide`: the Gene side was picked with no gene yet, while the plot shows
  *  this column (another column, from a table click, goes back to Metadata). */
 export interface SideMemory {
   emb?: EmbAxes;
@@ -55,6 +58,7 @@ export interface SideMemory {
   gene?: { gene: GeneSpec | null; scale_color: AxisScale; high_on_top: boolean };
   column?: { scale_color: AxisScale };
   geneSide?: { color: string | null };
+  dims?: BasisDims;
 }
 
 export const axesSideOf = (c: PlotControls): AxesSide => (c.data_key === 'metadata' ? 'metadata' : 'embedding');
@@ -63,8 +67,8 @@ export const colorSideOf = (c: PlotControls, mem: SideMemory | undefined): Color
   c.gene || (mem?.geneSide && mem.geneSide.color === c.color) ? 'gene' : 'metadata';
 
 /** `c` on the other Axes side: Metadata takes its last columns and scales (else total_counts × n_genes_by_counts),
- *  Embedding its last basis, components and 3D (else the default basis); 3D shows in 2D on metadata. The side left is
- *  remembered. Without an embedding, Embedding changes nothing. */
+ *  Embedding its last basis, components and 2D or 3D (else the default basis, in its dimensions); 3D shows in 2D on
+ *  metadata, and 1D stays 1D. The side left is remembered. Without an embedding, Embedding changes nothing. */
 export function withAxesSide(c: PlotControls, side: AxesSide, mem: SideMemory, s: DatasetSummary | null): { controls: PlotControls; mem: SideMemory } {
   if (axesSideOf(c) === side) return { controls: c, mem };
   if (side === 'metadata') {
@@ -89,19 +93,17 @@ export function withAxesSide(c: PlotControls, side: AxesSide, mem: SideMemory, s
   if (key === 'metadata') return { controls: c, mem };
   const meta: MetaAxes = { selected_axes_1: c.selected_axes_1, selected_axes_2: c.selected_axes_2, scale_1: c.scale_1, scale_2: c.scale_2 };
   const [a1, a2] = e ? [e.selected_axes_1, e.selected_axes_2] : defaultAxes(s, key);
-  const controls = resolveDims(
-    {
-      ...c,
-      data_key: key,
-      selected_axes_1: a1,
-      selected_axes_2: a2,
-      selected_axes_3: e?.selected_axes_3 ?? '',
-      scale_1: 'linear',
-      scale_2: 'linear',
-      n_dimensions: c.n_dimensions === '2D' && e?.n_dimensions === '3D' ? '3D' : c.n_dimensions,
-    },
-    s,
-  );
+  const next: PlotControls = {
+    ...c,
+    data_key: key,
+    selected_axes_1: a1,
+    selected_axes_2: a2,
+    selected_axes_3: e?.selected_axes_3 ?? '',
+    scale_1: 'linear',
+    scale_2: 'linear',
+  };
+  const last = e && e.n_dimensions !== '1D' ? e.n_dimensions : null;
+  const controls = resolveDims(c.n_dimensions === '1D' ? next : last ? { ...next, n_dimensions: last } : onBasis(next, c.n_dimensions, mem.dims, s), s);
   return { controls, mem: { ...mem, meta } };
 }
 
