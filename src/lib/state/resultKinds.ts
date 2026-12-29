@@ -198,8 +198,10 @@ const PERIODIC: KindSpec = {
     { name: 'cosinor_intercept', label: () => 'Mean', format: 'num', firstSort: 'desc', w: '64px', wf: '80px', full: true },
   ],
   summary: (info) => (info.periodic ? summaryText(info.periodic, info.params) : ''),
-  code(_info, group) {
-    const cols = '["cosinor_amplitude", "cosinor_peak_time", "cosinor_padj"]';
+  code(info, group) {
+    // the column the table's "Peak time" shows
+    const peak = info.columns.some((c) => c.name === 'cosinor_curve_peak_time') ? 'cosinor_curve_peak_time' : 'cosinor_peak_time';
+    const cols = `["cosinor_amplitude", "${peak}", "cosinor_padj"]`;
     const rows = group === 'all' ? ':' : 'adata.var["periodic"]';
     return `df = adata.var.loc[${rows}, ${cols}].sort_values("cosinor_padj")\n`;
   },

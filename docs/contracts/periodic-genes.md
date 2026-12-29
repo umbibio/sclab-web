@@ -62,7 +62,8 @@ A result is listed only for `uns["periodic_genes"]` with `params.method` "cosino
 and its range filter, Profile's caption and tick. A result from before sclab dev107 lacks it and reads
 `cosinor_peak_time`; with one harmonic the two agree (within a thousandth of the cycle). `cosinor_peak_time` and
 `cosinor_phase` are the first harmonic's and show in the Genes table only. With Harmonics above 1, Profile's caption adds
-`peak value <v>` (`cosinor_curve_peak_value`). The result's Code and History are unaffected.
+`peak value <v>` (`cosinor_curve_peak_value`). The result's Code selects the table's peak column; the step's recorded
+call, params and History are unaffected.
 
 A dragged peak time range keeps its chip (with ×) over Profile as over Peak times, as long as the table is filtered.
 With no periodic genes and Periodic chosen, Profile draws no gene.

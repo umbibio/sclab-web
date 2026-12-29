@@ -213,7 +213,7 @@ const kind = kindOf(results.list[0]);
 eq([kind.exportable, kind.deletable, kind.defaultSort(results.list[0])], [true, false, { column: 'cosinor_padj', desc: false }], 'export, no delete, adj. p low first');
 eq(
   kind.code(results.list[0], 'periodic', null),
-  'df = adata.var.loc[adata.var["periodic"], ["cosinor_amplitude", "cosinor_peak_time", "cosinor_padj"]].sort_values("cosinor_padj")\n',
+  'df = adata.var.loc[adata.var["periodic"], ["cosinor_amplitude", "cosinor_curve_peak_time", "cosinor_padj"]].sort_values("cosinor_padj")\n',
   'the Code',
 );
 const keep = () => results.lastTable.set('periodic_genes', { ...table({}), tag: 'periodic_genes|periodic|' });
@@ -293,6 +293,12 @@ has(first, ',0.31,', "and the screen's value");
 const older = { ...listed, columns: listed.columns.map((c) => (c.name === 'cosinor_curve_peak_time' ? { ...c, name: 'cosinor_peak_time' } : c)) };
 for (const [what, i] of [['now', listed], ['before dev107', older]])
   eq(results.visibleColumns(i, 'full').filter((c) => c.label() === 'Peak time').map((c) => c.name), [i === older ? 'cosinor_peak_time' : 'cosinor_curve_peak_time'], `one Peak time column, ${what}`);
+// with 2 or more harmonics the two peak times differ: the Code takes the table's
+for (const [what, i] of [['now', listed], ['before dev107', older]]) {
+  const two = { ...i, params: { ...i.params, n_harmonics: 2 } };
+  const shown = results.visibleColumns(two, 'full').find((c) => c.label() === 'Peak time').name;
+  eq(kindOf(two).code(two, 'periodic', null).match(/cosinor\w*peak_time/g), [shown], `the Code and the table name one column, ${what}`);
+}
 delete globalThis.document;
 
 // ================================================================ elsewhere
