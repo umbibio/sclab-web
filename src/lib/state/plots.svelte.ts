@@ -1173,6 +1173,30 @@ class Plots {
     if (color && (cur.color !== color || cur.gene)) this.showColumn(color);
   }
 
+  /** A link's first plot (`?open=…&basis=X_umap&color=cell_type`, state/urlArgs): the main plot on that embedding (of 2
+   *  or more components; the same name with or without the `X_` prefix) and colored by that column, each as far as the
+   *  data has it (the default kept for the other). Returns the names the data lacks. */
+  applyLinkPlot(basis: string | null, color: string | null): string[] {
+    const s = dataset.summary;
+    if (!s) return [];
+    const missing: string[] = [];
+    if (basis) {
+      const e = embeddings(s);
+      const key = (e.find((o) => o.key === basis) ?? e.find((o) => o.key === `X_${basis}` || `X_${o.key}` === basis))?.key;
+      if (key) {
+        this.showEmbedding(key);
+        this.followData = false; // the link's pick holds
+      } else missing.push(basis);
+    }
+    if (color) {
+      if (colorColumns(s).includes(color)) {
+        this.showColumn(color);
+        this.followColor = false;
+      } else missing.push(color);
+    }
+    return missing;
+  }
+
   /** The main plot on embedding `key`, in view. */
   private showEmbedding(key: string) {
     const s = dataset.summary;

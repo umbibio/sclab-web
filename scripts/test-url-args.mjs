@@ -4,7 +4,10 @@
 // subdomains only, IPv6 bare and in brackets, an entry written as an address); ?server's kinds (local and listed:
 // filled; another https host: asked; remote http: refused; junk: ignored), its base URL (lab/tree dropped, query and a
 // token dropped, no scheme: http for this machine, https else); ?open's refusals (not https), its kinds (a file, a
-// Zarr store from its .zarr path, maybe a Zarr store for any other https address), its address, name and host; the precedence (?demo over ?open, ?server kept, a top-level token dropped with ?server, the rest of
+// Zarr store from its .zarr path, maybe a Zarr store for any other https address, with a file name for when it is
+// none), its address, name and host; the link's roles, title, basis and color (each open gathers the roles and title
+// after it; a second open and a link over 8,000 characters refused); the precedence (?demo over ?open, ?server kept, a
+// top-level token dropped with ?server, the rest of
 // the query kept).
 //
 //   node scripts/test-url-args.mjs
@@ -25,6 +28,12 @@ await build({
 });
 const A = await import(pathToFileURL(join(out, 'args.js')).href);
 const { URL_ARGS_TEXT: T, isLocalHost, serverHostList, hostListed, parseServerArg, parseOpenArg, readAddressArgs } = A;
+const { readLinkArgs, parseRoles, parseTitle, parseName, fileNameOf, LINK_MAX, TITLE_MAX, NAME_MAX, ROLES_MAX } = A;
+/** readAddressArgs without its link (checked on its own below) */
+const ra = (search) => {
+  const { open, server, rest } = readAddressArgs(search);
+  return { open, server, rest };
+};
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -115,7 +124,24 @@ for (const [v, url, name] of [
   ['https://data.example.org/a.zarr.v3', 'https://data.example.org/a.zarr.v3', 'a.zarr.v3'],
   ['https://data.example.org/', 'https://data.example.org/', 'data.example.org'],
 ])
-  eq(parseOpenArg(v), { kind: 'ok', url, name, host: 'data.example.org', format: 'maybe-zarr' }, `maybe a Zarr store (checked after Open): ${v}`);
+  eq(parseOpenArg(v), { kind: 'ok', url, name, host: 'data.example.org', format: 'maybe-zarr', fileUrl: new URL(v).href, fileName: fileNameOf(new URL(v)) }, `maybe a Zarr store (checked after Open): ${v}`);
+// an API's download link (Zenodo's): maybe a Zarr store, else a file named by its last meaningful segment
+eq(
+  parseOpenArg('https://zenodo.example.org/api/records/123/files/pbmc%203k.h5ad/content?download=1'),
+  { kind: 'ok', url: 'https://zenodo.example.org/api/records/123/files/pbmc%203k.h5ad/content', name: 'pbmc 3k.h5ad', host: 'zenodo.example.org', format: 'maybe-zarr', fileUrl: 'https://zenodo.example.org/api/records/123/files/pbmc%203k.h5ad/content?download=1', fileName: 'pbmc 3k.h5ad' },
+  'Zenodo: named by the file segment, the file address keeps its query',
+);
+for (const [v, name] of [
+  ['https://data.example.org/api/records/9/files/atlas/content', 'atlas.h5ad'],
+  ['https://data.example.org/ndownloader/files/12345', '12345.h5ad'],
+  ['https://data.example.org/datasets/lung/download', 'lung.h5ad'],
+  ['https://data.example.org/x/a.H5/raw', 'a.H5'],
+  ['https://data.example.org/content', 'data.example.org.h5ad'],
+  ['https://data.example.org/a%2Fb/download', 'a_b.h5ad'],
+])
+  eq(fileNameOf(new URL(v)), name, `the file name of ${v}`);
+eq(parseOpenArg('https://data.example.org/stores/atlas.zarr').fileUrl, undefined, 'a .zarr: no file fallback');
+eq(parseOpenArg('https://data.example.org/a.h5ad').fileUrl, undefined, 'a file: none needed');
 eq('unsupported' in T, false, 'no file type is refused from the text any more');
 eq('zarrSuffix' in T, false, 'no refusal of a store at an address without .zarr (sclab reads it with format="zarr")');
 eq(T.cantReach('data.example.org', '404 Not Found'), "Can't reach data.example.org · 404 Not Found", "Can't reach");
@@ -123,19 +149,61 @@ eq(T.notZarr, 'Not a Zarr store · no zarr.json or .zmetadata at this address', 
 section('?open: refusals, files, Zarr and maybe Zarr, name and host');
 
 // ---------------------------------------------------------------- precedence and the cleaned query
-eq(readAddressArgs(''), { open: null, server: null, rest: '' }, 'nothing');
-eq(readAddressArgs('?backend=mock'), { open: null, server: null, rest: '?backend=mock' }, 'other arguments stay');
-eq(readAddressArgs('?open=https%3A%2F%2Fdata.example.org%2Fa.h5ad&backend=mock'), { open: 'https://data.example.org/a.h5ad', server: null, rest: '?backend=mock' }, '?open read and removed');
-eq(readAddressArgs('?demo=pbmc3k&open=https%3A%2F%2Fdata.example.org%2Fa.h5ad'), { open: null, server: null, rest: '?demo=pbmc3k' }, '?demo wins over ?open: ?open dropped unread, ?demo left for its reader');
-eq(readAddressArgs('?server=localhost%3A8888&open=https%3A%2F%2Fdata.example.org%2Fa.h5ad'), { open: 'https://data.example.org/a.h5ad', server: 'localhost:8888', rest: '' }, '?server and ?open: both read');
-eq(readAddressArgs('?server=http://localhost:8888/&token=abc&x=1'), { open: null, server: 'http://localhost:8888/', rest: '?x=1' }, 'a top-level token goes with ?server, unread');
-eq(readAddressArgs('?token=abc'), { open: null, server: null, rest: '?token=abc' }, 'no ?server: a token argument is not ours');
-eq(readAddressArgs('?server=http://localhost:8888/lab?token=abc'), { open: null, server: 'http://localhost:8888/lab?token=abc', rest: '' }, 'a token inside ?server: removed from the address with it');
-eq(readAddressArgs('?open='), { open: '', server: null, rest: '' }, 'an empty ?open is read (and refused)');
-eq(readAddressArgs('?open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr&backend=mock'), { open: 'https://data.example.org/atlas.zarr', server: null, rest: '?backend=mock' }, 'a Zarr ?open read and removed');
-eq(readAddressArgs('?open=https%3A%2F%2Fdata.example.org%2Fstores%2Fatlas%3Fsig%3Dabc'), { open: 'https://data.example.org/stores/atlas?sig=abc', server: null, rest: '' }, 'a maybe-Zarr ?open: read whole (parseOpenArg drops its query)');
-eq(readAddressArgs('?demo=pbmc3k&open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr'), { open: null, server: null, rest: '?demo=pbmc3k' }, '?demo wins over a Zarr ?open too');
-eq(readAddressArgs('?demo=a&server=localhost%3A8888&open=x'), { open: null, server: 'localhost:8888', rest: '?demo=a' }, 'all three: ?demo, ?server; ?open dropped');
+eq(ra(''), { open: null, server: null, rest: '' }, 'nothing');
+eq(ra('?backend=mock'), { open: null, server: null, rest: '?backend=mock' }, 'other arguments stay');
+eq(ra('?open=https%3A%2F%2Fdata.example.org%2Fa.h5ad&backend=mock'), { open: 'https://data.example.org/a.h5ad', server: null, rest: '?backend=mock' }, '?open read and removed');
+eq(ra('?demo=pbmc3k&open=https%3A%2F%2Fdata.example.org%2Fa.h5ad'), { open: null, server: null, rest: '?demo=pbmc3k' }, '?demo wins over ?open: ?open dropped unread, ?demo left for its reader');
+eq(ra('?server=localhost%3A8888&open=https%3A%2F%2Fdata.example.org%2Fa.h5ad'), { open: 'https://data.example.org/a.h5ad', server: 'localhost:8888', rest: '' }, '?server and ?open: both read');
+eq(ra('?server=http://localhost:8888/&token=abc&x=1'), { open: null, server: 'http://localhost:8888/', rest: '?x=1' }, 'a top-level token goes with ?server, unread');
+eq(ra('?token=abc'), { open: null, server: null, rest: '?token=abc' }, 'no ?server: a token argument is not ours');
+eq(ra('?server=http://localhost:8888/lab?token=abc'), { open: null, server: 'http://localhost:8888/lab?token=abc', rest: '' }, 'a token inside ?server: removed from the address with it');
+eq(ra('?open='), { open: '', server: null, rest: '' }, 'an empty ?open is read (and refused)');
+eq(ra('?open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr&backend=mock'), { open: 'https://data.example.org/atlas.zarr', server: null, rest: '?backend=mock' }, 'a Zarr ?open read and removed');
+eq(ra('?open=https%3A%2F%2Fdata.example.org%2Fstores%2Fatlas%3Fsig%3Dabc'), { open: 'https://data.example.org/stores/atlas?sig=abc', server: null, rest: '' }, 'a maybe-Zarr ?open: read whole (parseOpenArg drops its query)');
+eq(ra('?demo=pbmc3k&open=https%3A%2F%2Fdata.example.org%2Fatlas.zarr'), { open: null, server: null, rest: '?demo=pbmc3k' }, '?demo wins over a Zarr ?open too');
+eq(ra('?demo=a&server=localhost%3A8888&open=x'), { open: null, server: 'localhost:8888', rest: '?demo=a' }, 'all three: ?demo, ?server; ?open dropped');
 section('precedence and the cleaned query');
+
+// ---------------------------------------------------------------- the link's roles, title, basis, color
+const O = 'open=https%3A%2F%2Fdata.example.org%2Fa.h5ad';
+const enc = encodeURIComponent;
+eq(readLinkArgs(`?${O}&roles=X:lognorm,raw:counts&title=${enc('PBMC 3k · test')}&basis=X_umap&color=cell_type`), {
+  opens: [{ open: 'https://data.example.org/a.h5ad', roles: [['X', 'lognorm'], ['raw', 'counts']], title: 'PBMC 3k · test' }],
+  basis: 'X_umap', color: 'cell_type', then: null, refuse: null, notes: [],
+}, 'the approved format');
+eq(readAddressArgs(`?backend=mock&${O}&roles=X:lognorm&title=t&basis=b&color=c&then=merge`).rest, '?backend=mock', 'the dataset arguments go with ?open');
+eq(readAddressArgs(`?demo=pbmc3k&${O}&roles=X:lognorm&title=t&basis=b`), { open: null, link: null, server: null, rest: '?demo=pbmc3k' }, '?demo: dropped with ?open, unread');
+eq(readAddressArgs('?roles=X:lognorm&title=t').rest, '?roles=X%3Alognorm&title=t', 'no ?open: not ours, left alone');
+// order: each open gathers the roles and title after it
+eq(readLinkArgs(`?title=early&roles=X:counts&${O}&title=mine`).opens, [{ open: 'https://data.example.org/a.h5ad', roles: null, title: 'mine' }], 'roles and title before open: dropped');
+eq(readLinkArgs(`?title=early&${O}`).notes, ['title before open: dropped'], 'and noted');
+eq(readLinkArgs(`?${O}&title=one&title=two`).opens[0].title, 'one', 'a second title: the first kept');
+const two = readLinkArgs(`?${O}&roles=X:counts&title=A&open=${enc('https://data.example.org/b.h5ad')}&title=B&then=merge`);
+eq(two.opens.map((o) => [o.open, o.title, o.roles]), [['https://data.example.org/a.h5ad', 'A', [['X', 'counts']]], ['https://data.example.org/b.h5ad', 'B', null]], 'two opens: each with its own roles and title (structure for later)');
+eq([two.then, two.refuse], ['merge', T.oneOpen], 'a second open: refused for now, then=merge read');
+eq(readAddressArgs(`?${O}&open=${enc('https://data.example.org/b.h5ad')}`).link.refuse, T.oneOpen, 'refused through readAddressArgs too');
+// length: the whole link
+eq(readLinkArgs(`?${O}`, LINK_MAX).refuse, null, `${LINK_MAX} characters: read`);
+eq(readLinkArgs(`?${O}`, LINK_MAX + 1).refuse, T.tooLong, 'one more: refused');
+const long = `?${O}&title=${'x'.repeat(LINK_MAX)}`;
+eq(readAddressArgs(long).link.refuse, T.tooLong, 'measured from the query when nothing longer is given');
+// roles
+eq(parseRoles('X:lognorm,raw:counts'), [['X', 'lognorm'], ['raw', 'counts']], 'roles');
+eq(parseRoles(' X : LOGNORM , layer:with:colons:scaled ,ign:ignore'), [['X', 'lognorm'], ['layer:with:colons', 'scaled'], ['ign', 'ignore']], 'spaces, case of the role, a layer name with colons (the last colon splits)');
+for (const v of ['', 'X', 'X:', ':counts', 'X:raw', 'X:Raw counts', 'X:counts,raw:counts', 'X:counts,X:lognorm', 'X:counts,', 'a\u0007b:counts', `${'l'.repeat(NAME_MAX + 1)}:counts`, Array.from({ length: ROLES_MAX + 1 }, (_, i) => `l${i}:ignore`).join(',')])
+  eq(parseRoles(v), null, `roles refused whole: ${JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}…` : v)}`);
+eq(parseRoles(`${'l'.repeat(NAME_MAX)}:counts`)?.length, 1, `a ${NAME_MAX}-character layer name`);
+eq(A.LINK_ROLES, ['counts', 'lognorm', 'scaled', 'ignore'], 'the app\'s four roles');
+eq(readLinkArgs(`?${O}&roles=X:raw`).notes, ['roles not valid: dropped'], 'a bad roles value: dropped, noted');
+// title: plain text, capped
+eq(parseTitle('  <b>Atlas</b>\n\tof   cells  '), '<b>Atlas</b> of cells', 'plain text: white space and control characters made one space; markup kept as text (never rendered)');
+eq(parseTitle('   '), null, 'empty: none');
+eq(parseTitle('é'.repeat(TITLE_MAX + 50)).length, TITLE_MAX, `cut at ${TITLE_MAX} characters`);
+eq([...parseTitle('🧬'.repeat(TITLE_MAX + 1))].length, TITLE_MAX, 'cut by characters, not UTF-16 units');
+// basis, color
+eq([parseName(' X_umap '), parseName(''), parseName(null), parseName('a\nb'), parseName('c'.repeat(NAME_MAX + 1))], ['X_umap', null, null, null, null], 'basis and color: plain names, else ignored');
+eq(readLinkArgs(`?${O}&color=${enc('a\nb')}`).notes, ['color not valid: dropped'], 'noted');
+eq([T.rolesSet, T.change, T.roleRefused('counts', 'X', 'not whole numbers'), T.notInDataset(['X_tsne', 'celltype'])], ['Layer roles set from the link', 'Change', "counts doesn't fit X · not whole numbers", 'Not in this dataset: X_tsne, celltype'], "the designer's words");
+section('the link: roles, title, basis, color; one open; its length');
 
 console.log(`url args: ${n} checks passed`);

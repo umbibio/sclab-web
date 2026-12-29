@@ -1,15 +1,19 @@
 <!-- The address's `?open=` and `?server=` dialogs (state/urlArgs.svelte.ts; docs/contracts/url-args-viewer-ui.md §1a,
-     §1b), one at a time. "Open this dataset?": the file name (monospace), its size, "From <host>" (the full address in
-     its tooltip); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
+     §1b), one at a time. "Open this dataset?": the link's title (body text, cut at 80 characters) over the file name
+     (monospace, muted), or the file name alone (monospace), its size, "From <host>" (the full address in
+     its tooltip), the link's roles muted ("Layer roles · X lognorm · raw counts", layer names in monospace); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
      site's list; Cancel / Continue, both secondary on purpose. Remote http: why, Close only. Escape, the close button,
      Cancel and Close drop the argument. -->
 <script lang="ts">
   import { urlArgs } from '../../state/urlArgs.svelte';
-  import { URL_ARGS_TEXT as T } from '../../urlArgs';
+  import { TITLE_SHOWN, URL_ARGS_TEXT as T } from '../../urlArgs';
   import Icon from '../Icon.svelte';
 
   const a = $derived(urlArgs.ask);
   const title = $derived(a ? (a.kind === 'open' || a.kind === 'open-refused' ? T.openTitle : T.serverTitle) : '');
+
+  /** the link's title, cut at TITLE_SHOWN characters (the whole text in its tooltip); plain text, never markup */
+  const shownTitle = (t: string) => ([...t].length > TITLE_SHOWN ? `${[...t].slice(0, TITLE_SHOWN - 1).join('')}…` : t);
 
   let first = $state<HTMLButtonElement | null>(null);
   $effect(() => first?.focus());
@@ -36,9 +40,19 @@
       </div>
       {#if a.kind === 'open'}
         <div class="body lines">
-          <span class="mono name" data-url-arg-name>{a.name}</span>
+          {#if a.title}
+            <span class="title" data-url-arg-title title={a.title.length > TITLE_SHOWN ? a.title : undefined}>{shownTitle(a.title)}</span>
+            <span class="mono muted" data-url-arg-name>{a.name}</span>
+          {:else}
+            <span class="mono name" data-url-arg-name>{a.name}</span>
+          {/if}
           <span data-url-arg-size>{a.size}</span>
           <span data-url-arg-from title={a.url}>{T.from}<span class="mono">{a.host}</span></span>
+          {#if a.roles?.length}
+            <span class="muted" data-url-arg-roles
+              >{T.rolesLead}{#each a.roles as [layer, role] (layer)}{' · '}<span class="mono">{layer}</span>{' '}{role}{/each}</span
+            >
+          {/if}
         </div>
         <div class="foot">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => urlArgs.dismiss()}>{T.cancel}</button>
@@ -122,6 +136,9 @@
   }
   .name {
     font-weight: var(--sc-fw-medium);
+  }
+  .muted {
+    color: var(--sc-muted);
   }
   .mono {
     font-family: var(--sc-font-mono);

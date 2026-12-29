@@ -209,14 +209,15 @@ function isFolderPath(path: string): boolean {
 }
 
 /** Scheme and suffix, from the text alone; `zarr`: the check found a Zarr store at this URL, whatever its name. */
-function parseUrl(text: string, zarr = false): UrlParts {
+function parseUrl(text: string, zarr = false, file: string | null = null): UrlParts {
   const u = text.trim();
   const https = /^https:\/\//i.test(u);
   const http = /^http:\/\//i.test(u);
   // http:// works only when this page is itself served over http (local development)
   const httpOk = http && location.protocol === 'http:';
   const path = u.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
-  const fmt: Format | '' = zarr ? 'zarr' : formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
+  // `file`: the name a link's address without a file type is read under (`?open`, no Zarr store there): an .h5ad
+  const fmt: Format | '' = zarr ? 'zarr' : file ? formatOf(file) || 'h5ad' : formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
   const checks: Check[] = [
     {
       name: 'Scheme',
@@ -236,10 +237,32 @@ function parseUrl(text: string, zarr = false): UrlParts {
     ok: (https || httpOk) && !!fmt,
     path,
     host: fmt === 'mtx' ? path.replace(/\/+$/, '').split('/').slice(0, -1).join('/') : path.split('/')[0],
-    name: decodeURIComponent(segs.pop() ?? path),
+    name: file ?? decodeURIComponent(segs.pop() ?? path),
     fmt,
     checks,
   };
+}
+
+/** A URL check's request, without cookies or a referrer: HEAD; when HEAD fails (not 2xx) or throws (some hosts refuse it, or leave
+ *  it out of their CORS rules), a GET of the first byte (`Range: bytes=0-0`, its size from Content-Range), its body
+ *  dropped unread (a server ignoring the range would send the whole file). Throws when both throw. */
+export async function headOrFirstByte(url: string): Promise<Response> {
+  let head: Response | null = null;
+  try {
+    head = await fetch(url, { method: 'HEAD', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (head.ok) return head;
+  } catch {
+    head = null;
+  }
+  try {
+    const ctl = new AbortController();
+    const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+    ctl.abort(); // the headers are all we need
+    return res.ok || !head ? res : head;
+  } catch (e) {
+    if (head) return head;
+    throw e;
+  }
 }
 
 interface Probe {
@@ -309,8 +332,13 @@ class Picker {
   /** the URL a check found a Zarr store at, whatever its name (a folder URL's zarr.json; `?open`'s check): while the
    *  URL tab holds it, a Zarr store, opened with sclab's format="zarr" */
   zarrAt = $state('');
+  /** a link's address without a file type where no Zarr store was found (`?open`): while the URL tab holds it, a file
+   *  named `name` (an .h5ad) */
+  fileAt = $state.raw<{ url: string; name: string } | null>(null);
 
-  readonly parts = $derived(parseUrl(this.urlText, !!this.zarrAt && this.zarrAt === this.urlText.trim()));
+  readonly parts = $derived(
+    parseUrl(this.urlText, !!this.zarrAt && this.zarrAt === this.urlText.trim(), this.fileAt && this.fileAt.url === this.urlText.trim() ? this.fileAt.name : null),
+  );
 
   /** The URL and the typed file names a check belongs to. */
   private get key(): string {
@@ -409,7 +437,7 @@ class Picker {
     return this.probe?.url === this.urlText.trim() ? this.probe.bytes : 0;
   }
 
-  /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
+  /** One request: HEAD (GET of the first byte when HEAD fails or throws, headOrFirstByte). A .zarr: GET of its zarr.json (consolidated
    *  metadata, what opening it reads first); its size is not reported (many files). A folder: its zarr.json (a Zarr
    *  store whatever its name: from then on a Zarr, `zarrAt`), else each 10x mtx file by name. */
   async checkUrl() {
@@ -454,8 +482,7 @@ class Picker {
         };
         return;
       }
-      let res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-      if (res.status === 405 || res.status === 501) res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+      const res = await headOrFirstByte(url);
       const len = Number(res.headers.get('Content-Range')?.split('/')[1] ?? res.headers.get('Content-Length'));
       if (res.ok) {
         this.probe = {

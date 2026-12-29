@@ -21,7 +21,15 @@
 //     time); a v3 and a v2 store open in view only through the URL tab's Zarr path, from the picker and from the
 //     workspace; a #view applies once the store is open; each embed plot type's view link lands in its app view;
 //   - precedence: ?server's dialog before ?open's; ?demo drops ?open; the address cleaned once; a #view waits for the
-//     ?open dataset (no banner meanwhile) and applies once it is open; a dropped ?open lets its banner show.
+//     ?open dataset (no banner meanwhile) and applies once it is open; a dropped ?open lets its banner show;
+//   - the link's roles, title, basis, color: the dialog (the title as text, the file name muted under it, the roles
+//     line; a long title cut at 80 with its tooltip); every role accepted: opened at once with them, "Layer roles set
+//     from the link" with Change; a refused one: the size check's Layer roles prefilled with the rest, the row's note;
+//     a missing layer, basis or color: "Not in this dataset: …"; the title the record's name; a Zarr: the step Layer
+//     roles prefilled; a link over 8,000 characters and a second open refused;
+//   - an address without a file type (an API's download link): no Zarr store, read as a file named from its path; HEAD
+//     refused or throwing: a ranged GET (fake fetch, and a real local server: a whole body dropped unread, no cookies);
+//   - the first plot: the dataset info's default embedding.
 //
 //   node scripts/test-url-args-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -369,7 +377,7 @@ await runtime.boot();
   answers.set('https://data.example.org/gone.h5ad', { status: 404, text: 'Not Found' });
   h = await refused('https://data.example.org/gone.h5ad', "Can't reach data.example.org · 404 Not Found", 'a 404');
   has(h, `<p class="body" data-url-arg-text="">Can't reach <span class="mono">data.example.org</span> · 404 Not Found</p>`, 'the host in monospace');
-  eq(asked, [['HEAD', 'https://data.example.org/gone.h5ad']], 'one HEAD, as the URL tab checks');
+  eq(asked, [['HEAD', 'https://data.example.org/gone.h5ad'], ['GET', 'https://data.example.org/gone.h5ad']], 'HEAD, then a GET of the first byte when HEAD fails, as the URL tab checks');
   answers.set('https://data.example.org/blocked.h5ad', 'throw');
   await refused('https://data.example.org/blocked.h5ad', "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)", 'blocked');
   section('?open: refusals (https, an HTTP error, blocked), Close only');
@@ -532,7 +540,7 @@ await runtime.boot();
     return h;
   };
   const G = (u) => ['GET', u];
-  h = await refusedAfterOpen('https://data.example.org/stores/plain', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'maybe Zarr, neither key', [G('https://data.example.org/stores/plain/zarr.json'), G('https://data.example.org/stores/plain/.zmetadata')]);
+  h = await refusedAfterOpen('https://data.example.org/stores/plain', 'Not a Zarr store · no zarr.json or .zmetadata at this address', 'maybe Zarr, neither key, not a file either', [G('https://data.example.org/stores/plain/zarr.json'), G('https://data.example.org/stores/plain/.zmetadata'), ['HEAD', 'https://data.example.org/stores/plain'], G('https://data.example.org/stores/plain')]);
   has(h, '<p class="body" data-url-arg-text="">Not a Zarr store · no zarr.json or .zmetadata at this address</p>', 'the line');
   answers.set('https://data.example.org/page.zarr/zarr.json', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
   answers.set('https://data.example.org/page.zarr/.zmetadata', { status: 200, text: 'OK', body: '<!doctype html><title>Home</title>' });
@@ -661,6 +669,163 @@ await runtime.boot();
     eq(Z.dataset.source, { kind: 'url', url, name, linked: true, format: 'zarr' }, `${name}: its source, read with format "zarr"`);
   }
   section('?open of a Zarr store at an address without .zarr: opens (format "zarr")');
+
+  // a Zarr with the link's roles: view only, then the step Layer roles prefilled (running it loads the store), the
+  // refused row noted there; no toast
+  {
+    const url = 'https://data.example.org/stores/linkroles.zarr';
+    answers.set(`${url}/zarr.json`, STORE);
+    goTo(`/?backend=mock&open=${encodeURIComponent(url)}&roles=X:scaled,raw:counts`);
+    await Z.urlArgs.start();
+    const n0 = Z.toasts.msgs.length;
+    const prev = Z.datasets.currentId;
+    await Z.urlArgs.open();
+    await until(() => Z.datasets.currentId !== prev && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the store opened');
+    Z.urlArgs.settle();
+    await Z.urlArgs.finish();
+    const key = Z.steps.items.find((i) => i.step.name === Z.ROLES_STEP)?.key;
+    eq([!!Z.dataset.lazy, Z.steps.sel], [true, key], 'view only, the step Layer roles picked');
+    eq([Z.steps.values[key]?.roles, Z.steps.values[key]?.analyze], [{ raw: 'counts' }, 'raw'], 'prefilled: the accepted role, Analyze with its default');
+    eq(Z.urlArgs.stepRefused, { id: Z.datasets.currentId, refused: { X: "scaled doesn't fit X · no negative values" } }, "the refused row's note, for this dataset");
+    eq(Z.toasts.msgs.slice(n0).some((m) => m.text === T.rolesSet), false, 'no toast');
+  }
+  section('?open of a Zarr store with roles: the step Layer roles prefilled, the refusal noted');
+
+  // an API's download link (no file type in its path): no Zarr store there, so a file; named from the path
+  {
+    const api = 'https://data.example.org/api/records/7/files/linkroles.h5ad/content';
+    const value = `${api}?download=1`;
+    answers.set(value, { status: 200, text: 'OK', len: 94_859_278 });
+    const a = await ask(value);
+    eq([a.name, a.format, a.fileUrl, a.fileName], ['linkroles.h5ad', 'maybe-zarr', value, 'linkroles.h5ad'], 'named by its file segment, not "content"');
+    const prev = Z.datasets.currentId;
+    await Z.urlArgs.open();
+    eq(asked, [G(`${api}/zarr.json`), G(`${api}/.zmetadata`), ['HEAD', value]], 'no store: the address itself checked as a file, its query kept');
+    noCookies('the file fallback');
+    eq([Z.urlArgs.ask, Z.dataset.pending?.phase, Z.dataset.pending?.source], [null, 'check', { kind: 'url', url: value, name: 'linkroles.h5ad', linked: true }], 'a file: the size check, the source named from the path');
+    await Z.openPending(null);
+    await until(() => Z.datasets.currentId !== prev && !Z.dataset.pending && !Z.steps.busy && !Z.steps.job.dataset, 'the file opened');
+    eq([Z.datasets.current?.name.startsWith('linkroles'), !!Z.dataset.lazy, Z.dataset.info?.format], [true, false, 'h5ad'], 'opened as a file');
+
+    // HEAD throws (a host that leaves it out of CORS): a GET of the first byte gives the size
+    const other = 'https://data.example.org/api/records/8/files/b/content';
+    const f = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url) !== other) return f(url, init);
+      asked.push([init?.method ?? 'GET', String(url)]);
+      sent.push([init?.credentials, init?.referrerPolicy]);
+      if (init?.method === 'HEAD') throw new TypeError('Failed to fetch');
+      eq(init?.headers?.Range, 'bytes=0-0', 'the first byte only');
+      return new Response('x', { status: 206, statusText: 'Partial Content', headers: { 'content-range': 'bytes 0-0/52428800' } });
+    };
+    await ask(other);
+    await Z.urlArgs.open();
+    eq(asked.slice(2), [['HEAD', other], ['GET', other]], 'HEAD threw: a ranged GET');
+    noCookies('the ranged GET');
+    eq([Z.dataset.pending?.source?.name, Z.picker.urlBytes], ['b.h5ad', 52_428_800], 'its size from Content-Range; read as an .h5ad named "b"');
+    Z.dataset.pending = null;
+    globalThis.fetch = f;
+  }
+  section('?open of an address without a file type: no store, a file (HEAD, or a ranged GET)');
+}
+
+// ================================================================ the link's roles, title, basis and color
+{
+  const { toasts, SizeCheck, ROLES_STEP } = U;
+  const enc = encodeURIComponent;
+  const last = () => toasts.msgs[toasts.msgs.length - 1];
+  /** a new dataset open (another record than `prev`), the workspace ready; then the link's part after the open */
+  const opened = async (prev, what) => {
+    await until(() => datasets.currentId !== prev && ui.screen === 'workspace' && !dataset.pending && !dataset.opening && !steps.busy && !steps.job.dataset, `${what} open`);
+    urlArgs.settle();
+    await urlArgs.finish();
+  };
+  /** the address, then its dialog */
+  const linkTo = async (query) => {
+    goTo(`/?backend=mock&${query}`);
+    await urlArgs.start();
+    eq(location.search, '?backend=mock', 'the address cleaned of every dataset argument');
+    return urlArgs.ask;
+  };
+  const URL2 = 'https://data.example.org/cxg/linkroles.h5ad';
+  answers.set(URL2, { status: 200, text: 'OK', len: 94_859_278 });
+
+  // the dialog: the title in body text, the file name muted in monospace under it, the roles muted; never markup
+  const TITLE = 'Bone marrow · <i>Triana</i> & co';
+  let a = await linkTo(`open=${enc(URL2)}&roles=X:lognorm,raw:counts&title=${enc(TITLE)}&basis=X_pca&color=stage`);
+  eq([a.kind, a.title, a.roles], ['open', TITLE, [['X', 'lognorm'], ['raw', 'counts']]], 'the ask carries the title and roles');
+  const raw = render(UrlArgsDialog).body;
+  ok(raw.includes('Bone marrow · &lt;i>Triana&lt;/i> &amp; co') && !raw.includes('<i>Triana'), 'the title is text, never markup');
+  let h = html(UrlArgsDialog);
+  has(h, `<span class="title" data-url-arg-title="">${TITLE}</span>`, 'the title, first');
+  has(h, '<span class="mono muted" data-url-arg-name="">linkroles.h5ad</span>', 'the file name under it, muted, monospace');
+  has(h, '<span class="muted" data-url-arg-roles="">Layer roles · <span class="mono">X</span> lognorm · <span class="mono">raw</span> counts</span>', 'the roles line');
+  ok(h.indexOf('data-url-arg-title') < h.indexOf('data-url-arg-name') && h.indexOf('data-url-arg-from') < h.indexOf('data-url-arg-roles'), 'title, name, size, from, roles');
+  ok(!h.includes('X_pca') && !h.includes('stage'), 'basis and color not shown');
+  eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'buttons unchanged');
+
+  // Open: every role accepted, nothing else to choose, it fits: opened at once with them (no size check to confirm)
+  const n0 = toasts.msgs.length;
+  let prev = datasets.currentId;
+  await urlArgs.open();
+  await opened(prev, 'all accepted');
+  eq(dataset.summary.expression?.open?.roles, { X: 'lognorm', raw: 'counts' }, 'opened with the link roles');
+  eq(dataset.summary.expression?.analyze, 'X', 'Analyze with X (its default for them)');
+  const done = toasts.msgs.slice(n0).find((m) => m.text === T.rolesSet);
+  eq([done?.kind, done?.act?.label], ['success', 'Change'], '"Layer roles set from the link" with Change');
+  done.act.run();
+  eq(steps.sel, steps.items.find((i) => i.step.name === ROLES_STEP)?.key, 'Change: the step Layer roles');
+  eq([plots.mainControls.data_key, plots.mainControls.color], ['X_pca', 'stage'], 'basis and color: the first plot');
+  eq(datasets.current.name, 'Bone marrow · <i>Triana<-i> & co', 'the title: the display name (the record\'s), "/" made "-" (a name has none)');
+  eq(toasts.msgs.slice(n0).filter((m) => m.kind === 'warning'), [], 'nothing missing: no note');
+
+  // a role the data contradicts: the Layer roles section prefilled with the rest, the refused row unset with its note
+  a = await linkTo(`open=${enc(URL2)}&roles=X:scaled,raw:counts&basis=X_tsne&color=celltype`);
+  eq(a.title, undefined, 'no title: the file name as before');
+  has(html(UrlArgsDialog), '<span class="mono name" data-url-arg-name="">linkroles.h5ad</span>', 'the file name, as before');
+  const n1 = toasts.msgs.length;
+  prev = datasets.currentId;
+  await urlArgs.open();
+  eq(dataset.pending?.phase, 'check', 'the size check waits (one confirmation)');
+  eq(dataset.pending.expression, { roles: { raw: 'counts' }, analyze: 'raw' }, 'prefilled: the accepted role, Analyze with its default');
+  eq(dataset.pending.refused, { X: "scaled doesn't fit X · no negative values" }, 'the refusal and why');
+  h = html(SizeCheck);
+  has(h, `<span class="amber" data-role-refused="X">scaled doesn't fit X · no negative values</span>`, "the refused row's note");
+  await openPending(null);
+  await opened(prev, 'refused');
+  const after = toasts.msgs.slice(n1);
+  eq(after.some((m) => m.text === T.rolesSet), false, 'no "set from the link" toast after a refusal');
+  eq(after.filter((m) => m.kind === 'warning').map((m) => m.text), ['Not in this dataset: X_tsne, celltype'], "basis and color missing: the view links' note");
+  eq([plots.mainControls.data_key, plots.mainControls.color], ['X_umap', 'leiden'], 'the defaults for both');
+
+  // a layer the file lacks: noted with the rest; the roles accepted otherwise still wait for the section
+  a = await linkTo(`open=${enc(URL2)}&roles=X:lognorm,umi:counts`);
+  prev = datasets.currentId;
+  await urlArgs.open();
+  eq([dataset.pending?.phase, dataset.pending?.expression, dataset.pending?.refused], ['check', { roles: { X: 'lognorm' }, analyze: 'X' }, {}], 'a missing layer: not all accepted, the section prefilled');
+  const n2 = toasts.msgs.length;
+  await openPending(null);
+  await opened(prev, 'missing layer');
+  eq(toasts.msgs.slice(n2).filter((m) => m.kind === 'warning').map((m) => m.text), ['Not in this dataset: umi'], 'the missing layer named');
+
+  // refused links: too long, two datasets
+  const long = await linkTo(`open=${enc(URL2)}&title=${'x'.repeat(8000)}`);
+  eq([long.kind, long.text], ['open-refused', T.tooLong], 'over 8,000 characters: refused');
+  urlArgs.dismiss();
+  const twice = await linkTo(`open=${enc(URL2)}&open=${enc('https://data.example.org/b.h5ad')}&then=merge`);
+  eq([twice.kind, twice.text], ['open-refused', T.oneOpen], 'a second open: refused for now');
+  has(html(UrlArgsDialog), `<p class="body" data-url-arg-text="">${T.oneOpen}</p>`, 'its note');
+  urlArgs.dismiss();
+  eq(viewLinks.hold, false, 'nothing waits');
+
+  // a long title: cut at 80 characters in the dialog, the whole in its tooltip
+  const LONG = `${'Atlas '.repeat(20)}end`;
+  await linkTo(`open=${enc(URL2)}&title=${enc(LONG)}`);
+  h = html(UrlArgsDialog);
+  const shown = h.match(/data-url-arg-title=""[^>]*>([^<]*)</)?.[1] ?? '';
+  eq([[...shown].length, shown.endsWith('…'), h.includes(`title="${LONG.trim()}"`)], [80, true, true], 'cut at 80, the whole title in its tooltip');
+  urlArgs.dismiss();
+  section("the link: roles (accepted: open at once, toast; refused: the section prefilled with its note), title, basis and color");
 }
 
 // ================================================================ the first plot: the dataset info's default embedding
@@ -679,6 +844,63 @@ await runtime.boot();
   eq(autoDataKey(sum([['X_umap', 2]], '')), 'X_umap', 'an empty default: the usual rule');
   eq(autoDataKey(sum([], 'X_umap')), 'metadata', 'no embedding: metadata');
   section('the first plot: the dataset info\'s default embedding');
+}
+
+// ================================================================ a real local server: the file fallback's requests
+{
+  const { headOrFirstByte, checkZarr } = U;
+  const http = await import('node:http');
+  const BIG = 64 * 1024 * 1024;
+  const seen = [];
+  let streamed = 0;
+  const srv = http.createServer((req, res) => {
+    seen.push([req.method, req.url, req.headers.range ?? null, req.headers.cookie ?? null]);
+    const p = req.url.split('?')[0];
+    if (p.endsWith('/zarr.json') || p.endsWith('/.zmetadata')) return res.writeHead(404).end('Not Found');
+    if (p === '/zenodo/content') {
+      // HEAD refused; a ranged GET answered with the first byte
+      if (req.method === 'HEAD') return res.writeHead(405).end();
+      return res.writeHead(206, { 'Content-Range': `bytes 0-0/${BIG}`, 'Content-Length': '1' }).end('x');
+    }
+    if (p === '/norange/content') {
+      // HEAD refused; the GET ignores the range and sends the whole file: dropped after the headers
+      if (req.method === 'HEAD') return res.writeHead(501).end();
+      res.writeHead(200, { 'Content-Length': String(BIG) });
+      const chunk = Buffer.alloc(1 << 16);
+      const pump = () => {
+        while (streamed < BIG) {
+          streamed += chunk.length;
+          if (!res.write(chunk)) return void res.once('drain', pump);
+        }
+        res.end();
+      };
+      res.on('close', () => {});
+      return pump();
+    }
+    if (p === '/gone/content') return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Length': '10' }).end(req.method === 'HEAD' ? undefined : '0123456789');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    eq(await checkZarr(`${base}/zenodo/content`), { st: 'none' }, 'local server: no store at the address');
+    let r = await headOrFirstByte(`${base}/zenodo/content?download=1`);
+    eq([r.status, r.headers.get('content-range')], [206, `bytes 0-0/${BIG}`], 'HEAD refused (405): a ranged GET, its size');
+    eq(seen.slice(-2).map(([m, u, range]) => [m, u, range]), [['HEAD', '/zenodo/content?download=1', null], ['GET', '/zenodo/content?download=1', 'bytes=0-0']], 'HEAD, then GET with Range: bytes=0-0, the query kept');
+    r = await headOrFirstByte(`${base}/norange/content`);
+    eq([r.status, r.headers.get('content-length')], [200, String(BIG)], 'a server ignoring the range: its Content-Length');
+    await new Promise((res) => setTimeout(res, 300));
+    ok(streamed < BIG, `the body dropped unread (${streamed} of ${BIG} bytes sent)`);
+    r = await headOrFirstByte(`${base}/gone/content`);
+    eq(r.status, 404, 'both fail: the answer kept (Can\'t reach · 404)');
+    r = await headOrFirstByte(`${base}/plain.h5ad`);
+    eq([r.status, seen[seen.length - 1][0]], [200, 'HEAD'], 'HEAD answers: no GET');
+    eq(seen.filter(([, , , cookie]) => cookie !== null), [], 'no cookies sent');
+  } finally {
+    srv.closeAllConnections?.();
+    srv.close();
+  }
+  section('a local server: no store, HEAD refused, a ranged GET; a whole body dropped; no cookies');
 }
 
 console.log(`url args UI: ${n} checks passed`);

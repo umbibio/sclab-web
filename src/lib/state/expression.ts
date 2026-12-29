@@ -4,7 +4,7 @@
 // "Layer roles" section and the step of the same name (the table, Analyze with, what Open sends), the steps' History
 // text, the reasons that link to the steps, view only until the roles are set. Every string in one place. Pure: no
 // stores, testable in node.
-import type { ExpressionChoice, ExpressionInfo, ExpressionNote, LayerRole, LayerRoles, MatrixKind } from '../backend/protocol';
+import type { ExpressionChoice, ExpressionInfo, ExpressionNote, LayerKind, LayerRole, LayerRoles, MatrixKind } from '../backend/protocol';
 
 /** The steps (rpc expression.py): their names and History keys. */
 export const ROLES_STEP = 'set_layer_roles';
@@ -182,4 +182,54 @@ export const SOURCE_NOT_COUNTS = "Source isn't raw counts";
 /** "6,558 of 8,057 cells exact · the rest rounded", "All 8,057 cells exact" (rpc exact_note says the same). */
 export function exactNote(nExact: number, nCells: number): string {
   return nExact < nCells ? `${fmt(nExact)} of ${fmt(nCells)} cells exact · the rest rounded` : `All ${fmt(nCells)} cells exact`;
+}
+
+// ---------- a link's roles (`?open=…&roles=X:lognorm,raw:counts`, docs/contracts/url-args.md) ----------
+
+/** Why a matrix's content doesn't fit a role (rpc expression.py CONFLICTS, the same words). */
+const MISFIT = { not_whole: 'not whole numbers', whole: 'whole numbers', negative: 'negative values', not_log: 'not log-normalized', no_negative: 'no negative values' };
+
+/** The content fits the role, else why not (rpc expression.py `_fits`: Raw counts non-negative integers; Log-normalized
+ *  one of the log-normalized kinds; Scaled negative values seen; Ignore anything). */
+export function misfit(m: Pick<LayerKind, 'kind' | 'negative'>, role: LayerRole): string | null {
+  if (role === 'counts') return m.kind === 'counts' ? null : m.negative ? MISFIT.negative : MISFIT.not_whole;
+  if (role === 'lognorm') return m.kind === 'lognorm' || m.kind === 'lognorm_reversible' ? null : m.kind === 'counts' ? MISFIT.whole : m.negative ? MISFIT.negative : MISFIT.not_log;
+  if (role === 'scaled') return m.negative ? null : MISFIT.no_negative;
+  return null;
+}
+
+/** A link's roles checked against the file's matrices: `form` the Layer roles form to prefill (the inferred roles of the
+ *  rows the link doesn't name, the accepted ones of those it does; a refused row unset; Analyze with its default),
+ *  `refused` each refused row's note ("counts doesn't fit X · not whole numbers"), `missing` the names the file
+ *  lacks (adata.raw with other genes included: not usable), `accepted` every role of the link accepted and Analyze
+ *  with chosen by the rules (nothing else to choose). */
+export interface LinkRolesCheck {
+  form: RolesForm;
+  refused: Record<string, string>;
+  missing: string[];
+  accepted: boolean;
+}
+
+export function checkLinkRoles(info: ExpressionInfo, link: [string, LayerRole][], refusedText: (role: string, layer: string, reason: string) => string): LinkRolesCheck {
+  const names = info.layers.map((l) => l.name);
+  const roles: LayerRoles = { ...info.roles };
+  const refused: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const [name, role] of link) {
+    const m = info.layers.find((l) => l.name === name);
+    if (!m) {
+      missing.push(name);
+      continue;
+    }
+    const why = misfit(m, role);
+    if (why) {
+      refused[name] = refusedText(role, name, why);
+      delete roles[name];
+      continue;
+    }
+    if (role === 'counts') for (const k of Object.keys(roles)) if (k !== name && roles[k] === 'counts') delete roles[k]; // one Raw counts: the link's
+    roles[name] = role;
+  }
+  const analyze = defaultAnalyze(names, roles, info.has_x);
+  return { form: { roles, analyze }, refused, missing, accepted: !Object.keys(refused).length && !missing.length && analyze !== null };
 }
