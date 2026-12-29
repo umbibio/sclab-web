@@ -145,11 +145,11 @@
     fill: var(--sc-accent-soft);
   }
   .chip {
-    position: relative;
     display: inline-flex;
     align-items: center;
+    gap: var(--sc-s-1);
     height: var(--sc-h-sm);
-    padding: 0 28px 0 var(--sc-s-2);
+    padding: 0 var(--sc-s-1) 0 var(--sc-s-2);
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-sm);
     background: var(--sc-surface);
@@ -160,10 +160,7 @@
     white-space: nowrap;
   }
   .chipx {
-    position: absolute;
-    right: var(--sc-s-1);
-    top: 50%;
-    margin-top: -10px;
+    flex: 0 0 auto;
     width: 20px;
     height: 20px;
     padding: 0;
