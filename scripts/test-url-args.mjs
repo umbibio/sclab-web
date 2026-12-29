@@ -237,7 +237,7 @@ eq(A.LINK_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-
   ok(/if \(o\.link\) throw linkDownloadError\(url, undefined, e instanceof LinkRedirectError \? e\.message : undefined\)/.test(w) && /throw o\.link \? \(linkDownloadError\(url, res\.status\)/.test(w), "the worker's download: a link's errors through linkDownloadError");
   ok(/if \(src\.linked\) return \{[^}]*link: true \}/.test(w), "a link's download: link set");
   const sd = readFileSync(join(root, 'src/lib/ui/picker/SelectedData.svelte'), 'utf8');
-  ok(/\{#if err\.type === 'LinkUnreachable'\}\s*<span>\{err\.message\}<\/span>/.test(sd), 'Selected data: a link\'s error shown as its words alone (no "Can\'t open · LinkUnreachable:")');
+  ok(/\{#if err\.type === 'LinkUnreachable' \|\| \(err\.type === 'HTTPError' && err\.message\.startsWith\("Can't download "\)\)\}\s*<span>\{err\.message\}<\/span>/.test(sd), 'Selected data: a link\'s error shown as its words alone (no "Can\'t open · LinkUnreachable:")');
 }
 eq(A.LINK_MAX_BYTES, 4 * 1024 ** 3, "a link's download: at most 4 GiB");
 {
@@ -295,6 +295,7 @@ section("the worker's download of an address: no cookies, no referrer; a link's:
     const r = new Response(body, { status: o.status ?? 200, headers: { 'content-length': '5' } });
     Object.defineProperty(r, 'redirected', { value: to !== null });
     Object.defineProperty(r, 'url', { value: to ?? o.url });
+    Object.defineProperty(r, 'type', { value: o.type ?? 'cors' });
     return r;
   };
   const URL1 = listed[0];
@@ -322,6 +323,22 @@ section("the worker's download of an address: no cookies, no referrer; a link's:
     eq([res, err?.name, err?.message, canceled, r.bodyUsed], [null, 'LinkRedirectError', T.redirectBlocked, 1, true], `redirected to ${to || '(no address)'}: refused, the body canceled, no bytes used`);
     ok(!secret.test(`${err.message} ${err.stack}`), 'no address in the error');
   }
+  // a listed host's answer not of type "cors" (built anew by an older service worker: not redirected, at the address
+  // asked, whatever happened): refused unread; an unlisted host's (never followed) as it is
+  for (const type of ['basic', 'default', 'opaque']) {
+    canceled = 0;
+    let err = null;
+    try {
+      A.followedResponse(answer(null, { url: URL1, type }), URL1);
+    } catch (e) {
+      err = e;
+    }
+    await new Promise((s) => setTimeout(s, 0));
+    eq([err?.name, err?.message, canceled], ['LinkRedirectError', T.blocked, 1], `a listed host's answer of type "${type}": refused, the body canceled`);
+  }
+  const plain = answer(null, { url: not[3], type: 'basic' });
+  ok(A.followedResponse(plain, not[3]) === plain, "an unlisted host's: not checked (its redirect is refused by the browser)");
+  eq(sealed.type, 'cors', 'the sealed answer keeps its type');
   eq(
     A.linkDownloadError(URL1, undefined, T.redirectBlocked).message,
     "Can't reach huggingface.co · Redirects to a blocked address",
@@ -365,8 +382,8 @@ section("the worker's download of an address: no cookies, no referrer; a link's:
 }
 section('redirects: only from the listed hosts, the final address checked, never shown');
 
-// the coi service worker (static hosts): a followed answer must reach the app with its final url, or nothing is checked
-// (a Response built anew would read as not redirected, at the address asked: seen in Chromium)
+// the coi service worker (static hosts): a cross-origin answer must reach the app as it came, or nothing is checked (a
+// Response built anew would read as not redirected, at the address asked: seen in Chromium)
 {
   const { runInNewContext } = await import('node:vm');
   const APP = 'https://app.example.net';
@@ -374,23 +391,42 @@ section('redirects: only from the listed hosts, the final address checked, never
   let next = null;
   const self = { addEventListener: (t, f) => void (t === 'fetch' && (onFetch = f)), skipWaiting() {}, clients: { claim() {} }, location: { origin: APP } };
   runInNewContext(readFileSync(join(root, 'public/coi-serviceworker.min.js'), 'utf8'), { self, fetch: async () => next, Request, Response, Headers, URL, console });
-  const through = async (req, redirectedTo) => {
+  /** what the worker hands the page for `req`, the network's answer redirected to `to` (or not) */
+  const through = async (req, to) => {
     next = new Response('cells');
-    Object.defineProperty(next, 'redirected', { value: !!redirectedTo });
-    Object.defineProperty(next, 'url', { value: redirectedTo ?? req.url });
+    Object.defineProperties(next, { redirected: { value: !!to }, url: { value: to ?? req.url }, type: { value: 'cors' } });
     let out = null;
     onFetch({ request: req, respondWith: (p) => (out = p) });
-    return [(await out) === next, (await out).headers.has('cross-origin-opener-policy')];
+    return out;
+  };
+  const passed = async (req, to) => {
+    const out = await through(req, to);
+    return [out === next, out.headers.has('cross-origin-opener-policy')];
   };
   const link = { url: 'https://huggingface.co/x', mode: 'cors', credentials: 'omit', cache: 'no-store' };
-  eq(await through(link, 'https://cdn-lfs.example.com/b?sig=1'), [true, false], 'a followed link request: the answer as it is, its final url kept');
   eq(
-    [await through(link, null), await through({ ...link, url: `${APP}/a` }, `${APP}/b`), await through({ ...link, credentials: 'same-origin' }, 'https://cdn.example.com/b'), await through(link, 'https://cdn.example.com/x.wasm')],
-    [[false, true], [false, true], [false, true], [false, true]],
-    'not redirected, the app\'s own, a request with credentials, a .wasm: rewrapped with the headers, as before',
+    [await passed(link, 'https://cdn-lfs.example.com/b?sig=1'), await passed(link, 'https://cdn.example.com/x.wasm'), await passed(link, null)],
+    [[true, false], [true, false], [true, false]],
+    "a link's answer, redirected (a .wasm too) or not: as it came, its url and type kept",
   );
+  eq(
+    [await passed({ ...link, url: `${APP}/a.wasm` }, null), await passed({ ...link, credentials: 'same-origin' }, 'https://cdn.example.com/b'), await passed({ ...link, mode: 'no-cors' }, null)],
+    [[false, true], [false, true], [false, true]],
+    "the app's own, a request with credentials, no-cors: rewrapped with the headers, as before",
+  );
+  // end to end: what the worker hands on, then the app's check
+  for (const bad of ['https://10.0.0.1/x.wasm', 'https://10.0.0.1/data.h5ad']) {
+    const res = await through(link, bad);
+    let err = null;
+    try {
+      A.followedResponse(res, link.url);
+    } catch (e) {
+      err = e;
+    }
+    eq([err?.name, err?.message], ['LinkRedirectError', T.redirectBlocked], `through the service worker, redirected to ${bad}: refused`);
+  }
 }
-section('the service worker passes a followed answer as it is');
+section('the service worker passes a cross-origin answer as it came; a private .wasm redirect refused');
 
 // ?open's host: the embed's check (address.ts) before any request
 {

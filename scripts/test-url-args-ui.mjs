@@ -990,6 +990,15 @@ await runtime.boot();
     }
     eq([threw, Date.now() - t0 < 2000], [true, true], 'no answer: given up (HEAD, then GET, each 200 ms here)');
     eq(U.HEAD_CHECK_MS, 8000, "8 s per request by default (checkZarr's)");
+    // a link's: no answer in time is not asked a third time (the redirect probe)
+    const n0 = seen.length;
+    threw = false;
+    try {
+      await headOrFirstByte(`${base}/slow.h5ad`, { ms: 200, link: true });
+    } catch {
+      threw = true;
+    }
+    eq([threw, seen.slice(n0).map(([m]) => m)], [true, ['HEAD', 'GET']], "a link's address that doesn't answer: HEAD, GET, no probe");
   } finally {
     srv.closeAllConnections?.();
     srv.close();
@@ -1027,8 +1036,7 @@ await runtime.boot();
     if (init?.redirect !== 'follow') throw new TypeError('Failed to fetch');
     const zarr = u.endsWith('/zarr.json');
     const r = new Response(init?.method === 'HEAD' ? null : zarr ? STORE : 'x', { status: 200, statusText: 'OK', headers: zarr ? {} : { 'content-length': '94859278' } });
-    Object.defineProperty(r, 'redirected', { value: true });
-    Object.defineProperty(r, 'url', { value: to });
+    Object.defineProperties(r, { redirected: { value: true }, url: { value: to }, type: { value: 'cors' } });
     return r;
   };
   /** everything the app holds, shows or writes */

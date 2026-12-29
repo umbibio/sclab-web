@@ -278,7 +278,8 @@ export async function headOrFirstByte(url: string, o: { link?: boolean; ms?: num
     return res.ok || !head ? res : head;
   } catch (e) {
     if (e instanceof LinkRedirectError) throw e;
-    if (o.link && !mayRedirect(url) && (await answersRedirect(() => timed({ ...first, redirect: 'manual' })))) throw new LinkRedirectError(URL_ARGS_TEXT.redirects);
+    // no answer in time (our abort): not asked again
+    if (o.link && !mayRedirect(url) && (e as Error).name !== 'AbortError' && (await answersRedirect(() => timed({ ...first, redirect: 'manual' })))) throw new LinkRedirectError(URL_ARGS_TEXT.redirects);
     if (head) return head;
     throw e;
   }

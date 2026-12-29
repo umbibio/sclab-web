@@ -297,18 +297,22 @@ export class LinkRedirectError extends Error {
   }
 }
 
-/** The answer to a link's request for `url`, as the app and Python see it. Redirected (a listed host): the final
+/** The answer to a link's request for `url`, as the app and Python see it. A listed host's answer must be of type
+ *  "cors", the browser's own: one a service worker built anew (an older one, still in control right after an update)
+ *  reads as not redirected wherever it came from, so it is refused unread. Redirected (a listed host): the final
  *  address must be https and pass the host check, else the body is canceled unread and LinkRedirectError; the answer
  *  is then given under `url`, so the final address (a signed CDN query) reaches no message, record or log. The browser
  *  shows only the final address: an earlier hop can't be checked. */
 export function followedResponse(res: Response, url: string): Response {
-  if (!res.redirected) return res;
-  if (linkHostRefusal(res.url) !== null) {
+  const refuse = (why?: string): never => {
     void res.body?.cancel().catch(() => {});
-    throw new LinkRedirectError();
-  }
+    throw new LinkRedirectError(why);
+  };
+  if (mayRedirect(url) && res.type !== 'cors') refuse(URL_ARGS_TEXT.blocked);
+  if (!res.redirected) return res;
+  if (linkHostRefusal(res.url) !== null) refuse();
   const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
-  Object.defineProperty(out, 'url', { value: url });
+  Object.defineProperties(out, { url: { value: url }, type: { value: res.type } });
   return out;
 }
 

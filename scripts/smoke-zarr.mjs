@@ -50,8 +50,7 @@ if (process.env.URL === '1') {
     const rest = url.slice(HF.length);
     const res = await under(`${hfHost}/${rest}`, { method: init?.method, headers: init?.headers, signal: init?.signal });
     const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
-    Object.defineProperty(out, 'redirected', { value: true });
-    Object.defineProperty(out, 'url', { value: `${hfTo}/${rest}?${SIG}` });
+    Object.defineProperties(out, { redirected: { value: true }, url: { value: `${hfTo}/${rest}?${SIG}` }, type: { value: 'cors' } });
     return out;
   };
   // a link's addresses (?open): no cookies, referrer or redirect for Python's reads under them (worker.ts linkFetch)

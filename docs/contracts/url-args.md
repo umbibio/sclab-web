@@ -60,8 +60,10 @@ Their file addresses answer with a redirect to a signed CDN address. A look-alik
 - Any other host: `redirect: 'error'`. The browser says only that the request failed; the check then asks once more with
   `redirect: 'manual'` (nothing followed) to tell a redirect: "Can't reach <host> · Redirects elsewhere · use the direct
   address".
-- Behind the COOP/COEP service worker (static hosts), a followed answer is passed to the page as it is: rewrapped, it
-  would read as not redirected, at the address asked (`public/coi-serviceworker.min.js`).
+- Behind the COOP/COEP service worker (static hosts), an anonymous cross-origin CORS answer is passed to the page as it
+  is: rewrapped, it would read as not redirected, at the address asked (`public/coi-serviceworker.min.js`). A listed
+  host's answer that isn't of type `cors` (an older worker still in control right after an update) is refused unread:
+  "Can't reach <host> · Blocked or no answer · server must allow this site (CORS)".
 - Each hop must still allow this site (CORS), as any address the browser reads.
 
 A file whose check fails is refused with "Can't reach <host> · <why>". A reachable one asks "Open this dataset?"
