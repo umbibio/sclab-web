@@ -9,6 +9,7 @@ import type { PlotColor } from '../backend';
 import type { Colorscale } from '../state/plots.svelte';
 import { lut, LUT_SIZE, PALETTE_SIZE, withAlpha, type PlotTheme } from './colormaps';
 import { fwd, inv, type AxisScale } from './scale';
+import { NA_CAT } from './scaleText';
 
 /** Size factors relative to the marker size: bucket 0 = 0 or missing (sclab's "Min. size" 0.3), then 0.6–1.5 by rank. */
 export const SIZE_FACTORS = [0.3, 0.6, 0.75, 0.9, 1.05, 1.2, 1.35, 1.5];
@@ -33,7 +34,8 @@ export interface Encoded {
   n: number;
   /** what the slots are: one plain color, the categorical palette (+ NA), or a scale (+ NA) */
   palette: { kind: 'point' } | { kind: 'cat' } | { kind: 'scale'; scale: Colorscale };
-  /** number of slots; the last one is NA (except for 'point') */
+  /** number of slots; the last one is NA (except for 'point'). A categorical palette with its NA highlighted has one
+   *  more before it: the missing cells, lit */
   nSlots: number;
   slot: Uint16Array;
   /** size bucket per point (SIZE_FACTORS); null = all 1× */
@@ -130,7 +132,7 @@ export function fmtValue(v: number): string {
 }
 
 export interface EncodeOptions {
-  /** categories highlighted from the legend */
+  /** categories highlighted from the legend (NA_CAT: the cells without a value) */
   highlight: number[];
   colorscale: Colorscale;
   emphasize: boolean;
@@ -150,15 +152,18 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
   if (color.kind === 'categorical') {
     const { codes, na_code: na, categories } = color;
     const hl = new Set(o.highlight.filter((k) => k >= 0 && k < categories.length));
-    const NA = PALETTE_SIZE;
+    // the NA row highlighted: the missing cells apart from the greyed others (a slot of their own, on top)
+    const litNa = o.highlight.includes(NA_CAT);
+    const some = hl.size > 0 || litNa;
+    const NA = PALETTE_SIZE + (litNa ? 1 : 0);
     // draw tiers: NA, other categories (grey when some are highlighted), highlighted
     const tier = new Uint16Array(n);
     for (let i = 0; i < n; i++) {
       const c = codes[i];
       if (c === na) {
-        slot[i] = NA;
-        tier[i] = 0;
-      } else if (hl.size && !hl.has(c)) {
+        slot[i] = litNa ? PALETTE_SIZE : NA;
+        tier[i] = litNa ? 2 : 0;
+      } else if (some && !hl.has(c)) {
         slot[i] = NA;
         tier[i] = 1;
       } else {
@@ -166,15 +171,15 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
         tier[i] = 2;
       }
     }
-    const items = categories.map((label, k) => ({ k, label, count: color.counts[k] ?? 0, slot: k % PALETTE_SIZE, on: !hl.size || hl.has(k) }));
+    const items = categories.map((label, k) => ({ k, label, count: color.counts[k] ?? 0, slot: k % PALETTE_SIZE, on: !some || hl.has(k) }));
     return {
       n,
       palette: { kind: 'cat' },
-      nSlots: PALETTE_SIZE + 1,
+      nSlots: NA + 1,
       slot,
       size: null,
       order: orderBy(tier, 3),
-      legend: { kind: 'categorical', items, na: color.n_na, highlighted: hl.size > 0 },
+      legend: { kind: 'categorical', items, na: color.n_na, highlighted: some },
       valueText: (i) => (codes[i] === na ? 'NA' : categories[codes[i]]),
     };
   }
@@ -242,7 +247,9 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
 
 /** CSS color of every slot under `theme`. */
 export function slotColors(e: Encoded, theme: PlotTheme): string[] {
-  const base = e.palette.kind === 'point' ? [e.sel ? theme.pointSel : theme.point] : e.palette.kind === 'cat' ? [...theme.cat, theme.na] : [...lut(e.palette.scale), theme.na];
+  // a categorical palette's lit NA slot (the NA row highlighted): ink, as grey on grey would not show
+  const litNa = e.palette.kind === 'cat' && (e.use?.base ?? e.nSlots) > PALETTE_SIZE + 1 ? [theme.pointSel] : [];
+  const base = e.palette.kind === 'point' ? [e.sel ? theme.pointSel : theme.point] : e.palette.kind === 'cat' ? [...theme.cat, ...litNa, theme.na] : [...lut(e.palette.scale), theme.na];
   if (!e.use) return base;
   return [...base, ...(e.use.fade ? base.map((c) => withAlpha(c, FADE_ALPHA)) : []), withAlpha(theme.unused, UNUSED_ALPHA)];
 }

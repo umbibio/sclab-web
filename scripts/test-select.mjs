@@ -328,6 +328,19 @@ ok('categories (a group label on a grouped 1D plot): isin joined, intersected, s
   assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), cat('add', 'leiden', ['5'])])), 'leiden = 3 + leiden = 5');
 });
 
+ok('the legend NA row (missing values): "leiden = NA", a mask (sclab has no isna); a category named "NA" stays isin', () => {
+  const miss = (op) => ({ op, shape: { type: 'cats', column: 'leiden', values: [], missing: true, text: 'leiden = NA' }, on: 'leiden', exact: true });
+  assert.equal(why([miss('set')]), 'missing values');
+  assert.equal(why([cat('set', 'leiden', ['3']), miss('add')]), 'missing values');
+  assert.equal(why([cat('set', 'leiden', ['3']), miss('sub')]), 'missing values');
+  const sel = rec([miss('set')]);
+  assert.equal(modeOf(sel), 'mask');
+  assert.deepEqual(toFilterParams(sel), { mask: sel.mask });
+  assert.deepEqual([summaryOf(sel), fullText(sel)], ['leiden = NA', 'leiden = NA']);
+  assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), miss('add')])), 'leiden = 3 + leiden = NA');
+  assert.deepEqual(code([cat('set', 'leiden', ['NA'])]).filters, { leiden: { isin: ['NA'] } });
+});
+
 ok('across views: a shape ∩ a 1D range or category stays code; shape combos and a shape ∪ a filter are masks', () => {
   assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), rng('and', 'tc', 100, 300)]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO });
   assert.deepEqual(code([rng('set', 'tc', 100, 300), shp('and', ULASSO, 'UMAP')]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO }, '1D first, then Ctrl-lasso');

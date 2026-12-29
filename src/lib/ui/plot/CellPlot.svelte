@@ -31,7 +31,8 @@
      a legend row selects that level (with the modifiers); hover: group, level, n, median.
      Legend (keyboard shortcuts decision 2026-12-20, with or without Split by): hovering (or focusing) a row highlights
      its category (the others grey); a click selects its cells (the column the legend shows), Shift adds, Alt removes,
-     Mod (⌘ on Mac, Ctrl elsewhere) keeps the overlap, as a drag.
+     Mod (⌘ on Mac, Ctrl elsewhere) keeps the overlap, as a drag. The NA row works the same on the cells without a
+     value (lit in ink while highlighted); a selection with it is kept as a mask.
      The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
      tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
      Log (x+1)", "120 cells ≤ 0 shown as NA"); short of room the hint truncates first.
@@ -62,7 +63,7 @@
   import { bandRange, cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
   import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
-  import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
+  import { colorNaNote, droppedNote, footNotes, NA_CAT, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, legendPick, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
@@ -471,8 +472,8 @@
     hoverCat = null;
   });
 
-  /** A legend row clicked: its category's cells, combined as a drag (Shift adds, Alt removes, Mod keeps the overlap;
-   *  no modifier: the selection mode). */
+  /** A legend row clicked: its category's cells (NA_CAT: the cells without a value), combined as a drag (Shift adds,
+   *  Alt removes, Mod keeps the overlap; no modifier: the selection mode). */
   function legendClick(code: number, e: MouseEvent) {
     const l = legendCats;
     if (!l) return;
@@ -1281,36 +1282,36 @@
     <span class="ylab">{yLabel}</span>
   {/if}
 
+  {#snippet legendRow(k: number, label: string, count: number, color: string, off: boolean)}
+    <button
+      type="button"
+      data-sc="btn-ghost"
+      class="lrow"
+      class:off
+      data-legend-cat={k}
+      disabled={!legendCats}
+      title={legendCats ? pickTip(legendCats.column, label) : undefined}
+      onpointerenter={() => (hoverCat = k)}
+      onpointerleave={() => hoverCat === k && (hoverCat = null)}
+      onfocus={() => (hoverCat = k)}
+      onblur={() => hoverCat === k && (hoverCat = null)}
+      onclick={(e) => legendClick(k, e)}
+    >
+      <span class="sw" aria-hidden="true" style="background:{color}"></span>
+      <span class="llabel">{label}</span>
+      <span class="lcount">{fmtInt(count)}</span>
+    </button>
+  {/snippet}
+
   {#if legend.kind === 'categorical'}
     <div class="legend cat" bind:clientWidth={legendW} role="group" aria-label="Legend · {legendTitle}">
       <strong class="ltitle mono">{legendTitle}</strong>
       {#each catItems.slice(0, LEGEND_MAX) as it (it.k)}
-        <button
-          type="button"
-          data-sc="btn-ghost"
-          class="lrow"
-          class:off={!it.on}
-          data-legend-cat={it.k}
-          disabled={!legendCats}
-          title={legendCats ? pickTip(legendCats.column, it.label) : undefined}
-          onpointerenter={() => (hoverCat = it.k)}
-          onpointerleave={() => hoverCat === it.k && (hoverCat = null)}
-          onfocus={() => (hoverCat = it.k)}
-          onblur={() => hoverCat === it.k && (hoverCat = null)}
-          onclick={(e) => legendClick(it.k, e)}
-        >
-          <span class="sw" aria-hidden="true" style="background:{it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)'}"></span>
-          <span class="llabel">{it.label}</span>
-          <span class="lcount">{fmtInt(it.count)}</span>
-        </button>
+        {@render legendRow(it.k, it.label, it.count, it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)', !it.on)}
       {/each}
       {#if catItems.length > LEGEND_MAX}<span class="lmore sc-num">{fmtInt(catItems.length - LEGEND_MAX)} more</span>{/if}
       {#if legend.na}
-        <span class="lrow static">
-          <span class="sw" aria-hidden="true" style="background:var(--sc-plot-na)"></span>
-          <span class="llabel">NA</span>
-          <span class="lcount">{fmtInt(legend.na)}</span>
-        </span>
+        {@render legendRow(NA_CAT, NA_VALUE, legend.na, 'var(--sc-plot-na)', legend.highlighted && !hl.includes(NA_CAT))}
       {/if}
     </div>
   {:else if legend.kind === 'continuous'}
@@ -1720,9 +1721,6 @@
     font-size: var(--sc-fs-sm);
     color: var(--sc-ink);
     text-align: left;
-  }
-  .lrow.static {
-    cursor: default;
   }
   .lrow.off {
     color: var(--sc-muted);

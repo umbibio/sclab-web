@@ -22,6 +22,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Integration's Genes offers periodic genes and other gene tags.
 
 ### Changed
+- Plot legends: the NA row highlights and selects the cells without a value, like a category row.
 - Uses sclab 0.5.0.dev108; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.

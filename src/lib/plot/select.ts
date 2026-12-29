@@ -12,6 +12,7 @@ import type { PlotColor } from '../backend/protocol';
 import { fwd, inv, type AxisScale } from './scale.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, rangeText } from './embedRange.ts';
 import { countFinite, extent, rangeLabel } from './dist1d.ts';
+import { NA_CAT, NA_VALUE } from './scaleText.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -357,14 +358,18 @@ export interface RangeShape {
   nan?: boolean;
 }
 
-/** Categories of a column picked on a grouped 1D plot (a group's label): sclab's isin. */
+/** Categories of a column picked on a plot (a legend row, a grouped 1D plot's label): sclab's isin; or the cells
+ *  without a value in it (the legend's NA row). */
 export interface CatsShape {
   type: 'cats';
   column: string;
   values: string[];
   /** a boolean column: the values go to sclab as true / false */
   bool?: boolean;
-  /** "leiden = 3" */
+  /** the cells missing a value (isna), not a category: `values` is empty (a category named "NA" is a value). sclab's
+   *  filters have no isna, so a selection with this part is kept as a mask */
+  missing?: boolean;
+  /** "leiden = 3", "leiden = NA" */
   text: string;
 }
 
@@ -379,13 +384,17 @@ export function bandRange(a: { column: string | null; name: string; scale: AxisS
   return { shape, cells: inRange(a.raw, lo, hi) };
 }
 
-/** A category of `column` picked on a grouped 1D plot (a group's label, a Split by legend row): its shape and cells. */
+/** A category of `column` picked on a grouped 1D plot (a group's label, a legend row): its shape and cells. `code`
+ *  NA_CAT: the cells without a value. null: no such category. */
 export function catPick(column: string, c: Extract<PlotColor, { kind: 'categorical' }>, code: number, bool = false): { shape: CatsShape; cells: Uint8Array } | null {
-  if (code < 0 || code >= c.categories.length) return null;
-  const value = c.categories[code];
+  const na = code === NA_CAT;
+  if (!na && (code < 0 || code >= c.categories.length)) return null;
+  const values = na ? [] : [c.categories[code]];
+  const want = na ? c.na_code : code;
   const cells = new Uint8Array(c.codes.length);
-  for (let i = 0; i < cells.length; i++) if (c.codes[i] === code) cells[i] = 1;
-  return { shape: { type: 'cats', column, values: [value], bool, text: valsText(column, [value]) }, cells };
+  for (let i = 0; i < cells.length; i++) if (c.codes[i] === want) cells[i] = 1;
+  const text = valsText(column, na ? [NA_VALUE] : values);
+  return { shape: { type: 'cats', column, values, bool, ...(na && { missing: true }), text }, cells };
 }
 
 /** The tooltip of a category that selects on click: "Select condition = treated". */
@@ -525,6 +534,7 @@ export const WHY = {
   disjoint: 'separate ranges',
   gap: 'range with a gap',
   missing: 'range leaves out missing values',
+  missingValues: 'missing values',
 } as const;
 
 /** one part alone as a form */
@@ -536,6 +546,7 @@ function partForm(p: SelShape): Formed {
   }
   if (s.type === 'cats') {
     if (!p.exact) return { why: p.why || 'categories' };
+    if (s.missing) return { why: WHY.missingValues };
     return { form: { filters: { [s.column]: { isin: s.bool ? s.values.map((v) => v === 'True') : [...s.values] } }, shape: null, on: null } };
   }
   if (!p.exact) return { why: p.why || 'log axes' };
