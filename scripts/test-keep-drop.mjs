@@ -195,7 +195,7 @@ eq(steps.reasons('drop_s').blocked, 'Nothing to drop · no cells match', 'refres
 eq(steps.status('drop_s'), 'ok', 'done');
 
 // ---------- editing a slot's values (sclab dev75: panel_state `columns`; designer's spec 2026-12-16) ----------
-eq(KD.ops, { isin: 'is one of', not_in: 'is not', between: 'between', ge: 'at least', le: 'at most' }, 'the tests\' words');
+eq(KD.ops, { isin: 'is one of', not_in: 'is not', between: 'between', ge: 'at least', le: 'at most', isna: 'is NA', notna: 'is not NA' }, 'the tests\' words');
 eq([KD.reset, KD.resetTip, KD.tooMany], ['Reset', "Back to the workflow's values", 'Too many values to edit here'], 'Reset and the read-only note');
 const C = (o) => ({ column: 'x', op: 'isin', value: null, default: null, ...o });
 eq(
@@ -220,6 +220,16 @@ eq([columnEdited(C({ default: null }), ['x'], ['x']), columnEdited(C({ default: 
 eq([kdEdited(cols, null), kdEdited(cols, { frac: { between: [0.3, 0.6] } })], [false, true], 'Reset shows when something differs');
 eq(readOnlyValue(Array.from({ length: 15 }, (_, i) => `s${i + 1}`)), { text: 's1, s2, s3', more: '+12', full: Array.from({ length: 15 }, (_, i) => `s${i + 1}`).join(', ') }, 'read-only: three, "+12", the full list');
 eq(readOnlyValue(['a']), { text: 'a', more: '', full: 'a' }, 'read-only: one value');
+// missing values (sclab dev111): isna / notna have nothing to edit; an isin keeps its `na` through an edit
+eq([controlOf(C({ op: 'isna', value: true })), controlOf(C({ op: 'notna', value: true }))], ['none', 'none'], 'isna, notna: no control');
+eq(filterLines({ a: { isna: true }, b: { notna: true }, c: { isin: ['1', '3'], na: true }, d: { isin: [], na: true }, e: { isin: [true], na: true }, f: { isin: ['NA'] } }, null, basisName), ['a is NA', 'b is not NA', 'c is one of 1, 3 or NA', 'd is NA', 'e is true or NA', 'f is one of NA'], 'the lines: missing values, and a category named NA');
+eq(filterLines({ c: { isin: ['NA'], na: true } }, null, basisName), ['c is one of "NA" or NA'], 'a category "NA" beside the missing values: quoted');
+const naCols = [C({ column: 'stage', value: ['E6.5'], default: ['E6.5'], options: ['E6.5', 'E7.5'], na: true }), C({ column: 'phase', op: 'isna', value: true, default: true }), C({ column: 'batch', value: ['NA'], options: ['NA', 'b'] })];
+const sent = editedFilters(naCols, null, 'stage', ['E7.5']);
+eq(sent, { stage: { isin: ['E7.5'], na: true }, phase: { isna: true }, batch: { isin: ['NA'] } }, 'an edit sends na back with its column');
+eq(editedFilters(naCols, sent, 'batch', ['b']), { stage: { isin: ['E7.5'], na: true }, phase: { isna: true }, batch: { isin: ['b'] } }, 'a second edit, of another column: kept');
+eq(editedFilters(naCols, sent, 'stage', []).stage, { isin: [], na: true }, 'nothing ticked: the missing values alone');
+eq([kdEdited(naCols, null), kdEdited(naCols, { phase: { isna: true } })], [false, false], 'nothing edited');
 
 const EDIT_TOML = `sclab_workflow = 1
 name = "Keep / Drop edits"
@@ -315,6 +325,26 @@ await steps.setWorkflow({ key: 'standard' });
 await steps.setWorkflow({ toml: EDIT_TOML });
 eq(steps.panels[cKey].columns[0].value, [1000, 5000], 'back to the workflow: its values');
 runtime.backend.call = realCall2;
+
+// ---------- a slot with missing values, edited and run (sclab dev111) ----------
+const NA_TOML = `sclab_workflow = 1
+name = "Keep / Drop NA"
+
+[[steps]]
+step = "filter_rows"
+id = "kd_na"
+label = "Keep early or unstaged"
+defaults = { filters = { stage = { isin = ["E6.5"], na = true }, leiden = { notna = true } } }
+`;
+eq((await steps.setWorkflow({ toml: NA_TOML })).warnings, [], 'the NA slot imported without warnings');
+const naKey = steps.slotted.find((i) => i.slot === 'kd_na').key;
+const panelNow = () => steps.panels[naKey];
+await until(() => panelNow()?.columns?.length === 2, 'the NA slot\'s panel');
+eq(panelNow().columns.map((c) => [c.column, c.op, c.value, c.na]), [['stage', 'isin', ['E6.5'], true], ['leiden', 'notna', true, undefined]], 'its columns');
+steps.setValue(naKey, 'filters', editedFilters(panelNow().columns, steps.values[naKey]?.filters, 'stage', ['E6.5', 'E7.5']));
+await until(() => panelNow().columns[0].value.length === 2, 'the edit counted');
+eq([panelNow().params.filters.value, panelNow().columns[0].na], [{ stage: { isin: ['E6.5', 'E7.5'], na: true }, leiden: { notna: true } }, true], 'the edit kept na');
+eq(keepDropView(panelNow(), basisName).lines, ['stage is one of E6.5, E7.5 or NA', 'leiden is not NA'], 'the panel\'s lines');
 
 console.log(`ok · ${n} checks`);
 process.exit(0);

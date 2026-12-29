@@ -46,7 +46,7 @@ const until = async (cond, what, ms = 30000) => {
 };
 
 // ---------- the pure rows and filters ----------
-eq(FILTER_OPS.map((o) => o.op), ['isin', 'not_in', 'between', 'ge', 'le'], 'the five tests sclab has');
+eq(FILTER_OPS.map((o) => o.op), ['isin', 'not_in', 'between', 'ge', 'le', 'isna', 'notna'], 'the tests sclab has');
 const f0 = { leiden: { isin: ['0', '3'] }, in_bam_qc: { isin: [true] }, sample: { not_in: ['s1'] }, total_counts: { between: [500, 900] }, n_genes: { ge: 200 }, pct_counts_mt: { le: 20 } };
 const rows = rowsOf(f0);
 eq(rows.map((r) => [r.column, r.op, r.a, r.b]), [['leiden', 'isin', '0, 3', ''], ['in_bam_qc', 'isin', 'true', ''], ['sample', 'not_in', 's1', ''], ['total_counts', 'between', '500', '900'], ['n_genes', 'ge', '200', ''], ['pct_counts_mt', 'le', '20', '']], 'rows of filters');
@@ -72,6 +72,16 @@ eq(filtersOf([row('n_genes', 'ge', '')], typeOf).errors, ['Number needed · use 
 eq(filtersOf([row('', 'isin', 'a'), row('leiden', 'isin', '')], typeOf), { filters: undefined, errors: ['Column needed · pick one', 'Values needed · add one or more'] }, 'incomplete rows are left out');
 eq(filtersOf([row('leiden', 'isin', '1'), row('leiden', 'not_in', '2'), row('sample', 'isin', 'A')], typeOf), { filters: { leiden: { isin: ['1'] }, sample: { isin: ['A'] } }, errors: ['', 'Column already filtered · remove one', ''] }, 'one filter per column');
 eq(filtersOf([row('leiden', 'isin', '1'), row('n_genes', 'ge', '')], typeOf).filters, { leiden: { isin: ['1'] } }, 'the whole rows count, the incomplete stay out');
+
+// missing values (sclab dev111): isna / notna rows without values, an In with `na`
+const fNa = { a: { isna: true }, b: { notna: true }, c: { isin: ['1', '3'], na: true }, d: { isin: [], na: true }, e: { isin: ['NA'] } };
+const naRows = rowsOf(fNa);
+eq(naRows.map((r) => [r.column, r.op, r.a, r.na]), [['a', 'isna', '', undefined], ['b', 'notna', '', undefined], ['c', 'isin', '1, 3', true], ['d', 'isin', '', true], ['e', 'isin', 'NA', undefined]], 'rows of NA filters');
+eq(filtersOf(naRows, () => undefined, fNa), { filters: fNa, errors: ['', '', '', '', ''] }, 'unchanged rows give the same filters');
+eq(filtersOf(naRows, () => undefined).filters, fNa, 'the same without the slot\'s filters');
+eq(filtersOf([{ ...naRows[2], a: '1, 5' }], () => 'cat', fNa).filters, { c: { isin: ['1', '5'], na: true } }, 'an edit of the values keeps na');
+eq(filtersOf([{ ...naRows[2], op: 'not_in' }], () => 'cat', fNa).filters, { c: { not_in: ['1', '3'] } }, 'na is In\'s alone');
+eq(filtersOf([{ ...row('n', 'isin'), na: true }, row('m', 'isna')], () => 'num').filters, { n: { isin: [], na: true }, m: { isna: true } }, 'the missing values only, and Is NA');
 
 // ---------- the editor, on the mock ----------
 await runtime.boot();

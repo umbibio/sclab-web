@@ -179,11 +179,15 @@ const litOk = (x: unknown) => isStr(x) || isNum(x) || isBool(x);
 
 function filterIn(v: unknown): SclabFilter | null {
   if (!isObj(v)) return null;
-  const keys = Object.keys(v);
+  // `na` is a modifier of isin, not an op
+  const { na, ...ops } = v;
+  if (na !== undefined && !(isBool(na) && 'isin' in ops)) return null;
+  const keys = Object.keys(ops);
   if (keys.length !== 1) return null;
   const k = keys[0];
   const x = v[k];
-  if ((k === 'isin' || k === 'not_in') && Array.isArray(x) && x.every(litOk)) return { [k]: x } as SclabFilter;
+  if ((k === 'isin' || k === 'not_in') && Array.isArray(x) && x.every(litOk)) return { [k]: x, ...(na && { na }) } as SclabFilter;
+  if ((k === 'isna' || k === 'notna') && x === true) return { [k]: x } as SclabFilter;
   if (k === 'between' && pair(x)) return { between: [x[0], x[1]] };
   if ((k === 'ge' || k === 'le') && isNum(x)) return { [k]: x } as SclabFilter;
   return null;

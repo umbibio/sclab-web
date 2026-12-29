@@ -1,12 +1,12 @@
-<!-- Keep / Drop's default values (the Workflows page): Keep or Drop, then the filters (column, In / Not in / Between / ≥ / ≤,
-     values), ANDed, as the Select tab's filters but typed: the dataset's columns are offered, a column typed that is not
+<!-- Keep / Drop's default values (the Workflows page): Keep or Drop, then the filters (column, In / Not in / Between / ≥ / ≤ /
+     is NA / is not NA, values; an In that takes the missing values too says "or NA"), ANDed, as the Select tab's filters but typed: the dataset's columns are offered, a column typed that is not
      there is kept. A row stays here while it is incomplete (its error under it, once touched) and joins the slot's
      filters when it is whole. A drawn shape the workflow has stays as a muted line. Commits on change (a field's blur or
      Enter), one workflow edit each. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { FILTER_OPS, filtersOf, rowsOf, type FilterOp, type FilterRow } from '../../state/filterDefaults';
-  import { filterLines } from '../../state/keepDrop';
+  import { filterLines, KD } from '../../state/keepDrop';
   import { typeOf } from '../../state/selection.svelte';
   import Icon from '../Icon.svelte';
 
@@ -76,8 +76,10 @@
     commit();
   }
   const isList = (op: FilterOp) => op === 'isin' || op === 'not_in';
-  // the values stay when the kind of test does (In / Not in; Between / ≥ / ≤), else they would not make sense
-  const setOp = (row: Row, op: FilterOp) => edit(row, { op, a: isList(op) === isList(row.op) ? row.a : '', b: op === 'between' ? row.b : '' });
+  const isNa = (op: FilterOp) => op === 'isna' || op === 'notna';
+  // the values stay when the kind of test does (In / Not in; Between / ≥ / ≤), else they would not make sense; "or NA"
+  // is In's alone
+  const setOp = (row: Row, op: FilterOp) => edit(row, { op, a: isList(op) === isList(row.op) && !isNa(op) ? row.a : '', b: op === 'between' ? row.b : '', na: op === 'isin' && row.na });
 </script>
 
 <div class="kd">
@@ -118,7 +120,9 @@
           <select class="field op" data-sc="field" name="wf-kd-op-{inst}-{row.id}" aria-label="Filter {i + 1} test" value={row.op} disabled={off} onchange={(e) => setOp(row, e.currentTarget.value as FilterOp)}>
             {#each FILTER_OPS as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
           </select>
-          {#if row.op === 'between'}
+          {#if isNa(row.op)}
+            <!-- nothing to type -->
+          {:else if row.op === 'between'}
             <input class="field mono grow" data-sc="field" name="wf-kd-lo-{inst}-{row.id}" inputmode="decimal" value={row.a} placeholder="Min" aria-label="Filter {i + 1} minimum" disabled={off} onchange={(e) => edit(row, { a: e.currentTarget.value.trim() })} />
             <span class="to">to</span>
             <input class="field mono grow" data-sc="field" name="wf-kd-hi-{inst}-{row.id}" inputmode="decimal" value={row.b} placeholder="Max" aria-label="Filter {i + 1} maximum" disabled={off} onchange={(e) => edit(row, { b: e.currentTarget.value.trim() })} />
@@ -134,6 +138,7 @@
               disabled={off}
               onchange={(e) => edit(row, { a: e.currentTarget.value.trim() })}
             />
+            {#if row.na}<span class="to">{KD.orNa}</span>{/if}
           {/if}
         </div>
         {#if err}<span class="errtext" role="alert">{err}</span>{/if}

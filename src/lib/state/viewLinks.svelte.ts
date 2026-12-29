@@ -9,6 +9,7 @@
 // for it, and its banner offers "Open example" in place of Open…).
 import { untrack } from 'svelte';
 import type { PlotColor } from '../backend';
+import { catLabel } from '../plot/scaleText';
 import { cellsInShape, modeOf, toFilterParams, valsText, type CatsShape, type FilterCard, type SclabShape, type SelShape } from '../plot/select';
 import { sha256Hex } from '../storage/sigv4';
 import { dataset } from './dataset.svelte';
@@ -356,7 +357,7 @@ class ViewLinks {
     for (const [col, f] of Object.entries(rule.filters)) {
       const o = obs.get(col);
       const numeric = o?.kind === 'numeric';
-      const values = 'isin' in f || 'not_in' in f;
+      const values = 'isin' in f || 'not_in' in f || 'isna' in f || 'notna' in f;
       if (!o || numeric === values) gone.push(col);
     }
     const sh = rule.shape;
@@ -382,20 +383,23 @@ class ViewLinks {
       for (const [col, f] of Object.entries(rule.filters)) {
         const bool = obs.get(col)?.kind === 'bool';
         const lit = (v: string | number | boolean) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
-        if ('isin' in f) cards.push({ column: col, t: bool ? 'bool' : 'cat', values: f.isin.map(lit), open: false });
+        if ('isin' in f && !f.na) cards.push({ column: col, t: bool ? 'bool' : 'cat', values: f.isin.map(lit), open: false });
         else if ('between' in f) cards.push({ column: col, t: 'num', lo: f.between[0], hi: f.between[1], open: false });
         else if ('ge' in f) cards.push({ column: col, t: 'num', lo: f.ge, hi: null, open: false });
         else if ('le' in f) cards.push({ column: col, t: 'num', lo: null, hi: f.le, open: false });
-        else if ('not_in' in f) {
-          // all cells but these values (missing values stay): a subtracted category part
+        else {
+          // no card says the missing values: a category part. not_in (they stay) and notna are subtracted ones
+          const sub = 'not_in' in f || 'notna' in f;
           const data: PlotColor = await plotData.color(id, { column: col });
           if (data.kind !== 'categorical') throw new Error(col);
-          const values = f.not_in.map(lit);
+          const values = 'not_in' in f ? f.not_in.map(lit) : 'isin' in f ? f.isin.map(lit) : [];
+          const missing = 'isna' in f || 'notna' in f || 'isin' in f;
           const on = new Set(values);
-          const keep = data.categories.map((c) => on.has(c));
-          const cells = Uint8Array.from(data.codes, (k) => (k !== data.na_code && keep[k] ? 1 : 0));
-          const shape: CatsShape = { type: 'cats', column: col, values, ...(bool ? { bool } : {}), text: valsText(col, values) };
-          parts.push({ part: { op: 'sub', shape, on: col, exact: true }, cells });
+          const picked = data.categories.map((c) => on.has(c));
+          const cells = Uint8Array.from(data.codes, (k) => ((k === data.na_code ? missing : picked[k]) ? 1 : 0));
+          const text = valsText(col, values.map((v) => catLabel(v, data.n_na > 0)), missing);
+          const shape: CatsShape = { type: 'cats', column: col, values, ...(bool && { bool }), ...(missing && { missing }), text };
+          parts.push({ part: { op: sub ? 'sub' : 'and', shape, on: col, exact: true }, cells });
         }
       }
     } catch {

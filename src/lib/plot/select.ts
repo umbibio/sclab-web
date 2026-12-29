@@ -12,7 +12,7 @@ import type { PlotColor } from '../backend/protocol';
 import { fwd, inv, type AxisScale } from './scale.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, rangeText } from './embedRange.ts';
 import { countFinite, extent, rangeLabel } from './dist1d.ts';
-import { NA_CAT, NA_VALUE } from './scaleText.ts';
+import { catLabel, NA_CAT, NA_VALUE } from './scaleText.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -166,11 +166,14 @@ export type FilterCard =
 
 /** sclab filter_rows filters (one op per obs column; bounds inclusive; a missing value passes only not_in) */
 export type SclabFilter =
-  | { isin: (string | number | boolean)[] }
+  /** `na`: the missing values too */
+  | { isin: (string | number | boolean)[]; na?: true }
   | { not_in: (string | number | boolean)[] }
   | { between: [number, number] }
   | { ge: number }
-  | { le: number };
+  | { le: number }
+  | { isna: true }
+  | { notna: true };
 
 /** "1,234", "0.25", "−0.62" (en-US, a true minus) */
 export function fmtNum(v: number, dp: number): string {
@@ -244,8 +247,15 @@ export function cardFilter(card: FilterCard, data: PlotColor | null | undefined)
   return { isin: card.t === 'bool' ? on.map((v) => v === 'True') : on };
 }
 
-/** "leiden = 3", "leiden 0–3" (3+ consecutive integers), "cell_type in B, NK", "cell_type in 5 values" */
-export function valsText(column: string, on: readonly string[]): string {
+/** "leiden = 3", "leiden 0–3" (3+ consecutive integers), "cell_type in B, NK", "cell_type in 5 values"; `na` (the
+ *  missing values too): "leiden in 1, 3 or NA", with no value "leiden is NA" ("is" for missing only: a category is
+ *  "="). A category "NA" beside them is quoted */
+export function valsText(column: string, on: readonly string[], na = false): string {
+  if (na) {
+    if (!on.length) return `${column} is ${NA_VALUE}`;
+    const v = on.map((x) => catLabel(x, true));
+    return `${v.length === 1 ? `${column} in ${v[0]}` : valsText(column, v)} or ${NA_VALUE}`;
+  }
   if (on.length === 1) return `${column} = ${on[0]}`;
   const ints = on.every((v) => /^\d+$/.test(v));
   if (ints && on.length >= 3 && on.every((v, i) => i === 0 || Number(v) === Number(on[i - 1]) + 1)) return `${column} ${on[0]}–${on[on.length - 1]}`;
@@ -269,7 +279,8 @@ export function cardText(card: FilterCard, data: PlotColor | null | undefined, d
     const { lo, hi } = cardBounds(card, data.range);
     return boundsText(card.column, lo, hi, data.range, dp);
   }
-  return valsText(card.column, tickedOf(card, data));
+  const gaps = data.kind === 'categorical' && data.n_na > 0;
+  return valsText(card.column, tickedOf(card, data).map((v) => catLabel(v, gaps)));
 }
 
 // ---------------------------------------------------------------- the selection record
@@ -359,17 +370,17 @@ export interface RangeShape {
 }
 
 /** Categories of a column picked on a plot (a legend row, a grouped 1D plot's label): sclab's isin; or the cells
- *  without a value in it (the legend's NA row). */
+ *  without a value in it (the legend's NA row: isna); or both (a view link's isin with na). */
 export interface CatsShape {
   type: 'cats';
   column: string;
   values: string[];
   /** a boolean column: the values go to sclab as true / false */
   bool?: boolean;
-  /** the cells missing a value (isna), not a category: `values` is empty (a category named "NA" is a value). sclab's
-   *  filters have no isna, so a selection with this part is kept as a mask */
+  /** the cells missing a value too (isna), which are no category: a category named "NA" is one of `values`. With no
+   *  values, the missing ones only */
   missing?: boolean;
-  /** "leiden = 3", "leiden = NA" */
+  /** "leiden = 3", "leiden is NA" */
   text: string;
 }
 
@@ -393,12 +404,13 @@ export function catPick(column: string, c: Extract<PlotColor, { kind: 'categoric
   const want = na ? c.na_code : code;
   const cells = new Uint8Array(c.codes.length);
   for (let i = 0; i < cells.length; i++) if (c.codes[i] === want) cells[i] = 1;
-  const text = valsText(column, na ? [NA_VALUE] : values);
+  const text = valsText(column, values.map((v) => catLabel(v, c.n_na > 0)), na);
   return { shape: { type: 'cats', column, values, bool, ...(na && { missing: true }), text }, cells };
 }
 
-/** The tooltip of a category that selects on click: "Select condition = treated". */
-export const pickTip = (column: string, value: string) => `Select ${valsText(column, [value])}`;
+/** The tooltip of a category that selects on click: "Select condition = treated"; `value` null: the missing values,
+ *  "Select condition is NA". */
+export const pickTip = (column: string, value: string | null) => `Select ${value === null ? valsText(column, [], true) : valsText(column, [value])}`;
 
 export interface SelShape {
   op: SelOp;
@@ -494,12 +506,26 @@ function fromBounds(lo: number, hi: number): SclabFilter | null {
 }
 
 type Lit = string | number | boolean;
-const valsOf = (f: SclabFilter): { in: Lit[] } | { out: Lit[] } | null => ('isin' in f ? { in: f.isin } : 'not_in' in f ? { out: f.not_in } : null);
+/** a filter on values as a set: these (`in`) or all but these (`out`), with the missing values (`na`) or without */
+type Vals = ({ in: Lit[] } | { out: Lit[] }) & { na: boolean };
+function valsOf(f: SclabFilter): Vals | null {
+  if ('isin' in f) return { in: f.isin, na: !!f.na };
+  // a missing value always passes not_in
+  if ('not_in' in f) return { out: f.not_in, na: true };
+  if ('isna' in f) return { in: [], na: true };
+  return 'notna' in f ? { out: [], na: false } : null;
+}
+/** the set as a filter; null: sclab has no op for "all but these, and no missing value" */
+function fromVals(v: Vals): SclabFilter | null {
+  if ('in' in v) return !v.na ? { isin: v.in } : v.in.length ? { isin: v.in, na: true } : { isna: true };
+  if (v.na) return { not_in: v.out };
+  return v.out.length ? null : { notna: true };
+}
 const minus = (a: Lit[], b: Lit[]) => a.filter((v) => !b.includes(v));
 const inter = (a: Lit[], b: Lit[]) => a.filter((v) => b.includes(v));
 const union = (a: Lit[], b: Lit[]) => [...a, ...minus(b, a)];
 
-/** Two filters on one column ANDed: bounds intersected, values intersected (isin) or joined (not_in). */
+/** Two filters on one column ANDed: bounds intersected, value sets intersected. null: no one filter says it. */
 function meet(a: SclabFilter, b: SclabFilter): SclabFilter | null {
   const x = boundsOf(a);
   const y = boundsOf(b);
@@ -507,11 +533,12 @@ function meet(a: SclabFilter, b: SclabFilter): SclabFilter | null {
   const p = valsOf(a);
   const q = valsOf(b);
   if (!p || !q) return null;
-  if ('in' in p) return { isin: 'in' in q ? inter(p.in, q.in) : minus(p.in, q.out) };
-  return 'in' in q ? { isin: minus(q.in, p.out) } : { not_in: union(p.out, q.out) };
+  const na = p.na && q.na;
+  if ('in' in p) return fromVals({ in: 'in' in q ? inter(p.in, q.in) : minus(p.in, q.out), na });
+  return fromVals('in' in q ? { in: minus(q.in, p.out), na } : { out: union(p.out, q.out), na });
 }
 
-/** Two filters on one column ORed: overlapping ranges as their hull, values joined (isin); null: two pieces. */
+/** Two filters on one column ORed: overlapping ranges as their hull, value sets joined. null: two pieces. */
 function join(a: SclabFilter, b: SclabFilter): SclabFilter | null {
   const x = boundsOf(a);
   const y = boundsOf(b);
@@ -519,9 +546,13 @@ function join(a: SclabFilter, b: SclabFilter): SclabFilter | null {
   const p = valsOf(a);
   const q = valsOf(b);
   if (!p || !q) return null;
-  if ('in' in p) return 'in' in q ? { isin: union(p.in, q.in) } : { not_in: minus(q.out, p.in) };
-  return 'in' in q ? { not_in: minus(p.out, q.in) } : { not_in: inter(p.out, q.out) };
+  const na = p.na || q.na;
+  if ('in' in p) return fromVals('in' in q ? { in: union(p.in, q.in), na } : { out: minus(q.out, p.in), na });
+  return fromVals('in' in q ? { out: minus(p.out, q.in), na } : { out: inter(p.out, q.out), na });
 }
+
+/** why two filters on one column make none: two ranges, or the missing values left out of "not in" */
+const noFilter = (a: SclabFilter, b: SclabFilter): Formed => ({ why: valsOf(a) && valsOf(b) ? WHY.missingValues : WHY.disjoint });
 
 /** Mask reasons of the combinations sclab's filters can't write (placeholders until design words them). */
 export const WHY = {
@@ -546,8 +577,8 @@ function partForm(p: SelShape): Formed {
   }
   if (s.type === 'cats') {
     if (!p.exact) return { why: p.why || 'categories' };
-    if (s.missing) return { why: WHY.missingValues };
-    return { form: { filters: { [s.column]: { isin: s.bool ? s.values.map((v) => v === 'True') : [...s.values] } }, shape: null, on: null } };
+    const values = s.bool ? s.values.map((v) => v === 'True') : [...s.values];
+    return { form: { filters: { [s.column]: fromVals({ in: values, na: !!s.missing })! }, shape: null, on: null } };
   }
   if (!p.exact) return { why: p.why || 'log axes' };
   return { form: { filters: {}, shape: s, on: p.on } };
@@ -559,7 +590,7 @@ function conj(f: FilterForm, g: FilterForm): Formed {
   const filters = { ...f.filters };
   for (const [c, x] of Object.entries(g.filters)) {
     const m = filters[c] ? meet(filters[c], x) : x;
-    if (!m) return { why: WHY.disjoint };
+    if (!m) return noFilter(filters[c], x);
     filters[c] = m;
   }
   return { form: { filters, shape: f.shape ?? g.shape, on: f.shape ? f.on : g.on } };
@@ -583,7 +614,7 @@ function disj(f: FilterForm, g: FilterForm): Formed {
   if (!a || !b) delete filters[c];
   else {
     const j = join(a, b);
-    if (!j) return { why: WHY.disjoint };
+    if (!j) return noFilter(a, b);
     filters[c] = j;
   }
   return { form: { ...f, filters } };
@@ -599,8 +630,11 @@ function less(f: FilterForm, g: FilterForm, p: SelShape): Formed {
   const x = g.filters[c];
   const vals = valsOf(x);
   let not: SclabFilter | null;
-  if (vals) not = 'in' in vals ? { not_in: vals.in } : { isin: vals.out };
-  else {
+  if (vals) {
+    // the set's complement
+    not = fromVals('in' in vals ? { out: vals.in, na: !vals.na } : { in: vals.out, na: !vals.na });
+    if (!not) return { why: WHY.missingValues };
+  } else {
     const [lo, hi] = boundsOf(x)!;
     const s = p.shape.type === 'range' ? p.shape : null;
     const own = f.filters[c] ? boundsOf(f.filters[c]) : null;
@@ -744,7 +778,9 @@ export function filterText(column: string, f: Record<string, unknown>): string {
   }
   if (f.ge != null) return `${column} ≥ ${auto(Number(f.ge))}`;
   if (f.le != null) return `${column} ≤ ${auto(Number(f.le))}`;
-  if (Array.isArray(f.isin)) return valsText(column, f.isin.map(litText));
+  if (f.isna === true) return valsText(column, [], true);
+  if (f.notna === true) return `${column} is not ${NA_VALUE}`;
+  if (Array.isArray(f.isin)) return valsText(column, f.isin.map(litText), f.na === true);
   if (Array.isArray(f.not_in)) {
     const v = f.not_in.map(litText);
     return `${column} not in ${v.length <= 3 ? v.join(', ') : fmtCount(v.length, 'value')}`;

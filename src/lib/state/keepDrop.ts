@@ -5,6 +5,7 @@
 // (designer's specs 2026-12-15 and 2026-12-16). Pure: the panel state and History entries in, text out.
 import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protocol';
 import { fmtCount } from '../nb.ts';
+import { catLabel } from '../plot/scaleText.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn, rangeError } from '../plot/embedRange.ts';
 
 /** sclab's step name (History records it as is) */
@@ -19,7 +20,9 @@ export const KD = {
   nothingToKeep: (n: number) => `Nothing to keep · all ${fmtCount(n, 'cell')} match`,
   nothingToDrop: 'Nothing to drop · no cells match',
   /** the test after a column's name */
-  ops: { isin: 'is one of', not_in: 'is not', between: 'between', ge: 'at least', le: 'at most' },
+  ops: { isin: 'is one of', not_in: 'is not', between: 'between', ge: 'at least', le: 'at most', isna: 'is NA', notna: 'is not NA' },
+  /** after the values of an isin that selects the missing ones too */
+  orNa: 'or NA',
   /** under a value shown read-only (a column of more than 100 values) */
   tooMany: 'Too many values to edit here',
   /** back to the workflow's values, and its tooltip */
@@ -37,13 +40,19 @@ const lit = (v: unknown) => (typeof v === 'boolean' ? String(v) : typeof v === '
 const isBool1 = (a: unknown[]) => a.length === 1 && typeof a[0] === 'boolean';
 
 /** One filter as the panel and History write it: "leiden is one of 0, 3", "in_bam_qc is true", "sample is not s1, s2",
- *  "total_counts 500–900", "total_counts ≥ 500", "pct_mt ≤ 20". The column's full name. */
+ *  "total_counts 500–900", "total_counts ≥ 500", "pct_mt ≤ 20", "leiden is NA", "leiden is one of 1, 3 or NA". The
+ *  column's full name. */
 export function filterLine(column: string, f: Filter): string {
   if (isEmbedColumn(column)) {
     const t = filterRangeText(column, f);
     if (t) return t;
   }
-  if (Array.isArray(f.isin)) return isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map(lit).join(', ')}`;
+  if (f.isna === true || (f.na === true && Array.isArray(f.isin) && !f.isin.length)) return `${column} ${KD.ops.isna}`;
+  if (f.notna === true) return `${column} ${KD.ops.notna}`;
+  if (Array.isArray(f.isin)) {
+    const line = isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map((v) => catLabel(lit(v), f.na === true)).join(', ')}`;
+    return f.na === true ? `${line} ${KD.orNa}` : line;
+  }
   if (Array.isArray(f.not_in)) return `${column} is not ${f.not_in.map(lit).join(', ')}`;
   if (Array.isArray(f.between) && f.between.length === 2) {
     const [a, b] = f.between.map(Number);
@@ -147,7 +156,7 @@ export function columnValue(c: KeepDropColumn, filters: unknown): unknown {
 /** The whole `filters` to send after an edit of one column (sclab keeps what it is sent: every column, as it is now). */
 export function editedFilters(columns: KeepDropColumn[], filters: unknown, column: string, value: unknown): Record<string, Filter> {
   const out: Record<string, Filter> = {};
-  for (const c of columns) out[c.column] = { [c.op]: c.column === column ? value : columnValue(c, filters) };
+  for (const c of columns) out[c.column] = { [c.op]: c.column === column ? value : columnValue(c, filters), ...(c.na && { na: true }) };
   return out;
 }
 
@@ -179,8 +188,9 @@ export function readOnlyValue(value: unknown, shown = 3): { text: string; more: 
 
 /** The control a column gets: chips (isin / not_in), a True | False switch (a bool column's), a two-handle range
  *  (between), one handle (ge, le), else its value read-only (no options: too many values or the column not there yet;
- *  no range: not numeric). */
-export function controlOf(c: KeepDropColumn): 'chips' | 'bool' | 'range' | 'bound' | 'readonly' {
+ *  no range: not numeric). isna, notna: none, the test says it all. */
+export function controlOf(c: KeepDropColumn): 'chips' | 'bool' | 'range' | 'bound' | 'readonly' | 'none' {
+  if (c.op === 'isna' || c.op === 'notna') return 'none';
   if (isList(c.op)) {
     if (!Array.isArray(c.options)) return 'readonly';
     const o = c.options;

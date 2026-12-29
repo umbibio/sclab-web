@@ -296,6 +296,36 @@ const settle = async (cols) => {
   section('the selection: replaced with Undo, missing columns');
 }
 
+// ---------------------------------------------------------------- missing values in a link (isna, notna, isin with na)
+{
+  // cells without a stage: read by the backend before plotData has the column of this dataset state
+  const col = runtime.backend.obsFrame.cols.find((c) => c.name === 'stage');
+  const stages = [...col.values];
+  for (let i = 0; i < 20; i++) col.values[i] = null;
+  const nNull = col.values.filter((v) => v === null).length;
+  plotData.reset(); // the column was read before: read it again
+  selection.clear();
+  const open = async (filters) => {
+    selection.clear();
+    setHash(link({ kind: 'plot', name: NAME, fp: FP, plot: {}, sel: { filters, shape: null } }));
+    viewLinks.read();
+    await viewLinks.maybeApply();
+    await settle(['stage']);
+    eq(modeOf(selection.current), 'code', 'a rule');
+    eq(toFilterParams(selection.current).filters, filters, `the same filters back: ${JSON.stringify(filters)}`);
+    return selection.current;
+  };
+  const total = dataset.summary.n_obs;
+  eq((await open({ stage: { isna: true } })).count, 20, 'isna: the cells without a stage');
+  eq((await open({ stage: { notna: true } })).count, total - 20, 'notna: all the others');
+  const early = col.values.filter((v) => v === 'E6.5').length;
+  eq((await open({ stage: { isin: ['E6.5'], na: true } })).count, early + 20, 'isin with na: both');
+  eq(nNull, 20, 'cells without a value');
+  col.values.splice(0, col.values.length, ...stages);
+  plotData.reset();
+  section('the selection: missing values');
+}
+
 // ================================================================ Genes links
 {
   const n0 = plots.tabs.length;

@@ -106,8 +106,19 @@ the Ctrl K catalog's "Keyboard shortcuts" (under "Help"), Settings › Keyboard,
   Alt removes, Mod keeps the overlap, as a drag. The old "Mod+click adds / toggles" highlight and its tooltip are gone;
   the tooltip is "Select leiden = 3".
 - **Legend NA row:** as a category row (cells without a value) · hover lights them in ink, others grey · tooltip
-  "Select leiden = NA" · a selection with it is kept as a mask ("missing values") · a category named "NA" is its own
-  row · violins: hover changes nothing, tooltip "Missing values aren't drawn in violins".
+  "Select leiden is NA" · a category named "NA" is its own row, labelled "\"NA\"" where the column also has missing
+  values · violins: hover changes nothing, tooltip "Missing values aren't drawn in violins".
+- **NA as filters** (sclab 0.5.0.dev111), for Keep / Drop, Label, History, code, the Genes and Guided Pseudotime
+  selections and view links:
+  - NA only: `{"leiden": {"isna": true}}`, "leiden is NA" ("is" for missing only; a category is "leiden = 3");
+  - categories and NA: `{"leiden": {"isin": ["1", "3"], "na": true}}`, "leiden in 1, 3 or NA";
+  - a category named "NA": `{"leiden": {"isin": ["NA"]}}`, a value, "leiden = NA" (the selection chip quotes it,
+    "leiden = \"NA\"", where the column also has missing values);
+  - NA removed from a shape (or from a column not yet filtered): `{"leiden": {"notna": true}}`, "leiden is not NA";
+  - categories and NA both removed ("not 3 and not NA"): no one filter says it, a mask ("missing values").
+  Keep / Drop's slot panel writes "leiden is NA", "leiden is not NA" (nothing to edit) and "leiden is one of 1, 3 or
+  NA" (an edit of the values sends `na` back, or sclab drops it). The Workflows editor has the tests "is NA" and
+  "is not NA", and shows "or NA" after an In's values. History entries that stored a mask read "cell mask" as before.
 - **3D zoom:** the wheel, middle-drag, a trackpad pinch (a wheel event with ctrlKey). No Mod+drag zoom.
 - **Keyboard reorder** (gene shortcuts, queued steps, Workflows slots; Alt+←/→ and the handle's plain ↑↓ are gone):
   focus the item, Space picks it up, the arrows along the list move it (the list marks where it lands), Space or Enter

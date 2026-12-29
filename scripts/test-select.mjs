@@ -24,6 +24,9 @@ import {
   isWholeRange,
   maskReason,
   modeOf,
+  catPick,
+  filterText,
+  pickTip,
   selectionEntryText,
   summaryOf,
   toFilterParams,
@@ -328,17 +331,49 @@ ok('categories (a group label on a grouped 1D plot): isin joined, intersected, s
   assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), cat('add', 'leiden', ['5'])])), 'leiden = 3 + leiden = 5');
 });
 
-ok('the legend NA row (missing values): "leiden = NA", a mask (sclab has no isna); a category named "NA" stays isin', () => {
-  const miss = (op) => ({ op, shape: { type: 'cats', column: 'leiden', values: [], missing: true, text: 'leiden = NA' }, on: 'leiden', exact: true });
-  assert.equal(why([miss('set')]), 'missing values');
-  assert.equal(why([cat('set', 'leiden', ['3']), miss('add')]), 'missing values');
-  assert.equal(why([cat('set', 'leiden', ['3']), miss('sub')]), 'missing values');
+// the legend's NA row, and an isin that takes the missing values too (a view link's)
+const miss = (op, values = []) => ({ op, shape: { type: 'cats', column: 'leiden', values, missing: true, text: values.length ? `leiden in ${values.join(', ')} or NA` : 'leiden is NA' }, on: 'leiden', exact: true });
+
+ok('the legend NA row (missing values): isna as code, "leiden is NA"; a category named "NA" stays isin', () => {
   const sel = rec([miss('set')]);
-  assert.equal(modeOf(sel), 'mask');
-  assert.deepEqual(toFilterParams(sel), { mask: sel.mask });
-  assert.deepEqual([summaryOf(sel), fullText(sel)], ['leiden = NA', 'leiden = NA']);
-  assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), miss('add')])), 'leiden = 3 + leiden = NA');
+  assert.equal(modeOf(sel), 'code');
+  assert.deepEqual(toFilterParams(sel), { filters: { leiden: { isna: true } }, shape: null });
+  assert.deepEqual([summaryOf(sel), fullText(sel)], ['leiden is NA', 'leiden is NA']);
   assert.deepEqual(code([cat('set', 'leiden', ['NA'])]).filters, { leiden: { isin: ['NA'] } });
+  assert.deepEqual(code([cat('set', 'leiden', ['NA']), miss('add')]).filters, { leiden: { isin: ['NA'], na: true } }, 'the "NA" category and the missing values are two things');
+});
+
+ok('categories and NA: isin with na, subtracted (not_in, notna), intersected', () => {
+  assert.deepEqual(code([cat('set', 'leiden', ['1']), cat('add', 'leiden', ['3']), miss('add')]).filters, { leiden: { isin: ['1', '3'], na: true } });
+  assert.deepEqual(code([miss('set'), cat('add', 'leiden', ['3'])]).filters, { leiden: { isin: ['3'], na: true } });
+  assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), miss('add')])), 'leiden = 3 + leiden is NA');
+  assert.deepEqual(code([miss('set', ['3']), cat('sub', 'leiden', ['3'])]).filters, { leiden: { isna: true } });
+  assert.deepEqual(code([miss('set', ['3']), miss('sub')]).filters, { leiden: { isin: ['3'] } });
+  assert.deepEqual(code([miss('set', ['3']), miss('and')]).filters, { leiden: { isna: true } });
+  assert.deepEqual(code([miss('set', ['3']), cat('and', 'leiden', ['3'])]).filters, { leiden: { isin: ['3'] } });
+  // all cells but the missing ones; all but a category (they stay)
+  assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), miss('sub')]).filters, { leiden: { notna: true } });
+  assert.deepEqual(code([miss('set'), cat('sub', 'leiden', ['3'])]).filters, { leiden: { isna: true } });
+  assert.deepEqual(code([cat('set', 'leiden', ['3']), miss('sub')]).filters, { leiden: { isin: ['3'] } });
+  // not this category and not missing: no op says it
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), cat('sub', 'leiden', ['3']), miss('sub')]), 'missing values');
+  // a card never takes the missing values
+  const card = { column: 'leiden', filter: { isin: ['3'] }, text: 'leiden = 3' };
+  assert.deepEqual(code([miss('set', ['1', '3'])], [card]).filters, { leiden: { isin: ['3'] } });
+  // a boolean column
+  const b = (values) => ({ op: 'set', shape: { type: 'cats', column: 'is_doublet', values, bool: true, missing: true, text: 'x' }, on: 'is_doublet', exact: true });
+  assert.deepEqual(code([b([])]).filters, { is_doublet: { isna: true } });
+  assert.deepEqual(code([b(['True'])]).filters, { is_doublet: { isin: [true], na: true } });
+});
+
+ok('words: "is" for missing, "=" for a category; a category "NA" is quoted beside missing values', () => {
+  const data = (n_na) => ({ kind: 'categorical', column: 'phase', codes: Uint8Array.from([0, 1, n_na ? 255 : 0]), categories: ['G1', 'NA'], counts: [1, 1], na_code: 255, n_na });
+  const card = (values) => ({ column: 'phase', t: 'cat', values, open: false });
+  assert.deepEqual([cardText(card(['NA']), data(1), 0), cardText(card(['G1', 'NA']), data(1), 0)], ['phase = "NA"', 'phase in G1, "NA"']);
+  assert.equal(cardText(card(['NA']), data(0), 0), 'phase = NA');
+  assert.deepEqual([catPick('phase', data(1), 1).shape.text, catPick('phase', data(1), -1).shape.text, catPick('phase', data(0), 1).shape.text], ['phase = "NA"', 'phase is NA', 'phase = NA']);
+  assert.deepEqual([pickTip('phase', null), pickTip('phase', '"NA"'), pickTip('phase', 'G1')], ['Select phase is NA', 'Select phase = "NA"', 'Select phase = G1']);
+  assert.equal(filterText('phase', { isin: ['NA'], na: true }), 'phase in "NA" or NA');
 });
 
 ok('across views: a shape ∩ a 1D range or category stays code; shape combos and a shape ∪ a filter are masks', () => {
@@ -397,7 +432,7 @@ ok("random part sequences: whenever the record is code, sclab's filters and shap
     uy[i] = rnd() * 10;
     tc[i] = Math.round(rnd() * 1000);
     pct[i] = rnd() < 0.1 ? NaN : rnd() * 20;
-    lei[i] = String(Math.floor(rnd() * 6));
+    lei[i] = rnd() < 0.1 ? null : String(Math.floor(rnd() * 6));
   }
   const cols = { tc, pct, leiden: lei };
   const ext = (v) => {
@@ -406,9 +441,11 @@ ok("random part sequences: whenever the record is code, sclab's filters and shap
     for (const a of v) if (Number.isFinite(a)) (lo = Math.min(lo, a)), (hi = Math.max(hi, a));
     return [lo, hi];
   };
-  // sclab's selection_mask, in JS (pandas: a missing value passes only not_in)
+  // sclab's selection_mask, in JS (pandas: a missing value passes only not_in, isna and an isin with na)
   const pass = (f, v) => {
-    if (typeof v === 'number' && Number.isNaN(v)) return 'not_in' in f;
+    if (v === null || (typeof v === 'number' && Number.isNaN(v))) return 'not_in' in f || 'isna' in f || f.na === true;
+    if ('isna' in f) return false;
+    if ('notna' in f) return true;
     if ('between' in f) return v >= f.between[0] && v <= f.between[1];
     if ('ge' in f) return v >= f.ge;
     if ('le' in f) return v <= f.le;
@@ -447,8 +484,12 @@ ok("random part sequences: whenever the record is code, sclab's filters and shap
         cells = inRange(cols[c], a, b);
       } else {
         const v = [String(Math.floor(rnd() * 6))];
-        part = cat(op, 'leiden', v);
-        cells = Uint8Array.from(lei, (x) => (x === v[0] ? 1 : 0));
+        const q = rnd();
+        // a category, the missing values, or both
+        part = q < 0.6 ? cat(op, 'leiden', v) : miss(op, q < 0.85 ? [] : v);
+        const has = part.shape.values;
+        const na = !!part.shape.missing;
+        cells = Uint8Array.from(lei, (x) => ((x === null ? na : has.includes(x)) ? 1 : 0));
       }
       mask = combine(mask, cells, op);
       parts.push(part);
@@ -498,6 +539,10 @@ ok('History text of filter_rows / apply_label entries', () => {
   assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: 'T cells', n: 2340 }, bn), 'cell_type = T cells · 2,340\u00a0cells');
   assert.equal(selectionEntryText('apply_label', { column: 'is_doublet', label: true, n: 3 }, bn), 'is_doublet = True · 3\u00a0cells');
   assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: '', n: 12 }, bn), 'cell_type cleared · 12\u00a0cells');
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isna: true } }, n: 3 }, bn), 'keep · 3\u00a0cells · leiden is NA');
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['1', '3'], na: true } }, n: 3 }, bn), 'keep · 3\u00a0cells · leiden in 1, 3 or NA');
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['3'], na: true }, phase: { notna: true } }, n: 3 }, bn), 'keep · 3\u00a0cells · leiden in 3 or NA + phase is not NA');
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['NA'] } }, n: 3 }, bn), 'keep · 3\u00a0cells · leiden = NA');
   assert.equal(selectionEntryText('filter_rows', { index: ['a'] }, bn), null);
   assert.equal(selectionEntryText('QC', { min_counts: 1 }, bn), null);
 });

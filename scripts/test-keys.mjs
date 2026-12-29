@@ -164,10 +164,11 @@ eq(legendPick('leiden', leiden, 7, none), null, 'legend: no such category');
 const gaps = { kind: 'categorical', column: 'phase', codes: Uint8Array.from([0, 255, 1, 255, 0, 1]), categories: ['G1', 'NA'], counts: [2, 2], na_code: 255, n_na: 2 };
 const na = (o, mac = false, mode, bool) => legendPick('phase', gaps, NA_CAT, { ...none, ...o }, { mac, mode, bool });
 eq(Array.from(na({}).cells), [0, 1, 0, 1, 0, 0], 'NA row: the cells without a value');
-eq([na({}).shape.column, na({}).shape.values, na({}).shape.missing, na({}).shape.text], ['phase', [], true, 'phase = NA'], 'NA row: a missing shape, no value');
+eq([na({}).shape.column, na({}).shape.values, na({}).shape.missing, na({}).shape.text], ['phase', [], true, 'phase is NA'], 'NA row: a missing shape, no value');
 eq([na({}).op, na({ shiftKey: true }).op, na({ altKey: true }).op, na({ ctrlKey: true }).op, na({}, false, 'sub').op], ['set', 'add', 'sub', 'and', 'sub'], 'NA row: the modifiers and the mode');
 const lit = legendPick('phase', gaps, 1, none);
-eq([lit.shape.values, lit.shape.missing, lit.shape.text, Array.from(lit.cells)], [['NA'], undefined, 'phase = NA', [0, 0, 1, 0, 0, 1]], 'a category named "NA": a value, not missing');
+eq([lit.shape.values, lit.shape.missing, lit.shape.text, Array.from(lit.cells)], [['NA'], undefined, 'phase = "NA"', [0, 0, 1, 0, 0, 1]], 'a category named "NA" beside missing values: a value, quoted');
+eq(legendPick('phase', { ...gaps, codes: Uint8Array.from([0, 1, 1, 0, 0, 1]), n_na: 0 }, 1, none).shape.text, 'phase = NA', 'no missing value in the column: "NA" is a value like any');
 const flag = legendPick('is_doublet', { ...gaps, categories: ['False', 'True'] }, NA_CAT, none, { bool: true });
 eq([flag.shape.bool, flag.shape.values, flag.shape.missing, Array.from(flag.cells)], [true, [], true, [0, 1, 0, 1, 0, 0]], 'a boolean column: the same');
 
