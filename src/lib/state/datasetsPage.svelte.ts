@@ -9,7 +9,8 @@ import type { DatasetSource, HistoryEntry, TableColumns } from '../backend';
 import { saveBlob } from '../download';
 import { COMMON_NAMES, shortName } from '../references';
 import { sizeText } from '../memory';
-import { pickFile } from '../storage/backing';
+import { BACKING_TEXT, pickFile } from '../storage/backing';
+import { START_TEXT } from '../startPage';
 import { duplicateCheck, DS_TEXT } from '../pages';
 import { memoryPage } from './memoryPage.svelte';
 import type { StoredCopy } from '../storage/copies';
@@ -564,7 +565,8 @@ class DatasetsPage {
     let r = row.r;
     if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
     if (datasets.rowError && datasets.rowError.id === r?.id) datasets.rowError = null;
-    if (r) datasets.pick(r.id, 'datasets', datasets.none);
+    // (awaited to its end: a Resume follows the load through, the copy's check included)
+    if (r) await datasets.pick(r.id, 'datasets', datasets.none);
     else {
       const src = reloadSource(e.source);
       if (!src) return this.openFile(row);
@@ -656,10 +658,41 @@ class DatasetsPage {
     if (s3connect.form) s3connect.form.bucket = `s3://${bucket}/${dir}`;
   }
 
-  /** "Locate file…": pick the source file again (linked, not loaded). */
+  /** "Locate file…": pick the source file again (linked, not loaded). A file this page doesn't hold any more (after a
+   *  reload; a session dataset listed from its copy): the chooser, then it opens linked to its entry. */
   async locate(row: DsRow) {
-    if (row.r) await datasets.locate(row.r.id);
-    else this.openFile(row);
+    if (row.r?.source?.kind === 'file') await datasets.locate(row.r.id);
+    else await this.chooseFile(row, true);
+  }
+
+  /** "Locate file…" / "Open…" of an entry whose data this page can't read (a picked file after a reload, a copy
+   *  lost): the file chooser at once (from the click), then the file opens linked to the entry (the size check on the
+   *  start page; from the boot screen the start page first). `match`: the same name and size as its source, else
+   *  "This file differs from the original · use it anyway?" (Use it). Never silent: blocked, it says why. */
+  async chooseFile(row: DsRow, match: boolean) {
+    if (datasets.block) {
+      toasts.push('info', START_TEXT.cantLoad(row.e.name, datasets.block));
+      return;
+    }
+    const file = await datasets.pickFile();
+    if (!file) return; // the chooser closed
+    const want = row.e.source;
+    const same = !match || !want || (file.name === want.label && (want.bytes == null || file.size === want.bytes));
+    const go = () => void this.openChosen(row, file);
+    if (same) go();
+    else toasts.push('warning', BACKING_TEXT.differs, { label: BACKING_TEXT.useIt, run: go });
+  }
+
+  private async openChosen(row: DsRow, file: File) {
+    if (datasets.block) {
+      toasts.push('info', START_TEXT.cantLoad(row.e.name, datasets.block));
+      return;
+    }
+    // its row from the copy that isn't there: the file opened takes its place
+    const r = row.r;
+    if (r && r.id !== datasets.currentId && !datasets.isLive(r)) datasets.list = datasets.list.filter((x) => x !== r);
+    if (ui.screen === 'boot') ui.screen = 'picker';
+    await this.readAgain(row.e, { kind: 'file', file });
   }
 
   /** "Open…" (a record only): the loader; the file opened is linked to this entry ("Loaded x · linked file"), then its

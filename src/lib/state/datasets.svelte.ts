@@ -49,6 +49,7 @@ import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 import { START_TEXT } from '../startPage';
+import { newCopyId, UNSAVED_BESIDE_SAVED } from '../sessions';
 
 /** '' clean · Modified: changed since opened or last exported · Saved: exported (HANDOFF "Saved means exported"). */
 export type EditState = '' | 'Modified' | 'Saved';
@@ -187,6 +188,9 @@ export const DS_ACT_TEXT = {
   alreadyUnloaded: 'Already unloaded',
   saved: 'Saved',
   unsaved: 'Unsaved changes',
+  /** open question 3 of sessions (UNSAVED_BESIDE_SAVED false): the export state's other words */
+  notExported: 'Not exported',
+  exported: 'Exported',
   unloadTitle: (name: string) => `Unload ${name}?`,
   unloadTitleN: (n: number) => `Unload ${n} datasets?`,
   removeTitle: (name: string) => `Remove ${name}?`,
@@ -253,9 +257,16 @@ const MERGE_FACTOR = { inner: 1.8, outer: 2.4 };
 const MERGE_WARN = 0.75;
 const COPY_DIR = 'datasets' as const;
 
-/** This page's part of its copies' ids: the copies of earlier pages stay in storage beside them ("In this browser"). */
-const PAGE = Math.random().toString(36).slice(2, 8);
-export const copyId = (r: DsRecord) => r.copyKey ?? `ds-${PAGE}-${r.id}`;
+/** A new stored copy's id: `ds-` + 20 base32 characters, unique across browsers and pages (sessions.ts newCopyId; sync
+ *  can carry it unchanged). Made once per session dataset; copies stored by older versions keep their `ds-<page>-<n>`
+ *  ids (`copyKey`). */
+const freshIds = new Map<string, string>();
+export const copyId = (r: DsRecord) => {
+  if (r.copyKey) return r.copyKey;
+  let id = freshIds.get(r.id);
+  if (!id) freshIds.set(r.id, (id = newCopyId()));
+  return id;
+};
 /** History entries that changed the data (cancelled and failed runs changed nothing). */
 const doneLen = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success').length;
 const firstLine = (s: string) => s.split('\n')[0];
@@ -325,6 +336,11 @@ class Datasets {
   stored = $state(0);
   /** the file dialog of "Locate file…" (tests replace it) */
   pickFile: () => Promise<File | null> = () => pickFile();
+  /** A session open in another tab, view only here (state/sessions.svelte.ts): nothing is written, no stored copy. */
+  readOnly = $state(false);
+  /** The session (state/sessions.svelte.ts): told when a dataset leaves (its UI state is kept) and when one is the
+   *  current one (a resumed session's state applies, the replay offer). */
+  sessionHooks: { leaving: (r: DsRecord) => void; entered: (r: DsRecord, how: 'load' | 'startover' | 'open') => Promise<void> } = { leaving: () => {}, entered: async () => {} };
 
   constructor() {
     steps.exportedHooks.push((file) => this.markSaved(file));
@@ -405,7 +421,9 @@ class Datasets {
     const shape = `${fmtInt(n)} × ${fmtInt(g)}`;
     if (this.isParked(r)) return { shape, status: LIVE_TEXT.parked, amber: false };
     const unsaved = this.editOf(r) === 'Modified';
-    return { shape, status: unsaved ? DS_ACT_TEXT.unsaved : DS_ACT_TEXT.saved, amber: unsaved };
+    // open question 3 (sessions.ts): the export state renamed once work is kept by itself
+    const words = UNSAVED_BESIDE_SAVED ? DS_ACT_TEXT : { unsaved: DS_ACT_TEXT.notExported, saved: DS_ACT_TEXT.exported };
+    return { shape, status: unsaved ? words.unsaved : words.saved, amber: unsaved };
   }
 
   // ---------------------------------------------------------------- what a dataset loads from
@@ -517,9 +535,24 @@ class Datasets {
   /** "Open source again": the dataset loads from its source into its row. */
   async openSourceAgain(id: string): Promise<void> {
     const r = this.rec(id);
-    if (!r?.source || this.block || !this.copyGone(r)) return;
+    if (!r || r.id === this.currentId) return;
+    // never silent: blocked, it says why; no source in this page, the loader (Open…)
+    if (this.block) {
+      toasts.push('info', START_TEXT.cantLoad(r.name, this.block));
+      return;
+    }
+    if (!r.source) {
+      this.add(this.pickFrom);
+      return;
+    }
+    // its entry knows the copy is gone (a page before this one found it)
+    if (!this.copyGone(r) && r.entry && records.get(r.entry)?.copyLost) this.setBacking(r, 'copy-lost');
+    if (!this.copyGone(r)) {
+      await this.switchTo(id, true, false, this.none);
+      return;
+    }
     this.toNotLoaded(r);
-    await this.loadNotLoaded(id);
+    await this.loadNotLoaded(id, this.none);
   }
 
   /**
@@ -1027,8 +1060,9 @@ class Datasets {
 
   /** A row (the switcher, the Datasets page's Open): the current one closes the menu, a live one (kernel) switches at
    *  once, one kept in a kernel left is not available, one in browser storage switches; a Not loaded one runs the size
-   *  check (loadNotLoaded). */
-  pick(id: string, from: 'analyze' | 'datasets' = 'analyze', row = false) {
+   *  check (loadNotLoaded). Resolves once the load is over (loaded, failed, or waiting on a dialog); a click needn't
+   *  wait for it, a Resume does (sessions.svelte.ts). */
+  async pick(id: string, from: 'analyze' | 'datasets' = 'analyze', row = false): Promise<void> {
     const r = this.rec(id);
     if (!r || this.block) return;
     this.pickFrom = from;
@@ -1038,7 +1072,7 @@ class Datasets {
     }
     if (this.isParked(r)) return;
     if (this.isLive(r)) {
-      void this.activate(id);
+      await this.activate(id);
       return;
     }
     this.closeMenu();
@@ -1048,10 +1082,10 @@ class Datasets {
       return;
     }
     if (r.copy != null && !this.noStore) {
-      void this.openCopy(id, row);
+      await this.openCopy(id, row);
       return;
     }
-    void this.loadNotLoaded(id, row);
+    await this.loadNotLoaded(id, row);
   }
 
   /** A row in browser storage: is its copy there? Then switch to it. `row`: a row's Load (switchTo). */
@@ -1189,6 +1223,8 @@ class Datasets {
     // its entry in the records: the same raw file, a re-saved one (content signature), else a new one
     const cur = this.current!;
     void records.opened(cur, { rename: (name) => void this.setName(cur.id, name), restoreInfo: (info) => this.restoreInfo(cur.id, info) });
+    // the session follows its steps from here (a first open from the start page doesn't pass prepare)
+    await this.sessionHooks.entered(cur, 'open');
   }
 
   /** A name given by the records (a recognized file keeps its entry's name; Save as a new name). */
@@ -1230,9 +1266,26 @@ class Datasets {
    *  exported, it has no source (a merge), or its copy is older than it. A Zarr in view only never changed. A kernel:
    *  never (it stays live there). */
   private mustWrite(r: DsRecord): boolean {
-    if (dataset.lazy || this.noStore) return false;
+    if (dataset.lazy || this.noStore || this.readOnly) return false;
     const n = doneLen(dataset.summary?.history);
     return this.editOf(r) === 'Modified' || !r.source || (r.copy != null && r.copyHist !== n);
+  }
+
+  /** The current dataset differs from its stored copy (a session's idle copy is due): steps since the copy, a History
+   *  replaced, or no copy yet of one changed since opened (or with no source to read again). */
+  copyDirty(r: DsRecord): boolean {
+    if (r.id !== this.currentId || dataset.lazy || this.noStore || this.readOnly) return false;
+    if (r.copy != null && !this.copyGone(r)) return r.copyHist !== doneLen(dataset.summary?.history);
+    return this.editOf(r) === 'Modified' || !r.source;
+  }
+
+  /** A session's copy of the current dataset (state/sessions.svelte.ts): written where it is (a new one: the active
+   *  place). Throws as the write does. */
+  async saveCopy(r: DsRecord, first = false): Promise<void> {
+    // `first`: its first copy, changed or not (a session's dataset with no copy yet)
+    const can = r.id === this.currentId && !dataset.lazy && !this.noStore && !this.readOnly;
+    if (!(first ? can && r.copy == null : this.copyDirty(r))) return;
+    await this.writeCopy(r);
   }
 
   /** Where `r`'s copy is: its entry says (a move updates it), else where it was written or opened from, else where a
@@ -1323,6 +1376,7 @@ class Datasets {
     const r = this.current;
     if (!r) return;
     const write = this.mustWrite(r);
+    this.sessionHooks.leaving(r);
     await this.capture(r);
     steps.restorePointReplaced(); // the restore point is the dataset's while current: "Before start over" reopens instead
     if (write) {
@@ -1417,7 +1471,7 @@ class Datasets {
     this.historyReplaced();
     r.plot = null;
     r.shape = dataset.summary ? [dataset.summary.n_obs, dataset.summary.n_vars] : r.shape;
-    await this.prepare(r);
+    await this.prepare(r, 'startover');
   }
 
   /** The current dataset's History was replaced (a start over, or one undone from History): its copy and last export
@@ -1429,7 +1483,7 @@ class Datasets {
     if (r.copy != null) r.copyHist = -1;
   }
 
-  private async prepare(r: DsRecord) {
+  private async prepare(r: DsRecord, how: 'load' | 'startover' = 'load') {
     steps.reset(true);
     code.reset();
     results.reset();
@@ -1446,6 +1500,7 @@ class Datasets {
       plots.handEdited = r.plot.handEdited ?? false;
     } else plots.applyWorkflowPlot(workflows.active?.plot);
     ui.setViewOnly(!!dataset.lazy);
+    await this.sessionHooks.entered(r, how);
   }
 
   /**
@@ -1508,7 +1563,8 @@ class Datasets {
         steps.endDatasetJob();
         if (onRow) ui.section = 'analyze'; // then Analyze (the start page's or the Datasets page's Load)
         log.event(`${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
-        if (!quiet) toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
+        // (a Resume's load says nothing on success: records.quiet)
+        if (!quiet && !(r.entry && records.quiet.has(r.entry))) toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
       } catch (e) {
         const err = toErrorInfo(e);
         if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
@@ -2002,7 +2058,7 @@ class Datasets {
 
   /** Unload writes `r`'s browser copy first: the current one, with none yet, where browser storage is used. */
   private copiedOnUnload(r: DsRecord): boolean {
-    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy;
+    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy && !this.readOnly;
   }
 
   /** Remove (one or several): always asks. */
@@ -2135,7 +2191,7 @@ class Datasets {
    * "Duplicating dataset" (no Cancel). Toast "Duplicated as pbmc-12k copy". Returns the new record, null when nothing
    * was made.
    */
-  async duplicate(id: string): Promise<DsRecord | null> {
+  async duplicate(id: string, quiet = false): Promise<DsRecord | null> {
     const r = this.rec(id);
     if (!r || this.dupBlock(r)) return null;
     this.closeMenu();
@@ -2209,8 +2265,27 @@ class Datasets {
     this.stored++;
     if (steps.datasetJobIs(t)) steps.endDatasetJob();
     log.event(`Duplicated ${r.name} as ${name}`);
-    toasts.push('success', DS_TEXT.duplicated(name));
+    if (!quiet) toasts.push('success', DS_TEXT.duplicated(name));
     return made ?? null;
+  }
+
+  /** Open a copy (a session open in another tab, state/sessions.svelte.ts): `orig` leaves this tab's list for its
+   *  duplicate `made`. The current one's duplicate was written from memory just now: it becomes the current dataset
+   *  as it is (nothing reloads), named as the copy, carrying the copy's entry record. */
+  async takeCopy(orig: DsRecord, made: DsRecord): Promise<void> {
+    if (orig.id === this.currentId) {
+      this.currentId = made.id;
+      if (!steps.busy) {
+        try {
+          dataset.summary = await runtime.backend.call('dataset.rename', { name: made.name });
+        } catch {
+          /* the record has the name */
+        }
+      }
+      this.seed(made);
+      void records.linked(made);
+    }
+    this.list = this.list.filter((d) => d.id !== orig.id);
   }
 
   // ---------------------------------------------------------------- merge

@@ -259,6 +259,30 @@ class ViewLinks {
     toasts.push(miss.length || fpDiffers ? 'warning' : 'success', text, back ? { label: T.undo, run: () => selection.restore(back) } : null);
   }
 
+  /** A session's cell plot (a tab or the main plot) on the open data (state/sessions.svelte.ts): as a link's, what the
+   *  data lacks named in `missing` and left at a fresh plot's. */
+  async controlsHere(p: Partial<PlotControls>, missing: (n: string) => void): Promise<PlotControls> {
+    return this.plotHere(p, missing, (l) => this.layerIn(l, missing));
+  }
+
+  /** A session's Genes tab on the open data: its gene, layer, X and Split by checked as a link's. */
+  async genesHere(g: LinkGenes, missing: (n: string) => void): Promise<Omit<GenesTab, 'id'>> {
+    const s = dataset.summary;
+    const gene = g.gene ? await geneHere(g.gene) : '';
+    if (gene === null) missing(g.gene);
+    const cols = [...catColumns(s), ...numColumns(s)];
+    const x = g.x && !cols.includes(g.x) ? (missing(g.x), undefined) : g.x;
+    const split = g.split && !catColumns(s).includes(g.split) ? (missing(g.split), '') : g.split;
+    return { ...plots.genesTab({ gene: gene ?? '', layer: this.layerIn(g.layer, missing), x, split, cells: g.cells, o: g.o }), fitHand: true };
+  }
+
+  private layerIn(l: string | null | undefined, missing: (n: string) => void): string | null {
+    const s = dataset.summary;
+    if (l == null || l === 'X' || s?.layers.includes(l)) return l ?? null;
+    missing(l);
+    return null;
+  }
+
   /** The link's plot controls on the open data: what it lacks named (`missing`) and left at a fresh plot's. */
   private async plotHere(p: Partial<PlotControls>, missing: (n: string) => void, layerHere: (l: string | null | undefined) => string | null): Promise<PlotControls> {
     const s = dataset.summary;

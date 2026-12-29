@@ -1068,7 +1068,10 @@ export class MockBackend implements Backend {
       return { id, name: r?.name ?? null, n_obs: r?.n_obs ?? null, n_vars: r?.n_vars ?? null, bytes: r?.bytes ?? 0.4 * GB, saved_at: r?.saved_at ?? new Date().toISOString(), ...(r?.source ? { source: r.source } : {}) };
     });
     const persisted = (await globalThis.navigator?.storage?.persisted?.().catch(() => null)) ?? null;
-    return { copies, persisted, usage_bytes: copies.reduce((a, c) => a + c.bytes, 0), quota_bytes: 8 * GB };
+    const usage = copies.reduce((a, c) => a + c.bytes, 0);
+    // `?quota=low|full` (sessions' storage hints, docs/contracts/sessions.md): 1.8 GB or 0.1 GB left
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('quota') : null;
+    return { copies, persisted, usage_bytes: usage, quota_bytes: q === 'low' ? usage + 1.8 * GB : q === 'full' ? usage + 0.1 * GB : 8 * GB };
   }
   /** merge inputs read so far (merge.stage), by key */
   private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string; lin?: LineageRecord | null }>();
@@ -1313,6 +1316,8 @@ export class MockBackend implements Backend {
   /** Reading a browser copy (snapshot.restore, dir datasets) fails halfway this many more times (tests; `?loadfail=1`:
    *  always) */
   restoreFails = 0;
+  /** `?savefail=room|folder`: writing a browser copy fails for room or the folder's access */
+  saveFail = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('savefail') : null;
 
   /** `n` browser copies with their records, as an earlier visit left them (synthetic names and shapes). */
   seedCopies(n: number): number {
@@ -3813,6 +3818,9 @@ export class MockBackend implements Backend {
       case 'snapshot.save':
         if (p.dir === 'datasets') {
           await this.work(1200, 'Saving to browser storage', opts);
+          // `?savefail=room|folder` (sessions' save errors): every copy fails so
+          if (this.saveFail === 'room') throw new BackendError({ type: 'QuotaExceededError', message: 'not enough browser storage' });
+          if (this.saveFail === 'folder') throw new BackendError({ type: 'NotSaved', message: 'folder not allowed' });
           this.dsSnaps.set(p.id, this.summary());
           this.dsLin.set(p.id, this.lin ? structuredClone(this.lin) : null);
           if (p.meta) this.dsRecords.set(p.id, makeRecord(p.id, p.meta, 0.4 * GB));

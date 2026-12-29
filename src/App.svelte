@@ -37,6 +37,9 @@
   import { datasets } from './lib/state/datasets.svelte';
   import { storagePlace } from './lib/state/storagePlace.svelte';
   import PlaceDialogs from './lib/ui/datasets/PlaceDialogs.svelte';
+  import { sessions } from './lib/state/sessions.svelte';
+  import SessionBoot from './lib/ui/sessions/SessionBoot.svelte';
+  import SessionDeleteDialog from './lib/ui/sessions/SessionDeleteDialog.svelte';
 
   // the stored-data place goes to every backend this page starts (a switch makes a new one)
   $effect(() => {
@@ -47,6 +50,13 @@
   // nothing open once the work is over: the start page (rail on)
   $effect(() => {
     datasets.toStartPage();
+  });
+
+  // this tab's session (docs/contracts/sessions.md): begun with the first dataset, written a second after any change,
+  // closed with the last; the browser tab's title names it
+  $effect(() => sessions.watch());
+  $effect(() => {
+    if (sessions.enabled && typeof document !== 'undefined') document.title = sessions.title;
   });
 
   onMount(() => {
@@ -65,6 +75,8 @@
     viewLinks.start();
     // the folder kept from the last visit (storage/place.ts): its access read without a prompt, given to the worker
     void storagePlace.init();
+    // sessions: the list, and `?session=<id>` resumed on the boot screen once Python is ready
+    void sessions.start();
     runtime
       .boot()
       .catch(() => {
@@ -76,8 +88,14 @@
 </script>
 
 <PlaceDialogs />
+<!-- Delete a session (the start page, Datasets › Sessions) -->
+<SessionDeleteDialog />
 
-{#if ui.screen === 'boot'}
+{#if ui.screen === 'boot' && sessions.boot}
+  <!-- `?session=<id>`: the session's name, its front dataset loading, a failure and its actions under the phases -->
+  <SessionBoot />
+  <Toasts page />
+{:else if ui.screen === 'boot'}
   <BootScreen />
   <Toasts page />
 {:else}

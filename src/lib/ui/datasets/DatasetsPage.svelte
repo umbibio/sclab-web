@@ -6,7 +6,10 @@
      .h5ad, Duplicate, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
      the column picker sit over the page. With nothing open (docs/contracts/start-page.md): the Open section reads "No
      datasets open" + Open…, and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, a failure "Can't load
-     <name> · <detail>" under its name with Retry as its action. State: state/datasetsPage.svelte.ts. -->
+     <name> · <detail>" under its name with Retry as its action. State: state/datasetsPage.svelte.ts. Sessions
+     (docs/contracts/sessions.md): the toolbar's switch Datasets | Sessions shows the sessions table (SessionsView) in
+     place of the datasets'; the usage line ends with the storage hint's "· 1.8 GB left · delete old sessions or
+     copies". -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { DSP_TEXT as T, statusTags, whenText, type EntryStatus } from '../../storage/records';
@@ -23,6 +26,9 @@
   import PlaceBand from './PlaceBand.svelte';
   import PlaceStrip from './PlaceStrip.svelte';
   import { PLACE_TEXT, storagePlace } from '../../state/storagePlace.svelte';
+  import { sessions } from '../../state/sessions.svelte';
+  import { gbText, SESSION_TEXT } from '../../sessions';
+  import SessionsView from '../sessions/SessionsView.svelte';
 
   onMount(() => {
     void datasets.checkBacking();
@@ -60,6 +66,8 @@
   const counts = $derived(dp.counts);
   const store = $derived(dp.storage);
   const conf = $derived(dp.confirmView);
+  /** the storage hint's tail on the usage line (sessions.md §9) */
+  const hint = $derived(sessions.hint ? { level: sessions.hint.level, left: gbText(sessions.hint.left) } : null);
 
   // a popover, menu or dialog closed (Escape, Cancel, outside): focus goes back to what opened it
   let opener: HTMLElement | null = null;
@@ -148,7 +156,7 @@
       {/if}
     </header>
 
-    {#if dp.none}
+    {#if dp.none && !sessions.all.length}
       <div class="empty" role="status" data-dsp-empty>
         <h2>{T.emptyTitle}</h2>
         <p>{T.emptyText}</p>
@@ -156,14 +164,29 @@
       </div>
     {:else}
       <div class="tools">
-        <input class="field filter" data-sc="field" type="search" name="datasets-filter" aria-label={T.filter} placeholder={T.filter} spellcheck="false" autocomplete="off" bind:value={dp.query} />
-        <div class="segs" role="radiogroup" aria-label={T.show}>
-          {#each segs as g (g.id)}
-            <button type="button" role="radio" class="seg" class:on={dp.seg === g.id} aria-checked={dp.seg === g.id} data-dsp-seg={g.id} onclick={() => (dp.seg = g.id)}>
-              {g.label}<span class="num sc-num">{counts[g.id]}</span>
+        {#if sessions.enabled}
+          <!-- Datasets | Sessions (sessions.md §9): the page as it is, or the sessions table -->
+          <div class="segs" role="radiogroup" aria-label={T.show} data-dsp-view>
+            <button type="button" role="radio" class="seg" class:on={sessions.page === 'datasets'} aria-checked={sessions.page === 'datasets'} data-dsp-view-seg="datasets" onclick={() => (sessions.page = 'datasets')}>
+              {SESSION_TEXT.datasets}<span class="num sc-num">{counts.all}</span>
             </button>
-          {/each}
-        </div>
+            <button type="button" role="radio" class="seg" class:on={sessions.page === 'sessions'} aria-checked={sessions.page === 'sessions'} data-dsp-view-seg="sessions" onclick={() => (sessions.page = 'sessions')}>
+              {SESSION_TEXT.sessions}<span class="num sc-num">{sessions.all.length}</span>
+            </button>
+          </div>
+        {/if}
+        {#if sessions.enabled && sessions.page === 'sessions'}
+          <input class="field filter" data-sc="field" type="search" name="sessions-filter" aria-label={SESSION_TEXT.filter} placeholder={SESSION_TEXT.filter} spellcheck="false" autocomplete="off" bind:value={sessions.filter} />
+        {:else}
+          <input class="field filter" data-sc="field" type="search" name="datasets-filter" aria-label={T.filter} placeholder={T.filter} spellcheck="false" autocomplete="off" bind:value={dp.query} />
+          <div class="segs" role="radiogroup" aria-label={T.show}>
+            {#each segs as g (g.id)}
+              <button type="button" role="radio" class="seg" class:on={dp.seg === g.id} aria-checked={dp.seg === g.id} data-dsp-seg={g.id} onclick={() => (dp.seg = g.id)}>
+                {g.label}<span class="num sc-num">{counts[g.id]}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
         <span class="grow"></span>
         {#if store.lines}
           <!-- a folder connected: a line per place that holds data -->
@@ -173,6 +196,7 @@
         {:else}
           <span class="store" title={store.atRisk ? T.atRiskTip : T.keptTip} data-dsp-store>
             <span class="sc-num">{store.text}</span>
+            {#if hint}<span class="hint-left sc-num" class:full={hint.level === 'full'} data-dsp-store-left>{SESSION_TEXT.usageLeft(hint.left)}</span><span>{SESSION_TEXT.usageAdvice}</span>{/if}
             {#if store.atRisk}<span>· {T.atRisk}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>{/if}
           </span>
         {/if}
@@ -184,7 +208,9 @@
         </div>
       {/if}
 
-      {#if dp.nothingShown}
+      {#if sessions.enabled && sessions.page === 'sessions'}
+        <SessionsView />
+      {:else if dp.nothingShown}
         {@const n = dp.nothingShown}
         <div class="empty" role="status" data-dsp-nothing>
           <p>{n.text}</p>
@@ -437,6 +463,12 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .hint-left {
+    color: var(--sc-warn-ink);
+  }
+  .hint-left.full {
+    color: var(--sc-danger-ink);
   }
   .store.lines {
     flex-direction: column;

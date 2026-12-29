@@ -75,6 +75,7 @@
     "test:doublet-multi": "node scripts/test-doublet-multi.mjs",
     "test:gp-selection": "node scripts/test-gp-selection.mjs",
     "test:datasets": "node scripts/test-datasets-state.mjs",
+    "test:sessions": "node scripts/test-sessions.mjs",
     "test:browser-storage": "node scripts/test-browser-storage.mjs && node scripts/test-browser-copies-ui.mjs",
     "test:css-vars": "node scripts/test-css-vars.mjs",
     "test:css-style": "node scripts/test-css-style.mjs",

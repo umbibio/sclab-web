@@ -162,6 +162,8 @@
     clearTimeout(closeT);
     closeT = undefined;
     if (ui.catOpen || openT) return;
+    // the page moved under a still pointer (a banner went): no hover yet, wait for the pointer itself to move
+    if (e.type === 'pointerenter' && e.currentTarget instanceof HTMLButtonElement && !e.movementX && !e.movementY) return;
     openT = setTimeout(() => {
       openT = undefined;
       if (!ui.catOpen) ui.openCatalog(true);
@@ -248,6 +250,9 @@
       title="Ctrl K"
       onclick={click}
       onpointerenter={enter}
+      onpointermove={(e) => {
+        if (e.movementX || e.movementY) enter(e);
+      }}
       onpointerleave={leave}
     >
       All steps

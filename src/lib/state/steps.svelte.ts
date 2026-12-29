@@ -1120,6 +1120,18 @@ class Steps {
     return out;
   }
 
+  /** The values the user set, by item key (a session keeps them: they differ from what step.panel_state gives). */
+  userValues(): Record<string, Record<string, unknown>> {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const [key, names] of this.touched) {
+      const vals = this.values[key];
+      if (!names.size || !vals || !this.item(key)) continue;
+      const set = Object.fromEntries([...names].filter((n) => n in vals).map((n) => [n, $state.snapshot(vals[n])]));
+      if (Object.keys(set).length) out[key] = set;
+    }
+    return out;
+  }
+
   /** Apply a workflow change from the backend: new step list, statuses, selection, panels. */
   private async changeWorkflow<R extends { workflow: WorkflowInfo | null; steps: StepSchema[] }>(call: () => Promise<R>): Promise<R & { warnings: string[]; kept: number }> {
     const before = this.item(this.sel);

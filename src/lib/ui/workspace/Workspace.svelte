@@ -43,6 +43,7 @@
   import Toasts from './Toasts.svelte';
   import KernelBanner from './KernelBanner.svelte';
   import ViewLinkBanner from './ViewLinkBanner.svelte';
+  import SessionBanners from '../sessions/SessionBanners.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import TopBar from './TopBar.svelte';
   import StartHeader from '../picker/StartHeader.svelte';
@@ -86,6 +87,8 @@
       <KernelBanner />
       <!-- a view link waiting for its dataset (none open, or another one) -->
       <ViewLinkBanner />
+      <!-- this tab's session: steps since the last save (Replay · Discard), or open in another tab (view only) -->
+      <SessionBanners />
       <!-- this tab lost its kernel (moved to another tab, shut down): the work dims and takes no input; Settings stays -->
       <div class="held" class:dim={held} inert={held}>
       {#if start && section === 'analyze'}

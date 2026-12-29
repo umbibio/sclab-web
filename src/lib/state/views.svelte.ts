@@ -391,6 +391,8 @@ interface Thumb {
 
 class Views {
   items = $state.raw<ViewItem[]>([]);
+  /** why views can't change here ('' they can): a session open view only in this tab (sessions.svelte.ts) */
+  locked = $state('');
   /** PNG resolution as typed (Views tab); `dpi` is the value in effect */
   dpiText = $state(String(DPI_DEFAULT));
   thumbs = $state.raw<Record<string, Thumb>>({});
@@ -452,7 +454,7 @@ class Views {
       if (this.loaded && json !== this.savedJson && viewerPins.write(JSON.parse(json) as ViewSpec[])) this.savedJson = json;
       return;
     }
-    if (!this.loaded || !s || steps.busy || runtime.status !== 'ready' || this.saving) return;
+    if (!this.loaded || !s || steps.busy || runtime.status !== 'ready' || this.saving || this.locked) return;
     if (s === this.savedFor && json === this.savedJson) return;
     this.saving = true;
     const specs = JSON.parse(json) as ViewSpec[];
@@ -614,7 +616,8 @@ class Views {
   }
 
   /** Pin a new view. `tabId`: a tab restored from a view now shows the new one. */
-  pin(p: PinState, tabId: string | null): PinnedView {
+  pin(p: PinState, tabId: string | null): PinnedView | undefined {
+    if (this.locked) return;
     const spec = specOf(p, { id: this.newId(), name: this.nextName(), created: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
     const v: PinnedView = { kind: 'view', id: spec.id, spec };
     this.items = [...this.items, v];
@@ -625,6 +628,7 @@ class Views {
 
   /** Update a view from the tab restored from it. */
   update(id: string, p: PinState, tabId: string) {
+    if (this.locked) return;
     const old = this.view(id);
     if (!old) return;
     const spec = specOf(p, { id, name: old.spec.name, created: old.spec.created ?? '' });
@@ -636,6 +640,7 @@ class Views {
   /** Pin a Genes tab (`update`: the view it is bound to): gene, layer, X, Split by and display options; `size` the
    *  figure's size on screen (its PNG). The tab is bound to the view from now on. */
   pinGenes(t: GenesTab, size: [number, number], update = false): PinnedView | undefined {
+    if (this.locked) return;
     const old = update && t.view ? this.view(t.view.id) : undefined;
     if (update && !old) return;
     const s = dataset.summary;
@@ -704,6 +709,7 @@ class Views {
   }
 
   rename(id: string, name: string) {
+    if (this.locked) return;
     const clean = name.trim();
     const v = this.items.find((x) => x.id === id);
     if (!v || !clean || clean === this.nameOf(v)) return;
@@ -712,6 +718,7 @@ class Views {
   }
 
   move(id: string, d: -1 | 1) {
+    if (this.locked) return;
     const list = [...this.items];
     const i = list.findIndex((v) => v.id === id);
     const j = i + d;
@@ -722,6 +729,7 @@ class Views {
 
   /** Delete; Undo puts it back at its place. */
   remove(id: string) {
+    if (this.locked) return;
     const at = this.items.findIndex((v) => v.id === id);
     if (at < 0) return;
     const v = this.items[at];

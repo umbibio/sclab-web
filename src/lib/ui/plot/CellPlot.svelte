@@ -831,8 +831,8 @@
   const zoomNow = $derived(dims === '2D' ? ((memo.view as View | null) ?? null) : null);
   const camNow = $derived(is3 ? ((memo.cam as CameraState | null) ?? null) : null);
   const changed = $derived(!!link && !sameState(controls, zoomNow, link.base, camNow));
-  const pinOff = $derived(geneY || !has || (!!linked && !changed));
-  const pinTip = $derived(geneY ? "Can't pin · gene on an axis" : !has ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+  const pinOff = $derived(!!views.locked || geneY || !has || (!!linked && !changed));
+  const pinTip = $derived(views.locked ? views.locked : geneY ? "Can't pin · gene on an axis" : !has ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
 
   function pinState() {
     const snap = dims === '2D' ? scatter?.snapshot() : null;
@@ -1449,6 +1449,10 @@
   .tb[aria-disabled='true'] {
     color: var(--sc-faint);
     cursor: not-allowed;
+  }
+  /* a labelled one (Pin): the disabled fill too, so it reads as off */
+  .tb.text[aria-disabled='true'] {
+    background: var(--sc-surface-2);
   }
   .sep {
     align-self: stretch;

@@ -1,5 +1,6 @@
 <!-- The start page's "Stored datasets" (docs/contracts/start-page.md; Mockups HANDOFF "Start page reaches stored
-     data", review 2026-12-27): the Datasets page's Stored entries (a browser copy), most recently opened first, up to 5,
+     data", review 2026-12-27): the Datasets page's Stored entries (a browser copy) that no session holds (sessions.md),
+     most recently opened first, up to 5,
      in the right column under Selected data. Two lines a row: the name with Load on the right; muted "18,518 × 8,799 ·
      120 MB · Dec 26" (the day's tooltip: the full time). Load is the Datasets page's Load (datasetsPage.load), the whole
      row too. Both places holding data (a folder connected): line 2 ends with its place, "· in this browser" or "· in
@@ -17,6 +18,9 @@
   import Icon from '../Icon.svelte';
   import PlaceBand from '../datasets/PlaceBand.svelte';
   import { PLACE_TEXT } from '../../state/storagePlace.svelte';
+  import { sessions } from '../../state/sessions.svelte';
+  import { outsideSessions } from '../../sessions';
+  import StorageBand from '../sessions/StorageBand.svelte';
 
   // the browser copies in storage: those stored before records listed, lost ones marked (as the Datasets page reads them)
   onMount(() => {
@@ -27,7 +31,8 @@
     void dp.refresh();
   });
 
-  const list = $derived(storedList(dp.rows));
+  // only the entries no session holds (docs/contracts/sessions.md): those in a session resume from Recent sessions
+  const list = $derived(storedList(outsideSessions(dp.rows, sessions.all, (r) => r.e.id)));
   /** a load running (any row), an open from the page: rows wait */
   const busy = $derived(!!datasets.rowLoad || !!dataset.pending || !!dataset.opening);
   const block = $derived(datasets.block);
@@ -50,6 +55,8 @@
   <section class="stored" aria-label={T.stored} data-stored>
     <h2 class="panel-title">{T.stored}</h2>
     <PlaceBand />
+    <!-- the storage hint here when there is no Recent sessions card -->
+    {#if !sessions.all.length}<StorageBand />{/if}
     <ul>
       {#each list.rows as row (row.id)}
         {@const ld = loadingOf(row)}

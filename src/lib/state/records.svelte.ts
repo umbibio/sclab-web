@@ -107,7 +107,13 @@ class Records {
     this.list = parsed.map(readEntry).filter((e): e is DatasetEntry => !!e);
   }
 
+  /** A session open view only in this tab (another tab holds it): nothing is written (sessions.svelte.ts). */
+  frozen = false;
+  /** entries loading without "Loaded <name>" (a Resume: no toast on success) */
+  quiet = new Set<string>();
+
   save() {
+    if (this.frozen) return;
     this.storage.write(JSON.stringify({ v: 1, records: $state.snapshot(this.list) }));
   }
 
@@ -335,7 +341,7 @@ class Records {
         toasts.push('success', restored ? T.recognized(fileName, dayText(was), prevName) : T.recognizedPlain(fileName, dayText(was), prevName));
       } else if (linked || expected === e) {
         await this.applyEdits(e.id, hooks.restoreInfo);
-        toasts.push('success', file ? T.loadedLinked(prevName, fileName) : T.loaded(prevName));
+        if (!this.quiet.has(e.id)) toasts.push('success', file ? T.loadedLinked(prevName, fileName) : T.loaded(prevName));
       }
       return;
     }
@@ -405,7 +411,13 @@ class Records {
   copySaved(r: DsRecord, copy: { id: string; bytes: number; place?: 'folder'; folder?: string } | null) {
     const e = this.ensure(r);
     const at = copy?.place === 'folder' ? { place: 'folder' as const, folder: copy.folder ?? '' } : {};
-    this.update(e.id, { copy: copy ? { id: copy.id, bytes: copy.bytes, saved_at: new Date().toISOString(), ...at } : null, copyLost: undefined });
+    // a copy written holds every step so far: none waits for a replay any more; the recipe from the source keeps them
+    // (the copy's own steps and those then pending; pending on the source: they are the whole recipe)
+    // (docs/contracts/sessions.md)
+    const p = e.pendingSteps;
+    const recipe = p?.from === 'source' ? p.steps : [...(e.sourceSteps?.steps ?? []), ...(p?.steps ?? [])];
+    const sourceSteps = recipe.length ? { steps: recipe, sclab: p?.sclab || e.sourceSteps?.sclab || '' } : undefined;
+    this.update(e.id, { copy: copy ? { id: copy.id, bytes: copy.bytes, saved_at: new Date().toISOString(), ...at } : null, copyLost: undefined, ...(copy ? { pendingSteps: undefined, sourceSteps } : {}) });
   }
 
   /** Saved as a file (Save…, Export…). Under the entry's own name: the same entry. Under a new one: a new entry made

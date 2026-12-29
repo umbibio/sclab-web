@@ -39,6 +39,9 @@
   import { progress } from '../../state/progress.svelte';
   import { fmtClock, STRIP_TEXT } from '../../state/progressStrip';
   import JobTray from './JobTray.svelte';
+  import SaveState from '../sessions/SaveState.svelte';
+  import { sessions } from '../../state/sessions.svelte';
+  import { SESSION_TEXT } from '../../sessions';
 
   const sum = $derived(dataset.summary);
   const cur = $derived(datasets.current);
@@ -113,6 +116,8 @@
   const viewReason = $derived(
     datasets.none
       ? 'No dataset'
+      : sessions.held
+      ? SESSION_TEXT.inOtherTab
       : dataset.lazy?.tooLarge
       ? 'Too large to load · view only'
       : job.phase === 'restoring'
@@ -323,6 +328,10 @@
     </span>
   {/if}
   <MemoryMeter />
+  {#if sum && !kernel && sessions.saveState !== 'hidden'}
+    <!-- this tab's session (docs/contracts/sessions.md): saved, saving, storage low, not saved; a click: the popover -->
+    <SaveState />
+  {/if}
   {#if sum && kernel}
     <span class="saved" title="No restore points">
       <Icon name="check" size={16} style="color:var(--sc-top-ok)" />

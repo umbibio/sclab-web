@@ -31,6 +31,8 @@
   import UrlSource from './UrlSource.svelte';
   import ExampleDatasets from './ExampleDatasets.svelte';
   import StoredDatasets from './StoredDatasets.svelte';
+  import RecentSessions from '../sessions/RecentSessions.svelte';
+  import StartBand from '../sessions/StartBand.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
   import { glossaryScope } from '../../state/glossary.svelte';
@@ -92,6 +94,7 @@
       </div>
     {/if}
     <h1 class="screen-title">Open data</h1>
+    {#if !embedded}<StartBand />{/if}
 
     {#if !embedded}
       <div class="top">
@@ -173,6 +176,7 @@
 
       <div class="side">
         {#if !tabNa}<SelectedData />{/if}
+        {#if !embedded}<RecentSessions />{/if}
         {#if !embedded}<StoredDatasets />{/if}
       </div>
     </div>

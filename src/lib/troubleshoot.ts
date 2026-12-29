@@ -52,18 +52,20 @@ export const KEPT_KEYS = [
   'sclab.genomes.organisms',
   'sclab.geneShortcuts',
   'sclab.persistAsked', // not asked again (Firefox prompts)
+  'sclab.device', // this browser's id in the sessions it saves (docs/contracts/sessions.md)
 ];
 export const KEPT_PREFIXES = [
   'sclab-web.workflow:', // one key per saved workflow
   'sclab.viewer.views.', // pinned views
   'sclab-web:kernel:', // this tab's kernel id: a reload reattaches, its datasets stay
+  'sclab.session.', // sessions where OPFS can't write (storage/sessionStore.ts); in OPFS Reset app state keeps them too
 ];
 
 export const isAppKey = (k: string) => KEY_PREFIXES.some((p) => k.startsWith(p));
 export const isKeptKey = (k: string) => KEPT_KEYS.includes(k) || KEPT_PREFIXES.some((p) => k.startsWith(p));
 
 /** The folders of the app's OPFS storage whose sizes are listed (the worker's, storage/library.ts). */
-export const OPFS_DIRS = { files: 'sclab-files', datasets: 'sclab-datasets', restore: 'sclab-restore-points' } as const;
+export const OPFS_DIRS = { files: 'sclab-files', datasets: 'sclab-datasets', restore: 'sclab-restore-points', sessions: 'sclab-sessions' } as const;
 
 /** The browser APIs used; null: this browser (or this page) has none. */
 export interface TroubleEnv {
@@ -113,6 +115,8 @@ export interface Stored {
   datasets: Part;
   files: Part;
   restore: Part;
+  /** the sessions (sclab-sessions/<id>.json; docs/contracts/sessions.md) */
+  sessions?: Part;
   /** the rest of the app's OPFS (kept columns of a start over) */
   other: number;
   /** the engine cache */
@@ -161,6 +165,9 @@ export async function measureStored(env: Pick<TroubleEnv, 'opfs' | 'caches'>): P
       } else if (name === OPFS_DIRS.datasets || name === OPFS_DIRS.restore) {
         const data = files.filter((f) => f.name.endsWith('.h5ad'));
         out[name === OPFS_DIRS.datasets ? 'datasets' : 'restore'] = { n: data.length, bytes: total(data) };
+      } else if (name === OPFS_DIRS.sessions) {
+        const data = files.filter((f) => f.name.endsWith('.json'));
+        out.sessions = { n: data.length, bytes: total(data) };
       } else out.other += total(files);
     }
   } catch {
@@ -173,8 +180,9 @@ export async function measureStored(env: Pick<TroubleEnv, 'opfs' | 'caches'>): P
  *  (some have no stored copy). */
 export function lostLine(s: Stored, open = 0): string {
   const datasets = Math.max(s.datasets.n, open);
-  const bytes = s.datasets.bytes + s.files.bytes + s.restore.bytes + s.other + s.cache;
+  const bytes = s.datasets.bytes + s.files.bytes + s.restore.bytes + (s.sessions?.bytes ?? 0) + s.other + s.cache;
   const parts = [
+    s.sessions?.n ? fmtCount(s.sessions.n, 'session') : '',
     datasets ? fmtCount(datasets, 'dataset') : '',
     s.files.n ? fmtCount(s.files.n, 'file') : '',
     s.restore.n ? fmtCount(s.restore.n, 'restore point') : '',

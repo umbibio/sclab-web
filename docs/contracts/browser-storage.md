@@ -6,8 +6,9 @@ fingerprint), `src/lib/state/datasets.svelte.ts`, `src/lib/state/browserCopies.s
 
 ## Files (OPFS)
 
-`sclab-datasets/<id>.h5ad` is a dataset's browser copy; `sclab-datasets/<id>.json` is its record. Ids are
-`ds-<page>-<n>` (`<page>` is random per page load), so one page's copies never overwrite another's. Copies stay until
+`sclab-datasets/<id>.h5ad` is a dataset's browser copy; `sclab-datasets/<id>.json` is its record. New ids are `ds-`
+plus 20 lower-case base32 characters made in the browser (`newCopyId`, docs/contracts/sessions.md), unique across pages,
+tabs and devices; copies of earlier versions keep their `ds-<page>-<n>` ids and are read as before. Copies stay until
 Remove or Delete (Unload keeps the copy): opening the first dataset of a page no longer deletes the copies of earlier pages.
 
 ```json

@@ -420,8 +420,8 @@
   /** the view this tab shows, if it still exists */
   const linked = $derived(tab.view ? views.view(tab.view.id) : undefined);
   const changed = $derived(!!tab.view && genesState(tab) !== tab.view.base);
-  const pinOff = $derived(!chartOn || (!!linked && !changed));
-  const pinTip = $derived(!chartOn ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+  const pinOff = $derived(!!views.locked || !chartOn || (!!linked && !changed));
+  const pinTip = $derived(views.locked ? views.locked : !chartOn ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
   const figSize = (): [number, number] => [area?.clientWidth ?? 900, area?.clientHeight ?? 520];
   function pinClick() {
     if (pinOff) return;
@@ -1008,6 +1008,9 @@
   .tool[aria-disabled='true'] {
     color: var(--sc-faint);
     cursor: not-allowed;
+  }
+  .tool.text[aria-disabled='true'] {
+    background: var(--sc-surface-2);
   }
   .tool[aria-expanded='true'] {
     background: var(--sc-surface-sunk);

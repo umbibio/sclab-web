@@ -111,10 +111,11 @@ export async function scanFolder(dir: FileSystemDirectoryHandle): Promise<Map<st
   return (await scanFolderAll(dir)).items;
 }
 
-/** The short id in a copy's file name: "d1" of "ds-k3f9qa-d1" (the page-local part), else the id without "ds-". */
+/** The short id in a copy's file name: "d1" of "ds-k3f9qa-d1" (the page-local part), the first 8 characters of a
+ *  20-character id ("7k3f9qa2" of "ds-7k3f9qa2m4x8p1dzc0vt"), else the id without "ds-". */
 export function shortIds(id: string): string[] {
   const long = id.replace(/^ds-/, '');
-  const short = /^ds-[^-]+-(.+)$/.exec(id)?.[1];
+  const short = /^ds-[0-9a-hjkmnp-tv-z]{20}$/.test(id) ? long.slice(0, 8) : /^ds-[^-]+-(.+)$/.exec(id)?.[1];
   return short && short !== long ? [short, long] : [long];
 }
 

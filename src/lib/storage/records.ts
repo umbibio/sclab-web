@@ -124,6 +124,14 @@ export interface DatasetEntry {
   refName?: string;
   /** the publish checklist as last read (Info shows it while not open) */
   checklist?: import('../datasetInfo').CheckItem[];
+  /** steps since its stored copy (docs/contracts/sessions.md): the History entries its copy lacks and the sclab that
+   *  recorded them; a Resume or a Load offers to replay them. Cleared when a copy is written. (`pending` is Add on
+   *  open's columns.) */
+  pendingSteps?: { steps: import('../backend').HistoryEntry[]; sclab: string; from?: 'copy' | 'source' };
+  /** the steps its stored copy holds since the source was read (each copy written adds the steps then pending): with
+   *  the pending ones, the recipe from the source when the copy is lost ("Opened from the source · 12 steps to
+   *  replay"). Not in records exports. */
+  sourceSteps?: { steps: import('../backend').HistoryEntry[]; sclab: string };
 }
 
 /** The longest folder name kept in `addedOutside` (a longer one read back is dropped). */
@@ -354,7 +362,7 @@ export function scrub<T>(x: T): T {
 
 /** sclab-records.json: every entry (a browser copy's place is left out: it is this browser's). */
 export function exportRecords(list: DatasetEntry[], at = new Date()): string {
-  const records = list.map((e) => scrub({ ...e, copy: null, copyLost: undefined }));
+  const records = list.map((e) => scrub({ ...e, copy: null, copyLost: undefined, pendingSteps: undefined, sourceSteps: undefined }));
   return JSON.stringify({ format: RECORDS_FORMAT, exported: at.toISOString(), records }, null, 1);
 }
 
@@ -391,6 +399,8 @@ export function readEntry(x: unknown): DatasetEntry | null {
     ...(typeof e.refName === 'string' && e.refName ? { refName: e.refName } : {}),
     ...(e.sampleSpecies && typeof e.sampleSpecies === 'object' ? { sampleSpecies: readSampleSpecies(e.sampleSpecies as Record<string, unknown>) } : {}),
     ...(Array.isArray(e.checklist) ? { checklist: e.checklist } : {}),
+    ...(e.pendingSteps && Array.isArray(e.pendingSteps.steps) && e.pendingSteps.steps.length ? { pendingSteps: { steps: scrub(e.pendingSteps.steps), sclab: typeof e.pendingSteps.sclab === 'string' ? e.pendingSteps.sclab : '', ...(e.pendingSteps.from === 'source' || e.pendingSteps.from === 'copy' ? { from: e.pendingSteps.from } : {}) } } : {}),
+    ...(e.sourceSteps && Array.isArray(e.sourceSteps.steps) && e.sourceSteps.steps.length ? { sourceSteps: { steps: scrub(e.sourceSteps.steps), sclab: typeof e.sourceSteps.sclab === 'string' ? e.sourceSteps.sclab : '' } } : {}),
   };
 }
 

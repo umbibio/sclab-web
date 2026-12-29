@@ -128,8 +128,8 @@ function distIn(v: unknown): DistSpec | null {
   return { layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin', ...d } as DistSpec;
 }
 
-/** A link's plot controls: the known ones with the right types (others dropped). */
-function plotIn(v: unknown): Partial<PlotControls> | null {
+/** A link's plot controls: the known ones with the right types (others dropped). Sessions read their tabs with it. */
+export function plotIn(v: unknown): Partial<PlotControls> | null {
   if (!isObj(v)) return null;
   const c: Obj = {};
   for (const k of ['data_key', 'selected_axes_1', 'selected_axes_2', 'selected_axes_3']) take(c, v, k, isStr);
@@ -168,7 +168,8 @@ const OPT_CHECK: Record<keyof GenesOpts, (v: unknown) => boolean> = {
   yscale: (x) => oneOf(x, SCALES),
 };
 
-function genesIn(v: unknown): LinkGenes | null {
+/** A link's Genes tab settings, checked (sessions read their Genes tabs with it); null: unreadable. */
+export function genesIn(v: unknown): LinkGenes | null {
   if (!isObj(v) || !isStr(v.gene) || !strOrNull(v.layer) || !isStr(v.x) || !isStr(v.split)) return null;
   const o: Obj = {};
   if (isObj(v.o)) for (const k of Object.keys(OPT_CHECK) as (keyof GenesOpts)[]) take(o, v.o, k, OPT_CHECK[k]);
@@ -293,8 +294,9 @@ export function decodeFragment(hash: string): Decoded | null {
   return { ok: true, link };
 }
 
-/** Query parameters that name a server or carry a secret: never in a link. */
-const PRIVATE_PARAMS = ['kernel', 'token'];
+/** Query parameters that name a server, carry a secret or tie the address to this browser (a session): never in a
+ *  link. */
+const PRIVATE_PARAMS = ['kernel', 'token', 'session'];
 
 /** The link: the app's address as it is (a pinned one stays pinned) without its fragment and the private query
  *  parameters, then "#" and the fragment. `demo`: the example dataset it was copied on ("?demo=<id>"). */

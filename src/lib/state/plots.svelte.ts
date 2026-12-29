@@ -608,7 +608,8 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'> | Omit<ProfileTab, 'id'> | Omit<PeaksTab, 'id'> | Omit<PcaTab, 'id'>;
+/** A tab before it has an id (also a resumed session's, restoreTabs). */
+export type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'> | Omit<EnrichmentTab, 'id'> | Omit<ProfileTab, 'id'> | Omit<PeaksTab, 'id'> | Omit<PcaTab, 'id'>;
 
 /** A patch of a Genes tab's settings (display options merged). */
 export type GenesPatch = Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> };
@@ -1217,6 +1218,14 @@ class Plots {
     this.tabs = [...this.tabs, { ...t, id } as PlotTab];
     this.current = id;
     return id;
+  }
+
+  /** A resumed session's plot tabs (state/sessions.svelte.ts), after the ones open, each with a new id; `current`: the
+   *  position of the tab in view among them ('main': the main plot). */
+  restoreTabs(tabs: NewTab[], current: number | 'main') {
+    const made = tabs.map((t) => ({ ...t, id: `p${++this.seq}` }) as PlotTab);
+    this.tabs = [...this.tabs, ...made];
+    if (current !== 'main' && made[current]) this.current = made[current].id;
   }
 
   /** A colored tab with `controls`, in view (a preset opened with Cmd/Ctrl, as the gene shortcuts open theirs). */

@@ -2,7 +2,8 @@
      with Retry and likely causes; versions and browser features when ready; aside with the way back to the picker,
      expected start times and About. The published viewer (viewer/viewer.svelte.ts) shows it while it loads: `title` the
      dataset's (in the header and as the headline), `sub` the dataset's phase once Python is ready, `children` below the
-     phases (its error and Retry); no way to the picker. -->
+     phases (its error and Retry); no way to the picker. A session resumed from `?session=` (SessionBoot): the same with
+     `back`, the way to the start page kept. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { version } from '../../../../package.json';
@@ -19,7 +20,9 @@
   import { bootCauses, bootTotal, headline, phaseNum, phaseRows, phaseTitle } from './bootModel';
   import Notices from './Notices.svelte';
 
-  let { title, sub, children }: { title?: string; sub?: string; children?: Snippet } = $props();
+  /** `dataFailed`: what this screen was loading failed (its text and actions are the `children`): no "Ready" beside it,
+   *  and the way back is to choose data, not to continue to it */
+  let { title, sub, children, back = false, dataFailed = false }: { title?: string; sub?: string; children?: Snippet; back?: boolean; dataFailed?: boolean } = $props();
 
   const head = $derived(headline());
   const causes = $derived(bootCauses());
@@ -88,12 +91,14 @@
       <div class="headline">
         <div class="titles">
           <h1 class="screen-title">{title ?? head.title}</h1>
-          <p class="sub">{sub ?? (title ? [head.title, head.subtitle].filter(Boolean).join(' · ') : head.subtitle)}</p>
+          {#if sub !== ''}<p class="sub">{sub ?? (title ? [head.title, head.subtitle].filter(Boolean).join(' · ') : head.subtitle)}</p>{/if}
         </div>
-        <span class="overall {head.kind}">
-          <StatusIcon st={head.kind} />
-          {head.overall}
-        </span>
+        {#if !dataFailed}
+          <span class="overall {head.kind}">
+            <StatusIcon st={head.kind} />
+            {head.overall}
+          </span>
+        {/if}
       </div>
 
       <ol class="phases" aria-label="Boot phases">
@@ -186,12 +191,12 @@
     </section>
 
     <aside aria-label="While you wait">
-      {#if !title}
+      {#if !title || back}
       <section class="side">
         <h2 class="panel-title">{ready ? 'Open data' : failed ? 'Data picker available' : 'Choose data while Python starts'}</h2>
         {#if !ready}<p class="sub">URL checks work without Python</p>{/if}
-        <button type="button" class="btn" data-sc="btn-primary" onclick={() => (ui.screen = ui.bootReturn)}>
-          {ready ? 'Continue to data' : 'Choose data'}
+        <button type="button" class="btn" data-sc={dataFailed ? 'btn-secondary' : 'btn-primary'} onclick={() => (ui.screen = ui.bootReturn)}>
+          {ready && !dataFailed ? 'Continue to data' : 'Choose data'}
         </button>
       </section>
       {/if}

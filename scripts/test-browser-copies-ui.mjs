@@ -113,7 +113,7 @@ const called = (m) => calls.filter(([x]) => x === m).map(([, p]) => p);
   await open('bladder');
   eq(called('snapshot.delete'), [], 'opening a dataset deletes no stored copy');
   const P = rec('pbmc');
-  ok(/^ds-[a-z0-9]+-d\d+$/.test(copyId(P)), `a page's copy ids are its own: ${copyId(P)}`);
+  ok(/^ds-[0-9abcdefghjkmnpqrstvwxyz]{20}$/.test(copyId(P)), `a new copy's id is globally unique (ds- + 20 base32): ${copyId(P)}`);
   eq(called('snapshot.save').at(-1).meta, { name: 'pbmc', n_obs: datasets.shapeOf(P)[0], n_vars: datasets.shapeOf(P)[1], source: { kind: 'url', label: 'pbmc.h5ad' } }, "the copy's record");
   eq(store.get('sclab.persistAskedOnSave'), '1', 'persistent storage asked after the first save');
 
