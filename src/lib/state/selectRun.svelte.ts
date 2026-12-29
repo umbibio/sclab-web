@@ -10,6 +10,8 @@ import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
 import { hostLock } from './kernelLock.svelte';
+import { checkCats, firstCats, addCat, type LabelCat } from './labelCats';
+import { QUEUE_TEXT } from './queueModel';
 import { keptToast, ranMarks } from './ranmarks';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { selection } from './selection.svelte';
@@ -24,6 +26,8 @@ export const LOAD_FIRST_TIP = 'Load into memory first';
 export const SELECT_FIRST = 'Select cells first';
 export const ALL_SELECTED = 'All cells selected';
 export const LOADING_TIP = 'Loading values…';
+/** Invert off with every cell selected (no cell selected: SELECT_FIRST) */
+export const EVERY_SELECTED = 'Every cell is selected';
 /** the Label panel's errors */
 export const KEY_EXISTS = 'Key already exists · choose it from the list';
 export const boolLabelError = (key: string) => `'${key}' is boolean · label must be True, False or empty`;
@@ -53,6 +57,15 @@ export interface LabelForm {
   label: string;
   /** the existing labels list is open */
   menu: boolean;
+  /** "New category…" was chosen in that list */
+  newCat?: boolean;
+  /** a new key's category rows, the rows Other cells and Apply to selection show (null: the default), Apply pressed */
+  rows?: LabelCat[];
+  other?: number | null;
+  applyTo?: number | null;
+  tried?: boolean;
+  /** the new key being written: its column exists halfway through */
+  adding?: string;
 }
 
 /** The Label panel checked: the key's name, its column (null: new), the error and where it shows. */
@@ -81,15 +94,16 @@ export function checkLabel(f: LabelForm, kinds: Map<string, string>, canRun: boo
   const kind = k === 'bool' ? 'bool' : k === 'categorical' ? 'categorical' : null;
   let err = '';
   let errOn: LabelCheck['errOn'] = '';
-  if (isNew && name && kinds.has(name)) {
+  if (isNew && name && name !== f.adding && kinds.has(name)) {
     err = KEY_EXISTS;
     errOn = 'key';
   } else if (kind === 'bool' && f.label !== '' && !/^(true|false)$/i.test(f.label)) {
     err = boolLabelError(name);
     errOn = 'label';
   }
-  const hint = name && f.label === '' && !err ? 'Empty label clears to missing' : '';
-  return { name, isNew, kind, err, errOn, hint, canApply: !!name && !err && canRun };
+  const hint = !isNew && name && f.label === '' && !err ? 'Empty label clears to missing' : '';
+  const named = !isNew || (f.rows ?? []).some((r) => r.name.trim());
+  return { name, isNew, kind, err, errOn, hint, canApply: !!name && !err && named && canRun };
 }
 
 class SelectRun {
@@ -194,12 +208,17 @@ class SelectRun {
   // ---------------------------------------------------------------- Label…
 
   toggleLabel() {
-    this.label = this.label ? null : { key: '', newKey: '', label: '', menu: false };
+    this.label = this.label ? null : { key: '', newKey: '', label: '', menu: false, ...this.noCats() };
+  }
+
+  private noCats(): Partial<LabelForm> {
+    return { newCat: false, rows: firstCats(), other: null, applyTo: null, tried: false };
   }
 
   setLabel(p: Partial<LabelForm>) {
     if (!this.label) return;
-    this.label = { ...this.label, ...p };
+    const other = p.key !== undefined && p.key !== this.label.key;
+    this.label = { ...this.label, ...(other ? this.noCats() : {}), ...p };
     if (p.key !== undefined) void this.loadCats(p.key);
   }
 
@@ -238,26 +257,113 @@ class SelectRun {
     }
   }
 
+  // ---------------------------------------------------------------- a new key's categories
+
+  /** The category rows checked (null: the panel is closed). */
+  get cats() {
+    const f = this.label;
+    return f ? checkCats(f.rows ?? [], f.other ?? null, f.applyTo ?? null, !!f.tried) : null;
+  }
+
+  /** A new empty row after row `after` (Enter), else at the end; returns its id (0: already 50). */
+  addCategory(after?: number): number {
+    if (!this.label) return 0;
+    const r = addCat(this.label.rows ?? [], after);
+    if (r.id) this.label = { ...this.label, rows: r.rows };
+    return r.id;
+  }
+
+  editCategory(id: number, p: Partial<Pick<LabelCat, 'name' | 'blurred'>>) {
+    if (!this.label) return;
+    this.label = { ...this.label, rows: (this.label.rows ?? []).map((r) => (r.id === id ? { ...r, ...p } : r)) };
+  }
+
+  removeCategory(id: number) {
+    if (!this.label) return;
+    this.label = { ...this.label, rows: (this.label.rows ?? []).filter((r) => r.id !== id) };
+  }
+
+  /** Apply a new key: the column with every category (sclab add_column, the other cells' value in it), then the
+   *  selection's label (apply_label). Two History entries, both "Label" jobs. */
+  private async applyNew(name: string, sel: Selection): Promise<boolean> {
+    const cats = this.cats!;
+    if (!cats.ok || !cats.apply) {
+      this.setLabel({ tried: true });
+      return false;
+    }
+    const sent = await this.labelParams(sel);
+    if (!sent) return false;
+    this.setLabel({ adding: name });
+    const column = { axis: 'obs', column: name, dtype: 'category', value: cats.other, categories: cats.cats.map((c) => c.name), ordered: false };
+    if (!(await steps.runBasic('add_column', column, 'Label'))) {
+      this.setLabel({ adding: undefined });
+      return false;
+    }
+    if (!(await steps.runBasic('apply_label', { column: name, label: cats.apply, ...sent.params, n: sent.n }, 'Label', { follows: true }))) {
+      // the column is there: Apply again goes to it as an existing key
+      this.setLabel({ key: name, label: cats.apply, adding: undefined });
+      void this.loadCats(name);
+      return false;
+    }
+    this.label = null;
+    toasts.push('success', `Labeled ${fmtCount(sent.n, 'cell')} · ${name} = ${cats.apply}`);
+    return true;
+  }
+
+  /** apply_label's params of the selection and the cells it takes (a refusal toasts: null). */
+  private async labelParams(sel: Selection): Promise<{ params: Record<string, unknown>; n: number } | null> {
+    try {
+      const params = await this.paramsOf(sel);
+      const c = await runtime.backend.call('selection.count', params as never);
+      if (!c.selected) {
+        toasts.push('error', `Can't label cells · ${c.reason ?? 'No cells left'}`);
+        return null;
+      }
+      return { params, n: c.selected };
+    } catch (e) {
+      toasts.push('error', `Can't label cells · ${toErrorInfo(e).message.split('\n')[0]}`);
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------- Invert
+
+  /** The lock line while a job runs or steps wait ('' none). */
+  get lockLine(): string {
+    if (steps.queueHold > 0) return QUEUE_TEXT.waitQueue;
+    if (!steps.busy) return '';
+    const what = steps.job.export ? 'an export' : steps.job.step ? steps.label(steps.job.step) : 'a job';
+    return `Locked while ${what} runs`;
+  }
+
+  /** Why Invert is off ('' = it isn't). It changes only the selection: view only and the viewer have it too. */
+  invertReason(): string {
+    if (this.lockLine) return this.lockLine;
+    if (selection.pending) return LOADING_TIP;
+    const sel = selection.current;
+    if (!sel || !sel.count) return SELECT_FIRST;
+    return sel.count >= sel.total ? EVERY_SELECTED : '';
+  }
+
+  /** Invert the selection; the toast's Undo puts it back. */
+  invert(): boolean {
+    if (this.invertReason()) return false;
+    const r = selection.invert();
+    if (!r) return false;
+    toasts.push('success', `Inverted · ${fmtCount(r.count, 'cell')}`, { label: 'Undo', run: () => selection.restore(r.before) });
+    return true;
+  }
+
   /** Apply: the job "Label"; the selection and the cell count stay. */
   async applyLabel(): Promise<boolean> {
     const f = this.label;
     const chk = this.check;
     const sel = selection.current;
     if (!f || !chk || !chk.canApply || !sel) return false;
-    let params: Record<string, unknown>;
-    let n: number;
-    try {
-      params = await this.paramsOf(sel);
-      const c = await runtime.backend.call('selection.count', params as never);
-      if (!c.selected) {
-        toasts.push('error', `Can't label cells · ${c.reason ?? 'No cells left'}`);
-        return false;
-      }
-      n = c.selected;
-    } catch (e) {
-      toasts.push('error', `Can't label cells · ${toErrorInfo(e).message.split('\n')[0]}`);
-      return false;
-    }
+    if (chk.isNew) return this.applyNew(chk.name, sel);
+    const sent = await this.labelParams(sel);
+    if (!sent) return false;
+    const { params, n } = sent;
     const value = labelValue(chk.kind, f.label);
     const ok = await steps.runBasic('apply_label', { column: chk.name, label: value, ...params, n }, 'Label');
     if (!ok) return false;

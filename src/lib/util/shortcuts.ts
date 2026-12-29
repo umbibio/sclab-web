@@ -17,6 +17,7 @@ export const KEYS = {
   prev: '[',
   next: ']',
   newTab: 'Mod+click',
+  invert: 'I',
 } as const;
 export type KeyId = keyof typeof KEYS;
 
@@ -88,6 +89,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       r('Add to the selection', 'Shift+drag · Shift+click'),
       r('Remove from the selection', 'Alt+drag · Alt+click'),
       r('Keep only the overlap', 'Mod+drag · Mod+click'),
+      r('Invert selection', KEYS.invert),
       r('Discard the shape being drawn, or clear the selection', KEYS.close),
     ],
     foot: 'Note: the modifier can change during a drag.',

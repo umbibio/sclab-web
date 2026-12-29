@@ -44,6 +44,7 @@
     "test:keys": "node scripts/test-keys.mjs",
     "test:shortcuts-ui": "node scripts/test-shortcuts-ui.mjs",
     "test:select-state": "node scripts/test-select-state.mjs",
+    "test:invert-labels": "node scripts/test-invert-labels.mjs",
     "test:embed-range": "node scripts/test-embed-range.mjs",
     "test:embed-range-ui": "node scripts/test-embed-range-ui.mjs",
     "test:combine": "node scripts/test-combine.mjs",

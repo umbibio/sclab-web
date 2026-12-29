@@ -5,9 +5,10 @@
      × Remove shape; "Shapes need a 2D plot" while the plot is 3D); a 1D range alone as a read-only card; the filter cards and
      "All filters must match" at 2+; + Add filter (searchable list of every obs column); the provenance line
      ("Reproducible as code" | "Recorded as a cell mask · union of selections") with its tag; Keep selected, Drop selected
-     (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Clear selection. -->
+     (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Invert · Clear
+     selection (Invert folds the parts and filters into one "Not (…)" row). -->
 <script lang="ts">
-  import { QUEUE_TEXT } from '../../state/queueModel';
+  import { withKeys } from '../../util/shortcuts';
   import { maskReason, shapeWord } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -34,8 +35,8 @@
   const pct = $derived(!sel ? '' : n >= sel.total ? '100' : n === 0 ? '0' : ((n / sel.total) * 100).toFixed(1));
   // the step queue: Keep / Drop and Label wait for it ("Wait for the queue")
   const locked = $derived(steps.busy || steps.queueHold > 0);
-  /** the job running: its label as the job card shows it */
-  const jobLabel = $derived(steps.job.export ? 'an export' : steps.job.step ? steps.label(steps.job.step) : 'a job');
+  const lockLine = $derived(selectRun.lockLine);
+  const invertOff = $derived(selectRun.invertReason());
   const shapes = $derived(m?.shapes ?? []);
   const controls = $derived(plots.shownControls);
   const is3 = $derived(!!controls && dimsOf(controls) === '3D');
@@ -78,7 +79,7 @@
     <span class="sub">{any ? `· ${pct}% of ${fmtInt(total)}` : '· draw a lasso or add a filter'}</span>
   </div>
   {#if locked}
-    <div class="lock"><Icon name="lock" size={16} style="color:var(--sc-muted)" /><span>{steps.queueHold > 0 ? QUEUE_TEXT.waitQueue : `Locked while ${jobLabel} runs`}</span></div>
+    <div class="lock"><Icon name="lock" size={16} style="color:var(--sc-muted)" /><span>{lockLine}</span></div>
   {/if}
   <fieldset class="edit" disabled={locked}>
     {#if (shapes.length && !range) || (is3 && !shapes.length)}
@@ -144,9 +145,13 @@
         <span class="muted">All cells selected</span>
       {/if}
       {#if selectRun.label && !viewer}<LabelPanel disabled={locked} />{/if}
-      {#if m}
-        <button type="button" data-sc="link" class="clear" onclick={() => selection.clear()}>Clear selection</button>
-      {/if}
+      <div class="links">
+        <button type="button" data-sc="link" class="clear" disabled={!!invertOff} title={invertOff || withKeys('Invert selection', 'invert')} onclick={() => selectRun.invert()}>Invert</button>
+        {#if m}
+          <span class="muted" aria-hidden="true">·</span>
+          <button type="button" data-sc="link" class="clear" onclick={() => selection.clear()}>Clear selection</button>
+        {/if}
+      </div>
     </div>
   </fieldset>
 </div>
@@ -317,8 +322,12 @@
     gap: var(--sc-s-2);
     flex-wrap: wrap;
   }
+  .links {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sc-s-2);
+  }
   .clear {
-    align-self: flex-start;
     padding: 0;
     border: 0;
     background: transparent;

@@ -19,6 +19,9 @@ History are not affected.
 | dataset | the data open in the app (one `.h5ad`, `.zarr`, 10x `.h5` or mtx folder) | file (except the file on disk), AnnData, adata |
 | cells × genes | the dataset's two axes | observations, variables, obs × var, n_obs |
 | column | a per-cell value (cluster, total_counts, a label) | obs column, metadata field |
+| category | one value a categorical column can hold, used by a cell or not | level (as UI text), class |
+| Missing (NA) | a cell without a value in a column, where it is chosen as one | empty, null, unassigned |
+| Invert | select the cells left that aren't selected; the folded row reads "Not (…)" | negate, complement, reverse |
 | layer | a named matrix of the dataset, X included (Layer dropdowns) | matrix |
 | matrix | only in Layer roles, where X, layers and `adata.raw` are listed together | |
 | result | a table a step adds (DE, markers); its key is the data's name | uns entry |

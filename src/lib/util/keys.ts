@@ -74,5 +74,13 @@ export function isHelpKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
   return !isTypingTarget(e.target);
 }
 
+/** "I" inverts the selection: no modifier (Shift too; Caps Lock is fine), not a repeat, not while typing in a field, not
+ *  when another handler took the key. */
+export function isInvertKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
+  if ((e.key !== 'i' && e.key !== 'I') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  if (e.repeat || e.isComposing || e.defaultPrevented) return false;
+  return !isTypingTarget(e.target);
+}
+
 /** A Mod+click: ⌘ on a Mac, Ctrl elsewhere. A Mac never takes Ctrl+click (it is the right click there). */
 export const isModClick = (e: { ctrlKey?: boolean; metaKey?: boolean }, mac = isMac()): boolean => !!(mac ? e.metaKey : e.ctrlKey);

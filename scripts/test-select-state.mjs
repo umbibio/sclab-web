@@ -4,7 +4,7 @@
 // its reason with filters; the modifiers across 1D and 2D (union, subtract, intersect of ranges, categories and shapes:
 // counts, as code or as mask with the reason, the backend's dry run of the code form, Alt/Ctrl with nothing selected); Keep through the dry run, the dialog text, the job, the toast (keptToast), History and the
 // cleared selection; Drop of a mask selection (selection.store first); Label: the form's checks (new key exists,
-// boolean labels), a new key, a boolean key, the toast, selection and count unchanged.
+// boolean labels), a new key with one category (test-invert-labels has the rest), a boolean key, the toast, selection and count unchanged.
 //
 //   node scripts/test-select-state.mjs
 import { mkdtempSync } from 'node:fs';
@@ -330,7 +330,7 @@ eq([labelValue('bool', 'true'), labelValue('bool', ''), labelValue('categorical'
 
 selectRun.toggleLabel();
 selectRun.setLabel({ key: NEW_KEY, newKey: 'cell_group' });
-selectRun.setLabel({ label: 'T cells' });
+selectRun.editCategory(1, { name: 'T cells' });
 eq(selectRun.check.canApply, true, 'new key can apply');
 const nBefore = dataset.summary.n_obs;
 eq(await selectRun.applyLabel(), true, 'Label ran');

@@ -18,9 +18,12 @@ import {
   cardText,
   combine,
   countMask,
+  invertMask,
+  notPart,
   numDp,
   type ActiveFilter,
   type ColType,
+  type ColumnEnds,
   type FilterCard,
   type SelOp,
   type SelShape,
@@ -424,6 +427,32 @@ class SelectionStore {
   /** A number card with a start (an embedding range) whose bounds moved since. */
   edited(card: FilterCard): boolean {
     return card.t === 'num' && !!card.init && (card.lo !== card.init[0] || card.hi !== card.init[1]);
+  }
+
+  /** Invert (one action, not a mode): the cells left that aren't selected now. The parts and the active filters fold
+   *  into one "Not (…)" part (inactive cards stay); inverting that part alone puts them back. Returns the model before
+   *  (Undo) and the cells selected now; null: nothing selected, everything selected, or values still coming. */
+  invert(): { before: SelModel; count: number } | null {
+    const m = this.live;
+    const cur = this.current;
+    if (!m || !cur || this.pending || !cur.count || cur.count >= cur.total) return null;
+    const active = new Set(cur.filters.map((f) => f.column));
+    const idle = m.cards.filter((c) => !active.has(c.column));
+    const only = m.shapes.length === 1 && !active.size && m.shapes[0].shape.type === 'not' ? m.shapes[0].shape : null;
+    if (only) {
+      const { shapes, shapeMask, cards } = only.was;
+      this.model = { ...m, shapes, shapeMask, cards: [...cards, ...idle.filter((c) => !cards.some((w) => w.column === c.column))] };
+    } else {
+      const ends: ColumnEnds = (column) => {
+        const d = this.dataOf(column);
+        if (d?.kind === 'numeric') return { ext: d.range, nan: d.n_nan > 0 };
+        const r = cur.shapes.map((s) => s.shape).find((s) => s.type === 'range' && s.column === column);
+        return r?.type === 'range' ? { ext: r.ext ?? null, nan: !!r.nan } : null;
+      };
+      const part = notPart(cur, ends, { shapes: m.shapes, shapeMask: m.shapeMask, cards: m.cards.filter((c) => active.has(c.column)) });
+      this.model = { ...m, shapes: [part], shapeMask: invertMask(cur.mask), cards: idle };
+    }
+    return { before: m, count: cur.total - cur.count };
   }
 
   /** Remove the drawn parts (the filter cards stay). */
