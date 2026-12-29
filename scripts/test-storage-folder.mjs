@@ -1085,7 +1085,13 @@ ok(!hand.src, '(a dropped file has no source of its own)');
 section('where each copy is; Size and Source');
 
 // a dropped file's Source stays on its moved and copied entries
-const sourceOf = (row) => dp.storageRows(row).find((x) => x.label === 'Source').value;
+// (Summary's Source is the same, not muted when there is one)
+const sourceOf = (row) => {
+  const storage = dp.storageRows(row).find((x) => x.label === 'Source').value;
+  const summary = dp.overview(row).find((x) => x.label === 'Source');
+  eq([summary.value, summary.muted], [storage, storage === '—'], `Summary and Storage: one Source (${row.name})`);
+  return storage;
+};
 const entryRow = (id, place) => rowsIn(place).find((r) => r.e.copy.id === id);
 const added = 'Added to fixes outside sclab';
 await put(ds3, 'origin-move.h5ad', bytes(60, 70));

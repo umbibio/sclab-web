@@ -856,13 +856,20 @@ class DatasetsPage {
     return true;
   }
 
+  /** A row's Source (Summary and Storage): its own, else where a file dropped into a folder by hand was added,
+   *  wherever its copy is now; '' none. */
+  private sourceText(row: DsRow): string {
+    return row.src || (row.e.addedOutside ? PLACE_TEXT.addedOutside(row.e.addedOutside) : '');
+  }
+
   /** Summary's overview rows: Size, Source, Last opened. */
   overview(row: DsRow): { label: string; value: string; muted: boolean }[] {
     const bytes = row.r ? (row.current ? row.r.bytes : row.r.bytes) || row.e.bytes : row.e.bytes;
     const size = row.shape ? T.sizeLine(row.shape[0], row.shape[1], bytes ? sizeText(bytes) : null) : bytes ? sizeText(bytes) : '—';
+    const source = this.sourceText(row);
     return [
       { label: T.size, value: size, muted: false },
-      { label: T.source, value: row.src || '—', muted: !row.src },
+      { label: T.source, value: source || '—', muted: !source },
       { label: T.lastOpened, value: whenText(row.opened), muted: false },
     ];
   }
@@ -1203,8 +1210,7 @@ class DatasetsPage {
     else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
     else out.push({ label, value: T.none, note: '', warn: false });
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
-    // a file dropped into a folder by hand, with no source of its own: where it was added, wherever its copy is now
-    out.push({ label: T.source, value: row.src || (e.addedOutside ? PLACE_TEXT.addedOutside(e.addedOutside) : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
+    out.push({ label: T.source, value: this.sourceText(row) || '—', note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
     const bytes = row.r?.bytes || e.bytes;
     // not loaded yet (a folder copy, a dropped file): its file's size
     out.push({ label: T.size, value: bytes ? sizeText(bytes) : copy ? placeSize(copy.bytes) : '—', note: bytes ? (row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded) : '', warn: false });

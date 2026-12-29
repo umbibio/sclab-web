@@ -112,7 +112,7 @@ kernel setups.
   copies it and leaves the original (`<name> left in <folder>`). A size or modified time other than the record's:
   `Changed outside sclab`; Load updates the record. Its entry keeps the folder's name as it was first seen
   (`addedOutside`, at most 200 characters), also on the entry of a copy of it in the other place: with no source of its
-  own, the Storage tab's Source stays `Added to <folder> outside sclab` across moves, copies and Stop using. A copy is deleted only when a record of sclab's (not adopted) names
+  own, the Source on the Summary and Storage tabs stays `Added to <folder> outside sclab` across moves, copies and Stop using. A copy is deleted only when a record of sclab's (not adopted) names
   it; restore points and kept columns only by their own name patterns; Clear removes only the files `files.json` names,
   one file at a time (never a folder, never recursively, never a name another entry uses).
 - Folder content is untrusted: every record and `files.json` entry is checked (types, lengths, counts, a 64-hex
