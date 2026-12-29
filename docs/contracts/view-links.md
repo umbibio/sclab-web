@@ -36,7 +36,7 @@ missing), `high_on_top` ("Draw high values on top"; on when missing). The zoom a
 `selection`), `o` (the display options that differ from the defaults; `fit` and `period` always).
 
 `sel`: sclab's filter language, as Keep / Drop records a selection made as code. `f`: one filter per obs column
-(`isin`, `not_in`, `between`, `ge`, `le`); `sh`: at most one box or lasso (`basis` and component indices, or two obs
+(`isin`, `not_in`, `between`, `ge`, `le`, `isna`, `notna`; `"na": true` beside `isin` for the missing values too); `sh`: at most one box or lasso (`basis` and component indices, or two obs
 columns as `dims`; vertices and bounds in data units, 7 significant digits). A selection that is a cell mask is never
 in a link: the copy says "Link copied · selection left out (cell mask)". A fragment over 32,000 characters leaves the
 selection out ("Link copied · selection left out (too long)").

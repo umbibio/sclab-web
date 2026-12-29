@@ -66,6 +66,9 @@ const plot = {
       total_counts: { between: [1200, 3400.0000000000005] },
       pct: { ge: 0.25 },
       n_genes: { le: 8 },
+      phase: { isna: true },
+      sample: { notna: true },
+      batch: { isin: ['b1', 'NA'], na: true },
     },
     shape: { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [[1.234567891, -3.4], [5.6, 7.8], [2.1, 9.9]] },
   },
@@ -134,6 +137,11 @@ bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { sh: { type: 'lasso', basis: '
 bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { sh: { type: 'box', basis: 'X_umap', dims: ['a', 'b'], x: [0, 1], y: [0, 1] } } }), 'a basis with column dims');
 bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { sh: { type: 'circle', dims: ['a', 'b'] } } }), 'an unknown shape');
 bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: {} }), 'an empty selection');
+bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { isna: false } } } }), 'isna takes only true');
+bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { isin: ['1'], na: 'yes' } } } }), 'na not a boolean');
+bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { not_in: ['1'], na: true } } } }), 'na is isin’s alone');
+bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { na: true } } } }), 'na alone');
+eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { isin: ['1'], na: false } } } })).link.sel.filters, { x: { isin: ['1'] } }, 'na false is as absent');
 bad(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: { f: { x: { ge: 'NaN' } } } }), 'a bound not a number');
 // wrong types in the state: that key is left out, the rest kept
 d = decodeFragment(frag({ k: 'plot', d: { n: 'a', f: 'XYZ' }, s: { color: 5, data_key: 'X_pca', n_dimensions: '4D', marker_size: 99, scale_1: 'sqrt', gene: { gene: '' }, dist: { v: 3 } } }));

@@ -2191,11 +2191,13 @@ export class MockBackend implements Backend {
       else if (f.le != null) pass = (x) => x !== null && Number(x) <= Number(f.le);
       else if (Array.isArray(f.isin)) {
         const on = new Set(f.isin.map(lit));
-        pass = (x) => x !== null && on.has(String(x));
+        pass = (x) => (x === null ? f.na === true : on.has(String(x)));
       } else if (Array.isArray(f.not_in)) {
         const off = new Set(f.not_in.map(lit));
         pass = (x) => x === null || !off.has(String(x));
-      } else throw valueError(`filter on '${name}': no op`);
+      } else if (f.isna === true) pass = (x) => x === null;
+      else if (f.notna === true) pass = (x) => x !== null;
+      else throw valueError(`filter on '${name}': no op`);
       for (let i = 0; i < n; i++) if (m[i] && !pass(v[i])) m[i] = 0;
     }
     const sh = p.shape;
@@ -2292,14 +2294,18 @@ export class MockBackend implements Backend {
   }
 
   /** sclab dev75 `_filter_controls`: a control per filtered column (isin / not_in: its values to pick, null above 100;
-   *  between / ge / le: its range). */
+   *  between / ge / le: its range; isna / notna: nothing; dev111: an isin's `na`). */
   private keepDropColumns(filters: Record<string, Record<string, unknown>> | null, defaults: Record<string, Record<string, unknown>>): KeepDropColumn[] {
     const obs = (this.obsFrame ??= mockObs());
     const out: KeepDropColumn[] = [];
     for (const [column, f] of Object.entries(filters ?? {})) {
-      const op = (['between', 'isin', 'not_in', 'ge', 'le'] as const).find((o) => o in (f ?? {}));
+      const op = (['between', 'isin', 'not_in', 'ge', 'le', 'isna', 'notna'] as const).find((o) => o in (f ?? {}));
       if (!op) continue;
-      const c: KeepDropColumn = { column, op, value: f[op], default: defaults[column]?.[op] ?? null };
+      const c: KeepDropColumn = { column, op, value: f[op], default: defaults[column]?.[op] ?? null, ...(op === 'isin' && f.na === true && { na: true }) };
+      if (op === 'isna' || op === 'notna') {
+        out.push(c);
+        continue;
+      }
       const emb = parseEmbedColumn(column);
       const col = obs.cols.find((x) => x.name === column);
       if (emb) {

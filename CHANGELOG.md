@@ -24,6 +24,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Changed
 - Plot legends: the NA row highlights and selects the cells without a value, like a category row.
+- NA picks are written as filters: History reads `leiden = NA` (Keep / Drop slots: `leiden is NA`) and the code uses `.isna()`, where both had a cell mask.
 - Plot tab: Basis comes before Dimensions, and 3D shows only for embeddings with 3 or more components.
 - Embeddings with 3 or more components, PCA included, open in 3D, in the app, the viewer and embeds. The app keeps your 2D pick per basis; links and saved views keep their own dimensions, and an embed's `dims` wins.
 - Uses sclab 0.5.0.dev111; kernel backends need that version or newer.

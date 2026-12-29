@@ -780,7 +780,9 @@ function maskLines(sel: Record<string, unknown>): string[] {
   for (const [col, f] of Object.entries((sel.filters ?? {}) as Record<string, Record<string, unknown>>)) {
     const o = `adata.obs[${pyStr(col)}]`;
     if ('between' in f) terms.push(`${o}.between(${(f.between as unknown[]).map(lit).join(', ')})`);
-    else if ('isin' in f) terms.push(`${o}.isin(${lit(f.isin)})`);
+    else if ('isin' in f) terms.push(`${o}.isin(${lit(f.isin)})${f.na ? ` | ${o}.isna()` : ''}`);
+    else if ('isna' in f) terms.push(`${o}.isna()`);
+    else if ('notna' in f) terms.push(`${o}.notna()`);
     else if ('not_in' in f) terms.push(`~${o}.isin(${lit(f.not_in)})`);
     else if ('ge' in f) terms.push(`${o} >= ${lit(f.ge)}`);
     else if ('le' in f) terms.push(`${o} <= ${lit(f.le)}`);

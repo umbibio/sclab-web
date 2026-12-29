@@ -3,7 +3,9 @@
      monospace and the test muted ("is one of", "is not", "between", "at least", "at most"), then the Select tab's
      controls: chips of its values (a bool column: True | False), the range slider with two number fields (between) or one
      handle and one field (at least, at most); the column's precision, tabular figures. A column of more than 100 values:
-     its value read-only ("s1, s2, s3 +12", the full list in the tooltip) and "Too many values to edit here". An edit goes
+     its value read-only ("s1, s2, s3 +12", the full list in the tooltip) and "Too many values to edit here". "is NA" and
+     "is not NA" have nothing to edit; an "is one of" that selects the missing values too says "or NA" after its control,
+     and an edit keeps that. An edit goes
      to the step's values as the whole `filters` (steps.setValue: panel_state after 200 ms, which keeps it and counts
      again); Reset (when a value differs from the workflow's) sends `unset: ["filters"]`. -->
 <script lang="ts">
@@ -93,7 +95,9 @@
         <span class="op">{KD.ops[c.op]}</span>
         {#if cols.length === 1 && i === 0 && edited}{@render resetBtn()}{/if}
       </div>
-      {#if kind === 'chips'}
+      {#if kind === 'none'}
+        <!-- the test says it all -->
+      {:else if kind === 'chips'}
         <div class="chips" role="group" aria-label="{c.column} values">
           {#each c.options ?? [] as o, k (k)}
             {@const on = Array.isArray(v) && v.some((x) => same(x, o))}
@@ -149,6 +153,7 @@
           <p class="cap note">{KD.tooMany}</p>
         {/if}
       {/if}
+      {#if c.na}<p class="cap note">{KD.orNa}</p>{/if}
     </div>
   {/each}
 </div>

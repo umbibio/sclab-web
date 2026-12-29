@@ -981,9 +981,12 @@ export interface WorkflowInfo {
  *  goes back as step.panel_state `{filters: {<every column>: {op: value}}}` with the slot; `unset: ["filters"]` resets. */
 export interface KeepDropColumn {
   column: string;
-  op: 'isin' | 'not_in' | 'between' | 'ge' | 'le';
-  /** the current value: the values (isin, not_in), [lo, hi] (between) or the bound (ge, le) */
+  op: 'isin' | 'not_in' | 'between' | 'ge' | 'le' | 'isna' | 'notna';
+  /** the current value: the values (isin, not_in), [lo, hi] (between), the bound (ge, le) or true (isna, notna:
+   *  nothing to edit) */
   value: unknown;
+  /** an isin that selects the missing values too (absent otherwise): an edit sends it back, or sclab drops it */
+  na?: boolean;
   /** the slot's (the workflow's), null if it has none */
   default: unknown;
   /** isin / not_in: the column's values to pick from ([true, false] for a bool column); null: more than 100 (no
