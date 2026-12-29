@@ -12,10 +12,12 @@ export const PERIODIC_TITLE = 'Periodic genes';
 export const PE_TEXT = {
   catalogRow: 'Needs a periodic pseudotime',
   bins: 'Bins',
+  noTime: 'No periodic time yet',
   harmonics: 'Harmonics',
   layer: 'Layer',
   errBins: 'Use a whole number from 4 to 100',
   errHarmonics: (max: number) => `Use a whole number from 1 to ${max}`,
+  errOneHarmonic: (bins: number) => `Use 1 · ${bins} ${bins === 1 ? 'bin allows' : 'bins allow'} 1 harmonic`,
   binsHint: (bins: number, smallest: number) => `${bins} bins · ${smallest.toLocaleString('en-US')} cells in the smallest`,
   binsUnder: (under: number, bins: number) => `${under} of ${bins} bins under 30 cells · left out`,
   firstHarmonic: "Peak time is the first harmonic's",
@@ -40,10 +42,15 @@ const num = (raw: unknown): number => (typeof raw === 'number' ? raw : typeof ra
 const whole = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
 
 export const binsError = (raw: unknown): string => (whole(num(raw), 4, 100) ? '' : PE_TEXT.errBins);
+
+/** The Harmonics field's error: the top follows Bins; with one value left it says so (Bins not a number up to 100:
+ *  the top of the widest range). */
 export function harmonicsError(raw: unknown, bins: unknown): string {
   const b = num(bins);
-  const max = whole(b, 4, 100) ? maxHarmonics(b) : 1;
-  return whole(num(raw), 1, max) ? '' : PE_TEXT.errHarmonics(max);
+  const known = whole(b, 1, 100);
+  const max = known ? Math.max(1, maxHarmonics(b)) : maxHarmonics(100);
+  if (whole(num(raw), 1, max)) return '';
+  return max === 1 ? PE_TEXT.errOneHarmonic(b) : PE_TEXT.errHarmonics(max);
 }
 
 /** A typed field's value for the step: the number it reads as, else the text (the panel then says "Check <field>"). */

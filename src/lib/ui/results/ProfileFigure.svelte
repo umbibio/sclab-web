@@ -22,12 +22,14 @@
     return t && at >= 0 && t.rows.length ? String(t.rows[0][at]) : null;
   });
   let fetched = $state<string | null>(null);
-  const gene = $derived(view?.gene ?? first ?? fetched);
+  /** the Periodic list of a run that found none: no gene to draw, not one picked or listed before */
+  const none = $derived(info.periodic?.n_periodic === 0 && view?.group === 'periodic');
+  const gene = $derived(none ? null : (view?.gene ?? first ?? fetched));
 
   // a plot tab opened on its own has no table behind it: ask for the first row
   $effect(() => {
     void results.gen;
-    if (view?.gene || first || !view || steps.busy) return;
+    if (none || view?.gene || first || !view || steps.busy) return;
     let live = true;
     results.table(info, view, { offset: 0, limit: 1 }).then(
       (t) => {
@@ -96,7 +98,9 @@
 <div class="pf" data-profile={shown?.gene ?? ''}>
   <div class="cap1" title={shown ? geneLabels.tip(shown.gene) : undefined}>{caption}</div>
   <div class="area" bind:clientWidth={w} bind:clientHeight={h}>
-    {#if error}
+    {#if none}
+      <p class="empty">{PE_TEXT.none(Number(info.params.alpha))}</p>
+    {:else if error}
       <p class="err">{error}</p>
     {:else if plot}
       <svg width={w} height={h} role="img" aria-label="{PE_TEXT.profile} · {caption}">
@@ -164,6 +168,10 @@
   }
   .note {
     flex: 0 0 auto;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  .empty {
     color: var(--sc-muted);
     font-size: var(--sc-fs-sm);
   }

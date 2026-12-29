@@ -73,6 +73,12 @@ const text = (h) =>
 // ================================================================ the pure parts
 eq([binsError(10), binsError(3), binsError(101), binsError(4.5), binsError('abc')], ['', PE_TEXT.errBins, PE_TEXT.errBins, PE_TEXT.errBins, PE_TEXT.errBins], 'Bins: a whole number from 4 to 100');
 eq([harmonicsError(4, 10), harmonicsError(5, 10), harmonicsError(0, 10)], ['', 'Use a whole number from 1 to 4', 'Use a whole number from 1 to 4'], "Harmonics' top follows Bins");
+eq(
+  [harmonicsError(2, 5), harmonicsError(2, 3), harmonicsError(1, 3), harmonicsError(2, 1)],
+  ['Use 1 · 5 bins allow 1 harmonic', 'Use 1 · 3 bins allow 1 harmonic', '', 'Use 1 · 1 bin allows 1 harmonic'],
+  'one value left: it says so',
+);
+eq([harmonicsError(2, 'abc'), harmonicsError(0, 200)], ['', 'Use a whole number from 1 to 49'], 'no usable Bins: the widest range');
 eq([typed('12'), typed('1,000'), typed('ab')], [12, 1000, 'ab'], 'a typed field');
 const params = { time_key: 'pseudotime', n: 10, alpha: 0.05, n_harmonics: 1, layer: 'counts' };
 eq(historyParams(params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', "History's parameters");
@@ -190,6 +196,12 @@ has(t, 'Use a whole number from 4 to 100', "Bins' error");
 has(t, 'Use a number above 0, up to 1', "Adjusted p's error");
 ok(!t.includes('cells in the smallest'), 'no bins line under an error');
 has(text(fields(panel(), { n_harmonics: 2 })), 'More options · 1 set', 'a changed harmonic counts');
+const allTimes = dataset.summary.times;
+dataset.summary = { ...dataset.summary, times: allTimes.filter((x) => !x.periodic) };
+h = fields(panel());
+const select = h.slice(h.indexOf('<select'), h.indexOf('</select>'));
+ok(/^<select[^>]* disabled/.test(select) && select.includes('No periodic time yet'), 'no periodic time: the Time select is off and says so');
+dataset.summary = { ...dataset.summary, times: allTimes };
 
 // ================================================================ the result
 await results.reload();
@@ -227,6 +239,11 @@ keep();
 t = text(show('compact'));
 has(t, 'No periodic genes at adj. p 0.05 · Show all', 'no genes found');
 ok(!t.includes('No genes at adj. p ≤'), 'not DE’s line');
+results.setGene('periodic_genes', 'SAG1');
+results.setGroup('periodic_genes', 'periodic');
+eq(results.view('periodic_genes').gene, null, 'none periodic: no gene kept');
+h = render(ProfileFigure, { props: { info: results.list[0], size: 'mini' } }).body;
+ok(h.includes('data-profile=""') && text(h).includes('No periodic genes at adj. p 0.05') && !text(h).includes('SAG1'), 'Profile draws none, though rows were listed before');
 listed = info();
 found = GENES;
 await results.reload();
@@ -246,6 +263,11 @@ expandFigure('peaks', 'periodic_genes', 'periodic', null, '', 'inspector');
 eq(plots.label(plots.active), 'Peak times', "Expand: Peak times' tab");
 results.setPeak('periodic_genes', [0.9, 0.1]);
 has(text(render(PeakTimes, { props: { info: results.list[0], size: 'mini' } }).body), '0.90–0.10', "the range's chip");
+eq(results.view('periodic_genes').fig, 'profile', 'Profile is shown');
+for (const size of ['compact', 'full']) {
+  h = show(size);
+  ok(h.includes('data-peak-chip') && text(h).includes('0.90–0.10'), `${size}: the chip over Profile too`);
+}
 calls.length = 0;
 await results.table(results.list[0], results.view('periodic_genes'));
 eq(calls[0][1].peak, [0.9, 0.1], 'the table asks for the range');

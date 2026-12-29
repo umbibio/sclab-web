@@ -43,6 +43,11 @@ cells as at the run (Keep / Drop alone leaves fewer).
 
 A result is listed only for `uns["periodic_genes"]` with `params.method` "cosinor"; one that can't be read is left out.
 
+## The result view
+
+A dragged peak time range keeps its chip (with ×) over Profile as over Peak times, as long as the table is filtered.
+With no periodic genes and Periodic chosen, Profile draws no gene.
+
 ## RPC
 
 | Method | Result |

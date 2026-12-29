@@ -161,9 +161,11 @@ periodic-genes.md.
 | Run off | `Needs a pseudotime · see Guided Pseudotime` · `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · `Needs raw counts · see Layer roles` · `Too many bins for this time range · use fewer bins` (new) · `No bin has 30 cells · use fewer bins` · `Too few bins for 2 harmonics · needs 6, has 5` · `Check Bins` · `Check Adjusted p below` · `Check Harmonics` |
 | settings | `Time` · `Bins` · `Adjusted p below` · `More options · 1 set` · `Harmonics` · `Layer` |
 | a Time option | `pseudotime · periodic` · `pseudotime_2` · `real_time · 24 h · periodic` |
+| Time with no column to choose (off) | `No periodic time yet` (new) · a field that takes any time: `No time yet` (new) |
+| Profile, the Periodic list empty | `No periodic genes at adj. p 0.05` |
 | under Bins (muted; the second amber) | `10 bins · 212 cells in the smallest` · `2 of 10 bins under 30 cells · left out` |
 | under Harmonics above 1 | `Peak time is the first harmonic's` |
-| field errors | `Use a whole number from 4 to 100` · `Use a whole number from 1 to 4` · `Use a number above 0, up to 1` |
+| field errors | `Use a whole number from 4 to 100` · `Use a whole number from 1 to 4` · `Use 1 · 5 bins allow 1 harmonic` (new) · `Use a number above 0, up to 1` |
 | above Run | `Under 5 s` |
 | toast | `Periodic genes · 412 of 18,204 genes` · `Periodic genes · none at adj. p 0.05` |
 | result summary | `412 of 18,204 genes · 10 bins · 1 harmonic · adj. p 0.05 · counts` |
