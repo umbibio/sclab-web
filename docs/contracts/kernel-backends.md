@@ -397,22 +397,27 @@ with that environment's manager. Built in `sclab_web/pkginstall.py` (registered 
   | pip (a venv with pip) | `<python> -m pip install …` | |
   | user (read-only env, pip's user site on) | `<python> -m pip install --user …` | only after "Install for my user" |
 
-- `packages.plan {feature, upgrade?, user?}` → `{ok, packages, kind, route, refusal, reason, command, tool, target:
-  {path, how}, manifest?, project?, user?}`: nothing runs. `command` is the exact command as a shell line (paths under
+- `packages.plan {feature | packages: [requirement], upgrade?, user?}` → `{ok, custom, packages, kind, route, refusal,
+  reason, command, tool, target: {path, how}, manifest?, project?, user?}`: nothing runs. `command` is the exact command as a shell line (paths under
   home as `~/…`), shown and copyable in every case. Refusals: `external` (PEP 668 EXTERNALLY-MANAGED: "This Python is
   managed by the system · use a virtual environment or ask the administrator"), `readonly-user` (site-packages or the
   scripts folder not writable by the server's user, pip's user site on: "The environment is read-only · install into
   your home folder instead" + "Install for my user"), `readonly` ("… · ask the administrator to add it to the image";
-  a venv has no user site), `none` (no manager found: "Can't install from the app · <reason>").
-- `packages.install {feature | packages: [PEP 508], upgrade?, user?}`: the same plan, then the manager as a subprocess
+  a venv has no user site), `none` (no manager found: "Can't install from the app · <reason>"), and for a custom
+  requirement `disabled` (`SCLAB_WEB_NO_CUSTOM_INSTALLS`: "Plugin installs turned off on this server") and
+  `unsupported` (pixi can't tell the name).
+- `packages.install {feature | packages: [requirement], upgrade?, user?}`: the same plan, then the manager as a subprocess
   (argv, never a shell; its own process group; stdin closed; PIP_NO_INPUT, no progress bars, no colour; Jupyter/Hub
   tokens removed from its environment). Each output line is a `log` event of the call (credentials in URLs replaced:
-  `https://***@host`). A requirement that is not PEP 508 (an option, a path, several in one string) fails with
+  `https://***@host`). `packages` holds one custom requirement (plugins.md §8: a name or spec, `git+https:`, an https
+  wheel or archive, a path, `-e` folder); anything else (another option, several, `http:`) fails with
   `BadRequirement` before anything runs. Exit code ≠ 0: `InstallFailed` with the manager's last error line. Timeouts:
   30 min in all, 10 min without output. Cancel = the kernel's interrupt (KernelBackend.cancelInstall, only while the
   install is the call the kernel runs): SIGTERM then SIGKILL to the manager's process group, `Cancelled`.
 - After an install: a user install's site folder is added to `sys.path`; for a feature, the session is rebuilt
-  (`rpc.packages_installed`) so step options flip from "not installed"; the app reads `packages.list` again.
+  (`rpc.packages_installed`) so step options flip from "not installed"; the app reads `packages.list` again. For a
+  custom requirement the plugins are reloaded (`plugins.reload`, plugins.md §8), which rebuilds the steps too; the
+  result adds `custom: true`, `dist` and `reload`.
   `{installed, version, changed: {dist: version}, restart: [dist]}`: `restart` lists changed distributions whose
   modules the kernel had imported already: "Installed · restart the kernel to use it" + Restart kernel.
 - Restart kernel asks first: no dataset → Restart; a source the kernel can read again (a server file, a URL, S3 while

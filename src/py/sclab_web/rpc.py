@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import gc
 import json
 import os
@@ -75,6 +76,8 @@ class State:
         self.active: str | None = None  # its id in ``datasets`` (None: no dataset open)
         self.datasets: dict[str, Live] = {}
         self.seq = 0
+        # what is running now ("step", "install"): plugins.reload waits for none of it
+        self.running: list[str] = []
         # ids differ across processes (a restarted kernel never reuses an id the app still holds)
         self.tag = uuid.uuid4().hex[:6]
 
@@ -109,6 +112,29 @@ def method(name: str):
 def set_progress(fn) -> None:
     """The host's progress hook (see State.progress)."""
     S.progress = fn
+
+
+class Busy(RuntimeError):
+    """plugins.reload while a step or an install runs."""
+
+
+@contextlib.contextmanager
+def running(what: str):
+    """A step (``"step"``) or a package install (``"install"``) runs: plugins.reload refuses meanwhile."""
+    S.running.append(what)
+    try:
+        yield
+    finally:
+        S.running.remove(what)
+
+
+def _a_step(fn):
+    @functools.wraps(fn)
+    def handler(*a, **kw):
+        with running("step"):
+            return fn(*a, **kw)
+
+    return handler
 
 
 def _new_session(adata, workflow=None, lazy: bool = False):
@@ -487,7 +513,13 @@ def env_info():
         pyo = pyodide.__version__
     except ImportError:
         pyo = None
+    kernel = {}
+    if S.environment == "kernel":
+        from . import pkginstall
+
+        kernel = {"custom_installs": pkginstall.custom_installs_allowed()}
     return {
+        **kernel,
         "sclab": sclab.__version__,
         "python": sys.version.split()[0],
         "pyodide": pyo,
@@ -2018,6 +2050,110 @@ def workflow_forget(name: str):
     return {"name": name}
 
 
+# ---------------------------------------------------------------- plugins: load them again (kernel only)
+
+
+class KernelOnly(RuntimeError):
+    pass
+
+
+@method("plugins.reload")
+def plugins_reload():
+    """Load the plugins again without restarting the kernel (docs/contracts/plugins.md): see reload_plugins. Busy while
+    a step or an install runs."""
+    if S.environment != "kernel":
+        raise KernelOnly("Reload plugins · kernel only")
+    if S.running:
+        raise Busy("Unavailable while a step runs" if "step" in S.running else "Waiting for the install")
+    return reload_plugins()
+
+
+def reload_plugins() -> dict:
+    """Unload and load the plugins (sclab_web.plugins.reload), then give every dataset in memory their new steps.
+    ``{plugins, n_plugins, n_steps, n_failed, failed: [{name, package, error}], steps_added, steps_removed,
+    steps_changed, readers}``: ``plugins`` and ``readers`` as env.info's."""
+    from sclab.workflows import builtin
+
+    from . import plugins
+
+    def plugin_workflows() -> dict:
+        return {k: wf.to_toml() for k, wf in builtin().items() if wf.plugin}
+
+    sessions = list({id(s): s for s in [S.session, *(slot.session for slot in S.datasets.values())] if s is not None}.values())
+    workflows = plugin_workflows()
+    removed, changes = plugins.reload()
+    new = plugin_workflows()
+    for session in sessions:
+        _rebuild_steps(session, removed)
+        # an open dataset on a plugin's workflow takes its new version
+        if session.workflow is not None:
+            toml = session.workflow.to_toml()
+            key = next((k for k, t in workflows.items() if t == toml), None)
+            if key in new and new[key] != toml:
+                try:
+                    session.set_workflow(key)
+                except ValueError:  # it has errors here: the one set stays
+                    traceback.print_exc(file=sys.stderr)
+    infos = plugins.info()
+    failed = [{k: p[k] for k in ("name", "package", "error")} for p in infos if p["error"]]
+    return {
+        "plugins": infos,
+        "n_plugins": len(infos),
+        "n_steps": sum(len(p["steps"]) for p in infos),
+        "n_failed": len(failed),
+        "failed": failed,
+        **changes,
+        "readers": _readers(),
+    }
+
+
+def _rebuild_steps(session, removed: list) -> None:
+    """``session``'s steps after a plugin reload: those of the ``removed`` classes dropped (and unsubscribed from the
+    broker), the plugins' built anew, the others kept (unavailable ones are checked again); data and History stay."""
+    from sclab.dataset.processor.step import BasicProcessorStep
+    from sclab.methods import registered_steps
+
+    from . import plugins
+
+    processor, broker = session.processor, session.broker
+    steps = processor.steps
+    old_names = set()
+    for description, step in list(steps.items()):
+        built = getattr(step, "step", None)  # an unavailable step holds its class
+        cls = built if isinstance(built, type) else type(step)
+        if cls not in removed:
+            continue
+        old_names.add(step.name)
+        del steps[description]
+        for event, callback in getattr(step, "subscriptions", {}).items():
+            broker.unsubscribe(event, callback)
+        if step in broker.clients:
+            broker.clients.remove(step)
+    wf = session.workflow
+    if wf is not None:  # the values kept for a further slot of a removed step
+        for sid, slot in zip(wf.ids(), wf.steps):
+            if slot.step in old_names:
+                session._slot_values.pop(sid, None)
+    mine = plugins.classes()
+    registry = registered_steps(load=False)
+    new = {
+        category: found
+        for category, methods in registry.items()
+        if (found := [m for m in methods if m in mine and m.description not in steps])
+    }
+    if new:
+        processor.add_steps(new)
+    session.refresh()  # a package a step misses may be installed now
+    # a new session's order: the built-in edits, sclab's registry, then the steps sclab-web adds
+    registered = [m.description for methods in registry.values() for m in methods]
+    head = [d for d in steps if isinstance(steps[d], BasicProcessorStep)]
+    middle = [d for d in registered if d in steps]
+    order = [*head, *middle, *(d for d in steps if d not in head and d not in middle)]
+    ordered = {d: steps[d] for d in order}
+    steps.clear()
+    steps.update(ordered)
+
+
 @method("packages.offer")
 def packages_offer(optional: dict, core: list | None = None, lock: dict | None = None):
     """The host tells which features it can install (manifest.json ``optional``), and for
@@ -2753,6 +2889,7 @@ def _plugin_format_label(reader: dict, suffix: str) -> str:
 
 
 @method("step.run")
+@_a_step
 def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_filters: dict | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary, the
     history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always; None if the
@@ -2914,6 +3051,7 @@ _ACTION_PROGRESS = {("guided_pseudotime", "preview_order"): "Fitting path"}  # P
 
 
 @method("step.action")
+@_a_step
 def step_action(step: str, action: str, params: dict | None = None):
     """A step's action button. While view only, sclab refuses dropping cells (ValueError). A preview (Guided
     Pseudotime's preview_order, preview_fits) or a plot-only action records no history: ``entry`` is None. ``plot``:
@@ -3142,6 +3280,7 @@ def selection_count(filters: dict | None = None, shape: dict | None = None, mask
 
 
 @method("session.replay")
+@_a_step
 def session_replay(entries: list):
     """Apply recorded history entries to the open dataset, after a reopen or a restore point.
     ``entries``: the whole history, or only the entries still to apply. Failed and cancelled

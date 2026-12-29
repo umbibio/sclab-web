@@ -10,13 +10,16 @@
 // type (env.info readers.labels), staged into MEMFS as the worker does, inspected and opened in full. Synthetic data only.
 //
 //   node scripts/smoke-plugins.mjs
+//
+// SCLAB_PYODIDE_DIR: another bundle than public/pyodide/, e.g. one built with --extra-wheel: each extra wheel is then
+// checked as a plugin found and loaded.
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rpcReply } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const base = join(root, 'public/pyodide') + '/';
+const base = resolve(process.env.SCLAB_PYODIDE_DIR ?? join(root, 'public/pyodide')) + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
 const check = (ok, what) => {
   if (!ok) throw new Error(`FAILED: ${what}`);
@@ -162,7 +165,14 @@ check(JSON.stringify(byName.wasmplug.steps.slice(0, 2)) === JSON.stringify([{ na
 check(env.readers?.table.includes('.uppertab') && env.readers.table.includes('.csv') && env.readers.adata.includes('.h5ad'), "env.info readers: sclab's and the plugin's table type");
 check(env.readers.adata.at(-1) === '.fakecsv' && JSON.stringify(env.readers.labels) === JSON.stringify({ '.fakecsv': 'Fake CSV .fakecsv · wasm-plug' }), "env.info readers: the plugin's dataset type, named");
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
-check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
+const extra = manifest.extra_wheels ?? [];
+for (const w of extra) {
+  const p = env.plugins.find((q) => q.package?.toLowerCase().replace(/[-_.]+/g, '-') === w.name);
+  check(p && p.error === null && p.version === w.version && p.steps.length > 0, `the extra wheel ${w.file_name}: a plugin, loaded (${p?.steps.map((s) => s.title).join(', ')})`);
+}
+check((await call('packages.list')).plugins.length === 2 + extra.length, 'packages.list lists them');
+const browserReload = JSON.parse(await rpcReply(py, 'plugins.reload', {}));
+check(!browserReload.ok && browserReload.error.type === 'KernelOnly' && env.custom_installs === undefined, 'plugins.reload in the browser: kernel only');
 
 py.runPython(`
 import anndata as ad, numpy as np, pandas as pd

@@ -1414,7 +1414,10 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
   if (method === 'plot.coords' || method === 'plot.color' || method === 'plot.keep_mask' || method === 'result.dotplot' || method === 'pseudotime.fit_dots' || method === 'genes.by_group' || method === 'genes.trend' || method === 'debug.umap_grid' || method === 'viewer.temp_score') return withBuffers(method, params);
-  if (method === 'packages.install') return installFeature(id, params.feature);
+  if (method === 'packages.install') {
+    if (!params.feature) throw { type: 'Unsupported', message: 'Custom installs · kernel only' } satisfies BackendErrorInfo;
+    return installFeature(id, params.feature);
+  }
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir, params.meta, params.place));
   if (method === 'snapshot.restore') {

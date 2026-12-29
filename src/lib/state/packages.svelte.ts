@@ -86,6 +86,8 @@ export function refusalText(r: InstallRefusal, reason?: string | null): string {
       return 'The environment is read-only · install into your home folder instead';
     case 'readonly':
       return 'The environment is read-only · ask the administrator to add it to the image';
+    case 'disabled':
+      return 'Plugin installs turned off on this server';
     default:
       return `Can't install from the app${reason ? ` · ${reason}` : ''}`;
   }

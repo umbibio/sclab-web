@@ -359,6 +359,8 @@ export interface EnvInfo {
    *  mtx folders; `table`: obs/var tables, what a File param's "table" accepts); absent or null: an older sclab.
    *  `labels` (sclab dev77): each plugin dataset type's name, "Loom .loom · sclab_loom" (the size check's Format) */
   readers?: { adata: string[]; table: string[]; labels?: Record<string, string> } | null;
+  /** kernel backend: false when the server's admin turned custom installs off (SCLAB_WEB_NO_CUSTOM_INSTALLS) */
+  custom_installs?: boolean;
 }
 
 /** A plugin: a distribution whose `sclab_web.plugins` entry point registers steps with sclab (sclab_web.plugins). */
@@ -375,6 +377,47 @@ export interface PluginInfo {
   /** the pip names its steps miss (a step unavailable for a missing package; packages.list checks on every call, env.info
    *  at boot): Settings → Packages lists them with the command to install. Absent: none, or an older sclab-web */
   needs?: string[];
+  /** installed with `pip install -e` (a folder its author edits); absent: an older sclab-web */
+  editable?: boolean;
+}
+
+/** A plugin's step as plugins.reload names it: `description` is its key in History, `plugin` the entry point's name. */
+export interface PluginStepRef {
+  name: string;
+  title: string;
+  category: string;
+  description: string;
+  plugin: string;
+  package: string | null;
+}
+
+/** plugins.reload's answer (kernel). */
+export interface PluginReload {
+  /** as env.info's `plugins` */
+  plugins: PluginInfo[];
+  n_plugins: number;
+  /** the steps of all plugins */
+  n_steps: number;
+  n_failed: number;
+  failed: { name: string; package: string | null; error: string }[];
+  steps_added: PluginStepRef[];
+  steps_removed: PluginStepRef[];
+  /** still there, with another schema, version or source */
+  steps_changed: PluginStepRef[];
+  /** as env.info's */
+  readers: EnvInfo['readers'];
+}
+
+/** What a custom install installed. `entry_points` []: no plugin in it. */
+export interface InstalledDist {
+  name: string;
+  version: string;
+  editable: boolean;
+  /** its `sclab_web.plugins` entry points */
+  entry_points: string[];
+  steps: number;
+  /** why its plugin failed to load, else null */
+  error: string | null;
 }
 
 export interface PackageVersion {
@@ -399,12 +442,19 @@ export interface PackageFeature {
 }
 
 /** Why an install into a kernel's environment can't run from the app (sclab_web.pkginstall): a system Python (PEP 668),
- *  an environment this user can't write (with, or without, pip's user site as the way out), no manager found. */
-export type InstallRefusal = 'external' | 'readonly' | 'readonly-user' | 'none';
+ *  an environment this user can't write (with, or without, pip's user site as the way out), no manager found; custom
+ *  installs turned off by the admin ('disabled'), a form pixi can't install ('unsupported', see `reason`). */
+export type InstallRefusal = 'external' | 'readonly' | 'readonly-user' | 'none' | 'disabled' | 'unsupported';
+
+/** packages.plan / packages.install: one of sclab's features, or (kernel only) one requirement of the user's: a PEP 508
+ *  spec, a git+https:// URL, a wheel or source archive https URL, or a local path (`-e ./folder`: editable). */
+export type InstallParams = { upgrade?: boolean; user?: boolean } & ({ feature: string; packages?: never } | { packages: [string]; feature?: never });
 
 /** packages.plan (kernel): the command an install runs, where it installs, or why it can't. */
 export interface InstallPlan {
   feature: string | null;
+  /** a requirement the user typed (not one of sclab's features): the confirm warns */
+  custom?: boolean;
   /** can run (Install); false: `refusal` says why, `command` is still the one to copy */
   ok: boolean;
   /** PEP 508 requirements it installs */
@@ -414,7 +464,7 @@ export interface InstallPlan {
   /** what runs: the manager, or 'user' (pip --user); null when refused */
   route: 'uv' | 'conda' | 'pixi' | 'pip' | 'user' | null;
   refusal: InstallRefusal | null;
-  /** the manager detection's reason (kind 'none') */
+  /** the manager detection's reason (kind 'none'); why, for 'disabled' and 'unsupported' */
   reason?: string | null;
   /** the exact command, as a shell line to copy ("uv pip install --python ~/.venv/bin/python scrublet") */
   command: string;
@@ -431,9 +481,15 @@ export interface InstallPlan {
 
 /** packages.install's answer. The Pyodide worker answers `{feature, installed}` only. */
 export interface InstallResult {
-  feature: string;
+  /** null: a custom install */
+  feature: string | null;
   installed: true;
-  /** kernel: the feature's own package's version now */
+  custom?: boolean;
+  /** custom: the installed distribution; null when it can't be told which one it was */
+  dist?: InstalledDist | null;
+  /** custom: the plugin reload after the install; null when the reload itself failed */
+  reload?: PluginReload | null;
+  /** kernel: the feature's own package's (custom: the distribution's) version now */
   version?: string | null;
   packages?: string[];
   route?: InstallPlan['route'];
@@ -2214,10 +2270,13 @@ export interface Methods {
   /** Download and load a feature's packages (progress events "Installing <feature>"), then
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
-  'packages.install': { params: { feature: string; upgrade?: boolean; user?: boolean }; result: InstallResult };
+  'packages.install': { params: InstallParams; result: InstallResult };
   /** Kernel only: what packages.install with the same params would run in the kernel's environment, or why it can't
    *  (nothing runs). Fails with BadRequirement for a feature the app doesn't install. */
-  'packages.plan': { params: { feature: string; upgrade?: boolean; user?: boolean }; result: InstallPlan };
+  'packages.plan': { params: InstallParams; result: InstallPlan };
+  /** Kernel only: load the plugins again without restarting the kernel (docs/contracts/plugins.md). Fails with type
+   *  'Busy' while a step or an install runs; in the browser 'KernelOnly'. Call steps.list again. */
+  'plugins.reload': { params: Record<string, never>; result: PluginReload };
   /** The bundle for Settings: versions, the core packages and every on-demand feature with its install state. Works
    *  without a dataset (`used_by` is then sclab's per-feature step list or a fallback). */
   'packages.list': { params: Record<string, never>; result: PackageList };
