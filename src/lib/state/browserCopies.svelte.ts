@@ -29,6 +29,8 @@ class BrowserCopies {
   read: () => Promise<StoredCopies> = () => runtime.backend.storedCopies?.() ?? listStoredCopies();
   /** the connected folder was read with the last refresh (its copies are in `copies`) */
   folderRead = $state(false);
+  /** the folder whose copies the last refresh read ('' none): its entries are keyed by it */
+  folderKey = '';
 
   async refresh(): Promise<void> {
     const seq = ++this.seq;
@@ -36,11 +38,16 @@ class BrowserCopies {
       // browser storage's copies, then the folder's (storage/folderCopies.ts; none while it can't be read)
       const own = await this.read();
       const read = storagePlace.granted;
-      const folder = await storagePlace.folderCopies();
+      const key = storagePlace.key;
+      const read_ = await storagePlace.folderCopies();
+      // the folder changed while it was read (Stop using, another folder): its copies are no longer listed
+      const same = storagePlace.key === key;
+      const folder = same ? read_ : [];
       // both places may hold a copy of one id (a copy, a move that found one there): each is listed with its place
       const data: StoredCopies = { ...own, copies: [...folder, ...own.copies].sort((a, b) => b.saved_at.localeCompare(a.saved_at)) };
-      this.folderRead = read && storagePlace.granted;
       if (seq !== this.seq) return;
+      this.folderRead = read && same && storagePlace.granted;
+      this.folderKey = storagePlace.key;
       this.data = data;
       this.error = null;
     } catch (e) {

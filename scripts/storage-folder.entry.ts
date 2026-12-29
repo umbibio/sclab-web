@@ -33,3 +33,4 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { files, browserLibFiles } from '../src/lib/state/files.svelte';
 export { PyodideBackend } from '../src/lib/backend/pyodide/client';
 export { default as StorageSection } from '../src/lib/ui/settings/StorageSection.svelte';
+export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';

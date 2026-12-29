@@ -19,6 +19,9 @@
 //      strip (dataset counts, files, restore points), the Storage tab and the Start page wording, sizes in B.
 //   9. the re-review's fixes: a move waiting for a save (its strip, Stop cancels it), no move while a step runs, a
 //      worker crash freeing the lock, a same-looking save checked byte for byte, Settings' browser files.
+//  10. the browser re-check's fixes: Stop using with the data moved first (no folder rows, also when stopped during a
+//      read), where each copy is on the Datasets rows and header, Size and Source of folder copies and dropped files,
+//      "Files not moved", the files-only dialog.
 //
 //   node scripts/test-storage-folder.mjs
 import { mkdtempSync } from 'node:fs';
@@ -953,7 +956,7 @@ eq(dp.placeOf(stepRow).move.block, 'Wait for the running step', "the Storage tab
 dp.show(stepRow.id, 'storage');
 h = html(DatasetView);
 ok(/<button[^>]*data-dsv-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'Move to folder off with the tooltip');
-sp.moveAsk = { count: 1, bytes: 110 };
+sp.moveAsk = { n: 1, bytes: 110 };
 h = html(PlaceDialogs);
 ok(/data-place-copy[^>]*disabled[^>]*title="Wait for the running step"/.test(h) && /data-place-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'the first-time dialog: Copy and Move off with the tooltip');
 sp.answerMove('move');
@@ -1043,6 +1046,83 @@ eq(listed, [{ place: 'browser' }, {}], "Settings lists browser storage's library
 eq(sp.active, 'folder', '(the folder active)');
 ok(text(html(StorageSection)).includes('Browser files'), 'Settings renders its line');
 section('Settings: browser files');
+
+// ---------------------------------------------------------------- 10. the browser re-check's fixes
+const { DatasetsPage } = U;
+const rowsIn = (place) => dp.rows.filter((r) => (r.e.copy?.place ?? 'browser') === place && r.e.copy);
+
+// the dialog with only files; a move where only files fail
+eq(T.moveBody(0, '28 B'), 'Files · 28 B', 'the dialog, only files: "Files · 28 B"');
+await put(opfsDs3, 'ds-fo-d1.h5ad', bytes(50, 90));
+await writeRecord(opfsDs3, makeRecord('ds-fo-d1', meta('fo'), 90, new Date(Date.UTC(2026, 11, 28))));
+await opfsLib3.add({ data: new Blob(['a,b\n1,2\n']), name: 'only-file.csv', kind: 'table' });
+failWrite = (p) => (p.includes('home/fixes/') && p.includes('only-file') ? 'QuotaExceededError' : null);
+eq(await sp.moveAll('folder', 'move'), false, 'a file not written');
+failWrite = () => null;
+eq(sp.failure?.text, 'Files not moved · the disk is full', 'the datasets moved, a file not: "Files not moved · <reason>"');
+ok((await fold3('ds-fo-d1')) && !opfsDs3.kids.has('ds-fo-d1.h5ad'), 'its dataset moved');
+await sp.failure.retry();
+eq(sp.failure, null, 'Retry: the file moves');
+section('files not moved; the files-only dialog');
+
+// where each copy is: the rows and the header; a folder copy's and a dropped file's Storage tab
+await dp.refresh();
+const fRow2 = rowsIn('folder').find((r) => !r.e.copy.adopted && r.status === 'stored' && !r.e.bytes);
+const bRow2 = rowsIn('browser').find((r) => r.placeNote);
+ok(fRow2 && bRow2, 'rows in both places');
+dp.back();
+h = html(DatasetsPage);
+ok(new RegExp(`data-dsp-row="${fRow2.id}"[\\s\\S]*?data-dsp-place[^>]*>[^<]*in fixes<`).test(h) && new RegExp(`data-dsp-row="${bRow2.id}"[\\s\\S]*?data-dsp-place[^>]*>[^<]*in this browser<`).test(h), 'the Datasets rows: "· in fixes", "· in this browser"');
+dp.show(fRow2.id, 'storage');
+h = html(DatasetView);
+ok(/data-dsv-place[^>]*>in fixes</.test(h), 'the detail header: "in fixes"');
+const sizeOf = (row) => dp.storageRows(row).find((x) => x.label === 'Size');
+eq(sizeOf(fRow2).value, placeSize(fRow2.e.copy.bytes), "a folder copy not loaded: Size is its file's size");
+const hand = rowsIn('folder').find((r) => r.e.copy.adopted);
+ok(hand, 'a dropped file listed');
+eq([dp.storageRows(hand).find((x) => x.label === 'Source').value, sizeOf(hand).value], [hand.src || 'Added to the folder by hand', placeSize(hand.e.copy.bytes)], 'a dropped file: Source "Added to the folder by hand", its size');
+ok(!hand.src, '(a dropped file has no source of its own)');
+section('where each copy is; Size and Source');
+
+// Stop using with "Move its data to this browser first": the folder's entries leave the list
+const followed = records.list.find((e) => e.copy?.id === 'ds-fo-d1' && e.copy.place === 'folder');
+ok(followed, 'an entry of a folder copy');
+sp.stopAsk = { moveFirst: true, block: '' };
+await sp.confirmStop();
+eq([sp.active, sp.saved, sp.key], ['browser', null, ''], 'stopped using the folder');
+await dp.refresh();
+eq(rowsIn('folder').map((r) => r.name), [], 'no folder rows (moved data and dropped files alike)');
+eq(records.list.filter((e) => e.copy?.id === 'ds-fo-d1').map((e) => [e.id, e.copy.place ?? 'browser']), [[followed.id, 'browser']], 'the moved entry followed its data (one entry, in this browser)');
+ok(!records.list.some((e) => e.copy?.place === 'folder' && !e.copy.folder), 'no folder entry without its folder');
+// one stored by an older build without its folder's key: not listed either
+records.list = [...records.list, { ...followed, id: 'ghost-1', copy: { ...followed.copy, place: 'folder', folder: '' } }];
+ok(!dp.rows.some((r) => r.id === 'ghost-1'), 'an old folder entry without a key: not listed');
+records.list = records.list.filter((e) => e.id !== 'ghost-1');
+section('Stop using, the data moved first: no folder rows');
+
+// Stop using while the folder is being read: what was read isn't listed
+globalThis.__sclabPickFolder = async () => pickedF;
+globalThis.__sclabFolderAccess = 'granted';
+await sp.choose();
+if (sp.moveAsk) sp.answerMove('not-now');
+eq(sp.active, 'folder', 'the folder chosen again');
+await dp.refresh();
+ok(rowsIn('folder').length > 0, 'its leftovers listed');
+const realFolderCopies = sp.folderCopies;
+let once = true;
+sp.folderCopies = async function () {
+  const c = await realFolderCopies.call(sp);
+  if (once) {
+    once = false;
+    await sp.useBrowser();
+  }
+  return c;
+};
+await dp.refresh();
+sp.folderCopies = realFolderCopies;
+await dp.refresh();
+eq([sp.key, rowsIn('folder').length, records.list.filter((e) => e.copy?.place === 'folder' && !e.copy.folder).length], ['', 0, 0], 'stopped during a read: no folder rows, no entry without a key');
+section('Stop using during a read');
 
 // ---------------------------------------------------------------- 7. never outside sclab/
 

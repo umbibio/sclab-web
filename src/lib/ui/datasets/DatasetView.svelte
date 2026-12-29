@@ -72,6 +72,7 @@
     <div class="title-row">
       <input bind:this={nameEl} class="field name" data-sc="field" type="text" name="dataset-name" aria-label={T.name} spellcheck="false" autocomplete="off" value={row.name} onchange={commitName} title={row.name} />
       {@render statusTagsOf()}
+      {#if row.placeNote}<span class="tag tag-muted" data-dsv-place>{row.placeNote}</span>{/if}
       {#if row.placeTag}
         <span class="tag" class:tag-warn={row.placeTag !== PLACE_TEXT.notConnected} class:tag-muted={row.placeTag === PLACE_TEXT.notConnected} data-dsv-place-tag>
           {#if row.placeTag !== PLACE_TEXT.notConnected}<Icon name="triangle-alert" size={14} />{/if}

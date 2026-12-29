@@ -300,7 +300,8 @@ class DatasetsPage {
 
   /** Listed: every entry but those of a folder not connected now (Stop using; another folder chosen). */
   private listed(e: DatasetEntry): boolean {
-    return e.copy?.place !== 'folder' || !storagePlace.shown || e.copy.folder === storagePlace.key;
+    // (no folder connected: no folder entry, an old one without its folder's key neither)
+    return e.copy?.place !== 'folder' || !storagePlace.shown || (!!storagePlace.key && e.copy.folder === storagePlace.key);
   }
 
   /** An entry's copy is in the folder. */
@@ -432,7 +433,8 @@ class DatasetsPage {
     if (datasets.noStore) return;
     await browserCopies.refresh();
     const d = browserCopies.data;
-    if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: storagePlace.key, read: browserCopies.folderRead });
+    // the folder's key as it was read (Stop using while this read: its copies stay that folder's, not listed)
+    if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: browserCopies.folderKey, read: browserCopies.folderRead });
   }
 
   // ------------------------------------------------------------ actions
@@ -1201,9 +1203,12 @@ class DatasetsPage {
     else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
     else out.push({ label, value: T.none, note: '', warn: false });
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
-    out.push({ label: T.source, value: row.src || '—', note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
+    // a file dropped into the folder by hand: no source of its own
+    const byHand = !row.src && !!e.copy?.adopted;
+    out.push({ label: T.source, value: row.src || (byHand ? PLACE_TEXT.addedByHand : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
     const bytes = row.r?.bytes || e.bytes;
-    out.push({ label: T.size, value: bytes ? sizeText(bytes) : '—', note: row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded, warn: false });
+    // not loaded yet (a folder copy, a dropped file): its file's size
+    out.push({ label: T.size, value: bytes ? sizeText(bytes) : copy ? placeSize(copy.bytes) : '—', note: bytes ? (row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded) : '', warn: false });
     out.push({ label: T.lastOpened, value: whenText(row.opened), note: '', warn: false });
     return out;
   }
@@ -1256,5 +1261,5 @@ export type { DatasetSource };
 // stored data changed (a folder chosen, allowed, a move): read storage again
 storagePlace.onChange = () => {
   datasets.stored++;
-  void datasetsPage.refresh();
+  return datasetsPage.refresh();
 };

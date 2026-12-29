@@ -566,6 +566,8 @@ class Records {
    *  while it can't be read, is left as it is. */
   syncCopies(copies: StoredCopy[], keep: (copyId: string, place: 'browser' | 'folder') => boolean = () => false, folder: { key: string; read: boolean } = { key: '', read: false }) {
     const placeOf = (c: { place?: 'folder' }) => (c.place === 'folder' ? 'folder' : 'browser');
+    // no folder (Stop using while it was read): its copies aren't listed under an empty key
+    if (!folder.key) copies = copies.filter((c) => c.place !== 'folder');
     const keyOf = (place: string, id: string) => `${place}:${id}`;
     const byKey = new Map(copies.map((c) => [keyOf(placeOf(c), c.id), c]));
     // an entry of another folder: not this folder's copies

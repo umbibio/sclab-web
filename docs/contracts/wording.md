@@ -151,7 +151,7 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | no folder picker (Firefox, Safari, phones) | `Folders need Chrome or Edge on a computer · data stays in browser storage` |
 | sclab data found in the folder (toast) | `Found 3 stored datasets in <folder>` |
 | a `sclab/` that isn't sclab's | `<folder>/sclab holds other files · choose another folder` |
-| the first-time dialog | `Move browser storage to <folder>?` · `4 datasets · 2.9 GB · Files and snapshots included` · `Not now` · `Copy` · `Move` |
+| the first-time dialog | `Move browser storage to <folder>?` · `4 datasets · 2.9 GB · Files and snapshots included` · `Not now` · `Copy` · `Move`; only files there: `Files · 28 B` |
 | an entry's Storage tab | `Stored in <folder>` · `Stored in this browser` · `Move to folder` · `Move to browser` |
 | an entry's Storage tab, folder data | `Stored copy` · `Delete stored copy` · `Delete the stored copy of <name>?` · toast `Deleted stored copy · 28 MB freed`; the place section's heading `Stored in <folder>` with `4 stored · 2.9 GB` (no browser warning) |
 | the moving strip | `Moving 2 of 4 · <name> · 1.2 GB` · `Stop` (datasets counted; files and restore points move along uncounted) |
@@ -163,6 +163,7 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | a move waiting for a save under way | strip `Waiting to move · saving` (no progress) · `Stop`; stopped while waiting: toast `Move canceled` (nothing moved) |
 | a step running | `Move` · `Copy` · `Move to folder` · `Move to browser` · `Retry` off, tooltip `Wait for the running step`; Stop using's `Move its data to this browser first` off with the same line under it |
 | a failed move | `Moved 2 of 4 · <reason>` · `Retry`; reasons `the disk is full`, `access to <folder> was lost`, `<name> couldn't be read` |
+| a move whose datasets moved, a file or restore point not | `Files not moved · <reason>` · `Retry` (*invented*) |
 | moving back without room | `Not enough browser storage · needs 2.9 GB · 1.1 GB free` |
 | Stop using | `Stop using <folder>?` · `Its data stays in the folder · new data goes to browser storage` · `Move its data to this browser first` · `Cancel` · `Stop using` |
 | the band (Datasets, Start) | `<folder> needs your permission again` · `Access to <folder> was denied` · `Allow access` |
@@ -174,6 +175,8 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | an unreadable record or files.json entry (Settings, under the folder) | `<name> couldn't be read` |
 | a copy that is gone (load, merge, duplicate) | `Can't load <name> · its stored copy is gone` · `Can't merge · <name>'s stored copy is gone` · `Can't duplicate <name> · its stored copy is gone` |
 | the Start page's stored list | heading `Stored datasets`; both places holding data: line 2 ends `· in this browser` or `· in <folder>` |
+| the Datasets page, both places holding data | a row's line under its name ends `· in this browser` or `· in <folder>`; the detail header: a muted tag `in this browser` / `in <folder>` |
+| an entry's Storage tab, a copy not loaded yet | `Size` its file's size (no in-memory note); a dropped file's `Source`: `Added to the folder by hand` (*invented*) |
 | sizes under 1 MB | `28 B` · `24 KB` (not `0 MB`) |
 | usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
 | Files page header | `In <folder>` · `In this browser` |

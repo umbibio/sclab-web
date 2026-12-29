@@ -230,10 +230,11 @@
                       <span class="td name" role="cell">
                         <span class="name-line"><span class="name-txt" title={row.name}>{row.name}</span>{#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}</span>
                         {#if row.line}<span class="lin" title={row.line}>{row.line}</span>{/if}
-                        {#if row.src || !row.reference.muted}
-                          {@const sub = [row.src, ...(row.reference.muted ? [] : [row.reference.text])].join(' · ')}
-                          <!-- the Reference column joins this line where it is hidden (narrow) -->
-                          <span class="sub" class:ref-only={!row.src} title={sub}>{row.src}{#if !row.reference.muted}<span class="subref">{row.src ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
+                        {#if row.src || !row.reference.muted || row.placeNote}
+                          {@const sub = [row.src, row.placeNote, ...(row.reference.muted ? [] : [row.reference.text])].filter(Boolean).join(' · ')}
+                          <!-- where its copy is (both places holding data: "in this browser", "in <folder>"); the Reference
+                               column joins this line where it is hidden (narrow) -->
+                          <span class="sub" class:ref-only={!row.src && !row.placeNote} title={sub}>{row.src}{#if row.placeNote}<span data-dsp-place>{row.src ? ' · ' : ''}{row.placeNote}</span>{/if}{#if !row.reference.muted}<span class="subref">{row.src || row.placeNote ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
                         {/if}
                         {#if err}<span class="row-err" role="alert" title={err} data-dsp-row-error>{err}</span>{/if}
                       </span>

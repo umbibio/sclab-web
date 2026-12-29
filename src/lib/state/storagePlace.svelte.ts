@@ -31,7 +31,7 @@ export const PLACE_TEXT = {
   found: (n: number, folder: string) => `Found ${n} stored ${n === 1 ? 'dataset' : 'datasets'} in ${folder}`,
   foreign: (folder: string) => `${folder}/sclab holds other files · choose another folder`,
   moveTitle: (folder: string) => `Move browser storage to ${folder}?`,
-  moveBody: (n: number, size: string) => `${n} ${n === 1 ? 'dataset' : 'datasets'} · ${size} · Files and snapshots included`,
+  moveBody: (n: number, size: string) => (n ? `${n} ${n === 1 ? 'dataset' : 'datasets'} · ${size} · Files and snapshots included` : `Files · ${size}`),
   notNow: 'Not now',
   copy: 'Copy',
   move: 'Move',
@@ -40,6 +40,10 @@ export const PLACE_TEXT = {
   moving: (i: number, n: number, name: string, size: string) => `Moving ${i} of ${n} · ${name} · ${size}`,
   stopped: (i: number, n: number) => `Stopped · moved ${i} of ${n}`,
   failed: (i: number, n: number, reason: string) => `Moved ${i} of ${n} · ${reason}`,
+  /** the datasets moved, a file or restore point not (*invented*) */
+  filesNotMoved: (reason: string) => `Files not moved · ${reason}`,
+  /** a dropped file's Source (*invented*) */
+  addedByHand: 'Added to the folder by hand',
   diskFull: 'the disk is full',
   lost: (folder: string) => `access to ${folder} was lost`,
   unreadable: (name: string) => `${name} couldn't be read`,
@@ -413,7 +417,7 @@ class StoragePlace {
   }
 
   /** Stored data changed (a folder chosen, a move): the listing is read again. */
-  onChange: () => void = () => {};
+  onChange: () => void | Promise<void> = () => {};
   private changed() {
     this.onChange();
   }
@@ -535,25 +539,26 @@ class StoragePlace {
         async () => {
           this.waiting = false;
           started = true;
-          this.moving = m;
-          this.movingNow = { item: items[0], done: 0 };
           for (const it of items) {
             if (this.stopReq) {
               toasts.push('info', T.stopped(m.doneDatasets, datasets));
               return false;
             }
+            // the counts and the item together (a copy: the strip never reads a count ahead of its item)
+            this.moving = { ...m };
             this.movingNow = { item: it, done: 0 };
             let note: MoveNote | null;
             try {
               note = await moveItem(this.root, it, from, to, mode, (done) => (this.movingNow = { item: it, done }));
             } catch (e) {
-              this.fail(m.doneDatasets, datasets, e, retry, it);
+              // the datasets all moved, a file or restore point not: "Files not moved · <reason>"
+              const filesOnly = it.kind !== 'dataset' && !items.slice(m.done).some((i) => i.kind === 'dataset');
+              this.fail(m.doneDatasets, datasets, e, retry, it, filesOnly);
               return false;
             }
             if (note) notes.push(this.noteText(note, from, to));
             m.done++;
             if (it.kind === 'dataset' || datasets === items.length) m.doneDatasets++;
-            this.moving = { ...m };
           }
           return true;
         },
@@ -585,17 +590,16 @@ class StoragePlace {
     return n.kind === 'adopted' ? T.leftIn(n.name, this.where(from)) : T.differs(n.name, this.where(from), this.where(to));
   }
 
-  private fail(done: number, n: number, e: unknown, retry: () => Promise<unknown>, it?: MoveItem) {
+  private fail(done: number, n: number, e: unknown, retry: () => Promise<unknown>, it?: MoveItem, filesOnly = false) {
     const reason = e instanceof MoveError ? e.message : it ? T.unreadable(it.name) : T.lost(this.name);
     if (!(e instanceof MoveError)) console.warn('storage move', e);
     if (e instanceof MoveError && e.reason === 'lost') {
       this.access = 'prompt';
       this.push();
     }
-    this.failure = { text: T.failed(done, n, reason), retry: () => ((this.failure = null), retry()) };
+    this.failure = { text: filesOnly ? T.filesNotMoved(reason) : T.failed(done, n, reason), retry: () => ((this.failure = null), retry()) };
   }
 
-  /** Stop: the move ends after the item in progress. */
   /** Stop: a move ends after the item in progress; one still waiting for a save gives up (nothing moved). */
   stopMove() {
     if (this.moving) this.stopReq = true;
@@ -671,7 +675,11 @@ class StoragePlace {
     const ask = this.stopAsk;
     this.stopAsk = null;
     if (!ask) return;
-    if (ask.moveFirst && !ask.block && (this.moveOff || !(await this.moveAll('browser', 'move')))) return;
+    if (ask.moveFirst && !ask.block) {
+      if (this.moveOff || !(await this.moveAll('browser', 'move'))) return;
+      // read again while the folder is still connected: the moved entries follow their data into this browser
+      await this.onChange();
+    }
     await this.useBrowser();
   }
 
