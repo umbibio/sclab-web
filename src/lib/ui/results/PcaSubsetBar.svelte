@@ -1,5 +1,5 @@
 <!-- The PCA view's subset bar (docs/contracts/pca-tools.md): "PC subset · 6 of 30", the field ("1–5, 7", the same value
-     as the list's checkboxes) with Save subset, one line kept for "older PCA", an error or "Not applied" (the first
+     as the list's checkboxes) with Save subset, one line kept for an error, "older PCA" or "Not applied" (the first
      that holds), then the saved subsets. -->
 <script lang="ts">
   import { PCA_TEXT } from '../../pcs';
@@ -39,10 +39,10 @@
     >
   </div>
   <p class="msg">
-    {#if stale}
-      <span class="warn" title={PCA_TEXT.older}>{PCA_TEXT.older}</span>
-    {:else if parsed.error}
+    {#if parsed.error}
       <span class="err" role="alert">{parsed.error}</span>
+    {:else if stale}
+      <span class="warn" title={PCA_TEXT.older}>{PCA_TEXT.older}</span>
     {:else if pcaViews.notApplied}
       <span class="muted">{PCA_TEXT.notApplied}</span>
     {/if}

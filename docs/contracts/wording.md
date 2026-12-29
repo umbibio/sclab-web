@@ -196,7 +196,7 @@ pca-tools.md; `PCA_TEXT` in `src/lib/pcs.ts`. Texts of time-and-pca-steps.md §D
 | subset bar | `PC subset · 6 of 30` · `PC subset · none` · placeholder `1–5, 7` · `Save subset` · `Not applied` |
 | subset errors | `Use numbers and ranges from 1 to 30` · `Choose at least 2 PCs` · `Unavailable while a step runs` · `Not available in view only` |
 | toast | `Saved PC subset · PCs 1–5, 7 · choose it in Neighbors, Integration or Guided Pseudotime` |
-| saved list | `PCs 1–5, 7` · `Delete` · off: `Used by Neighbors` · PCA panel, 4 or more `Show all 5` (new) |
+| saved list | `PCs 1–5, 7` · `Delete` · off: `Used by Neighbors` · PCA panel, 4 or more `Show all 5` (new), expanded `Show fewer` (new) |
 | PCA panel | `PC subset · none` · `Choose` · `New subset` |
 | representation choices | `PCA · all 30` · `PCA · PCs 1–5, 7` · of an older PCA `PCA · PCs 1–5, 7 · older PCA` (new) |
 | under Use representation | `6 of 30 components` · `Change` |

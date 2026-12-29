@@ -61,7 +61,7 @@ class PcaViews {
   alpha = $state('0.05');
   /** collections ticked by id; null: the GO BP ones */
   coll = $state<Record<string, boolean> | null>(null);
-  /** the PCA panel lists every saved subset ("Show all 5") */
+  /** the PCA panel lists every saved subset ("Show all 5"; "Show fewer" undoes it) */
   allSaved = $state(false);
   /** a term row open: "<sign>|<set_id>" */
   open = $state('');

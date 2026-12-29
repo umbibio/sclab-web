@@ -1,6 +1,6 @@
 <!-- The saved PC subsets (docs/contracts/pca-tools.md): "PCs 1–5, 7" with Delete, in the PCA view and in the PCA
      panel. Delete is off while a step's last run reads the subset ("Used by Neighbors"). `cap` (the panel): from the
-     4th on, the 3 saved last, then "Show all 5". -->
+     4th on, the 3 saved last, then "Show all 5", which "Show fewer" undoes. -->
 <script lang="ts">
   import { bySaved, PCA_TEXT, pcsText } from '../../pcs';
   import { dataset } from '../../state/dataset.svelte';
@@ -11,7 +11,9 @@
   const SHOWN = 3;
   const subsets = $derived(pcSubsets());
   const ordered = $derived(cap ? bySaved(subsets, dataset.summary?.history ?? []) : subsets);
-  const more = $derived(cap && !pcaViews.allSaved && ordered.length > SHOWN);
+  /** the panel has more than it shows at first; `more`: some are hidden now */
+  const long = $derived(cap && ordered.length > SHOWN);
+  const more = $derived(long && !pcaViews.allSaved);
   const lock = $derived(writeLock());
 </script>
 
@@ -31,7 +33,9 @@
       </li>
     {/each}
   </ul>
-  {#if more}<button type="button" class="more" data-sc="link" onclick={() => (pcaViews.allSaved = true)}>{PCA_TEXT.showAll(ordered.length)}</button>{/if}
+  {#if long}
+    <button type="button" class="more" data-sc="link" aria-expanded={!more} onclick={() => (pcaViews.allSaved = !pcaViews.allSaved)}>{more ? PCA_TEXT.showAll(ordered.length) : PCA_TEXT.showFewer}</button>
+  {/if}
 {/if}
 
 <style>

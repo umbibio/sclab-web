@@ -94,6 +94,7 @@ export const PCA_TEXT = {
   newSubset: 'New subset',
   del: 'Delete',
   showAll: (n: number) => `Show all ${n}`,
+  showFewer: 'Show fewer',
   choose: 'Choose',
   change: 'Change',
   notApplied: 'Not applied',
