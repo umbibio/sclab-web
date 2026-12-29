@@ -25,7 +25,7 @@
     drawAxis,
     drawCat,
     drawNum,
-    geometry,
+    labeledGeometry,
     hitAt,
     tipOf,
     yScale,
@@ -339,11 +339,14 @@
     if (!m) return;
     const W = Math.max(120, scroller.clientWidth);
     const H0 = Math.max(200, scroller.clientHeight);
-    const G0 = geometry(m, W, H0);
+    const mctx = cv.getContext('2d');
+    if (!mctx) return;
+    // group labels level, or -45° when the slots would cut them short (the embed's rule, labeledGeometry)
+    const G0 = labeledGeometry(mctx, th, m, W, H0);
     cv.style.width = `${G0.cw}px`;
     cv.style.height = '1px';
     const H = Math.max(200, scroller.clientHeight || H0);
-    const G = geometry(m, W, H);
+    const G = labeledGeometry(mctx, th, m, W, H);
     const ctx = sizeCanvas(cv, G.cw, H);
     const actx = sizeCanvas(axCv, AXIS_W, H);
     if (!ctx || !actx) return;

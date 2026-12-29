@@ -15,7 +15,7 @@ import { axisTicks } from './ticks';
 import type { AxisScale } from './scale';
 import { textBox, type AxisLabels } from './labelBoxes';
 import { splitCodes, splitLevelAt, splitPlace, SPLIT_SMALL_N, violinPath } from './split';
-import { cutLabel } from './cutLabel';
+import { cutLabel, slantOf } from './cutLabel';
 
 export { cutLabel };
 
@@ -172,12 +172,17 @@ export type DistGeometry =
       points?: StripHits;
       /** Split by: levels per group (0: none) */
       nSplit?: number;
+      /** the group labels' band under each row (px) and whether they are at -45° (cutLabel.ts slantOf) */
+      labH?: number;
+      rot?: boolean;
     };
 
 const MARGIN = { l: 52, r: 16, t: 10, b: 24 };
 const GROUP_W = 52;
 const ROW_MIN = 150;
 const LABEL_H = 24;
+/** -45° group labels start this far under their row */
+const ROT_DY = 10;
 export const STRIP_MAX = 700;
 
 /** Height the grouped plot needs in a w × h box (rows of at most 150 px make the box scroll). */
@@ -403,7 +408,14 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   // few groups: the block (with its value axis) is centered in the space left of the legend
   const gx0 = ml + Math.max(0, (av - per * slot) / 2);
   const gx1 = gx0 + per * slot;
-  const rows = Array.from({ length: nRows }, (_, r) => ({ y0: 8 + r * rowH + 6, y1: 8 + (r + 1) * rowH - LABEL_H }));
+  const cats = group?.categories ?? [];
+  const names = groups.map((g) => cats[g.code] ?? String(g.code));
+  // the group labels: level while every slot keeps 6 characters of its label, else all at -45° in a band up to 30% of
+  // a row's height (the embed's rule, cutLabel.ts slantOf); measured bold, as a highlighted label is drawn
+  ctx.font = font(t, true);
+  const sl = slot >= 14 ? slantOf(ctx, names, slot - 6, rowH) : null;
+  const labH = sl ? Math.max(LABEL_H, sl.h) : LABEL_H;
+  const rows = Array.from({ length: nRows }, (_, r) => ({ y0: 8 + r * rowH + 6, y1: 8 + (r + 1) * rowH - labH }));
   const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), scale, true);
   const YR = (row: { y0: number; y1: number }, v: number) => row.y1 - ((v - lo) / (hi - lo)) * (row.y1 - row.y0);
   ctx.lineWidth = 1;
@@ -435,7 +447,6 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       ctx.globalAlpha = 1;
     }
   }
-  const cats = group?.categories ?? [];
   const sp = o.gkind === 'violin' ? (m.split ?? null) : null;
   const gsel = cells && !sp ? groupSelections(m, cells) : null;
   /** a violin of `g` at `cx` (half width `hw`; `side` -1 / 1: that half only, its marks on its side), or with a
@@ -557,12 +568,27 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
         violin(u, usel ? usel[k] : null, cx + p.dx, p.hw, p.side, ld ? t.na : t.cat[l % t.cat.length], ld, Y);
       }
     } else violin(g, gsel ? gsel[q] : null, cx, slot * 0.42, 0, col, dim, Y);
-    // the group's label under its slot, bold while highlighted
+    // the group's label under its slot, bold while highlighted; at -45° it hangs down-left from the slot's center, cut
+    // to the band and to the room left of it (never "…" alone)
     ctx.font = font(t, !sp && hl.has(g.code));
     ctx.fillStyle = dim ? t.axis : t.ink;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    if (slot >= 14) ctx.fillText(cutLabel(ctx, cats[g.code] ?? String(g.code), slot - 6), cx, row.y1 + 6);
+    if (sl) {
+      const lab = cutLabel(ctx, names[q], Math.min(sl.len, (cx - 2) / Math.SQRT1_2));
+      if (lab !== '…') {
+        ctx.save();
+        ctx.translate(cx, row.y1 + ROT_DY);
+        ctx.rotate(-Math.PI / 4);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lab, 0, 0);
+        ctx.restore();
+      }
+    } else if (slot >= 14) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const lab = cutLabel(ctx, names[q], slot - 6);
+      if (lab !== '…') ctx.fillText(lab, cx, row.y1 + 6);
+    }
   });
   titles(ctx, t, o, gx0, gx1, rows[0].y0, rows[rows.length - 1].y1, h);
   if (band) {
@@ -575,13 +601,15 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       tag(ctx, t, rangeText(band[0], scale), gx1 - 4, b + 9, 'right');
     }
   }
-  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code), labels, ...(strip && { points: hits }), nSplit: sp ? sp.nS : 0 };
+  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code), labels, ...(strip && { points: hits }), nSplit: sp ? sp.nS : 0, labH, rot: !!sl };
 }
 
 /** The category code of the group whose label is under (x, y) (grouped plots; null: none). */
 export function groupAt(g: DistGeometry, x: number, y: number): number | null {
   if (g.kind !== 'g' || !(g.slot > 0)) return null;
-  const r = g.rows.findIndex((b) => y >= b.y1 + 2 && y <= b.y1 + LABEL_H);
+  const r = g.rows.findIndex((b) => y >= b.y1 + 2 && y <= b.y1 + (g.labH ?? LABEL_H));
+  // a -45° label hangs down-left from its slot's center: along it, the slot it starts from
+  if (r >= 0 && g.rot && y > g.rows[r].y1 + ROT_DY) x += y - g.rows[r].y1 - ROT_DY;
   if (r < 0 || x < g.x0 || x >= g.x1) return null;
   const q = r * g.per + Math.floor((x - g.x0) / g.slot);
   return q < g.codes.length && Math.floor((x - g.x0) / g.slot) < g.per ? g.codes[q] : null;
