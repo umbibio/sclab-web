@@ -348,7 +348,7 @@
           </select>
         </label>
       {/if}
-      <div class="seg dimseg" role="radiogroup" aria-label="Dimensions">
+      <div class="seg" class:no3d={dimOpts.length < DIMS.length} role="radiogroup" aria-label="Dimensions">
         {#each dimOpts as d (d)}
           <button type="button" role="radio" data-sc="seg" aria-checked={dims === d} class:on={dims === d} onclick={() => plots.pickDims(d)}>{d}</button>
         {/each}
@@ -748,9 +748,11 @@
   .seg.two-seg {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  /* Dimensions without 3D: 1D and 2D keep a third each, left-aligned; a line closes 2D */
-  .seg.dimseg button:nth-child(2):last-child {
-    border-right: 1px solid var(--sc-line-strong);
+  /* Dimensions without 3D: the outline ends after 2D, at two thirds; 1D and 2D keep a third each (2px: the outline) */
+  .seg.no3d {
+    box-sizing: border-box;
+    width: calc((100% - 2px) * 2 / 3 + 2px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .scalefield {
     display: flex;

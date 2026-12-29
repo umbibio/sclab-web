@@ -16,7 +16,8 @@ Designer spec, 2026-12-18. Strings verbatim.
 - Each side remembers its last values, so switching back restores them.
 - Dimensions (user and designer decision, 2026-12-29):
   - 3D is an option only for a basis with 3 or more components; otherwise it is hidden, with no reason line. 1D and 2D
-    then keep the width they have beside 3D (a third each), left-aligned; the control keeps its height and width.
+    then keep the width they have beside 3D (a third each), left-aligned, and the control's outline ends after 2D (two
+    thirds of the width); its height is unchanged.
   - A basis with 3 or more components opens in 3D, PCA included.
   - 2D or 3D picked by the user is kept per basis: a basis switched to 2D opens in 2D the next time.
   - In 1D, switching basis keeps 1D. In 3D, switching to a basis with 2 components shows 2D; a basis with 3 or more
