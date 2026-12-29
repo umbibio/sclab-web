@@ -179,7 +179,7 @@ let pageScript = null;
 globalThis.document = { getElementById: (id) => (id === 'sclab-kernel' ? pageScript : null), querySelector: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, P, FC, MV, FileLibrary, opfsDir, makeRecord, writeRecord, listCopiesIn, BACKING_TEXT, DSP_TEXT, storagePlace: sp, PLACE_TEXT: T, browserCopies: bc, datasetsPage: dp, records, runtime, toasts } = U;
+const { render, P, FC, MV, FileLibrary, opfsDir, makeRecord, writeRecord, listCopiesIn, BACKING_TEXT, DSP_TEXT, storagePlace: sp, PLACE_TEXT: T, browserCopies: bc, datasetsPage: dp, records, runtime, toasts, readEntry } = U;
 const { StoragePlaceRow, PlaceBand, PlaceDialogs } = U;
 
 let n = 0;
@@ -1084,6 +1084,31 @@ eq([dp.storageRows(hand).find((x) => x.label === 'Source').value, sizeOf(hand).v
 ok(!hand.src, '(a dropped file has no source of its own)');
 section('where each copy is; Size and Source');
 
+// a dropped file's Source stays on its moved and copied entries
+const sourceOf = (row) => dp.storageRows(row).find((x) => x.label === 'Source').value;
+const entryRow = (id, place) => rowsIn(place).find((r) => r.e.copy.id === id);
+const added = 'Added to fixes outside sclab';
+await put(ds3, 'origin-move.h5ad', bytes(60, 70));
+await put(ds3, 'origin-copy.h5ad', bytes(61, 75));
+await dp.refresh();
+eq(['origin-move', 'origin-copy'].map((x) => entryRow(`file-${x}`, 'folder').e.addedOutside), ['fixes', 'fixes'], 'first seen as a dropped file: the folder kept on its entry');
+// an entry recorded before the folder was kept on it gets it on the next read
+records.update(entryRow('file-origin-copy', 'folder').e.id, (x) => void delete x.addedOutside);
+await dp.refresh();
+eq(entryRow('file-origin-copy', 'folder').e.addedOutside, 'fixes', 'an older entry of a dropped file: the folder filled in');
+for (const [name, mode] of [['origin-move', 'move'], ['origin-copy', 'copy']]) await MV.moveItem(sp.root, { kind: 'dataset', id: `file-${name}`, name, bytes: 70 }, 'folder', 'browser', mode);
+await dp.refresh();
+for (const [name, what] of [['origin-move', 'moved'], ['origin-copy', 'copied']]) {
+  const there = entryRow(`file-${name}`, 'browser');
+  eq([!!there.e.copy.adopted, there.src, sourceOf(there)], [false, '', added], `a dropped file ${what} to the browser: the same Source`);
+}
+// a real source wins
+const realSource = entryRow('file-origin-copy', 'browser');
+records.update(realSource.e.id, { source: { kind: 'file', label: 'saved.h5ad' } });
+eq(sourceOf(dp.rowOf(records.get(realSource.e.id))), 'saved.h5ad · local file', 'a source of its own is shown instead');
+records.update(realSource.e.id, { source: null });
+section("a dropped file's Source after a move and a copy");
+
 // Stop using with "Move its data to this browser first": the folder's entries leave the list
 const followed = records.list.find((e) => e.copy?.id === 'ds-fo-d1' && e.copy.place === 'folder');
 ok(followed, 'an entry of a folder copy');
@@ -1099,6 +1124,19 @@ records.list = [...records.list, { ...followed, id: 'ghost-1', copy: { ...follow
 ok(!dp.rows.some((r) => r.id === 'ghost-1'), 'an old folder entry without a key: not listed');
 records.list = records.list.filter((e) => e.id !== 'ghost-1');
 section('Stop using, the data moved first: no folder rows');
+
+// kept after Stop using and a reload; a malformed one is ignored
+const originRows = () => ['file-origin-move', 'file-origin-copy'].map((id) => sourceOf(entryRow(id, 'browser')));
+eq(originRows(), [added, added], 'Stop using: the same Source');
+records.load();
+eq(originRows(), [added, added], 'a reload: the same Source');
+const stored = records.list.find((e) => e.copy?.id === 'file-origin-copy' && e.copy.place !== 'folder');
+for (const bad of [5, { name: 'fixes' }, ['fixes'], '', 'x'.repeat(201)]) ok(!('addedOutside' in readEntry({ ...stored, addedOutside: bad })), `a malformed addedOutside is dropped: ${JSON.stringify(bad).slice(0, 30)}`);
+eq(readEntry({ ...stored, addedOutside: 'x'.repeat(200) }).addedOutside.length, 200, '200 characters kept');
+let saved = JSON.stringify({ v: 1, records: records.list.map((e) => (e.id === stored.id ? { ...e, addedOutside: { evil: true } } : e)) });
+records.load({ read: () => saved, write: (text) => void (saved = text) });
+eq(sourceOf(entryRow('file-origin-copy', 'browser')), '—', 'a record with a malformed one: ignored, no Source');
+section("a dropped file's Source after Stop using and a reload");
 
 // Stop using while the folder is being read: what was read isn't listed
 globalThis.__sclabPickFolder = async () => pickedF;

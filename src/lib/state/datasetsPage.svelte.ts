@@ -434,7 +434,7 @@ class DatasetsPage {
     await browserCopies.refresh();
     const d = browserCopies.data;
     // the folder's key as it was read (Stop using while this read: its copies stay that folder's, not listed)
-    if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: browserCopies.folderKey, read: browserCopies.folderRead });
+    if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: browserCopies.folderKey, read: browserCopies.folderRead, name: storagePlace.name });
   }
 
   // ------------------------------------------------------------ actions
@@ -1203,9 +1203,8 @@ class DatasetsPage {
     else if (copy) out.push({ label, value: placeSize(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
     else out.push({ label, value: T.none, note: '', warn: false });
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
-    // a file dropped into the folder by hand: no source of its own
-    const byHand = !row.src && !!e.copy?.adopted;
-    out.push({ label: T.source, value: row.src || (byHand ? PLACE_TEXT.addedOutside(storagePlace.name) : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
+    // a file dropped into a folder by hand, with no source of its own: where it was added, wherever its copy is now
+    out.push({ label: T.source, value: row.src || (e.addedOutside ? PLACE_TEXT.addedOutside(e.addedOutside) : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
     const bytes = row.r?.bytes || e.bytes;
     // not loaded yet (a folder copy, a dropped file): its file's size
     out.push({ label: T.size, value: bytes ? sizeText(bytes) : copy ? placeSize(copy.bytes) : '—', note: bytes ? (row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded) : '', warn: false });

@@ -8,7 +8,7 @@ export * as MV from '../src/lib/storage/moves';
 export { FileLibrary, opfsDir } from '../src/lib/storage/library';
 export { makeRecord, writeRecord, listCopiesIn, BROWSER_TEXT } from '../src/lib/storage/copies';
 export { BACKING_TEXT } from '../src/lib/storage/backing';
-export { DSP_TEXT } from '../src/lib/storage/records';
+export { DSP_TEXT, readEntry } from '../src/lib/storage/records';
 export { storagePlace, PLACE_TEXT } from '../src/lib/state/storagePlace.svelte';
 export { browserCopies } from '../src/lib/state/browserCopies.svelte';
 export { datasetsPage } from '../src/lib/state/datasetsPage.svelte';

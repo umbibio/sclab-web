@@ -210,7 +210,7 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | a copy that is gone (load, merge, duplicate) | `Can't load <name> · its stored copy is gone` · `Can't merge · <name>'s stored copy is gone` · `Can't duplicate <name> · its stored copy is gone` |
 | the Start page's stored list | heading `Stored datasets`; both places holding data: line 2 ends `· in this browser` or `· in <folder>` |
 | the Datasets page, both places holding data | a row's line under its name ends `· in this browser` or `· in <folder>`; the detail header: a muted tag `in this browser` / `in <folder>` |
-| an entry's Storage tab, a copy not loaded yet | `Size` its file's size (no in-memory note); a dropped file's `Source`: `Added to <folder> outside sclab` |
+| an entry's Storage tab, a copy not loaded yet | `Size` its file's size (no in-memory note); a dropped file's `Source` (kept by its copies, while it has no source of its own): `Added to <folder> outside sclab` |
 | sizes under 1 MB | `28 B` · `24 KB` (not `0 MB`) |
 | usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
 | Files page header | `In <folder>` · `In this browser` |
