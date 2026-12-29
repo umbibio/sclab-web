@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage
+from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, periodic
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -137,6 +137,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
+    periodic.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -558,6 +559,9 @@ def summary(adata=None, name=None) -> dict:
         "uns_keys": [str(k) for k in adata.uns.keys()],
         "history": hist,
         "lazy": False,
+        # the time fields' columns (uns[column] with t_range) and the gene subsets (true/false var columns)
+        "times": periodic.time_records(adata, hist),
+        "gene_tags": periodic.gene_tags(adata),
     }
     warns = expression.open_warnings(adata)
     if adata is S.adata and getattr(S.session, "_web_no_raw", False) and expression.note(adata) is None:
@@ -2232,8 +2236,10 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         values = {k: p.get("value") for k, p in (state.get("params") or {}).items()}
         if (seconds := _de_seconds(S.adata, values)) is not None:
             state["estimate"] = {**state["estimate"], "seconds_hint": seconds}
-    if (roles := _roles_reason(step, state)) is not None:
-        state["reason"], reason = roles, None  # view only until the layer roles are set; missing roles
+    # view only until the layer roles are set; missing roles (a missing time is said first, before missing counts)
+    if (roles := _roles_reason(step, state)) is not None and not (
+            roles == expression.NEEDS_COUNTS and reason in periodic.TIME_REASONS):
+        state["reason"], reason = roles, None
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
@@ -2788,6 +2794,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
     elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry)):
         out["done"] = done
     elif step == "enrichment" and (done := _enrichment_done(entry)):
+        out["done"] = done
+    elif step == periodic.STEP and (done := periodic.done(S.adata)):
         out["done"] = done
     return out
 
@@ -3569,6 +3577,8 @@ def _find_results() -> list[dict]:
         })
     out.extend(_enrichment_results(hist, keys))
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
+    if (found := periodic.result_info(S.adata, hist)) is not None:
+        out.append(found)
     return out
 
 
@@ -3714,13 +3724,16 @@ def _de_rows(key, group, identity=None, max_padj=None):
 @method("result.table")
 def result_table(key: str, group: str, identity: str | None = None, offset: int = 0, limit: int = 250,
                  sort: str | None = None, desc: bool = False, query: str | None = None,
-                 max_padj: float | None = None, label_cols: list | None = None):
+                 max_padj: float | None = None, label_cols: list | None = None, peak: list | None = None):
     """One group (contrast) of a result's table, filtered, sorted and paged.
     Rows are lists in ``columns`` order (contrast/cell_identity dropped). A scType result: its cell types
     (_sctype_table; the group, identity and cut-off don't apply). ``query`` matches the gene, or its value in the var
     columns ``label_cols`` (the symbols and descriptions the app shows)."""
     if (col := _sctype_column(key)) is not None:
         return _sctype_page(col, offset, limit, sort, desc, query)
+    if key == periodic.KEY and periodic.entry(S.adata) is not None:  # group: "periodic" | "all"
+        rows = periodic.rows(S.adata, group, query, label_cols, peak)
+        return _page(rows, offset, limit, sort, desc)
     rows = _de_rows(key, group, identity, max_padj)
     if query:
         genes = rows["gene"].astype(str)
@@ -3731,6 +3744,11 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
                 m = var[c].astype(str).str.contains(query, case=False, regex=False, na=False).to_numpy(dtype=bool)
                 hit |= genes.isin(set(var.index.astype(str)[m]))
         rows = rows[hit]
+    return _page(rows, offset, limit, sort, desc)
+
+
+def _page(rows, offset: int, limit: int, sort: str | None, desc: bool) -> dict:
+    """result.table's reply: ``rows`` sorted by ``sort`` and paged, contrast / cell_identity left out."""
     if sort and sort in rows.columns:
         rows = rows.sort_values(sort, ascending=not desc, na_position="last", kind="stable")
     cols = [c for c in rows.columns if c not in ("contrast", "cell_identity")]
@@ -3741,6 +3759,26 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
         "total": int(len(rows)),
         "offset": int(offset),
     }
+
+
+@method("periodic.profile")
+def periodic_profile(gene: str):
+    """One gene's binned values and fit over one cycle (periodic.profile)."""
+    return periodic.profile(S.adata, gene)
+
+
+@method("periodic.peaks")
+def periodic_peaks(group: str = "periodic", query: str | None = None, label_cols: list | None = None):
+    """The shown genes' peak times, 50 bins over one cycle."""
+    return periodic.peaks(S.adata, group, query, label_cols)
+
+
+@method("genes.tagged")
+def genes_tagged(column: str):
+    """The genes a true/false var column tags (Enrichment's Lists › Tags)."""
+    if S.adata is None:
+        raise KeyError(f"No gene tag {column!r}")
+    return {"genes": periodic.tagged_genes(S.adata, column)}
 
 
 @method("result.volcano")
@@ -5769,6 +5807,9 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
     elif step == gene_info.STEP and S.adata is not None:
         gene_info.adapt(S.adata, state)
+    elif step == periodic.STEP and S.adata is not None:
+        # the Bins hint: the cells in the smallest of the chosen time's bins, and the bins under sclab's floor
+        state["periodic"] = periodic.bins_info(S.adata, {k: v.get("value") for k, v in p.items()})
     elif step == expression.ROLES_STEP and S.adata is not None:
         state["layer_roles"] = expression.roles_panel(expression.find_step(_session(), step))
     elif step == expression.TRANSFORM_STEP and S.adata is not None:

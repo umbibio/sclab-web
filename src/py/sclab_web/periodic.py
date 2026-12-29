@@ -1,0 +1,474 @@
+"""Periodic genes (docs/contracts/periodic-genes.md): the step over ``sclab.tools.cellflow.periodic_genes`` (cosinor,
+raw counts), which sclab does not register yet; the time records and gene tags the app's pickers read
+(``DatasetSummary.times`` / ``gene_tags``); and the result's table, profile and peak times.
+
+The result is what sclab writes: ``var["periodic"]``, ``var["cosinor_*"]``, ``varm["profile"]``,
+``varm["cosinor_fit"]``, ``varm["harmonic_amplitudes"]`` and ``uns["periodic_genes"]``. The step adds one key to the
+last, ``time_record``: a digest of the time's record, so a result made before the time was fitted again is marked."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+STEP = "periodic_genes"
+TITLE = "Periodic genes"
+KEY = "periodic_genes"  # the result's key: sclab's uns entry
+MIN_CELLS = 30  # sclab's MIN_CELLS_PER_BIN (tests/py/test_periodic.py checks they agree)
+PEAK_BINS = 50
+
+# the panel's reasons (under Run); the time ones are kept over "Needs raw counts" (rpc step_panel_state)
+NEEDS_TIME = "Needs a pseudotime · see Guided Pseudotime"
+NEEDS_PERIODIC = "Needs a periodic pseudotime · fit a closed path in Guided Pseudotime"
+TIME_REASONS = (NEEDS_TIME, NEEDS_PERIODIC)
+NO_BIN = "No bin has 30 cells · use fewer bins"
+
+# columns of obs that are not a time though they have a record: Guided Pseudotime's preview order
+_NOT_TIMES = ("drawn_path",)
+
+_COLUMNS = ("cosinor_amplitude", "cosinor_peak_time", "cosinor_padj", "cosinor_r_squared", "cosinor_pvalue",
+            "cosinor_intercept", "cosinor_phase")
+
+
+def check(label: str) -> str:
+    """The app's "Check <field>" (geneSetSteps EN_TEXT.check)."""
+    return f"Check {label}"
+
+
+def too_few_bins(harmonics: int, bins: int) -> str:
+    word = "harmonic" if harmonics == 1 else "harmonics"
+    return f"Too few bins for {harmonics} {word} · needs {2 * harmonics + 2}, has {bins}"
+
+
+# ---------------------------------------------------------------- time records and gene tags
+
+
+def _record(adata, column):
+    rec = adata.uns.get(column)
+    if not isinstance(rec, dict) or rec.get("t_range") is None:
+        return None
+    try:
+        lo, hi = (float(x) for x in rec["t_range"])
+    except (TypeError, ValueError):
+        return None
+    return rec if hi > lo else None
+
+
+def time_records(adata, history=()) -> list[dict]:
+    """The obs columns with a time record (``uns[column]`` with ``t_range``), oldest to newest (by the History entry
+    that wrote each, else the obs order): ``{column, t_range, periodic, t_units}``."""
+    if adata is None:
+        return []
+    import pandas as pd
+
+    wrote = {}
+    for i, e in enumerate(history or ()):
+        key = (e.get("params") or {}).get("key_added")
+        if key and e.get("status", "success") == "success":
+            wrote[str(key)] = i
+    out = []
+    for column in adata.obs.columns:
+        column = str(column)
+        if column in _NOT_TIMES or not pd.api.types.is_numeric_dtype(adata.obs[column].dtype):
+            continue
+        rec = _record(adata, column)
+        if rec is None:
+            continue
+        units = rec.get("t_units")
+        out.append({
+            "column": column,
+            "t_range": [float(x) for x in rec["t_range"]],
+            "periodic": bool(rec.get("periodic", False)),
+            "t_units": None if units is None else str(units),
+        })
+    out.sort(key=lambda t: wrote.get(t["column"], -1))  # stable: the others keep the obs order, before them
+    return out
+
+
+def periodic_times(adata, history=()) -> list[dict]:
+    return [t for t in time_records(adata, history) if t["periodic"]]
+
+
+def is_tag(series) -> bool:
+    """A true/false gene column."""
+    return str(series.dtype) in ("bool", "boolean")
+
+
+def gene_tags(adata) -> list[dict]:
+    """The true/false var columns, in var order: ``{column, n}`` (the genes tagged)."""
+    if adata is None:
+        return []
+    var = adata.var
+    return [{"column": str(c), "n": int(var[c].fillna(False).sum())} for c in var.columns if is_tag(var[c])]
+
+
+def tagged_genes(adata, column: str) -> list[str]:
+    if column not in adata.var.columns or not is_tag(adata.var[column]):
+        raise KeyError(f"No gene tag {column!r}")
+    hit = adata.var[column].fillna(False).to_numpy(dtype=bool)
+    return [str(g) for g in adata.var_names[hit]]
+
+
+# ---------------------------------------------------------------- bins
+
+
+def bin_counts(values, tmin: float, tmax: float, n: int):
+    """The cells in each of sclab's ``n`` circular time bins (tools/cellflow/utils/periodic_genes.py
+    ``_binned_log_profiles``, the same edges; non-finite times left out)."""
+    import numpy as np
+
+    period = tmax - tmin
+    w = period / n
+    edges = np.linspace(tmin - w / 2, tmax - w / 2, n + 1)
+    t = np.asarray(values, dtype=float)
+    t = t[np.isfinite(t)]
+    t = tmin + (t - tmin) % period
+    t = np.where(t >= tmax - w / 2, t - period, t)
+    idx = np.clip(np.searchsorted(edges, t, side="left") - 1, 0, n - 1)
+    return np.bincount(idx, minlength=n)
+
+
+def _int(v) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return int(v) if float(v).is_integer() else None
+
+
+def max_harmonics(n: int) -> int:
+    return (n - 2) // 2
+
+
+def bins_info(adata, params: dict) -> dict | None:
+    """``{bins, smallest, under}`` of the chosen time and Bins (the panel's hint); None while either is unusable."""
+    n = _int(params.get("n"))
+    key = params.get("time_key")
+    if adata is None or n is None or not 4 <= n <= 100 or key not in adata.obs:
+        return None
+    rec = _record(adata, key)
+    if rec is None:
+        return None
+    counts = bin_counts(adata.obs[key], *(float(x) for x in rec["t_range"]), n)
+    return {"bins": n, "smallest": int(counts.min()), "under": int((counts < MIN_CELLS).sum())}
+
+
+def reason(adata, params: dict, history=()) -> str | None:
+    """Why the step can't run, in the order the panel shows them (raw counts: the app's layer-roles reason)."""
+    times = time_records(adata, history)
+    if not times:
+        return NEEDS_TIME
+    if params.get("time_key") not in {t["column"] for t in times if t["periodic"]}:
+        return NEEDS_PERIODIC
+    if params.get("layer") is None:
+        return "Needs raw counts · see Layer roles"
+    n = _int(params.get("n"))
+    if n is None or not 4 <= n <= 100:
+        return check("Bins")
+    alpha = params.get("alpha")
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 < alpha <= 1:
+        return check("Adjusted p below")
+    h = _int(params.get("n_harmonics"))
+    if h is None or not 1 <= h <= max_harmonics(n):
+        return check("Harmonics")
+    info = bins_info(adata, params)
+    left = info["bins"] - info["under"]
+    if not left:
+        return NO_BIN
+    if left < 2 * h + 2:
+        return too_few_bins(h, left)
+    return None
+
+
+# ---------------------------------------------------------------- the step
+
+
+def record_digest(adata, column: str) -> str | None:
+    """A digest of what a fit of the time ``column`` leaves in its record (range, periodic, per-dimension SNR, real
+    time's density spline): another fit changes it, a saved and reread file or a Keep / Drop does not."""
+    rec = _record(adata, column) if adata is not None and column in adata.obs else None
+    if rec is None:
+        return None
+    import numpy as np
+
+    def plain(v):
+        if v is None:
+            return None
+        if isinstance(v, dict):
+            return {str(k): plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple, np.ndarray)):
+            return [plain(x) for x in v]
+        if isinstance(v, (bool, np.bool_)):
+            return bool(v)
+        if isinstance(v, (int, float, np.number)):
+            return round(float(v), 6)
+        return str(v)
+
+    part = {k: plain(rec.get(k)) for k in ("t_range", "periodic", "snr", "density_bspline_tck")}
+    return hashlib.sha1(json.dumps(part, sort_keys=True).encode()).hexdigest()
+
+
+def _estimate_bytes(params: dict, n_obs: int, n_vars: int) -> int:
+    # the profiles, the fit and the harmonic amplitudes (genes x bins), and the binned copy of the counts
+    bins = _int(params.get("n")) or 10
+    return 8 * n_vars * (3 * bins + 12) + 24 * n_obs
+
+
+def _step_classes():
+    """The step class (built lazily: sclab is imported on first use)."""
+    from sclab.dataset.processor import schema
+    from sclab.dataset.processor._codegen import ADATA, call
+    from sclab.dataset.processor.step import Step
+    from sclab.dataset.processor.step._step import declare, layer_slot
+
+    def history(step):
+        return step.parent.step_history
+
+    def times(step, params):
+        return {t["column"]: t["column"] for t in periodic_times(step.parent.dataset.adata, history(step))}
+
+    def newest(step, params):
+        found = periodic_times(step.parent.dataset.adata, history(step))
+        return found[-1]["column"] if found else None
+
+    class PeriodicGenes(Step):
+        """Genes whose expression follows a periodic (pseudo)time: a cosine fitted to each gene's binned profile."""
+
+        name = STEP
+        description = TITLE
+        short_label = TITLE
+        category = "Analysis"
+        order = 1000
+        params = [
+            schema.Choice("time_key", "Time", schema.Source(times, "PeriodicTimes"),
+                          schema.Source(newest, "NewestPeriodicTime")),
+            schema.Int("n", "Bins", 10),
+            schema.Float("alpha", "Adjusted p below", 0.05),
+            schema.Int("n_harmonics", "Harmonics", 1),
+            schema.Choice("layer", "Layer", schema.Layers(), schema.CountsLayer()),
+        ]
+
+        def validate(self, params):
+            return reason(self.parent.dataset.adata, params, history(self))
+
+        def tool(self, params):
+            return "Python · sclab.tools.cellflow.periodic_genes"
+
+        @classmethod
+        def estimate(cls, params, n_obs, n_vars):
+            memory = _estimate_bytes(params, n_obs, n_vars)
+            return {"memory_bytes": memory, "seconds_hint": 1.0 + n_obs * 1e-5,
+                    "basis": f"~ {memory / 1e9:.1f} GB: {n_vars:,} genes"}
+
+        def function(self, time_key=None, n=10, alpha=0.05, n_harmonics=1, layer=None):
+            from sclab.tools.cellflow import periodic_genes
+
+            yield from self.compute(periodic_genes, time_key, n=n, layer=layer, n_harmonics=n_harmonics, alpha=alpha)
+            adata = self.parent.dataset.adata
+            entry = adata.uns.get(KEY)
+            if isinstance(entry, dict):
+                entry["time_record"] = record_digest(adata, time_key)
+
+        def to_code(self, params):
+            kwargs = {k: params[k] for k in ("n", "layer", "n_harmonics", "alpha") if k in params}
+            return call("sclab.tools.cellflow.periodic_genes", ADATA, params["time_key"], **kwargs)
+
+        @staticmethod
+        def inputs(params, adata):
+            return declare(obs=params.get("time_key"), uns=params.get("time_key")) + declare(
+                **layer_slot(params.get("layer")))
+
+        @staticmethod
+        def outputs(params, adata):
+            return [{
+                "kind": "var_columns",
+                "location": {"var": ["periodic", *_COLUMNS], "varm": ["profile", "cosinor_fit", "harmonic_amplitudes"],
+                             "uns": KEY},
+                "title": TITLE,
+            }]
+
+    return PeriodicGenes
+
+
+_CLASS = None
+
+
+def step_class():
+    global _CLASS
+    if _CLASS is None:
+        _CLASS = _step_classes()
+    return _CLASS
+
+
+def add_steps(session) -> None:
+    """Periodic genes in a Session (under Analysis); a sclab that registers its own keeps it."""
+    taken = {getattr(st, "name", None) for st in session.processor.steps.values()}
+    cls = step_class()
+    if cls.name not in taken and cls.description not in session.processor.steps:
+        session.processor.add_steps({"Analysis": [cls]})
+
+
+# ---------------------------------------------------------------- the result
+
+
+def entry(adata) -> dict | None:
+    """sclab's ``uns["periodic_genes"]`` of a cosinor run whose columns are there, else None."""
+    e = adata.uns.get(KEY) if adata is not None else None
+    if not isinstance(e, dict) or not isinstance(e.get("params"), dict):
+        return None
+    var = adata.var
+    if "periodic" not in var.columns or any(c not in var.columns for c in _COLUMNS):
+        return None
+    if "profile" not in adata.varm or "cosinor_fit" not in adata.varm:
+        return None
+    return e
+
+
+def _scalar(v):
+    return v.item() if hasattr(v, "item") else v
+
+
+def result_info(adata, history=()) -> dict | None:
+    """The result's record for results.list (protocol.ts ResultInfo), None without one."""
+    e = entry(adata)
+    if e is None:
+        return None
+    p = {str(k): _scalar(v) for k, v in e["params"].items()}
+    time_key = str(p.get("time_key"))
+    profile = adata.varm["profile"]
+    n = int(p.get("n") or profile.shape[1])
+    hid = None
+    for i, h in enumerate(history or ()):
+        if h.get("step") == TITLE and h.get("status", "success") == "success":
+            hid = i
+    rec = _record(adata, time_key) if time_key in adata.obs else None
+    units = None if rec is None or rec.get("t_units") is None else str(rec.get("t_units"))
+    stored = e.get("time_record")
+    return {
+        "key": KEY,
+        "kind": "periodic_genes",
+        "name": f"{TITLE} · {time_key}",
+        "params": p,
+        "history_id": hid,
+        "time": history[hid].get("time") if hid is not None else None,
+        "groups": ["periodic", "all"],
+        "skipped": [],
+        "identities": [],
+        "n_rows": int(adata.n_vars),
+        "columns": [{"name": "gene", "kind": "gene"}] + [{"name": c, "kind": "number"} for c in _COLUMNS],
+        "periodic": {
+            "time_key": time_key,
+            "t_range": [float(p["tmin"]), float(p["tmax"])],
+            "t_units": units,
+            "n_periodic": int(adata.var["periodic"].fillna(False).sum()),
+            "n_genes": int(adata.n_vars),
+            "bins": n,
+            "dropped": max(0, n - int(profile.shape[1])),
+            "stale": stored is not None and str(stored) != record_digest(adata, time_key),
+        },
+    }
+
+
+def _need(adata) -> dict:
+    e = entry(adata)
+    if e is None:
+        raise KeyError(f"No result {KEY!r}")
+    return e
+
+
+def rows(adata, group: str = "periodic", query: str | None = None, label_cols=None, peak=None):
+    """The result's rows as a DataFrame (``gene`` and the cosinor columns): the periodic genes or all, matching
+    ``query`` (the gene, or its value in the var columns ``label_cols``), with a peak time in ``peak`` ([lo, hi];
+    lo > hi wraps over the end of the cycle). By adjusted p, lowest first."""
+    import numpy as np
+    import pandas as pd
+
+    _need(adata)
+    var = adata.var
+    keep = np.ones(adata.n_vars, dtype=bool)
+    if group != "all":
+        keep &= var["periodic"].fillna(False).to_numpy(dtype=bool)
+    genes = pd.Series(adata.var_names.astype(str))
+    if query:
+        hit = genes.str.contains(query, case=False, regex=False).to_numpy(dtype=bool)
+        for c in label_cols or []:
+            if c in var.columns:
+                hit |= var[c].astype(str).str.contains(query, case=False, regex=False, na=False).to_numpy(dtype=bool)
+        keep &= hit
+    if peak is not None:
+        lo, hi = float(peak[0]), float(peak[1])
+        t = var["cosinor_peak_time"].to_numpy(dtype=float)
+        keep &= ((t >= lo) & (t <= hi)) if lo <= hi else ((t >= lo) | (t <= hi))
+    out = pd.DataFrame({"gene": genes.to_numpy()[keep], **{c: var[c].to_numpy()[keep] for c in _COLUMNS}})
+    return out.sort_values(["cosinor_padj", "cosinor_pvalue"], kind="stable", na_position="last")
+
+
+def _design(t, period: float, harmonics: int):
+    import numpy as np
+
+    omega = 2 * np.pi / period
+    cols = [np.ones(len(t))]
+    for k in range(1, harmonics + 1):
+        cols += [np.cos(k * omega * t), np.sin(k * omega * t)]
+    return np.column_stack(cols)
+
+
+def profile(adata, gene: str) -> dict:
+    """One gene's binned values (``varm["profile"]``, at the bin centers) and its fit over one cycle (the model
+    through ``varm["cosinor_fit"]``'s values, so every harmonic is drawn)."""
+    import numpy as np
+
+    e = _need(adata)
+    p = e["params"]
+    i = adata.var_names.get_loc(gene)
+    tmin, tmax, period = float(p["tmin"]), float(p["tmax"]), float(p["period"])
+    values = adata.varm["profile"]
+    fitted = adata.varm["cosinor_fit"]
+    columns = getattr(values, "columns", None)
+    if columns is None:
+        raise KeyError(f"No result {KEY!r}")
+    t = np.asarray([float(c) for c in columns])
+    y = np.asarray(values.iloc[i], dtype=float)
+    at_bins = np.asarray(fitted.iloc[i], dtype=float)
+    harmonics = int(_scalar(p.get("n_harmonics") or 1))
+    beta = np.linalg.lstsq(_design(t, period, harmonics), at_bins, rcond=None)[0]
+    grid = np.linspace(tmin, tmax, 101)
+    line = _design(grid, period, harmonics) @ beta
+    # the first bin's centre is tmin, the last one's is one width before tmax: all within [tmin, tmax)
+    var = adata.var
+
+    def num(c):
+        v = float(var[c].iloc[i])
+        return v if np.isfinite(v) else None
+
+    return {
+        "gene": gene,
+        "t_range": [tmin, tmax],
+        "times": [float(x) for x in t],
+        "values": [float(v) for v in y],
+        "fit_times": [float(x) for x in grid],
+        "fit": [float(v) for v in line],
+        "peak_time": num("cosinor_peak_time"),
+        "amplitude": num("cosinor_amplitude"),
+        "padj": num("cosinor_padj"),
+    }
+
+
+def peaks(adata, group: str = "periodic", query: str | None = None, label_cols=None) -> dict:
+    """The shown genes' peak times in PEAK_BINS bins over one cycle."""
+    import numpy as np
+
+    e = _need(adata)
+    tmin, tmax = float(e["params"]["tmin"]), float(e["params"]["tmax"])
+    t = rows(adata, group, query, label_cols)["cosinor_peak_time"].to_numpy(dtype=float)
+    counts = np.histogram(t[np.isfinite(t)], bins=PEAK_BINS, range=(tmin, tmax))[0]
+    return {"t_range": [tmin, tmax], "counts": [int(c) for c in counts]}
+
+
+def done(adata) -> str | None:
+    """The toast after a run: "Periodic genes · 412 of 18,204 genes"."""
+    e = entry(adata)
+    if e is None:
+        return None
+    n = int(adata.var["periodic"].fillna(False).sum())
+    if not n:
+        return f"{TITLE} · none at adj. p {float(_scalar(e['params'].get('alpha', 0.05))):g}"
+    return f"{TITLE} · {n:,} of {adata.n_vars:,} genes"
