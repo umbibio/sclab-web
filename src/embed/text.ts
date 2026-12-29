@@ -40,6 +40,16 @@ export const EMBED_TEXT = {
   explore: 'Explore in viewer ↗',
   exploreIcon: 'Explore in viewer',
   resetZoom: 'Reset zoom',
+  // 3D embeddings (SPEC §2.11)
+  /** the 2D | 3D switch's accessible name; also its row in Options */
+  dimensions: 'Dimensions',
+  dims2: '2D',
+  dims3: '3D',
+  resetView: 'Reset view',
+  twoFingersTurn: 'Use two fingers to turn the plot',
+  no3d: "3D isn't available in this browser · showing 1 and 2",
+  /** the end of a 3D plot's accessible name */
+  label3d: ' · 3D',
   /** a histogram's and a density's y title (the mock's) */
   cellsAxis: 'Cells',
   // attribution row

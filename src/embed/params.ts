@@ -6,6 +6,7 @@ import { decodeFragment, encodeFragment, LINK_V, type ViewLinkData } from '../li
 import type { DistSpec, PlotControls } from '../lib/state/plots.svelte';
 import type { GenesOpts } from '../lib/state/genes';
 import { TITLE_MAX, GENES_MAX } from './config';
+import { parseCam, fmtCam, CAM_DEFAULT } from './cam';
 
 export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'violins', 'strip', 'trend', 'dots'] as const;
 export type Plot = (typeof PLOTS)[number];
@@ -15,7 +16,7 @@ export const DRAWN: readonly Plot[] = PLOTS;
 export const GENE_PLOTS: readonly Plot[] = ['violins', 'trend', 'dots'];
 
 /** The short names, in the order the embed writes them. */
-export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
+export const KEYS = ['src', 'full', 'plot', 'basis', 'dims', 'cam', 'intro', 'color', 'gene', 'genes', 'x', 'y', 'group', 'split', 'fit', 'layer', 'title', 'start', 'frame'] as const;
 export type Key = (typeof KEYS)[number];
 export type Params = Partial<Record<Key, string>>;
 
@@ -37,8 +38,20 @@ export function cleanValue(k: Key, raw: unknown): string | undefined {
   if (k === 'src' || k === 'full') return v.length <= MAX_ADDRESS ? v : undefined;
   if (k === 'title') return [...v].slice(0, TITLE_MAX).join('');
   if (k === 'dims') {
-    const m = /^(\d{1,4}),(\d{1,4})$/.exec(v);
-    return m && +m[1] >= 1 && +m[2] >= 1 && m[1] !== m[2] ? `${+m[1]},${+m[2]}` : undefined;
+    // two or three components, each from 1, none twice (the basis's own count is checked against the data: resolve.ts)
+    const m = /^(\d{1,4}),(\d{1,4})(?:,(\d{1,4}))?$/.exec(v);
+    if (!m) return undefined;
+    const d = [m[1], m[2], m[3]].filter((x) => x !== undefined).map(Number);
+    return d.every((x) => x >= 1) && new Set(d).size === d.length ? d.join(',') : undefined;
+  }
+  if (k === 'cam') {
+    // azimuth, elevation (degrees), zoom: plain numbers, clamped into the camera's limits (cam.ts)
+    const c = v.length <= 40 ? parseCam(v) : null;
+    return c ? fmtCam(c) : undefined;
+  }
+  if (k === 'intro') {
+    // 0 or 1; 1 is the default and never written (only `intro=0` is kept)
+    return v === '0' ? '0' : undefined;
   }
   if (k === 'genes') {
     const list = v
@@ -157,7 +170,12 @@ export function fromLink(l: ViewLinkData): Params {
     p.basis = dk;
     const a = compIndex(dk, c.selected_axes_1);
     const b = compIndex(dk, c.selected_axes_2);
-    if (a && b && a !== b && !(a === 1 && b === 2)) p.dims = `${a},${b}`;
+    // always said: a basis of exactly 3 components opens in 3D unless the view says 2D (the app's 3D axes default to
+    // the first three, as its own links read them). The payload has no camera (view-links.md): `cam` goes beside it.
+    if (c.n_dimensions === '3D') {
+      const z = compIndex(dk, c.selected_axes_3);
+      p.dims = a && b && z && new Set([a, b, z]).size === 3 ? `${a},${b},${z}` : '1,2,3';
+    } else p.dims = a && b && a !== b ? `${a},${b}` : '1,2';
   }
   if (c.gene) {
     p.gene = c.gene.gene;
@@ -170,7 +188,10 @@ export function fromLink(l: ViewLinkData): Params {
 export interface Shown {
   plot: Plot;
   basis: string | null;
-  dims: [number, number];
+  /** the basis's components shown: two, or three for 3D (SPEC §2.11) */
+  dims: [number, number] | [number, number, number];
+  /** the basis's number of components (0: no embedding shown) */
+  comps: number;
   color: string | null;
   gene: string | null;
   genes: string[];
@@ -182,13 +203,40 @@ export interface Shown {
   layer: string | null;
 }
 
+/** A basis's default components: 1, 2, 3 (3D) for exactly three, else 1, 2 (SPEC §2.11). */
+export const defaultDims = (comps: number): [number, number] | [number, number, number] => (comps === 3 ? [1, 2, 3] : [1, 2]);
+
+/** Whether the view has the 2D | 3D switch (§2.11): an embedding of a basis with 3 or more components. */
+export const hasDimsSwitch = (s: Shown | null | undefined): boolean => !!s && s.plot === 'embedding' && s.comps >= 3;
+
+/** `dims` after the switch is set to `d`: 3D is components 1, 2, 3, 2D is 1, 2, each left out where it is the basis's
+ *  default (other components stay a link parameter: there is no control for them). */
+export function dimsParam(s: Shown, d: '2D' | '3D'): string | undefined {
+  const want = d === '3D' ? '1,2,3' : '1,2';
+  return want === defaultDims(s.comps).join(',') ? undefined : want;
+}
+
+/** What new params change (Embed apply): nothing (the view shown: a host echoing `view` back as `set` gets no answer,
+ *  so the two can't loop), the camera only, the source, or the view. */
+export function changeOf(next: Params, cur: Params): 'none' | 'cam' | 'src' | 'view' {
+  if (next.src !== cur.src) return 'src';
+  if (serialize(next) === serialize(cur)) return 'none';
+  return serialize({ ...next, cam: undefined }) === serialize({ ...cur, cam: undefined }) ? 'cam' : 'view';
+}
+
+/** The components drawn: the view's, or 1 and 2 when it asks for 3D where 3D can't be drawn (no WebGL, a lost context). */
+export const drawnDims = (s: Shown, can3d: boolean): [number, number] | [number, number, number] => (s.dims.length === 3 && !can3d ? [1, 2] : s.dims);
+
 /** The short names of a shown view (no defaults written but the plot type). */
 export function shownParams(s: Shown, base: Params): Params {
   const p: Params = { src: base.src, full: base.full, plot: s.plot };
   if (s.plot === 'embedding') {
     if (s.basis) p.basis = s.basis;
-    if (s.dims[0] !== 1 || s.dims[1] !== 2) p.dims = s.dims.join(',');
+    if (s.dims.join(',') !== defaultDims(s.comps).join(',')) p.dims = s.dims.join(',');
+    // the camera as it is now (the embed keeps `base.cam` current), unless it is the default
+    if (s.dims.length === 3 && base.cam && base.cam !== fmtCam(CAM_DEFAULT)) p.cam = base.cam;
   }
+  if (base.intro === '0') p.intro = '0';
   if (s.gene) p.gene = s.gene;
   else if (s.color && (s.plot === 'embedding' || s.plot === 'scatter')) p.color = s.color;
   if (s.genes.length && s.plot === 'dots') p.genes = s.genes.join(',');
@@ -225,6 +273,11 @@ export function shownLink(s: Shown, name: string, from: ViewLinkData | null): Vi
     } else {
       c.selected_axes_1 = `${c.data_key.toUpperCase()} ${s.dims[0]}`;
       c.selected_axes_2 = `${c.data_key.toUpperCase()} ${s.dims[1]}`;
+      // 3D: the app's Dimensions and Z (the camera stays outside the payload: view-links.md)
+      if (s.dims.length === 3) {
+        c.n_dimensions = '3D';
+        c.selected_axes_3 = `${c.data_key.toUpperCase()} ${s.dims[2]}`;
+      }
     }
     if (g) c.gene = { gene: g, layer: s.layer, colorscale: null };
     else if (s.color) c.color = s.color;

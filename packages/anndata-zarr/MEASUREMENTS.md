@@ -93,6 +93,47 @@ Parity with sclab (`npm run test:embed-genes`, a 30,000-cell synthetic store fro
 through the reader): every statistic within 1e-9 relative, densities within 5e-8 of the largest (stored as float32, as
 the app's buffers), the LOESS and its band within 1e-11 of the y range.
 
+## 3D embeddings (SPEC §2.11)
+
+Measured 2026-12-28 with `scripts/measure-embed-3d.mjs` on `size-1000000-3d` (`gen-zarr-fixtures.py --size3d
+1000000`: a sclab preview store, X_umap3d of 3 float32 components, 12 cell types, 200 genes).
+
+The read: three components and the color column, a view of its own, through the reader and its caps.
+
+| Cells | View bytes | Requests | Local | Fast | 4G |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000,000 | 11.6 MB | 10 | 0.4 s | 2.2 s | 8.1 s |
+
+Within the view's 64 MB and 256 MB decoded: a third more than the same plot in 2D (12 bytes a cell for the positions,
+4 for the color codes).
+
+The drawing: the app's Scatter3D (gl3d.ts) on those arrays in a headless Chromium. This machine has no GPU, so WebGL
+ran on SwiftShader (ANGLE over Vulkan on the CPU): the frame times below are what software WebGL gives, an upper bound
+for any GPU (one `drawArrays` of point sprites; the frame is timed to the GPU's end with a 1-pixel `readPixels`). The
+CPU steps (encode, style, normalize, pick) are the same with a GPU. Turning: 90 frames, each a new camera; ms, median of
+the frames.
+
+| Cells | Frame | Encode + style | Points set | First frame | Turn frame, median (p95) | Gene recolor + frame | Hover pick |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 720 × 480 | 11 ms | 20 ms | 260 ms | 34 ms (46) | 13 + 125 ms | 0.7 ms |
+| 250,000 | 720 × 480 | 32 ms | 20 ms | 247 ms | 93 ms (123) | 18 + 185 ms | 1.2 ms |
+| 500,000 | 720 × 480 | 45 ms | 34 ms | 321 ms | 178 ms (213) | 63 + 270 ms | 2.2 ms |
+| 1,000,000 | 720 × 480 | 86 ms | 48 ms | 520 ms | 394 ms (1,047) | 42 + 469 ms | 4.9 ms |
+| 1,000,000 | 1200 × 800, 2× | 37 ms | 42 ms | 636 ms | 401 ms (519) | 46 + 532 ms | 5.2 ms |
+
+Measured again after the shared point sizing (2D base size, depth cue 0.8–1.2×, layouts HANDOFF "App 3D scatter:
+smaller points"): the same order (1M cells at 720 × 480: first frame 462 ms, turn 361 ms median, 458 p95; 100k: 48 ms).
+
+Software WebGL costs about 0.4 µs a cell a frame whatever the frame's size (the vertices, not the pixels): 1M cells
+turn at about 2.5 frames a second there, 100k at 30. A GPU draws a million point sprites in a few ms; that was not
+measured here (no GPU on this machine). Chrome no longer falls back to SwiftShader by itself (it needs
+`--enable-unsafe-swiftshader`), so a browser without GPU WebGL usually has no WebGL2 at all: the embed then draws 1 and 2
+in 2D with the note.
+
+No lower cap for 3D is set: the cell cap (1M) stays. The read and the CPU steps fit the 2D numbers, and the frame time
+depends on the reader's GPU, not on the cap. Open: a measurement on real GPUs (an integrated laptop GPU and a phone)
+before deciding whether 3D needs a cap of its own (e.g. 500k: 5.6 frames a second on SwiftShader).
+
 ## What the numbers set (limits.ts)
 
 Final, confirmed by the user on 2026-12-27: the cell cap, bytes and decoded bytes per view (per plot), the gene cap,

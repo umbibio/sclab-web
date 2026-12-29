@@ -15,6 +15,7 @@ const d = r.dataset;
 d.summary; // nObs, nVars, tooLarge, obs (columns and kinds), embeddings, preview flag, x, genes, layers, refused
 d.newView(signal); // a new view: its budget (bytes, decoded bytes, requests), its requests aborted by signal
 await d.embedding('X_umap', [0, 1]); // { x, y }: Float32Array
+await d.embedding('X_umap3d', [0, 1, 2]); // { x, y, z }: three components (3D)
 await d.column('cell_type'); // { kind: 'category', codes: Int32Array (-1 missing), categories } | { kind: 'number', values: Float32Array (NaN missing) }
 await d.findGene('CD3E'); // index: the ID first, then a unique symbol
 await d.gene(j, layer?); // Float32Array of nObs

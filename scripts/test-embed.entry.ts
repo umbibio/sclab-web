@@ -14,3 +14,9 @@ export { DEFAULT_LIMITS, ByteLru, SHARD_INDEX_CACHE_BYTES } from '../packages/an
 export { cutLabel } from '../src/lib/plot/dist1dDraw';
 export { dismissOn } from '../src/embed/dismiss';
 export { changesLater } from '../src/embed/defer';
+export * from '../src/embed/cam';
+export { scatter3Model, dotSize, markerMax } from '../src/embed/draw';
+export { default as Scatter3DView } from '../src/lib/ui/plot/Scatter3D.svelte';
+export { Scatter3D, webgl2Available, MIN_DOT_PX } from '../src/lib/plot/gl3d';
+export { fitPad } from '../src/lib/plot/camera3d';
+export { basis, HOME_ANGLES } from '../src/lib/plot/camera3d';

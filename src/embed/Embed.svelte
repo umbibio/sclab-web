@@ -8,13 +8,16 @@
   import { EMBED_TEXT as T } from './text';
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, LEGEND_COL_PX, LEGEND_COL_WIDE_PX } from './config';
-  import { readParams, serialize, shownParams, linkFragment, shortSays, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
+  import { readParams, serialize, shownParams, linkFragment, shortSays, changeOf, hasDimsSwitch, dimsParam, drawnDims, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
   import { readGroups } from './bounds';
   import { parseHostMessage, fromParent, post } from './messages';
   import { toPlotColor, numberColor } from './color';
-  import { scatterModel, distData, dotsData, type ScatterModel, type DistData, type GenesData, type DotsData } from './draw';
+  import { scatterModel, scatter3Model, distData, dotsData, type ScatterModel, type Scatter3Model, type DistData, type GenesData, type DotsData } from './draw';
+  import { parseCam, fmtCam, introPlays, CAM_DEFAULT, type Cam } from './cam';
+  import { webgl2Available } from '../lib/plot/gl3d';
+  import type { Encoded } from '../lib/plot/encode';
   import { byGroup, trend, groupSummary, type Cats } from './genes';
   import { logByDefault, PTS_MAX } from '../lib/state/genes';
   import type { PlotColor } from '../lib/backend';
@@ -22,6 +25,7 @@
   import { baseName } from '../lib/download';
   import Picker, { type Row } from './Picker.svelte';
   import Plot2 from './Plot.svelte';
+  import Plot3D from './Plot3D.svelte';
   import Legend, { type LegendData } from './Legend.svelte';
 
   let { fetchImpl = undefined }: { fetchImpl?: (input: string, init: RequestInit) => Promise<Response> } = $props();
@@ -60,6 +64,10 @@
   /** the last view drawn (Dismiss goes back to it) */
   let good: Params | null = null;
   let scatter = $state.raw<ScatterModel | null>(null);
+  /** a 3D embedding (SPEC §2.11) */
+  let scatter3 = $state.raw<Scatter3Model | null>(null);
+  /** the 2D plot (components 1 and 2) shown while the 3D one's context is lost */
+  let lost2 = $state.raw<ScatterModel | null>(null);
   let dist = $state.raw<DistData | null>(null);
   let genesPlot = $state.raw<GenesData | null>(null);
   let dots = $state.raw<DotsData | null>(null);
@@ -77,6 +85,26 @@
   let readyPosted = false;
   let gen = 0;
 
+  // ---- 3D (§2.11) ----
+  /** WebGL2 here: checked when a basis of 3 or more components is first shown; off for good when a context can't be made */
+  let gl3d = $state(true);
+  let glChecked = false;
+  /** the 3D plot's context is lost (it may come back): components 1 and 2 drawn in 2D meanwhile */
+  let glLost = $state(false);
+  /** the starting camera: the link's `cam`, else the default; set again when a link or the host sets `cam` */
+  let startCam = $state<Cam>(parseCam(first.params.cam ?? '') ?? { ...CAM_DEFAULT });
+  let camKey = $state(0);
+  /** the camera as it is now (written back as `cam`, after the plot settles) */
+  let liveCam: Cam | null = null;
+  /** the intro turn (§2.11): decided once, at the first plot drawn; never again (Enlarge, a field change, 2D to 3D) */
+  let introSpent = false;
+  let introNow = $state(false);
+  let camT: ReturnType<typeof setTimeout> | undefined;
+  /** whether 3D can be drawn now */
+  const can3d = $derived(gl3d && !glLost);
+  /** the view asks for 3D (three components) */
+  const asks3d = $derived(!!res?.shown && res.shown.plot === 'embedding' && res.shown.dims.length === 3);
+
   // ---- tiers (§2.2) ----
   const tier = $derived(width < 400 ? 'narrow' : width < 600 ? 'compact' : width < 900 ? 'medium' : 'large');
   const nInRow = $derived(tier === 'large' ? 4 : tier === 'medium' ? 2 : 1);
@@ -84,7 +112,7 @@
   const free = $derived(frameState === 'modal' || fullscreen);
 
   // ---- the shown view's fields ----
-  type Field = { k: 'plot' | 'color' | 'basis' | 'x' | 'y' | 'value' | 'gene' | 'genes' | 'group' | 'split' | 'fit' | 'layer'; label: string; value: string; mono: boolean };
+  type Field = { k: 'plot' | 'color' | 'basis' | 'dims' | 'x' | 'y' | 'value' | 'gene' | 'genes' | 'group' | 'split' | 'fit' | 'layer'; label: string; value: string; mono: boolean };
   const shown: Shown | null = $derived(res?.shown ?? null);
   /** the view asked for when its read failed: the fields keep its values under the error band (§2.6) */
   let asked = $state.raw<Shown | null>(null);
@@ -129,7 +157,16 @@
   }
   const DEFAULT_BASIS = 'X_umap';
   const inRow = $derived(fields.slice(0, nInRow));
-  const inOptions = $derived(fields.slice(nInRow));
+  /** the 2D | 3D switch (§2.11): an embedding of a basis with 3 or more components; it goes with Basis (after it in the
+   *  row, or after it in Options) and is not one of the row's fields */
+  const dimsSwitch = $derived(!readFail && hasDimsSwitch(shown));
+  const shows3d = $derived(asks3d && can3d);
+  const dimsField: Field = $derived({ k: 'dims', label: T.dimensions, value: shows3d ? T.dims3 : T.dims2, mono: false });
+  const inOptions = $derived.by(() => {
+    const rest = fields.slice(nInRow);
+    const b = rest.findIndex((f) => f.k === 'basis');
+    return dimsSwitch && b >= 0 ? [...rest.slice(0, b + 1), dimsField, ...rest.slice(b + 1)] : rest;
+  });
 
   // ---- messages, notes ----
   const notes = $derived.by(() => {
@@ -139,6 +176,7 @@
     if (params.fit === 'spline' && shown?.plot === 'trend') out.push(T.spline);
     if (genesPlot && 'fit_note' in genesPlot.res && genesPlot.res.fit_note) out.push(T.fitFew);
     if (genesPlot?.split && narrowSplit) out.push(T.tooNarrow(genesPlot.split));
+    if (asks3d && !can3d) out.push(T.no3d);
     return out.filter((n) => !dismissed.includes(n));
   });
 
@@ -163,7 +201,8 @@
     delete short.full;
     delete short.title;
     short.src = src;
-    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${serialize({ src })}&${linkFragment(shown, linkName, link)}`;
+    // the payload has no camera (view-links.md): `cam` beside it, read over it
+    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${serialize({ src, cam: short.cam })}&${linkFragment(shown, linkName, link)}`;
   });
   const exploreOffered = $derived(
     !!exploreHref && (phase === 'ready' || phase === 'loading' || phase === 'waiting' || fail?.code === 'too-large' || (fail?.code === 'not-zarr' && !!fail.h5ad)),
@@ -181,6 +220,8 @@
     summary = null;
     res = null;
     scatter = null;
+    scatter3 = null;
+    lost2 = null;
     dist = null;
     genesPlot = null;
     dots = null;
@@ -242,9 +283,16 @@
       const r = resolve(summary, p, genes, fresh);
       if (my !== gen || mine !== shows) return;
       asked = r.shown;
+      // WebGL2, checked once, when a basis that can be 3D is shown (its switch says whether 3D is there)
+      if (!glChecked && hasDimsSwitch(r.shown)) {
+        glChecked = true;
+        gl3d = webgl2Available();
+      }
       if (r.noEmbedding || r.geneCopy) {
         res = r;
         scatter = null;
+        scatter3 = null;
+        lost2 = null;
         dist = null;
         genesPlot = null;
         dots = null;
@@ -255,7 +303,11 @@
       const built = await build(a, r.shown, genes);
       if (my !== gen || mine !== shows) return;
       res = r;
+      introNow = !introSpent && !!built.scatter3 && introPlays(p.intro, reducedMotion(), typeof document !== 'undefined' && document.visibilityState === 'hidden');
+      introSpent = true;
       scatter = built.scatter;
+      scatter3 = built.scatter3 ?? null;
+      lost2 = built.lost2 ?? null;
       dist = built.dist;
       genesPlot = built.genes ?? null;
       dots = built.dots ?? null;
@@ -264,7 +316,7 @@
       done(p, firstDraw);
     } catch (e) {
       if (my !== gen || mine !== shows) return;
-      if (firstDraw && !scatter && !dist && !genesPlot && !dots) {
+      if (firstDraw && !scatter && !scatter3 && !dist && !genesPlot && !dots) {
         // the first draw: nothing to keep; a network failure is the reach state
         if (readFailure(e, '').kind === 'network') return failed(failureOf(e, host));
       }
@@ -274,6 +326,7 @@
       if (my === gen && mine === shows) busy = false;
     }
   }
+  const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let failedName = '';
   /** shows started: only the last one draws (an earlier one is aborted) */
   let shows = 0;
@@ -302,7 +355,7 @@
     post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, linkName, link) });
   }
 
-  type Built = { scatter: ScatterModel | null; dist: DistData | null; genes?: GenesData; dots?: DotsData; legend: LegendData | null; colorName: string };
+  type Built = { scatter: ScatterModel | null; scatter3?: Scatter3Model; lost2?: ScatterModel; dist: DistData | null; genes?: GenesData; dots?: DotsData; legend: LegendData | null; colorName: string };
   async function build(a: Arrays, s: Shown, genes: Map<string, number | null>): Promise<Built> {
     let color: PlotColor | null = null;
     let cname = '';
@@ -314,6 +367,27 @@
       failedName = n;
       return a.column(n);
     };
+    if (s.plot === 'embedding' && s.dims.length === 3 && gl3d) {
+      // 3D: three components through the same reader and budget, the app's Scatter3D (Plot3D.svelte)
+      failedName = s.basis!;
+      const e = await a.embedding3(s.basis!, s.dims);
+      if (s.gene) {
+        color = numberColor(await geneVals(s.gene), s.gene, true);
+        cname = s.gene;
+      } else if (s.color) {
+        color = toPlotColor(await col(s.color), s.color);
+        cname = s.color;
+      }
+      const m = scatter3Model(e.x, e.y, e.z, color, !!s.gene, s.basis!, s.dims);
+      // the context is lost (it may come back): components 1 and 2 in 2D meanwhile, the 3D plot kept
+      let two: ScatterModel | undefined;
+      if (glLost) {
+        const e2 = s.dims[0] === 1 && s.dims[1] === 2 ? e : await a.embedding(s.basis!, [1, 2]);
+        const short = s.basis!.replace(/^X_/i, '').toUpperCase();
+        two = scatterModel(e2.x, e2.y, color, !!s.gene, `${short} 1`, `${short} 2`, false);
+      }
+      return { scatter: null, scatter3: m, lost2: two, dist: null, legend: legendOf(m.enc, cname), colorName: cname };
+    }
     if (s.plot === 'embedding' || s.plot === 'scatter') {
       let x: Float32Array;
       let y: Float32Array;
@@ -321,12 +395,14 @@
       let yl: string;
       if (s.plot === 'embedding') {
         failedName = s.basis!;
-        const e = await a.embedding(s.basis!, s.dims);
+        // 3D asked where it can't be drawn: components 1 and 2 (the note)
+        const d2 = drawnDims(s, false) as [number, number];
+        const e = await a.embedding(s.basis!, d2);
         x = e.x;
         y = e.y;
         const short = s.basis!.replace(/^X_/i, '').toUpperCase();
-        xl = `${short} ${s.dims[0]}`;
-        yl = `${short} ${s.dims[1]}`;
+        xl = `${short} ${d2[0]}`;
+        yl = `${short} ${d2[1]}`;
       } else {
         const [cx, cy] = await Promise.all([col(s.x!), col(s.y!)]);
         if (cx.kind !== 'number' || cy.kind !== 'number') throw new Error('not numbers');
@@ -343,7 +419,7 @@
         cname = s.color;
       }
       const m = scatterModel(x, y, color, !!s.gene, xl, yl, s.plot === 'scatter');
-      return { scatter: m, dist: null, legend: legendOf(m, cname), colorName: cname };
+      return { scatter: m, dist: null, legend: legendOf(m.enc, cname), colorName: cname };
     }
     const cat = async (n: string | null): Promise<Cats | null> => {
       if (!n) return null;
@@ -413,31 +489,94 @@
     return { scatter: null, dist: null, genes: d, legend: lg, colorName: gene };
   }
 
-  function legendOf(m: ScatterModel, cname: string): LegendData | null {
-    const l = m.enc.legend;
+  function legendOf(enc: Encoded, cname: string): LegendData | null {
+    const l = enc.legend;
     if (l.kind === 'categorical') return { kind: 'cat', items: l.items.map((it) => ({ label: it.label, slot: it.slot, count: it.count })), na: l.na };
     if (l.kind === 'continuous') return { kind: 'num', name: cname, min: l.min, max: l.max, scale: l.scale === 'Oryel' ? 'Oryel' : 'viridis' };
     return null;
   }
 
   // ---- changes ----
-  function apply(next: Params, write = true) {
-    const srcChanged = next.src !== params.src;
+  function apply(next: Params, write = true, outside = false) {
+    const change = changeOf(next, params);
+    // the view shown already (a host echoing `view` back as `set`): no answer, so the two can't loop; a failed view
+    // is tried again
+    if (change === 'none' && phase !== 'failed') return;
+    const srcChanged = change === 'src';
+    const camOnly = change === 'cam';
+    // a camera from a link or the host: the plot goes there (it becomes the start, as on load)
+    // (not the camera the plot already shows: a host echoing the `view` message back)
+    if (outside && next.cam !== params.cam && !(liveCam && next.cam === fmtCam(liveCam))) {
+      startCam = parseCam(next.cam ?? '') ?? { ...CAM_DEFAULT };
+      liveCam = null;
+      clearTimeout(camT);
+      camKey++;
+    }
+    if (camOnly && phase === 'ready') {
+      const moved = next.cam !== params.cam;
+      params = next;
+      if (write) writeHash(next);
+      if (moved) postView();
+      return;
+    }
     params = next;
     dismissed = [];
-    if (write && typeof history !== 'undefined') {
-      try {
-        history.replaceState(null, '', `#${serialize(next)}`);
-      } catch {
-        /* a sandboxed frame: the view still changes */
-      }
-    }
+    if (write) writeHash(next);
     if (srcChanged || phase === 'failed') {
       link = null;
       void start();
     } else if (phase === 'ready') void show(next);
   }
+  function writeHash(p: Params) {
+    if (typeof history === 'undefined') return;
+    try {
+      history.replaceState(null, '', `#${serialize(p)}`);
+    } catch {
+      /* a sandboxed frame: the view still changes */
+    }
+  }
+  /** The 3D plot's camera moved: written back as `cam` once it settles (the address, the `view` message, Explore). */
+  function onCam(c: Cam) {
+    liveCam = c;
+    clearTimeout(camT);
+    camT = setTimeout(writeCam, 300);
+  }
+  function writeCam() {
+    if (!liveCam || !asks3d) return;
+    const v = fmtCam(liveCam);
+    const next: Params = { ...params };
+    if (v === fmtCam(CAM_DEFAULT)) delete next.cam;
+    else next.cam = v;
+    if (next.cam === params.cam) return;
+    params = next;
+    if (good) good = { ...good, cam: next.cam };
+    writeHash(next);
+    postView();
+  }
+  /** The 3D plot's context lost (true) or back (false): components 1 and 2 in 2D meanwhile (§2.11). */
+  function onGlLost(lost: boolean) {
+    glLost = lost;
+    if (!lost) lost2 = null;
+    else if (phase === 'ready') void show(params);
+  }
+  /** No context could be made: 2D from now on. */
+  function onGlFail() {
+    gl3d = false;
+    if (phase === 'ready') void show(params);
+  }
+  /** The Dimensions switch: 3D is components 1, 2, 3; 2D is 1, 2 (other components stay a link parameter). */
+  function setDims(d: '2D' | '3D') {
+    if (!shown || (d === '3D' && !can3d) || (d === '3D') === shows3d) return;
+    const p: Params = { ...params };
+    const v = dimsParam(shown, d);
+    if (v) p.dims = v;
+    else delete p.dims;
+    link = null;
+    apply(p);
+  }
+
   function setField(k: Field['k'], value: string | null) {
+    if (k === 'dims') return setDims(value === '3D' ? '3D' : '2D');
     const p: Params = { ...params };
     const raw = value;
     let v = value;
@@ -499,7 +638,7 @@
     const hash = () => {
       const r = readParams(location.hash, location.search);
       link = r.link;
-      if (serialize(r.params) !== serialize(params)) apply(r.params, false);
+      if (serialize(r.params) !== serialize(params)) apply(r.params, false, true);
     };
     addEventListener('hashchange', hash);
     const msg = (ev: MessageEvent) => {
@@ -513,7 +652,7 @@
         if (m.focus) tick().then(() => (m.state === 'modal' ? btnClose : btnEnlarge)?.focus());
       } else if (m.type === 'set') {
         link = null;
-        apply({ ...params, ...m.params });
+        apply({ ...params, ...m.params }, true, true);
       } else if (m.type === 'get') postView();
     };
     addEventListener('message', msg);
@@ -547,6 +686,7 @@
       document.removeEventListener('fullscreenchange', fs);
       io?.disconnect();
       clearTimeout(slowT);
+      clearTimeout(camT);
     };
   });
 
@@ -578,11 +718,7 @@
       readFail = null;
       asked = null;
       params = good;
-      try {
-        history.replaceState(null, '', `#${serialize(good)}`);
-      } catch {
-        /* sandboxed */
-      }
+      writeHash(good);
     }
   }
 
@@ -742,6 +878,11 @@
       case 'gene':
       case 'genes':
         return geneRows(q, k);
+      case 'dims':
+        return [
+          { kind: 'opt', value: '2D', label: T.dims2, on: !shows3d },
+          can3d ? { kind: 'opt', value: '3D', label: T.dims3, on: shows3d } : { kind: 'opt', value: '3D', label: T.dims3, off: true, title: T.no3d },
+        ];
       case 'fit':
         return [
           { kind: 'opt', value: 'loess', label: T.loess, on: shown?.fit !== 'none' },
@@ -758,7 +899,7 @@
           ? T.searchColumns
           : T.searchAll
         : null;
-  const labelOf = (k: Field['k']) => (k === 'plot' ? T.plotType : (fields.find((f) => f.k === k)?.label ?? ''));
+  const labelOf = (k: Field['k']) => (k === 'plot' ? T.plotType : k === 'dims' ? T.dimensions : (fields.find((f) => f.k === k)?.label ?? ''));
 
   function keyOnField(e: KeyboardEvent, k: Field['k']) {
     if (e.key === 'ArrowDown') {
@@ -832,7 +973,7 @@
   });
   const errHost = $derived(fail && (fail.code === 'blocked' || fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http') ? fail.host : '');
   const retryable = $derived(!!fail && (fail.code === 'unreachable' || fail.code === 'timeout' || fail.code === 'http'));
-  const plotLabel = $derived(T.plotLabel(fields.map((f) => f.value).filter(Boolean).join(' · ')));
+  const plotLabel = $derived(T.plotLabel(fields.map((f) => f.value).filter(Boolean).join(' · ')) + (shows3d ? T.label3d : ''));
   void findBasis;
 </script>
 
@@ -879,6 +1020,19 @@
               <span class="v" class:mono={f.mono} class:short={f.value.length <= 6}>{f.value}</span>
               <svg class="chev" viewBox="0 0 24 24" aria-hidden="true">{@html I.chevron}</svg>
             </button>
+            {#if f.k === 'basis' && dimsSwitch}
+              <div class="seg" role="radiogroup" aria-label={T.dimensions}>
+                <button type="button" role="radio" aria-checked={!shows3d} aria-disabled={!rowLive || undefined} bind:this={fieldBtn.dims} onclick={() => rowLive && setDims('2D')}>{T.dims2}</button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={shows3d}
+                  aria-disabled={!rowLive || !can3d || undefined}
+                  title={can3d ? undefined : T.no3d}
+                  onclick={() => rowLive && setDims('3D')}>{T.dims3}</button
+                >
+              </div>
+            {/if}
           {/each}
           {#if inOptions.length}
             <button type="button" class="ib" title={T.options} aria-label={T.options} aria-haspopup="dialog" aria-disabled={!rowLive || undefined} bind:this={btnOptions} onclick={(e) => rowLive && (open = { k: 'options', from: e.currentTarget, viaOptions: false })}>
@@ -996,6 +1150,15 @@
         <span class="b">{T.geneCopy[1]}</span>
         {#if exploreOffered}<div class="acts"><a class="btn" href={exploreHref} target="_blank" rel="noopener noreferrer">{T.explore}</a></div>{/if}
       </div>
+    {:else if scatter3}
+      <!-- 3D: kept while its context is lost (it may come back), components 1 and 2 in 2D meanwhile -->
+      <Plot3D model={scatter3} cam={startCam} {camKey} {free} {mac} hidden={glLost} label={plotLabel} {colorName} oncam={onCam} onlost={onGlLost} onfail={onGlFail} intro={introNow} onintro={() => (introNow = false)} />
+      {#if glLost && lost2}
+        <Plot2 scatter={lost2} {free} touch={coarse} {mac} label={plotLabel} {colorName} />
+      {/if}
+      {#if legendShown && (legendCol || legendOpen)}
+        <Legend legend={legendShown} {dotR} panel={!legendCol} wide={width >= 900} />
+      {/if}
     {:else if scatter || dist || genesPlot || dots}
       <Plot2 {scatter} {dist} genes={genesPlot} {dots} {free} touch={coarse} {mac} label={plotLabel} {colorName} onheight={postHeight} ondots={(r) => (dotR = r)} onnarrow={(n) => (narrowSplit = n)} splitReserve={legend && legendCol && !legendShown ? (width >= 900 ? LEGEND_COL_WIDE_PX : LEGEND_COL_PX) : 0} />
       {#if legendShown && (legendCol || legendOpen)}
@@ -1171,6 +1334,44 @@
     width: 14px;
     height: 14px;
     color: var(--sc-faint);
+  }
+
+  /* the Dimensions switch (§2.11): 2D | 3D, the field's height */
+  .seg {
+    flex: none;
+    display: inline-flex;
+    height: 26px;
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    overflow: hidden;
+  }
+  .seg button {
+    min-width: 30px;
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    background: var(--sc-surface);
+    color: var(--sc-ink-2);
+    font: inherit;
+    font-weight: var(--sc-fw-medium);
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line);
+  }
+  .seg button:hover {
+    background: var(--sc-surface-2);
+  }
+  .seg button[aria-checked='true'] {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+  }
+  .seg button[aria-disabled='true'] {
+    background: var(--sc-surface-2);
+    color: var(--sc-faint);
+    cursor: default;
+  }
+  .seg button:focus-visible {
+    outline-offset: -2px;
   }
 
   .ib {

@@ -297,15 +297,19 @@ export class Dataset {
     }
   }
 
-  /** Components `dims` (0-based) of embedding `key`, as float32. */
-  async embedding(key: string, dims: [number, number] = [0, 1]): Promise<{ x: Float32Array; y: Float32Array }> {
+  /** Components `dims` (0-based, two or three) of embedding `key`, as float32: x, y and, for three, z. Components
+   *  close together are one read (the block between them), others a read each. */
+  async embedding(key: string, dims: [number, number]): Promise<{ x: Float32Array; y: Float32Array }>;
+  async embedding(key: string, dims: [number, number, number]): Promise<{ x: Float32Array; y: Float32Array; z: Float32Array }>;
+  async embedding(key: string): Promise<{ x: Float32Array; y: Float32Array }>;
+  async embedding(key: string, dims: number[] = [0, 1]): Promise<{ x: Float32Array; y: Float32Array; z?: Float32Array }> {
     const e = this.summary.embeddings.find((x) => x.key === key);
     if (!e) throw new ZarrError('missing', `no embedding ${key}`);
-    const [d0, d1] = dims;
-    if (!(d0 >= 0 && d1 >= 0 && d0 < e.dims && d1 < e.dims)) throw new ZarrError('missing', `no component ${d0 + 1} / ${d1 + 1} of ${key}`);
+    if (!(dims.length === 2 || dims.length === 3) || !dims.every((d) => Number.isInteger(d) && d >= 0 && d < e.dims))
+      throw new ZarrError('missing', `no component ${dims.map((d) => d + 1).join(' / ')} of ${key}`);
     const n = this.summary.nObs;
-    const lo = Math.min(d0, d1);
-    const hi = Math.max(d0, d1);
+    const lo = Math.min(...dims);
+    const hi = Math.max(...dims);
     const pick = async (a: number, b: number) => {
       const w = b - a + 1;
       const v = (await this.read(`obsm/${key}`, [
@@ -318,12 +322,12 @@ export class Dataset {
         return out;
       };
     };
+    let cols: Float32Array[];
     if (hi - lo <= 8) {
       const at = await pick(lo, hi);
-      return { x: at(d0), y: at(d1) };
-    }
-    const [ax, ay] = await Promise.all([pick(d0, d0), pick(d1, d1)]);
-    return { x: ax(d0), y: ay(d1) };
+      cols = dims.map(at);
+    } else cols = await Promise.all(dims.map(async (d) => (await pick(d, d))(d)));
+    return cols.length === 3 ? { x: cols[0], y: cols[1], z: cols[2] } : { x: cols[0], y: cols[1] };
   }
 
   /** An obs column: categories (categorical, bool, strings) with codes (-1 missing), or numbers (NaN missing). */

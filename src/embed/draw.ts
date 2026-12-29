@@ -51,8 +51,42 @@ export function scatterModel(x: Float32Array, y: Float32Array, color: PlotColor 
   return { x, y, enc, rank, grid: buildGrid(x, y, xr, yr), xr, yr, xl, yl, ticks };
 }
 
+/** A 3D embedding (SPEC §2.11), drawn by the app's Scatter3D: the same encoding as the 2D scatter (the app's colors,
+ *  dot sizes by rank, the gene scale). `color` and `gene` are kept so the 2D fallback (no WebGL, a lost context) is
+ *  colored the same. */
+export interface Scatter3Model {
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  enc: Encoded;
+  color: PlotColor | null;
+  gene: boolean;
+  /** the components' titles (tooltips: "UMAP 1") */
+  names: [string, string, string];
+  /** the axis marker's labels: the components' numbers */
+  labels: [string, string, string];
+  /** the positions' identity (basis and components): a new one frames the new data */
+  key: string;
+}
+
+export function scatter3Model(x: Float32Array, y: Float32Array, z: Float32Array, color: PlotColor | null, gene: boolean, basis: string, dims: [number, number, number]): Scatter3Model {
+  const enc = encode(x.length, color, { highlight: [], colorscale: gene ? 'Oryel' : 'viridis', emphasize: true, gene, highOnTop: true });
+  const short = basis.replace(/^X_/i, '').toUpperCase();
+  return {
+    x,
+    y,
+    z,
+    enc,
+    color,
+    gene,
+    names: dims.map((d) => `${short} ${d}`) as [string, string, string],
+    labels: dims.map(String) as [string, string, string],
+    key: `${basis}|${dims.join(',')}`,
+  };
+}
+
 /** The plot rectangle inside a w × h box. */
-export function scatterRect(m: ScatterModel, w: number, h: number): Rect {
+export function scatterRect(m: Pick<ScatterModel, 'ticks'>, w: number, h: number): Rect {
   const l = m.ticks ? TICK_MARGIN.l + 14 : 20;
   const b = m.ticks ? TICK_MARGIN.b + 14 : 20;
   return { l, t: 8, w: Math.max(10, w - l - 10), h: Math.max(10, h - 8 - b) };
@@ -60,6 +94,12 @@ export function scatterRect(m: ScatterModel, w: number, h: number): Rect {
 
 /** The embed's largest dot (CSS px across), by the frame's width: small dots, as the mocks draw them. */
 export const markerMax = (w: number) => (w < 520 ? 3.2 : 4.2);
+
+/** The embed's dot (CSS px across) for n cells in a w × h frame: by the cells and the plot's area, at most markerMax.
+ *  The 2D embedding and the 3D one (Plot3D, its plot area as the 2D one without ticks) use the same rule. */
+export function dotSize(n: number, w: number, h: number, rect: Rect = scatterRect({ ticks: false }, w, h)): number {
+  return Math.min(markerMax(w), autoMarkerSize(n, rect.w, rect.h));
+}
 
 export const homeView = (m: ScatterModel, rect: Rect): View => fitView(m.xr, m.yr, rect, !m.ticks);
 
@@ -71,7 +111,7 @@ export function drawScatter(cv: HTMLCanvasElement, m: ScatterModel, view: View, 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = t.bg;
   ctx.fillRect(0, 0, cv.width, cv.height);
-  const d = Math.min(markerMax(w), autoMarkerSize(m.x.length, rect.w, rect.h));
+  const d = dotSize(m.x.length, w, h, rect);
   const colors = slotColors(m.enc, t);
   const key = `${d.toFixed(2)}|${dpr}|${colors.join(',')}|${factorsOf(m.enc).join(',')}`;
   if (m.atlas?.key !== key) m.atlas = { key, atlas: buildAtlas(colors, m.enc.size ? factorsOf(m.enc) : false, d, dpr) };

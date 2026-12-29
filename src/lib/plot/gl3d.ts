@@ -12,6 +12,8 @@ import { drawLabels, LABEL_BOX_H, labelFont, type Placed } from './catLabels';
 import {
   type CameraState,
   FAR,
+  type FitBox,
+  type Framing,
   type Normalization,
   type Vec3,
   DIST_MAX,
@@ -20,6 +22,8 @@ import {
   eyeOf,
   gizmoAxes,
   homeCamera,
+  fitView,
+  HOME_ANGLES,
   lerpCamera,
   nearOf,
   normalize,
@@ -29,7 +33,9 @@ import {
   project,
   radiusOf,
   sameCamera,
-  sizeScale,
+  depthScale,
+  DEPTH_NEAR,
+  DEPTH_FAR,
   viewProj,
   wheelZoom,
   zoom,
@@ -43,6 +49,8 @@ const BEHIND_PUSH = 0.03;
 const PLAIN = SIZE_FACTORS.length;
 const FACTORS = [...SIZE_FACTORS, 1];
 const EASE_MS = 450;
+/** the smallest dot drawn (CSS px), after the size bucket and the depth cue */
+export const MIN_DOT_PX = 2.5;
 const AXIS_COLORS = ['#E5484D', '#30A46C', '#3E63DD'];
 /** the pointer must travel this far (px) before a press is a drag */
 const DRAG_PX = 3;
@@ -54,7 +62,7 @@ layout(location=1) in vec4 a_color;
 layout(location=2) in vec2 a_aux; // size bucket, behind flag
 uniform mat4 u_vp;
 uniform vec3 u_fwd;
-uniform float u_size, u_dist, u_near, u_span, u_cue, u_maxPs, u_push;
+uniform float u_size, u_near, u_span, u_cue, u_maxPs, u_minPs, u_push;
 uniform vec3 u_bg;
 uniform float u_f[${FACTORS.length}];
 out vec3 v_rgb;
@@ -64,10 +72,15 @@ void main() {
   vec4 c = u_vp * vec4(p, 1.0);
   gl_Position = c;
   float w = max(c.w, 1e-4);
-  float ps = clamp(u_size * u_f[int(a_aux.x + 0.5)] * clamp(sqrt(u_dist / w), 0.6, 1.8), 1.0, u_maxPs);
+  // the base size, the size bucket, then the depth cue (depthScale in camera3d.ts): the same at any zoom
+  // NA and a gene's zeros (the "behind" flag): the 2D grey as it is, no depth cue (1×) and no fading
+  float d = clamp((w - u_near) / u_span, 0.0, 1.0);
+  float k = a_aux.y > 0.5 ? 1.0 : mix(${DEPTH_NEAR.toFixed(2)}, ${DEPTH_FAR.toFixed(2)}, d);
+  // at least MIN_DOT_PX (CSS px) after every factor
+  float ps = clamp(u_size * u_f[int(a_aux.x + 0.5)] * k, u_minPs, u_maxPs);
   gl_PointSize = ps;
   // the cue fades toward the background instead of using alpha: points stay opaque, so no sorting is needed
-  v_rgb = mix(a_color.rgb, u_bg, clamp((w - u_near) / u_span, 0.0, 1.0) * u_cue);
+  v_rgb = mix(a_color.rgb, u_bg, d * u_cue * (1.0 - a_aux.y));
   v_edge = min(0.9, 1.2 / ps);
 }`;
 
@@ -134,6 +147,18 @@ export function styleOf(enc: Encoded, theme: PlotTheme): { rgba: Uint8Array; siz
 
 // ---------------------------------------------------------------------------------------------- renderer
 
+/** Input rules other than the app's (the embed, SPEC §2.11); each left out keeps the app's behavior. */
+export interface Gestures {
+  /** whether a wheel event zooms; false leaves it to the page (no preventDefault) */
+  wheel?: (e: WheelEvent) => boolean;
+  /** touch: 'one' (the app's) one finger turns, two move and zoom; 'two' one finger is left to the page
+   *  (`onOneFinger` when it drags across), two fingers turn and a pinch zooms */
+  touch?: () => 'one' | 'two';
+  onOneFinger?: () => void;
+  /** a tap of a finger shows the cell under it (onhover), as hover does for a mouse */
+  tap?: boolean;
+}
+
 export interface Scatter3DOptions {
   canvas: HTMLCanvasElement;
   /** a 2D canvas stacked on top (pointer-events: none): axis gizmo and hover ring */
@@ -145,6 +170,19 @@ export interface Scatter3DOptions {
   oncamera?: (c: CameraState, framed: boolean) => void;
   /** a frame was drawn, `dt` ms after the previous one */
   onframe?: (dt: number) => void;
+  /** opt-in (the embed): input rules other than the app's */
+  gestures?: Gestures;
+  /** opt-in: the home camera (the first data, reset, a resize while framed) from the data's framing `fit` (the default
+   *  angles, the distance that fits the data, the target at its center); left out, `fit` itself */
+  home?: (fit: CameraState) => CameraState;
+  /** opt-in: a resize keeps the zoom relative to the data's framing (the app keeps the distance) */
+  keepZoom?: boolean;
+  /** the context was lost (true) or restored (false) */
+  onlost?: (lost: boolean) => void;
+  /** opt-in: the angles zoom 1 is fitted from (the embed: its default view); left out, the app's home angles */
+  fitAngles?: { yaw: number; pitch: number };
+  /** opt-in: no glides (prefers-reduced-motion): reset and key steps go straight to the camera */
+  still?: () => boolean;
 }
 
 export interface Style {
@@ -181,6 +219,14 @@ export class Scatter3D {
   private u: Record<string, WebGLUniformLocation | null> = {};
   private msaa = false;
   private maxPs = 64;
+  /** the largest size factor in use (the pick window) */
+  private maxFactor = 1;
+  /** zoom 1 (fitView), kept while the data, the area, the inset and the dot size stay */
+  private fitMemo: (Framing & { key: string }) | null = null;
+  /** bumped by new positions (the fit's key) */
+  private dataVer = 0;
+  /** px kept free on the right (the app's legend): the fit uses the rest, and the view's centre is its centre */
+  private right = 0;
   private lost = false;
   private dead = false;
   private opts: Scatter3DOptions;
@@ -206,6 +252,8 @@ export class Scatter3D {
   /** the camera still shows the framing of the data (the user hasn't moved it): a resize re-frames */
   private framed = true;
   private anim: { from: CameraState; to: CameraState; t0: number } | null = null;
+  /** opt-in (turnIn): a turn onto the home camera; its clock starts at the first frame with points */
+  private turn: { by: number; ms: number; t0: number | null; done?: (finished: boolean) => void } | null = null;
   private spin = 0;
   private style: Style | null = null;
   private hoverI = -1;
@@ -244,13 +292,18 @@ export class Scatter3D {
       return s;
     };
     const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+    const vs = sh(gl.VERTEX_SHADER, VS);
+    const fs = sh(gl.FRAGMENT_SHADER, FS);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
     gl.linkProgram(p);
+    // linked: the shaders go with the program
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
     this.prog = p;
     this.u = {};
-    for (const k of ['u_vp', 'u_fwd', 'u_size', 'u_dist', 'u_near', 'u_span', 'u_cue', 'u_maxPs', 'u_push', 'u_bg', 'u_f', 'u_cut']) this.u[k] = gl.getUniformLocation(p, k);
+    for (const k of ['u_vp', 'u_fwd', 'u_size', 'u_near', 'u_span', 'u_cue', 'u_maxPs', 'u_minPs', 'u_push', 'u_bg', 'u_f', 'u_cut']) this.u[k] = gl.getUniformLocation(p, k);
     this.maxPs = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] || 64;
     // multisampled canvas: antialias the sprite edges with alpha-to-coverage (depth stays exact, no blending order);
     // without samples fall back to blending with a cut so the faded corners of a near sprite don't hide a far one
@@ -280,6 +333,8 @@ export class Scatter3D {
     this.lost = true;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
+    this.clearHover();
+    this.opts.onlost?.(true);
   };
 
   private onRestored = () => {
@@ -287,6 +342,7 @@ export class Scatter3D {
     if (!this.initGL()) return;
     this.lost = false;
     this.resize(this.w, this.h, this.dpr);
+    this.opts.onlost?.(false);
   };
 
   // ---- data
@@ -302,6 +358,7 @@ export class Scatter3D {
     if (this.pos.length !== 3 * n) this.pos = new Float32Array(3 * n);
     this.norm = normalize(x.subarray(0, n), y.subarray(0, n), z.subarray(0, n), this.pos, o.aspect ?? 'equal');
     this.radius = radiusOf(this.norm.half);
+    this.dataVer++;
     if (this.n !== n) {
       // new length: the old style no longer matches (a plain gray until setColors)
       this.attr = new Uint8Array(8 * n);
@@ -317,7 +374,7 @@ export class Scatter3D {
     this.clearHover();
     const fit = first ? 'snap' : (o.fit ?? 'ease');
     if (fit !== 'keep') {
-      const home = homeCamera(this.radius, this.w / this.h);
+      const home = this.homeCam();
       this.go(first ? home : { ...this.cam, dist: home.dist, target: home.target }, fit === 'ease');
     }
     this.render();
@@ -339,8 +396,10 @@ export class Scatter3D {
     const n = this.n;
     if (rgba.length !== 4 * n) return; // for other data than the positions: wait for the matching colors
     const a = this.attr;
+    let maxF = 1;
     for (let i = 0; i < n; i++) {
       const j = 8 * i;
+      if (size) maxF = Math.max(maxF, FACTORS[size[i]] ?? 1);
       const k = 4 * i;
       a[j] = rgba[k];
       a[j + 1] = rgba[k + 1];
@@ -349,13 +408,16 @@ export class Scatter3D {
       a[j + 4] = size ? size[i] : PLAIN;
       a[j + 5] = behind ? behind[i] : 0;
     }
+    this.maxFactor = maxF;
     this.attrDirty = true;
     this.render();
   }
 
   setStyle(s: Style) {
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
     this.style = s;
-    this.render();
+    // the dot's size is part of the framing (no dot touches an edge)
+    this.refit(before);
   }
 
   /** Auto-rotation in rad/s (0 = off); keeps drawing continuously while on. */
@@ -365,6 +427,8 @@ export class Scatter3D {
   }
 
   resize(w: number, h: number, dpr: number) {
+    // opt-in: the distance follows the framing, so the zoom relative to it stays (the embed: Enlarge keeps the view)
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
     this.dpr = dpr || 1;
@@ -374,11 +438,107 @@ export class Scatter3D {
     if (this.cv.height !== H) this.cv.height = H;
     if (this.ov.width !== W) this.ov.width = W;
     if (this.ov.height !== H) this.ov.height = H;
+    this.refit(before);
+  }
+
+  /** Keep `right` px free on the right (the app's legend, as its 2D plot does): the data is framed in the rest. */
+  setInset(right: number) {
+    const r = Math.max(0, Math.min(right || 0, this.w - 1));
+    if (r === this.right) return;
+    const before = this.opts.keepZoom && !this.framed && this.n ? this.fitDistance() : 0;
+    this.right = r;
+    this.refit(before);
+  }
+
+  /** The framing changed (size, inset, dot size): home again when framed; with keepZoom, the zoom kept (`before`: the
+   *  fit's distance before the change, 0 when the camera keeps its distance). */
+  private refit(before: number) {
     if (this.framed && !this.anim && this.n) {
-      const home = homeCamera(this.radius, this.w / this.h);
+      const home = this.homeCam();
       this.cam = { ...this.cam, dist: home.dist, target: home.target };
+    } else if (before > 0) {
+      const k = this.fitDistance() / before;
+      this.cam = { ...this.cam, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, this.cam.dist * k)) };
+      if (this.anim) this.anim = { ...this.anim, to: { ...this.anim.to, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, this.anim.to.dist * k)) } };
     }
     this.render();
+  }
+
+  /** Zoom 1 (camera3d fitView): the data centred in the usable area, its percentile box at most 85% of the short side
+   *  and every dot a pad inside, clear of the gizmo, seen from the reference angles (`fitAngles`, else the home
+   *  angles). Kept until the data, the area, the dot size or the gizmo's labels change. */
+  private fit(): Framing {
+    const dot = Math.max(MIN_DOT_PX, (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR);
+    const gz = this.gizmoPlace();
+    const key = `${this.dataVer}|${this.w}|${this.h}|${this.right}|${dot.toFixed(3)}|${gz ? `${gz.fs}|${gz.widths.join(',')}` : ''}`;
+    if (this.fitMemo?.key !== key) {
+      const fa = this.opts.fitAngles ?? HOME_ANGLES;
+      // the gizmo as drawn at those angles
+      const avoid = gz ? gizmoBox({ ...fa, dist: 1, target: [0, 0, 0] }, gz.widths, gz.x, gz.y, GIZMO_LEN, gz.fs) : undefined;
+      const f = this.n ? fitView(this.pos.subarray(0, 3 * this.n), fa.yaw, fa.pitch, { w: this.w, h: this.h, right: this.right, dot, avoid }) : null;
+      this.fitMemo = { key, ...(f ?? { dist: homeCamera(this.radius, this.w / this.h).dist, target: [0, 0, 0], left: 0, bottom: 0 }) };
+    }
+    return this.fitMemo;
+  }
+
+  /** Where the gizmo sits (its origin leaves room for a label on any side: the axis plus the widest label) and its
+   *  labels' widths, CSS px; null before a style (no gizmo). */
+  private gizmoPlace(): { x: number; y: number; widths: number[]; fs: number } | null {
+    const st = this.style;
+    if (!st) return null;
+    const fs = st.theme.fsSm;
+    this.ctx.font = `${fs}px ${st.theme.font}`;
+    const widths = [0, 1, 2].map((i) => (st.labels[i] ? this.ctx.measureText(st.labels[i]).width : 0));
+    const room = GIZMO_LEN + 10 + Math.max(0, ...widths);
+    return { x: room, y: this.h - room, widths, fs };
+  }
+
+  /** The distance of zoom 1 (fit). */
+  fitDistance(): number {
+    return this.fit().dist;
+  }
+
+  /** The usable area at zoom 1 (CSS px): the view less the legend's inset and the gizmo's strip. */
+  usableArea(): FitBox {
+    const { left, bottom } = this.fit();
+    return { x0: left, y0: 0, x1: this.w - this.right, y1: this.h - bottom };
+  }
+
+  /** The box the gizmo covers now (CSS px); null before a style. */
+  gizmoRect(): FitBox | null {
+    const gz = this.gizmoPlace();
+    return gz ? gizmoBox(this.cam, gz.widths, gz.x, gz.y, GIZMO_LEN, gz.fs) : null;
+  }
+
+  /** The home camera: the data's framing from the default angles, or what the `home` option makes of it (`fit` carries
+   *  the distance of zoom 1 and the centred target). */
+  private homeCam(): CameraState {
+    const f = this.fit();
+    const fit: CameraState = { ...HOME_ANGLES, dist: f.dist, target: [...f.target] as Vec3 };
+    return this.opts.home ? this.opts.home(fit) : fit;
+  }
+
+  /** The view-projection matrix, its centre moved to the middle of the usable area (the view less the legend's inset
+   *  and the gizmo's strip; a lens shift: the camera turns about the target, which stays in that middle). */
+  private vp(c: CameraState = this.cam): Float32Array {
+    const m = viewProj(c, this.w, this.h);
+    const { left, bottom } = this.fit();
+    // NDC: x across 2 per w px; the centre moves up by bottom / 2 px
+    const sx = (left - this.right) / this.w;
+    const sy = bottom / this.h;
+    for (const [s, row] of [[sx, 0], [sy, 1]]) {
+      if (!s) continue;
+      m[row] += s * m[3];
+      m[4 + row] += s * m[7];
+      m[8 + row] += s * m[11];
+      m[12 + row] += s * m[15];
+    }
+    return m;
+  }
+
+  /** Whether the camera still shows the home view (the user hasn't moved it, or reset it). */
+  get atHome(): boolean {
+    return this.framed;
   }
 
   // ---- camera
@@ -394,9 +554,10 @@ export class Scatter3D {
   }
 
   private go(c: CameraState, animate: boolean) {
+    this.stopTurn();
     this.framed = true;
     const to: CameraState = { ...c, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, c.dist)), target: [...c.target] as Vec3 };
-    if (animate && !sameCamera(this.cam, to)) this.anim = { from: this.cam, to, t0: performance.now() };
+    if (animate && !this.opts.still?.() && !sameCamera(this.cam, to)) this.anim = { from: this.cam, to, t0: performance.now() };
     else {
       this.anim = null;
       this.cam = to;
@@ -404,28 +565,75 @@ export class Scatter3D {
     this.render();
   }
 
-  /** The framing of the data from the default angle. */
+  /** The framing of the data from the default angle (the `home` option's camera, when given). */
   reset(animate = true) {
-    this.go(homeCamera(this.radius, this.w / this.h), animate);
+    this.go(this.homeCam(), animate);
+  }
+
+  /** Opt-in (the embed's intro, SPEC §2.11): turn onto the home camera, starting `by` radians of yaw before it and easing
+   *  out over `ms` from the first frame with points. Pitch and zoom stay the home camera's, and so does the end after a
+   *  resize. Any input stops it where it is (`done(false)`); its end lands exactly on home (`done(true)`). */
+  turnIn(by: number, ms: number, done?: (finished: boolean) => void) {
+    this.anim = null;
+    this.turn = { by, ms: Math.max(1, ms), t0: null, done };
+    this.framed = true;
+    this.clearHover();
+    this.render();
+  }
+
+  /** Whether a turnIn is running. */
+  get turning(): boolean {
+    return !!this.turn;
+  }
+
+  /** Stop a turnIn where it is: the camera has left home (`done(false)`). */
+  stopTurn() {
+    const t = this.turn;
+    if (!t) return;
+    this.turn = null;
+    this.framed = false;
+    this.render();
+    t.done?.(false);
+  }
+
+  /** End a turnIn now: the camera on home (`done(true)`). */
+  finishTurn() {
+    const t = this.turn;
+    if (!t) return;
+    this.turn = null;
+    this.cam = this.homeCam();
+    this.framed = true;
+    this.render();
+    t.done?.(true);
   }
 
   // ---- picking
 
-  /** pick radius (CSS px) of a point at view depth `depth`: its drawn radius plus slack, at least 3.5 */
-  private radiusAt = (depth: number) => Math.max(3.5, ((this.style?.size ?? 2) * 1.1) / 2 * sizeScale(depth, this.cam.dist) + 2);
+  /** Drawn diameter (CSS px) of point `i` at view depth `depth`, as the vertex shader sizes it: the base size, the
+   *  point's size bucket (`u_f`), the depth factor, clamped to 1 device px and the device's largest point. */
+  drawnSize(i: number, depth: number): number {
+    const k = Math.round(this.w * this.dpr) / this.w || 1;
+    const cue = this.attr[8 * i + 5] ? 1 : depthScale(depth, this.cam.dist, this.radius);
+    const ps = (this.style?.size ?? 2) * k * (FACTORS[this.attr[8 * i + 4]] ?? 1) * cue;
+    return Math.min(Math.max(ps, MIN_DOT_PX * k), this.maxPs) / k;
+  }
+
+  /** pick radius (CSS px) of point `i` at view depth `depth`: its drawn radius plus slack, at least 3.5 */
+  private radiusAt = (depth: number, i: number) => Math.max(3.5, (this.drawnSize(i, depth) * 1.1) / 2 + 2);
 
   /** The point under (x, y) in CSS px, -1 if none: CPU projection of all points, nearest to the eye within its
    *  drawn radius + a few px. Cheaper to keep than an id buffer (no second pass or readback) and as accurate here. */
   pick(x: number, y: number): number {
     if (!this.n) return -1;
-    const d = this.style?.size ?? 2;
-    return pickPoint(this.pos, viewProj(this.cam, this.w, this.h), this.w, this.h, x, y, this.radiusAt, ((d * 1.5) / 2) * 1.8 + 3, nearOf(this.cam.dist));
+    // the window: the largest dot drawn (the largest size bucket in use, the largest depth factor)
+    const d = Math.max(MIN_DOT_PX, (this.style?.size ?? 2) * this.maxFactor * DEPTH_NEAR);
+    return pickPoint(this.pos, this.vp(), this.w, this.h, x, y, this.radiusAt, Math.max(3.5, (d * 1.1) / 2 + 2) + 1, nearOf(this.cam.dist));
   }
 
   /** Position of point `i` on screen (CSS px), null if it is off. */
   screenOf(i: number): { x: number; y: number } | null {
     if (i < 0 || i >= this.n) return null;
-    const p = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]], this.w, this.h, nearOf(this.cam.dist));
+    const p = project(this.vp(), [this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]], this.w, this.h, nearOf(this.cam.dist));
     return p && Number.isFinite(p.x) && p.depth < FAR ? { x: p.x, y: p.y } : null;
   }
 
@@ -449,6 +657,19 @@ export class Scatter3D {
     const dt = this.last ? now - this.last : 0;
     this.last = now;
     let more = false;
+    const tw = this.turn;
+    if (tw && this.n) {
+      tw.t0 ??= now;
+      const t = Math.min(1, Math.max(0, (now - tw.t0) / tw.ms));
+      const home = this.homeCam();
+      // ease-out (cubic), onto home exactly at the end
+      this.cam = t >= 1 ? home : { ...home, yaw: home.yaw - tw.by * Math.pow(1 - t, 3) };
+      if (t >= 1) {
+        this.turn = null;
+        this.framed = true;
+        tw.done?.(true);
+      } else more = true;
+    }
     if (this.anim) {
       const t = Math.min(1, (now - this.anim.t0) / EASE_MS);
       const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -503,7 +724,7 @@ export class Scatter3D {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }
     const c = this.cam;
-    const vp = viewProj(c, this.w, this.h);
+    const vp = this.vp(c);
     const e = eyeOf(c);
     const fwd = [0, 1, 2].map((k) => (c.target[k] - e[k]) / c.dist);
     const u = this.u;
@@ -511,11 +732,11 @@ export class Scatter3D {
     gl.uniformMatrix4fv(u.u_vp, false, vp);
     gl.uniform3f(u.u_fwd, fwd[0], fwd[1], fwd[2]);
     gl.uniform1f(u.u_size, (st?.size ?? 2) * (W / this.w));
-    gl.uniform1f(u.u_dist, c.dist);
     gl.uniform1f(u.u_near, c.dist - this.radius);
     gl.uniform1f(u.u_span, 2 * this.radius);
     gl.uniform1f(u.u_cue, st?.cue ?? 0.4);
     gl.uniform1f(u.u_maxPs, this.maxPs);
+    gl.uniform1f(u.u_minPs, Math.min(this.maxPs, MIN_DOT_PX * (W / this.w)));
     gl.uniform1f(u.u_push, BEHIND_PUSH);
     gl.uniform3f(u.u_bg, bg[0] / 255, bg[1] / 255, bg[2] / 255);
     gl.uniform1fv(u.u_f, FACTORS);
@@ -534,8 +755,8 @@ export class Scatter3D {
     ctx.setTransform(this.ov.width / this.w, 0, 0, this.ov.height / this.h, 0, 0);
     const p = this.hoverI >= 0 ? this.screenOf(this.hoverI) : null;
     if (p) {
-      const depth = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * this.hoverI], this.pos[3 * this.hoverI + 1], this.pos[3 * this.hoverI + 2]], this.w, this.h)?.depth ?? this.cam.dist;
-      const r = Math.max(3, (st.size / 2) * sizeScale(depth, this.cam.dist) + 2);
+      const depth = project(this.vp(), [this.pos[3 * this.hoverI], this.pos[3 * this.hoverI + 1], this.pos[3 * this.hoverI + 2]], this.w, this.h)?.depth ?? this.cam.dist;
+      const r = Math.max(3, this.drawnSize(this.hoverI, depth) / 2 + 2);
       for (const [color, width] of [[st.theme.halo, 4], [st.theme.overlay, 1.5]] as const) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -547,7 +768,7 @@ export class Scatter3D {
     if (this.cats.length && this.norm) {
       // category labels float at their medians: no collision handling in 3D
       const { center: c, scale: k } = this.norm;
-      const vp = viewProj(this.cam, this.w, this.h);
+      const vp = this.vp();
       ctx.font = labelFont(st.theme.font);
       const placed: Placed[] = [];
       for (const l of this.cats) {
@@ -557,10 +778,8 @@ export class Scatter3D {
       }
       drawLabels(ctx, placed, st.theme);
     }
-    // the origin leaves room for a label on any side: the axis (30) plus the widest label
-    ctx.font = `${st.theme.fsSm}px ${st.theme.font}`;
-    const room = 30 + 10 + Math.max(0, ...st.labels.map((l) => ctx.measureText(l).width));
-    drawGizmo(ctx, this.cam, st.labels, st.theme, room, this.h - room, 30);
+    const gz = this.gizmoPlace();
+    if (gz) drawGizmo(ctx, this.cam, st.labels, st.theme, gz.x, gz.y, GIZMO_LEN);
   }
 
   /** The view drawn now at `scale` device px per CSS px (the PNG export): the points and the gizmo on the background,
@@ -618,9 +837,38 @@ export class Scatter3D {
   private stopAnim() {
     this.anim = null;
     this.spin = 0;
+    this.stopTurn();
+  }
+
+  /** a touch pointer while one finger is left to the page (gestures.touch 'two'): where it went down */
+  private downAt = new Map<number, { x: number; y: number }>();
+
+  private twoFingerTouch(e: PointerEvent): boolean {
+    return e.pointerType === 'touch' && this.opts.gestures?.touch?.() === 'two';
   }
 
   private onDown = (e: PointerEvent) => {
+    if (this.twoFingerTouch(e)) {
+      // one finger is the page's (it scrolls); a second makes it a turn
+      const p = this.local(e);
+      this.pointers.set(e.pointerId, p);
+      this.downAt.set(e.pointerId, p);
+      this.moved = false;
+      if (this.pointers.size < 2) return;
+      for (const id of this.pointers.keys()) {
+        try {
+          this.cv.setPointerCapture(id);
+        } catch {
+          /* a pointer the browser already took */
+        }
+      }
+      this.mode = 'orbit';
+      this.dragging = true;
+      this.pinch = this.spread();
+      this.stopAnim();
+      this.clearHover();
+      return;
+    }
     this.cv.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, this.local(e));
     // middle-drag zooms (drag up: closer), right- or Shift+drag pans (no Mod+drag zoom: the wheel and a pinch zoom)
@@ -630,7 +878,8 @@ export class Scatter3D {
     this.moved = false;
     if (this.pointers.size === 2) this.pinch = this.spread();
     this.stopAnim();
-    this.framed = false;
+    // the app counts a press as a move; with gestures (the embed) only a drag moves the camera
+    if (!this.opts.gestures) this.framed = false;
     this.clearHover();
   };
 
@@ -643,6 +892,25 @@ export class Scatter3D {
     }
     const dx = p.x - prev.x;
     const dy = p.y - prev.y;
+    if (this.twoFingerTouch(e)) {
+      if (this.pointers.size < 2) {
+        // one finger: left to the page; a drag across the plot says how to turn it
+        const d = this.downAt.get(e.pointerId);
+        // (not the finger left after a two-finger turn)
+        if (d && !this.moved && Math.hypot(p.x - d.x, p.y - d.y) > 8) this.opts.gestures?.onOneFinger?.();
+        return;
+      }
+      // two fingers: their midpoint turns the plot, a pinch zooms
+      this.pointers.set(e.pointerId, p);
+      const s = this.spread();
+      if (this.pinch > 0 && s > 0) this.cam = zoom(this.cam, this.pinch / s);
+      this.pinch = s;
+      this.cam = orbit(this.cam, dx / 2, dy / 2);
+      this.moved = true;
+      this.framed = false;
+      this.render();
+      return;
+    }
     this.pointers.set(e.pointerId, p);
     if (!this.moved && Math.hypot(dx, dy) < DRAG_PX && this.pointers.size === 1) {
       // not a drag yet: keep the old position so a slow drag still adds up
@@ -650,6 +918,8 @@ export class Scatter3D {
       return;
     }
     this.moved = true;
+    // the camera moved (the app marks it on the press already)
+    this.framed = false;
     if (this.pointers.size >= 2) {
       // two fingers: pinch zooms, their midpoint's movement pans
       const s = this.spread();
@@ -663,9 +933,23 @@ export class Scatter3D {
   };
 
   private onUp = (e: PointerEvent) => {
+    const had = this.pointers.has(e.pointerId);
     this.pointers.delete(e.pointerId);
+    this.downAt.delete(e.pointerId);
     if (this.pointers.size === 1) this.pinch = 0;
     if (!this.pointers.size) this.dragging = false;
+    // opt-in: a tap of a finger (no drag, no other finger) shows the cell under it
+    if (had && e.type === 'pointerup' && e.pointerType === 'touch' && this.opts.gestures?.tap && !this.moved && !this.pointers.size) {
+      const q = this.local(e);
+      const i = this.pick(q.x, q.y);
+      const at = i >= 0 ? this.screenOf(i) : null;
+      const shown = at ? i : -1;
+      if (shown !== this.hoverI) {
+        this.hoverI = shown;
+        this.render();
+        this.opts.onhover?.(shown, at);
+      }
+    }
   };
 
   private onLeave = () => this.clearHover();
@@ -675,6 +959,8 @@ export class Scatter3D {
   private onCtx = (e: Event) => e.preventDefault();
 
   private onWheel = (e: WheelEvent) => {
+    // opt-in: a wheel the rules leave to the page scrolls it
+    if (this.opts.gestures?.wheel && !this.opts.gestures.wheel(e)) return;
     e.preventDefault();
     // the wheel, or a trackpad pinch (a wheel event with ctrlKey)
     const f = wheelZoom(e);
@@ -703,7 +989,7 @@ export class Scatter3D {
     this.hoverFrame = requestAnimationFrame(() => {
       this.hoverFrame = 0;
       const q = this.hoverWant;
-      if (!q || this.dragging || this.anim || this.spin || this.lost || this.dead) return;
+      if (!q || this.dragging || this.anim || this.turn || this.spin || this.lost || this.dead) return;
       const t0 = performance.now();
       const i = this.pick(q.x, q.y);
       this.lastPickMs = performance.now() - t0;
@@ -734,25 +1020,67 @@ export class Scatter3D {
     cv.removeEventListener('dblclick', this.onDbl);
     cv.removeEventListener('contextmenu', this.onCtx);
     cv.removeEventListener('wheel', this.onWheel);
-    // browsers cap live contexts (~16): give it back now
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    // the buffers and the program freed, then the context: browsers cap live contexts (~16), give it back now
+    const gl = this.gl;
+    if (!this.lost) {
+      gl.deleteBuffer(this.posBuf);
+      gl.deleteBuffer(this.attrBuf);
+      gl.deleteVertexArray(this.vao);
+      gl.deleteProgram(this.prog);
+    }
+    this.posBuf = this.attrBuf = this.vao = null;
+    this.n = 0;
+    this.pos = new Float32Array(0);
+    this.attr = new Uint8Array(0);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
+}
+
+/** the gizmo's axes, px at most */
+const GIZMO_LEN = 30;
+
+/** The gizmo's axes from (x, y) CSS px, each `len` px at most: tips, and the labels' centres (past the tip; an axis
+ *  pointing at the viewer has no direction, so its label goes up-right) for labels `widths` px wide. */
+function gizmoLayout(cam: CameraState, widths: number[], x: number, y: number, len: number) {
+  return gizmoAxes(cam).map((a, i) => {
+    const ex = x + a.x * len;
+    const ey = y + a.y * len;
+    const m = Math.hypot(a.x, a.y);
+    const ux = m > 0.15 ? a.x / m : 0.7;
+    const uy = m > 0.15 ? a.y / m : -0.7;
+    const half = (widths[i] ?? 0) / 2;
+    return { ...a, i, ex, ey, half, lx: ex + ux * 5 + ux * half, ly: ey + uy * 5 + uy * 6 };
+  });
+}
+
+/** The box the gizmo covers (its axes with their halo, its labels with theirs), CSS px; labels of `fs` px. */
+export function gizmoBox(cam: CameraState, widths: number[], x: number, y: number, len: number, fs: number): FitBox {
+  const b = { x0: x, y0: y, x1: x, y1: y };
+  const add = (x0: number, y0: number, x1: number, y1: number) => {
+    b.x0 = Math.min(b.x0, x0);
+    b.y0 = Math.min(b.y0, y0);
+    b.x1 = Math.max(b.x1, x1);
+    b.y1 = Math.max(b.y1, y1);
+  };
+  for (const a of gizmoLayout(cam, widths, x, y, len)) {
+    add(Math.min(x, a.ex) - 2.25, Math.min(y, a.ey) - 2.25, Math.max(x, a.ex) + 2.25, Math.max(y, a.ey) + 2.25);
+    if (a.half > 0) add(a.lx - a.half - 1.5, a.ly - fs / 2 - 1.5, a.lx + a.half + 1.5, a.ly + fs / 2 + 1.5);
+  }
+  return b;
 }
 
 /** The orientation gizmo: the three axes as the camera sees them, from (x, y) CSS px, each `len` px at most. Axes
  *  pointing away are fainter and drawn first. */
 export function drawGizmo(ctx: CanvasRenderingContext2D, cam: CameraState, labels: string[], theme: PlotTheme, x: number, y: number, len: number) {
-  const axes = gizmoAxes(cam)
-    .map((a, i) => ({ ...a, i }))
-    .sort((a, b) => b.depth - a.depth);
   ctx.save();
-  ctx.lineCap = 'round';
   ctx.font = `${theme.fsSm}px ${theme.font}`;
+  const widths = [0, 1, 2].map((i) => (labels[i] ? ctx.measureText(labels[i]).width : 0));
+  const axes = gizmoLayout(cam, widths, x, y, len).sort((a, b) => b.depth - a.depth);
+  ctx.lineCap = 'round';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   for (const a of axes) {
-    const ex = x + a.x * len;
-    const ey = y + a.y * len;
+    const { ex, ey } = a;
     ctx.globalAlpha = a.depth > 0.2 ? 0.45 : 1;
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -764,20 +1092,11 @@ export function drawGizmo(ctx: CanvasRenderingContext2D, cam: CameraState, label
     ctx.lineWidth = 2;
     ctx.stroke();
     if (labels[a.i]) {
-      // the label sits past the tip; an axis pointing at the viewer has no direction, so it goes up-right
-      const m = Math.hypot(a.x, a.y);
-      const ux = m > 0.15 ? a.x / m : 0.7;
-      const uy = m > 0.15 ? a.y / m : -0.7;
-      const tx = ex + ux * 5;
-      const ty = ey + uy * 5;
-      const half = ctx.measureText(labels[a.i]).width / 2;
-      const lx = tx + ux * half;
-      const ly = ty + uy * 6;
       ctx.lineWidth = 3;
       ctx.strokeStyle = theme.halo;
-      ctx.strokeText(labels[a.i], lx, ly);
+      ctx.strokeText(labels[a.i], a.lx, a.ly);
       ctx.fillStyle = theme.muted;
-      ctx.fillText(labels[a.i], lx, ly);
+      ctx.fillText(labels[a.i], a.lx, a.ly);
     }
   }
   ctx.restore();

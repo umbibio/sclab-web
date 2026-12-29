@@ -2,7 +2,7 @@
 // anything the data lacks (named in the note), and the states that come from the content (no embedding, gene copy).
 // Pure: tested by scripts/test-embed.mjs.
 import type { Summary } from '../../packages/anndata-zarr/src/index';
-import { GENE_PLOTS, type Params, type Plot, type Shown } from './params';
+import { GENE_PLOTS, defaultDims, type Params, type Plot, type Shown } from './params';
 import { DOTS_FRESH } from './config';
 
 export interface Resolved {
@@ -108,17 +108,20 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
 
   const basisAsked = p.basis;
   let basis: string | null = null;
-  let dims: [number, number] = [1, 2];
+  let dims: [number, number] | [number, number, number] = [1, 2];
+  let comps = 0;
   let noEmbedding = false;
   if (plot === 'embedding') {
     basis = findBasis(s, basisAsked);
     if (basisAsked && !basis) missing.push(basisAsked);
     basis ??= defaultBasis(s);
     if (!basis) noEmbedding = true;
-    const nd = s.embeddings.find((e) => e.key === basis)?.dims ?? 2;
+    comps = s.embeddings.find((e) => e.key === basis)?.dims ?? 0;
+    // two or three of the basis's components (3D: three, of a basis with 3 or more); else the basis's default
+    dims = defaultDims(comps);
     if (p.dims) {
-      const [a, b] = p.dims.split(',').map(Number);
-      if (a <= nd && b <= nd) dims = [a, b];
+      const d = p.dims.split(',').map(Number);
+      if (d.every((x) => x >= 1 && x <= comps)) dims = d as typeof dims;
     }
   }
 
@@ -138,6 +141,8 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
       geneList = [];
       basis = defaultBasis(s);
       if (!basis) noEmbedding = true;
+      comps = s.embeddings.find((e) => e.key === basis)?.dims ?? 0;
+      dims = defaultDims(comps);
     }
   }
   if (plot === 'scatter') {
@@ -170,7 +175,7 @@ export function resolve(s: Summary, p: Params, genes: ReadonlyMap<string, number
   }
   const fit: 'loess' | 'none' = p.fit === 'none' ? 'none' : 'loess';
   return {
-    shown: { plot, basis, dims, color, gene, genes: plot === 'dots' ? geneList : [], x, y, group, split, fit, layer },
+    shown: { plot, basis, dims, comps, color, gene, genes: plot === 'dots' ? geneList : [], x, y, group, split, fit, layer },
     missing: [...new Set(missing)],
     noGenes,
     geneCopy,

@@ -168,6 +168,18 @@ async function parity(name, want) {
   for (const [k, e] of Object.entries(exp.obsm)) {
     const em = await d.embedding(k, [0, 1]);
     ok(e.dim0.every((x, i) => em.x[i] === Math.fround(x)) && e.dim1.every((x, i) => em.y[i] === Math.fround(x)), `${name}/obsm/${k}: components 1, 2 exact`);
+    if (e.dim2) {
+      // a 3D basis: three components in one read, in any order
+      const e3 = await d.embedding(k, [0, 1, 2]);
+      ok([e.dim0, e.dim1, e.dim2].every((col, c) => col.every((x, i) => [e3.x, e3.y, e3.z][c][i] === Math.fround(x))), `${name}/obsm/${k}: components 1, 2, 3 exact`);
+      const r3 = await d.embedding(k, [2, 0, 1]);
+      ok(r3.x.every((x, i) => x === e3.z[i]) && r3.y.every((x, i) => x === e3.x[i]) && r3.z.every((x, i) => x === e3.y[i]), `${name}/obsm/${k}: three components in any order`);
+    }
+  }
+  if (exp.obsm.X_pca) {
+    const p3 = await d.embedding('X_pca', [0, 1, 19]);
+    ok(p3.z.length === s.nObs && p3.x.every((x, i) => x === Math.fround(exp.obsm.X_pca.dim0[i])), `${name}: components far apart, a read each`);
+    await d.embedding('X_pca', [0, 1, 20]).then(() => ok(false, 'component 21 of 20'), (e) => ok(e.code === 'missing', `${name}: a component past the basis refused`));
   }
   if (exp.obsm.X_pca) {
     const a = await d.embedding('X_pca', [3, 1]);
@@ -200,6 +212,7 @@ await parity('small-both', { x: 'csr', genes: 'gene-major', preview: null });
 await parity('small-plain', { x: 'csr', genes: 'cell-ordered', preview: null });
 await parity('small-plain-v2', { x: 'csr', genes: 'cell-ordered', preview: null });
 await parity('small-dense', { x: 'dense', genes: 'cell-ordered', preview: null });
+await parity('small-3d', { x: 'csc', genes: 'gene-major', preview: { x: 'csc' } });
 const noemb = await parity('small-noemb', { x: 'csc', genes: 'gene-major', preview: { x: 'csc' } });
 eq(noemb.summary.embeddings, [], 'no obsm: no embeddings');
 

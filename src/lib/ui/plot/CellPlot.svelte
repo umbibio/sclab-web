@@ -1007,6 +1007,7 @@
           {enc}
           labels={axes3}
           markerSize={controls.marker_size}
+          right={reserve}
           aspect={controls.aspect_equal ? 'equal' : 'cube'}
           hover={controls.enable_hover_info}
           {viewKey}
