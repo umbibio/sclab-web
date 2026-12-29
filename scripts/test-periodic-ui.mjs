@@ -7,7 +7,7 @@
 //   - the result: Periodic | All, Profile | Peak times, the summary and stale lines, the table's columns and formats,
 //     the empty line with "Show all";
 //   - its actions: a row sets Profile's gene, Cmd/Ctrl+click a Genes tab, Expand a plot tab, Copy genes, the CSV with
-//     the phase;
+//     the Peak time shown;
 //   - elsewhere: the Genes filter, the check column, the "gene tag" row, Enrichment's Tags, Export's Rows.
 //
 //   node scripts/test-periodic-ui.mjs
@@ -37,7 +37,7 @@ const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, runtime, steps, results, plots, tables, toasts, columns, enrichUi, TableExportForm, openPending } = U;
 const { PE_TEXT, binsError, harmonicsError, typed, historyParams, summaryText, profileCaption, peakRange, peakBands } = U;
 const { timeOptionLabel, fmtTime, fmtTimeRange, genesChoice, periodOfRecord, kindOf, fmtCell, reasonLink, rowParams, expandFigure, pickPeriodicGene } = U;
-const { ResultView, ProfileFigure, PeakTimes, PeriodicFields, FrameTools, DataGrid, ColumnsPanel } = U;
+const { ResultView, ProfileFigure, PeakTimes, PeriodicFields, StepPanel, SlotDefaults, FrameTools, DataGrid, ColumnsPanel } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -82,9 +82,10 @@ eq([harmonicsError(2, 'abc'), harmonicsError(0, 200)], ['', 'Use a whole number 
 eq([typed('12'), typed('1,000'), typed('ab')], [12, 1000, 'ab'], 'a typed field');
 const params = { time_key: 'pseudotime', n: 10, alpha: 0.05, n_harmonics: 1, layer: 'counts' };
 eq(historyParams(params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', "History's parameters");
-eq(rowParams('Periodic genes', params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'the History row');
+eq(rowParams('Periodic Genes', params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'the History row');
 eq(summaryText({ n_periodic: 412, n_genes: 18204, bins: 10 }, params), '412 of 18,204 genes · 10 bins · 1 harmonic · adj. p 0.05 · counts', 'the summary');
 eq(profileCaption('SAG1', 0.31, 1.24, 2.1e-8, null), 'SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8', "Profile's caption");
+eq(profileCaption('SAG1', 0.31, 1.24, 2.1e-8, null, 4.12), 'SAG1 · peak 0.31 · peak value 4.12 · amplitude 1.24 · adj. p 2.1e-8', 'with Harmonics above 1');
 
 eq(timeOptionLabel({ column: 'pseudotime', t_range: [0, 1], periodic: true, t_units: null }), 'pseudotime · periodic', 'a periodic time');
 eq(timeOptionLabel({ column: 'real_time', t_range: [0, 24], periodic: true, t_units: 'h' }), 'real_time · 24 h · periodic', 'a real time');
@@ -126,7 +127,7 @@ await openPending(null);
 await until(() => !dataset.pending && !steps.busy && dataset.summary && steps.items.length, 'open');
 
 const GENES = ['SAG1', 'BAG1', 'ROP1'];
-const COLUMNS = ['cosinor_amplitude', 'cosinor_peak_time', 'cosinor_padj', 'cosinor_r_squared', 'cosinor_pvalue', 'cosinor_intercept', 'cosinor_phase'];
+const COLUMNS = ['cosinor_amplitude', 'cosinor_curve_peak_time', 'cosinor_padj', 'cosinor_r_squared', 'cosinor_pvalue', 'cosinor_intercept'];
 const info = (over = {}) => ({
   key: 'periodic_genes',
   kind: 'periodic_genes',
@@ -146,7 +147,7 @@ let listed = info();
 let found = GENES;
 const table = (p) => ({
   columns: ['gene', ...COLUMNS],
-  rows: found.slice(p.offset ?? 0, (p.offset ?? 0) + (p.limit ?? 100)).map((g, i) => [g, 1.24, 0.31 + i / 10, 2.1e-8, 0.91, 1e-9, 1.1, 1.9]),
+  rows: found.slice(p.offset ?? 0, (p.offset ?? 0) + (p.limit ?? 100)).map((g, i) => [g, 1.24, 0.31 + i / 10, 2.1e-8, 0.91, 1e-9, 1.1]),
   total: found.length,
   offset: p.offset ?? 0,
 });
@@ -212,7 +213,7 @@ const kind = kindOf(results.list[0]);
 eq([kind.exportable, kind.deletable, kind.defaultSort(results.list[0])], [true, false, { column: 'cosinor_padj', desc: false }], 'export, no delete, adj. p low first');
 eq(
   kind.code(results.list[0], 'periodic', null),
-  'df = adata.var.loc[adata.var["periodic"], ["cosinor_amplitude", "cosinor_peak_time", "cosinor_padj"]].sort_values("cosinor_padj")\n',
+  'df = adata.var.loc[adata.var["periodic"], ["cosinor_amplitude", "cosinor_curve_peak_time", "cosinor_padj"]].sort_values("cosinor_padj")\n',
   'the Code',
 );
 const keep = () => results.lastTable.set('periodic_genes', { ...table({}), tag: 'periodic_genes|periodic|' });
@@ -285,8 +286,19 @@ globalThis.URL.createObjectURL = (b) => ((csv = b), 'blob:x');
 globalThis.URL.revokeObjectURL = () => {};
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 await results.exportCsv(results.list[0]);
-const head = (await csv.text()).split('\n')[0];
-ok(head.startsWith('gene') && head.includes('cosinor_phase') && head.includes('cosinor_peak_time'), `the CSV carries the phase (${head})`);
+const [head, first] = (await csv.text()).split('\n');
+ok(head.startsWith('gene') && head.includes(',cosinor_curve_peak_time,') && !/cosinor_phase|cosinor_peak_time/.test(head), `the CSV carries the Peak time shown (${head})`);
+has(first, ',0.31,', "and the screen's value");
+// a result from before sclab dev107 has the first harmonic's column only: the same "Peak time"
+const older = { ...listed, columns: listed.columns.map((c) => (c.name === 'cosinor_curve_peak_time' ? { ...c, name: 'cosinor_peak_time' } : c)) };
+for (const [what, i] of [['now', listed], ['before dev107', older]])
+  eq(results.visibleColumns(i, 'full').filter((c) => c.label() === 'Peak time').map((c) => c.name), [i === older ? 'cosinor_peak_time' : 'cosinor_curve_peak_time'], `one Peak time column, ${what}`);
+// with 2 or more harmonics the two peak times differ: the Code takes the table's
+for (const [what, i] of [['now', listed], ['before dev107', older]]) {
+  const two = { ...i, params: { ...i.params, n_harmonics: 2 } };
+  const shown = results.visibleColumns(two, 'full').find((c) => c.label() === 'Peak time').name;
+  eq(kindOf(two).code(two, 'periodic', null).match(/cosinor\w*peak_time/g), [shown], `the Code and the table name one column, ${what}`);
+}
 delete globalThis.document;
 
 // ================================================================ elsewhere
@@ -338,6 +350,30 @@ eq(ticks(), [true, true, false], 'All ticks the tags');
 enrichUi.setLists('enrich', tagIds, false);
 eq(ticks(), [false, false, false], 'None unticks them');
 eq(Object.keys(enrichUi.of('enrich').lists), [], 'no tag among the lists');
+
+// Integration's Genes: sclab's options (highly variable, all, then the boolean var columns), read as the Genes choice, in
+// its order
+const integration = steps.items.find((i) => i.step.name === 'integration');
+const genes = [['Highly variable genes', 'highly_variable'], ['All genes', null], ['mt', 'mt'], ['periodic', 'periodic']];
+integration.step.params.push({ type: 'Choice', name: 'mask_var', label: 'Genes', help: '', default: null, visible: true, enabled: true, omit_hidden: false, options: genes });
+steps.pick(integration.key);
+await until(() => steps.panels[integration.key] && !steps.refreshing[integration.key], 'the Integration panel');
+steps.panels[integration.key] = { ...steps.panels[integration.key], params: { ...steps.panels[integration.key].params, mask_var: { value: 'periodic', visible: true, enabled: true, options: genes } } };
+h = render(StepPanel, { props: {} }).body;
+const options = [...h.matchAll(/<option([^>]*)>([\s\S]*?)<\/option>/g)].map((m) => [text(m[2]).trim(), m[1].includes('disabled')]);
+eq(
+  options.filter(([label]) => /genes|mt/i.test(label)),
+  [[`All genes · ${dataset.summary.n_vars.toLocaleString('en-US')}`, false], ['Highly variable genes · 20', false], ['Periodic genes · 3', false], ['mt · 0', true]],
+  "Integration's Genes",
+);
+
+// the workflow editor: Guided Pseudotime's Dimensions (no control) has a row only when the workflow sets it
+const gp = { name: 'guided_pseudotime', label: 'Guided Pseudotime', params: [
+  { type: 'Data', name: 'n_dims', label: 'Dimensions', help: '', default: null },
+  { type: 'Text', name: 'key_added', label: 'Key added', help: '', default: 'pseudotime' },
+] };
+const slotForm = (values) => text(render(SlotDefaults, { props: { step: gp, inst: 'gp', values, errors: {}, readOnly: false, onparam: () => {} } }).body);
+eq([/Key added/.test(slotForm({})), /Dimensions/.test(slotForm({})), /Dimensions/.test(slotForm({ n_dims: 20 }))], [true, false, true], 'Dimensions');
 
 console.log(`test-periodic-ui: ${n} checks passed`);
 process.exit(0);

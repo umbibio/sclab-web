@@ -1611,6 +1611,8 @@ def steps_list():
                 p["resources"] = _with_cached(p["resources"])
         if st["name"] in _SUBSTEPS:
             st["sub"] = _substeps(session, st["name"])
+        if st["name"] == periodic.STEP:
+            st["params"] = [p for p in st["params"] if p["name"] not in periodic.NOT_OFFERED]
         out.append(st)
     if not any("slots" in st for st in out):  # sclab before workflows: category order
         out.sort(key=lambda st: st["order"])
@@ -2776,6 +2778,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
     session = _session()
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)
+    if step == periodic.STEP:  # the panel runs cosinor; a periodogram runs only from a replayed entry
+        params = {**(params or {}), "method": "cosinor"}
     params, _ = _as_sclab(step, params)
     params = _gene_table_sources(step, params)
     if expression.pending(S.adata) and step != expression.ROLES_STEP:
@@ -3161,7 +3165,7 @@ def session_replay(entries: list):
         _replay_start_over(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
-    with citations.replaying(session) as on_step:
+    with citations.replaying(session) as on_step, periodic.replaying():
         try:
             session.replay(entries, on_step=on_step)
         except ValueError as e:  # an entry recorded with an R backend while R is off (sclab dev76): UsesR
@@ -3192,7 +3196,7 @@ def _replay_start_over(session, todo: list) -> None:
             start_over.replay(session.adata.obs, e.get("params") or {})
             session.processor.append_to_step_history(_START_OVER, dict(e.get("params") or {}), "success", None, shape)
             continue
-        with citations.replaying(session) as on_step:
+        with citations.replaying(session) as on_step, periodic.replaying():
             try:
                 session.replay(list(read_step_history(session.adata)) + [e], on_step=on_step)
             except ValueError as err:

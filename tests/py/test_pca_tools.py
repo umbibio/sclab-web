@@ -230,10 +230,10 @@ def test_history_code_and_replay(tmp_path):
 
     hist = history()
     gp = next(e for e in hist if e["step"] == "Guided Pseudotime")
-    assert gp["params"]["n_dims"] == 12
+    assert "n_dims" not in gp["params"]  # sclab takes all of a subset's columns
     code = call("session.code")["code"]
     assert f"sclab.tools.pca.select_pcs(adata, {wide})" in code
-    assert "n_dims=12," in code and 'use_rep="X_pca_pcs_1-12"' in code
+    assert "n_dims" not in code and 'use_rep="X_pca_pcs_1-12"' in code
     assert 'sclab.tools.pca.drop_pc_subset(adata, "X_pca_pcs_2-3")' in code
     assert code.index("select_pcs") < code.index("sclab.preprocess.neighbors")
     compile(code, "code", "exec")
@@ -243,6 +243,26 @@ def test_history_code_and_replay(tmp_path):
     assert [(e["step"], e["status"]) for e in out] == [(e["step"], "success") for e in hist]
     subsets = call("dataset.summary")["pc_subsets"]
     assert [(s["key"], s["used_by"]) for s in subsets] == [("X_pca_pcs_1-12", ["Neighbors", "Guided Pseudotime"])]
+
+
+def test_a_history_with_n_dims_replays(tmp_path):
+    """Entries from before sclab dev108 recorded the subset's width."""
+    run_pca(tmp_path, n_comps=14)
+    wide = list(range(1, 13))
+    save(*wide)
+    call("step.run", step="guided_pseudotime", params={
+        "use_rep": "X_pca_pcs_1-12", "order_rep": "X_pca_pcs_1-12", "order_method": "Auto",
+        "order_auto": "Principal curve"})
+    new = rpc.S.adata.obs["pseudotime"].to_numpy().copy()
+    hist = history()
+    old = [{**e, "params": {**e["params"], "n_dims": 12}} if e["step"] == "Guided Pseudotime" else e for e in hist]
+
+    open_(make(), tmp_path, "again.h5ad")
+    out = rpc.S.session.replay(old)
+    assert [(e["step"], e["status"]) for e in out] == [(e["step"], "success") for e in old]
+    assert next(e for e in out if e["step"] == "Guided Pseudotime")["params"]["n_dims"] == 12
+    np.testing.assert_allclose(rpc.S.adata.obs["pseudotime"].to_numpy(), new)
+    assert "n_dims=12," in call("session.code")["code"]
 
 
 def test_narrow_pseudotime_takes_sclabs_default(tmp_path):

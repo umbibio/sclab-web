@@ -23,10 +23,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 
 # "<file>: <what>" -> the use case (what a public API would have to give)
-ALLOWED: dict[str, str] = {
-    "pcs.py: ._fit_stage": "Guided Pseudotime on a PC subset of more than 10 PCs: the step needs a public way to pass "
-                           "pseudotime's n_dims (or to take all of use_rep's columns)",
-}
+ALLOWED: dict[str, str] = {}
 
 # sclab-web's own objects: its modules, and two locals (live.py: ``mod``, its live module; files.py: ``lib``, a Library)
 _OWN_RECEIVERS = {"self", "cls", "mod", "lib"} | {p.stem for p in SRC.glob("*.py")}

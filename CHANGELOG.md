@@ -18,8 +18,11 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - 3D embeddings in embeds, with a 2D | 3D switch.
 - Viewer mode (first pass): Zarr datasets draw from the first paint, and Python starts only when needed.
 - All · None buttons and an "n of m" count on longer checkbox groups.
+- Integration's Genes offers periodic genes and other gene tags.
 
 ### Changed
+- Uses sclab 0.5.0.dev108; kernel backends need that version or newer.
+- History entries written by plain sclab's Periodic Genes step replay here.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.

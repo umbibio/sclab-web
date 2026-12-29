@@ -60,7 +60,7 @@
   import PeriodicFields from './PeriodicFields.svelte';
   import PcStepNotes from './PcStepNotes.svelte';
   import { PERIODIC_STEP } from '../../periodic';
-  import { genesChoice } from '../../timeGenes';
+  import { genesChoice, genesRank } from '../../timeGenes';
   import QcFilters from './QcFilters.svelte';
   import { EN_STEP, GS_STEP, enrichUi } from '../../state/geneSetSteps.svelte';
   import { EN_TEXT, estimateLine } from '../../geneSetSteps';
@@ -297,14 +297,17 @@
   );
   /** Periodic genes: its own fields, and "Under 5 s" above Run */
   const periodicStep = $derived(schema?.name === PERIODIC_STEP);
-  /** PCA's Genes mask reads as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a tag with no genes off) */
+  /** PCA's Genes mask and Integration's Genes read as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a
+   *  tag with no genes off); Integration's also in its order */
   /** the steps that read the neighbors graph: their line says which PCs it was built on */
   const graphReader = $derived(['umap', 'cluster', 'transfer_metadata'].includes(schema?.name ?? '') || (!!sct && sctBy === 'cells'));
-  const maskChoice = $derived(schema?.name === 'pca' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
+  const maskChoice = $derived(schema?.name === 'pca' || schema?.name === 'integration' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
   function maskState(ps: ParamState): ParamState {
     if (!maskChoice || !ps.options) return ps;
     const label = new Map(maskChoice.map((o) => [o.value, o.label]));
-    return { ...ps, options: (ps.options as [string, unknown][]).map(([l, v]): [string, unknown] => [label.get(v as string | null) ?? l, v]) };
+    const options = (ps.options as [string, unknown][]).map(([l, v]): [string, unknown] => [label.get(v as string | null) ?? l, v]);
+    if (schema?.name === 'integration') options.sort((a, b) => genesRank(a[1]) - genesRank(b[1]));
+    return { ...ps, options };
   }
   const maskOff = $derived<Record<string, string>>(Object.fromEntries((maskChoice ?? []).filter((o) => o.disabled && o.value !== null).map((o) => [o.value as string, ''])));
   const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep && !periodicStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');

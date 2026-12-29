@@ -174,24 +174,24 @@ periodic-genes.md.
 | --- | --- |
 | step, History, result name | `Periodic genes` · `Periodic genes · pseudotime` |
 | catalog row greyed | `Needs a periodic pseudotime` |
-| Run off | `Needs a pseudotime · see Guided Pseudotime` · `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · `Needs raw counts · see Layer roles` · `Too many bins for this time range · use fewer bins` (new) · `No bin has 30 cells · use fewer bins` · `Too few bins for 2 harmonics · needs 6, has 5` · `Check Bins` · `Check Adjusted p below` · `Check Harmonics` |
+| Run off | `Needs a pseudotime · see Guided Pseudotime` · `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · `Needs raw counts · see Layer roles` · `No bin has 30 cells · use fewer bins` · `Too few bins for 2 harmonics · needs 6, has 5` · `Check Bins` · `Check Adjusted p below` · `Check Harmonics` |
+| a run that fails for bins only some of which are short (a replayed periodogram) | `Some bins have fewer than 30 cells · use fewer bins` (new) |
 | settings | `Time` · `Bins` · `Adjusted p below` · `More options · 1 set` · `Harmonics` · `Layer` |
 | a Time option | `pseudotime · periodic` · `pseudotime_2` · `real_time · 24 h · periodic` |
 | Time with no column to choose (off) | `No periodic time yet` (new) · a field that takes any time: `No time yet` (new) |
 | Profile, the Periodic list empty | `No periodic genes at adj. p 0.05` |
 | under Bins (muted; the second amber) | `10 bins · 212 cells in the smallest` · `2 of 10 bins under 30 cells · left out` |
-| under Harmonics above 1 | `Peak time is the first harmonic's` |
 | field errors | `Use a whole number from 4 to 100` · `Use a whole number from 1 to 4` · `Use 1 · 5 bins allow 1 harmonic` (new) · `Use a number above 0, up to 1` |
 | above Run | `Under 5 s` |
 | toast | `Periodic genes · 412 of 18,204 genes` · `Periodic genes · none at adj. p 0.05` |
 | result summary | `412 of 18,204 genes · 10 bins · 1 harmonic · adj. p 0.05 · counts` |
 | selector, figures | `Periodic · 412` \| `All · 18,204` · `Profile` · `Peak times` |
-| Profile | `SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8` · `2 bins left out · under 30 cells` |
+| Profile | `SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8` · with Harmonics above 1 `SAG1 · peak 0.31 · peak value 4.12 · amplitude 1.24 · adj. p 2.1e-8` (new) · `2 bins left out · under 30 cells` |
 | table | `Search genes` · `Gene` · `Amplitude` · `Peak time` · `adj. p` (full `adj. p-value`) · `R²` · `p-value` · `Mean` · `No periodic genes at adj. p 0.05 · Show all` |
 | Export menu | `Copy genes` · `Download CSV · 412 rows` · toast `Copied 412 genes` |
 | stale | `pseudotime changed since this run · rerun to update` |
 | History parameters | `pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05` |
-| Genes choice | `All genes · 18,204` · `Highly variable genes · 2,000` · `Periodic genes · 412` · another tag `<column> · <n>` |
+| Genes choice (also PCA's Genes; Integration's, in this order) | `All genes · 18,204` · `Highly variable genes · 2,000` · `Periodic genes · 412` · another tag `<column> · <n>` |
 | Enrichment › Lists | group `Tags` |
 | Columns panel (Genes) | `gene tag` · `Written by Periodic genes` |
 | Terms | the §0 rows: glossary.md |

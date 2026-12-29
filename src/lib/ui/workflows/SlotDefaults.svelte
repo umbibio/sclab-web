@@ -108,7 +108,9 @@
 
   // Keep / Drop's defaults are filters and a choice, not schema controls
   const keepDrop = $derived(step.name === KEEP_DROP_STEP);
-  const views = $derived(keepDrop ? [] : step.params.map(view));
+  // Guided Pseudotime's Dimensions has no control here: a row only for a workflow that sets it (to show and reset it)
+  const unused = (p: ParamSchema) => step.name === 'guided_pseudotime' && p.name === 'n_dims' && !has(p.name);
+  const views = $derived(keepDrop ? [] : step.params.filter((p) => !unused(p)).map(view));
 </script>
 
 <div class="form">

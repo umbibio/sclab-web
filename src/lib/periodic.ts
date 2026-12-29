@@ -6,8 +6,10 @@ import { fmtTime } from './timeGenes.ts';
 import { nb } from './nb.ts';
 
 export const PERIODIC_STEP = 'periodic_genes';
-/** the step's History description */
+/** the name shown */
 export const PERIODIC_TITLE = 'Periodic genes';
+/** the History entry's "step": the description of sclab's step, whose place the app's takes */
+export const PERIODIC_ENTRY = 'Periodic Genes';
 
 export const PE_TEXT = {
   catalogRow: 'Needs a periodic pseudotime',
@@ -20,7 +22,6 @@ export const PE_TEXT = {
   errOneHarmonic: (bins: number) => `Use 1 · ${bins} ${bins === 1 ? 'bin allows' : 'bins allow'} 1 harmonic`,
   binsHint: (bins: number, smallest: number) => `${bins} bins · ${smallest.toLocaleString('en-US')} cells in the smallest`,
   binsUnder: (under: number, bins: number) => `${under} of ${bins} bins under 30 cells · left out`,
-  firstHarmonic: "Peak time is the first harmonic's",
   periodic: (n: number) => `Periodic · ${n.toLocaleString('en-US')}`,
   all: (n: number) => `All · ${n.toLocaleString('en-US')}`,
   profile: 'Profile',
@@ -88,10 +89,17 @@ export function summaryText(periodic: { n_periodic: number; n_genes: number; bin
     .join(' · ');
 }
 
-/** Profile's caption: "SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8". */
-export function profileCaption(gene: string, peak: number | null, amplitude: number | null, padj: number | null, units: string | null): string {
+/** Profile's caption: "SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8"; with `peakValue` (Harmonics above 1),
+ *  "peak value 4.12" after the peak time. */
+export function profileCaption(gene: string, peak: number | null, amplitude: number | null, padj: number | null, units: string | null, peakValue: number | null = null): string {
   const p = padj === null ? '–' : padj === 0 ? '0' : padj.toExponential(1);
-  return [gene, `peak ${peak === null ? '–' : nb(fmtTime(peak, units))}`, `amplitude ${amplitude === null ? '–' : fmtNum(amplitude)}`, `adj. p ${p}`].join(' · ');
+  return [
+    gene,
+    `peak ${peak === null ? '–' : nb(fmtTime(peak, units))}`,
+    ...(peakValue === null ? [] : [`peak value ${fmtNum(peakValue)}`]),
+    `amplitude ${amplitude === null ? '–' : fmtNum(amplitude)}`,
+    `adj. p ${p}`,
+  ].join(' · ');
 }
 
 /** A drag on Peak times from `a` to `b` (fractions of the cycle from its start; beyond 0 or 1 wraps): the range in time,

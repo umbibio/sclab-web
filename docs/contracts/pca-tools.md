@@ -24,8 +24,9 @@ generated code has the sclab calls.
 - **Used by**: the last successful run of each step (per output) whose `use_rep` or `order_rep` is the subset. Delete
   is off for such a subset. Integration's output is named after its input, so each input counts.
 - **Older PCA**: a subset is stale when its matrix no longer equals those columns of `X_pca`.
-- **All columns**: Neighbors on a subset uses all its columns (its `dims` is ignored and hidden). Guided Pseudotime
-  adds `n_dims` when the subset has more than 10 PCs (sclab's default is 10), in the run, in History and in the code.
+- **All columns**: Neighbors on a subset uses all its columns (its `dims` is ignored and hidden). So does Guided
+  Pseudotime, by sclab's default (dev108: `n_dims` None), so History and the code carry no `n_dims`; an older entry
+  that recorded it replays with it.
 
 ## RPC
 

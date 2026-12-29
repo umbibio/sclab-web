@@ -7,11 +7,9 @@ nothing."""
 
 from __future__ import annotations
 
-import json
 import re
 import weakref
 from collections.abc import Mapping
-from types import MethodType
 
 SUBSET_STEP = "pc_subset"
 SUBSET_TITLE = "PC subset"
@@ -540,19 +538,15 @@ def step_classes() -> list:
 
 
 def add_steps(session) -> None:
-    """The PCA tools' hidden steps in a Session, and Neighbors and Guided Pseudotime reading all of a subset's
-    columns."""
+    """The PCA tools' hidden steps in a Session, and Neighbors reading all of a subset's columns."""
     missing = [c for c in step_classes() if c.description not in session.processor.steps]
     if missing:
         session.processor.add_steps({"Analysis": missing})
     _neighbors_all_dims(session.processor.steps.get("Neighbors"))
-    _pseudotime_all_dims(session.processor.steps.get("Guided Pseudotime"))
 
 
-# sclab's defaults would cut a subset: Neighbors always passes its "Use dims" (1-10), pseudotime takes the first 10
-# columns. Both are widened on the Session's own step objects, so runs, History, Code and replay agree.
-
-PSEUDOTIME_DIMS = 10  # sclab.tools.cellflow.pseudotime's n_dims
+# Neighbors always passes its "Use dims" (1-10), which would cut a subset: widened on the Session's own step object, so
+# runs, History, Code and replay agree. (Guided Pseudotime records no n_dims: sclab's default takes all of a subset.)
 
 
 def _subset_width(step, rep) -> int | None:
@@ -572,36 +566,3 @@ def _neighbors_all_dims(step) -> None:
         return resolved_params(params)
 
     step.resolved_params = with_all_dims  # an instance attribute: called without self
-
-
-def _pseudotime_all_dims(step) -> None:
-    if step is None or not hasattr(step, "_fit_stage"):
-        return
-    resolved_params, to_code, fit_stage = step.resolved_params, step.to_code, step._fit_stage
-
-    def wide(rep) -> int | None:
-        k = _subset_width(step, rep)
-        return k if k and k > PSEUDOTIME_DIMS else None
-
-    def resolved(params):
-        out = resolved_params(params)
-        if k := wide(out.get("use_rep")):
-            out["n_dims"] = k
-        else:
-            out.pop("n_dims", None)
-        return out
-
-    def code(self, params):
-        text = to_code(params)
-        if not (k := params.get("n_dims")):
-            return text
-        rep = re.escape(f"use_rep={json.dumps(params['use_rep'])},")
-        return re.sub(rf"(\n[ \t]*|)({rep})", lambda m: f"{m[1]}{m[2]}{m[1] or ' '}n_dims={int(k)},", text, count=1)
-
-    def fit(adata, fit_args, key_added, cells):
-        if k := wide(fit_args["use_rep"]):
-            fit_args = {**fit_args, "n_dims": k}
-        return fit_stage(adata, fit_args, key_added, cells)
-
-    # to_code stays a method: sclab's code generation reads its __func__
-    step.resolved_params, step.to_code, step._fit_stage = resolved, MethodType(code, step), fit
