@@ -2,12 +2,14 @@
 // state, then the arrays a view needs (cached for the dataset's life: a field changed back costs nothing).
 import { TooMany } from './bounds';
 import type { TextPart } from './text';
+import { LinkRedirectError, URL_ARGS_TEXT, redirectFetch } from '../lib/urlArgs';
 import { ByteLru, checkAddress, open, ZarrError, isNetwork, type Dataset, type Column, type Limits, type FetchLike } from '../../packages/anndata-zarr/src/index';
 
 /** The failed states, by the code `error` posts (§2.9). */
 export type FailCode = 'no-src' | 'not-https' | 'blocked' | 'unreachable' | 'timeout' | 'http' | 'not-zarr' | 'not-anndata' | 'too-large';
 
-export type Failure = { code: FailCode; host: string; status?: number; h5ad?: boolean; consolidated?: false; cells?: number; cap?: number };
+/** `redirect` (code `unreachable`): the address answered with a redirect that isn't followed, in its words. */
+export type Failure = { code: FailCode; host: string; status?: number; h5ad?: boolean; consolidated?: false; cells?: number; cap?: number; redirect?: string };
 
 export type Checked = { ok: true; url: string; host: string } | { ok: false; fail: Failure };
 
@@ -31,8 +33,34 @@ export function checkSrc(src: string | undefined, blocked: readonly string[]): C
   }
 }
 
+/** A redirect the reader's request refused: the reader's own refusal (no HEAD fallback, never passed to Python), the
+ *  host and the words in its message, never an address. `why`: the words alone. */
+export class ReaderRedirectError extends ZarrError {
+  constructor(
+    readonly why: string,
+    host: string,
+  ) {
+    super('refused', URL_ARGS_TEXT.cantReach(host, why), { reason: 'redirect' });
+  }
+}
+
+/** `f` under the link redirect rule (urlArgs.ts redirectFetch), as the reader takes it. A listed host's answer that
+ *  isn't the browser's own stays a failed request (`unreachable`). */
+export function readerFetch(f: FetchLike, blocked: readonly string[]): FetchLike {
+  const ask = redirectFetch(f, blocked);
+  return async (url, init) => {
+    try {
+      return await ask(url, init);
+    } catch (e) {
+      if (e instanceof LinkRedirectError && e.message !== URL_ARGS_TEXT.blocked) throw new ReaderRedirectError(e.message, new URL(url).host);
+      throw e;
+    }
+  };
+}
+
 /** A network failure as its state (checks 2–3). */
 export function failureOf(e: unknown, host: string): Failure {
+  if (e instanceof ReaderRedirectError) return { code: 'unreachable', host, redirect: e.why };
   if (e instanceof ZarrError) {
     if (e.code === 'timeout') return { code: 'timeout', host };
     if (e.code === 'http') return { code: 'http', host, status: e.status };
@@ -48,7 +76,8 @@ export type Opened = { ok: true; ds: Dataset } | { ok: false; fail: Failure };
 /** Checks 2–5. */
 export async function openDataset(url: string, host: string, o: { blocked: readonly string[]; limits?: Partial<Limits>; fetch?: FetchLike }): Promise<Opened> {
   try {
-    const r = await open(url, { blocked: o.blocked, limits: o.limits, fetch: o.fetch });
+    const fetch = readerFetch(o.fetch ?? ((u, i) => globalThis.fetch(u, i)), o.blocked);
+    const r = await open(url, { blocked: o.blocked, limits: o.limits, fetch });
     if (!r.ok) {
       if (r.why === 'not-anndata') return { ok: false, fail: { code: 'not-anndata', host } };
       return { ok: false, fail: { code: 'not-zarr', host, ...(r.why === 'not-consolidated' ? { consolidated: false as const } : {}) } };
@@ -63,9 +92,9 @@ export async function openDataset(url: string, host: string, o: { blocked: reado
 
 export { TooMany } from './bounds';
 
-/** Why a read during a view failed: the host stopped answering (Retry), the data is refused (a cap, a codec), or the
- *  plot is over a bound (`text`). */
-export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'limit'; name: string; text: string; parts: TextPart[] };
+/** Why a read during a view failed: the host stopped answering (Retry), the data is refused (a cap, a codec), the
+ *  host answered with a redirect that isn't followed (`why`), or the plot is over a bound (`text`). */
+export type ReadFailure = { kind: 'network' | 'refused'; name: string } | { kind: 'redirect'; name: string; why: string } | { kind: 'limit'; name: string; text: string; parts: TextPart[] };
 
 export function readFailure(e: unknown, name: string): ReadFailure {
   if (e instanceof TooMany) {
@@ -73,6 +102,7 @@ export function readFailure(e: unknown, name: string): ReadFailure {
     const parts = e.parts ?? [{ t: n, mono: true }, { t: ` · ${e.text}` }];
     return { kind: 'limit', name: n, text: parts.map((p) => p.t).join(''), parts };
   }
+  if (e instanceof ReaderRedirectError) return { kind: 'redirect', name, why: e.why };
   return { kind: e instanceof ZarrError && !isNetwork(e) && e.code !== 'http' ? 'refused' : 'network', name };
 }
 

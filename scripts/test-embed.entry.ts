@@ -5,6 +5,7 @@ export * from '../src/embed/messages';
 export * from '../src/embed/resolve';
 export * from '../src/embed/session';
 export { toPlotColor } from '../src/embed/color';
+export { URL_ARGS_TEXT } from '../src/lib/urlArgs';
 export { EMBED_TEXT } from '../src/embed/text';
 export { default as Picker } from '../src/embed/Picker.svelte';
 export { default as Legend } from '../src/embed/Legend.svelte';

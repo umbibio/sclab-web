@@ -204,7 +204,9 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
   keeps it). If the first plot's read fails, the loading line gives way to the plot's error.
 - The fetch guard (`src/lib/viewer/fetchGuard.ts`, under the worker's fetch, installed before Pyodide loads), keyed
   on the dataset's host, not its path: every request to that host (sclab's FetchStore through pyfetch, the `.h5ad`
-  download) follows no redirect (a redirect to a private host would get past the address check), sends no cookies
+  download) follows a redirect only from a listed host, its final address checked against the address rules and
+  `blocked_hosts` (`url-args.md`, Redirects; from any other host none: a redirect to a private host would get past the
+  address check), sends no cookies
   and no referrer, and is capped per response: 256 MB for a Zarr (the reader's 64 MB per request × 4: Python reads
   whole chunks), 1 GB for the `.h5ad`. Only the dataset's own requests go out: a Zarr's keys under its address (no
   query of their own, no encoded dot segment or backslash, and its parsed path still under the address) and an
@@ -263,8 +265,9 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 - Dev: `npm run dev:viewer` serves `scripts/dev-viewer.json` as `/viewer.json` and the fixtures
   (`scripts/gen-zarr-fixtures.py`, `SCLAB_FIXTURES`) at `/@fixtures/`, which `https://data.example.org/` stands for
   (the reader's requests and Python's, the `.h5ad` download included).
-- Open: the HEAD with `redirect: "error"` refuses file hosts that redirect (signed CDN links, release downloads);
-  `Embed this view` and `Open in sclab ↗` aren't built yet (their signed-address states are worded).
+- A file host that redirects (signed CDN links, release downloads) opens when it is a listed one (huggingface.co,
+  figshare.com, zenodo.org, github.com and subdomains; `url-args.md`, Redirects); any other is refused.
+- Open: `Embed this view` and `Open in sclab ↗` aren't built yet (their signed-address states are worded).
 
 ## Words
 

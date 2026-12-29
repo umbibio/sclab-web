@@ -34,6 +34,7 @@ import { dirname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { FINAL, redirectFetch } from './redirect-fetch.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = resolve(process.env.SCLAB_FIXTURES ?? '/tmp/claude-1001/zarr-fixtures');
@@ -61,6 +62,7 @@ const SRC = `${HOST}small-csc.zarr`;
 globalThis.location = { protocol: 'https:', origin: ORIGIN, host: 'view.example.org', pathname: '/', search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}`, assign() {} };
 globalThis.history = { state: null, replaceState: (_s, _t, url) => Object.assign(location, { hash: new URL(url, ORIGIN).hash, href: new URL(url, ORIGIN).href }) };
 const store = new Map();
+const store_ = () => store.values();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { baseURI: `${ORIGIN}/`, referrer: '', getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, documentElement: {}, addEventListener() {}, removeEventListener() {}, querySelector: () => null };
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => {} }, userAgent: 'node' }, configurable: true });
@@ -823,6 +825,144 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   eq(rows.map((r) => [r.num, r.phase]), [['Phase 1', 'download'], ['Phase 2', 'start'], ['Phase 3', 'ready']], 'Boot screen: three phases, no service worker');
   ok(!JSON.stringify([rows, bootCauses(), headline()]).match(/service worker/i), 'Boot screen: no service worker wording (phases, causes, headline)');
   section('refusals and empty states');
+}
+
+// ---------------------------------------------------------------- redirects (url-args.md Redirects)
+
+{
+  const HF = 'https://huggingface.co/datasets/u/r/resolve/main/';
+  const R = U.URL_ARGS_TEXT;
+  const base = globalThis.fetch;
+  // the data host behind huggingface.co's addresses
+  const via = (o = {}) => redirectFetch({ inner: base, from: HF, at: HOST, ...o });
+
+  // the worker's guard (Python's reads, the .h5ad download)
+  const { guardedFetch, stageGuard, RefusedError } = fetchGuard;
+  const META = { format: 3, root: readFileSync(join(FIX, 'small-csc.zarr/zarr.json'), 'utf8') };
+  const chunk = `${HF}small-csc.zarr/obs/pseudotime/c/0`;
+  {
+    const f = via();
+    const guards = [stageGuard(`${HF}small-csc.zarr`, true, { meta: META, query: 'download=1', blocked: ['blocked.example.org'] })];
+    const g = guardedFetch(f, () => guards);
+    const res = await g(chunk, { redirect: 'error' });
+    ok(res.status === 200 && (await res.arrayBuffer()).byteLength > 0, 'guard: a listed host’s chunk, followed');
+    eq(f.calls.map((c) => [c.url, c.redirect]), [[`${chunk}?download=1`, 'follow']], 'guard: its query added, followed');
+    ok(!FINAL.test(res.url), 'guard: the answer is not at the final address');
+  }
+  for (const to of ['https://10.0.0.1', 'http://cdn.example.net', 'https://blocked.example.org']) {
+    const f = via({ to: () => to });
+    const guards = [stageGuard(`${HF}small-csc.zarr`, true, { meta: META, blocked: ['blocked.example.org'] })];
+    const e = await guardedFetch(f, () => guards)(chunk).then(() => null, (x) => x);
+    eq([e?.name, e?.message], ['LinkRedirectError', R.redirectBlocked], `guard: redirected to ${to}: refused, in the words`);
+    ok(f.bodies.length === 1 && f.bodies[0].read === 0 && f.bodies[0].canceled, 'guard: the body canceled, no bytes used');
+  }
+  {
+    const h5 = `${HF}a.h5ad?X-Amz-Signature=linksecret`;
+    const f = via({ inner: async () => new Response('hdf5'), to: () => 'https://cdn.example.net' });
+    const g = guardedFetch(f, () => [stageGuard(h5, false, {})]);
+    eq(await (await g(h5)).text(), 'hdf5', 'guard: an .h5ad on a listed host, followed');
+    eq(f.calls.map((c) => [c.url, c.redirect]), [[h5, 'follow']], 'guard: at its address');
+    ok((await g(`${HF}b.h5ad`).then(() => null, (e) => e)) instanceof RefusedError, 'guard: nothing else on the host');
+  }
+  for (const from of ['https://data.example.org/u/', 'https://evilhuggingface.co/u/', 'https://zenodo.org.evil.net/u/']) {
+    const f = redirectFetch({ inner: async () => new Response('x'), from });
+    const e = await guardedFetch(f, () => [stageGuard(`${from}a.h5ad`, false, {})])(`${from}a.h5ad`).then(() => null, (x) => x);
+    eq([e?.message, f.calls.map((c) => c.redirect)], [R.redirects, ['error', 'manual']], `guard: ${new URL(from).host} redirects: refused`);
+    ok(f.bodies.length === 0, 'guard: nothing followed');
+  }
+  ok(/if \(e instanceof LinkRedirectError && !o\.link\) throw linkDownloadError\(url, undefined, e\.message\)/.test(readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8')), 'the worker’s download says a refused redirect as a link’s');
+
+  // the .h5ad's size check
+  // the range's answer as a cross-origin page reads it: its Content-Length (1), Content-Range only when exposed
+  const sized = (status = 200, exposed = false) => async (url, init) => {
+    if (init.method === 'HEAD') return new Response(null, { status, headers: { 'Content-Length': '1234' } });
+    return new Response('x', { status: 206, headers: { 'Content-Length': '1', ...(exposed ? { 'Content-Range': 'bytes 0-0/4321' } : {}) } });
+  };
+  const one = `${HF}a.h5ad`;
+  const host = (o) => redirectFetch({ from: HF, at: HOST, inner: sized(), ...o });
+  eq(await headSize(one, host()), { ok: true, bytes: 1234 }, 'size: HEAD followed');
+  eq(await headSize(one, host({ inner: sized(403, true) })), { ok: true, bytes: 4321 }, 'size: a signed CDN address that refuses HEAD: the one-byte range, its Content-Range');
+  eq(await headSize(one, host({ inner: sized(403) })), { ok: true, bytes: 0 }, 'size: a 206 without a readable Content-Range: unknown, never the range’s length');
+  for (const to of ['https://192.168.0.1', 'http://cdn.example.net']) {
+    const f = host({ to: () => to });
+    eq(await headSize(one, f), { ok: false, detail: R.redirectBlocked, final: true }, `size: redirected to ${to}: refused`);
+    ok(f.calls.length === 1, 'size: not asked again');
+  }
+  eq(await headSize(one, host({ to: () => 'https://blocked.example.org' }), ['blocked.example.org']), { ok: false, detail: R.redirectBlocked, final: true }, 'size: the deploy’s blocked hosts too');
+  for (const from of ['https://data.example.org/u/', 'https://figshare.com.evil.net/u/']) {
+    eq(await headSize(`${from}a.h5ad`, redirectFetch({ inner: sized(), from })), { ok: false, detail: R.redirects, final: true }, `size: ${new URL(from).host} redirects: refused`);
+  }
+
+  // the viewer itself: a listed host's store, its chunks on a CDN; the link is all the app shows, records or hands on
+  const store = `${HF}small-csc.zarr`;
+  const fresh = async (src) => {
+    runtime.backend = new LazyBackend(() => backendFactories.pyodide());
+    python.reset();
+    Object.assign(viewer, { src: null, firstPaint: false, phase: 'boot', ask: null, error: null, final: false });
+    Object.assign(location, { search: '', hash: `#src=${src}`, href: `${ORIGIN}/#src=${src}` });
+    await viewer.start(location);
+  };
+  viewerMode.signed = false;
+  const f = via({ when: (k) => !k.endsWith('zarr.json') });
+  globalThis.fetch = f;
+  await fresh(store);
+  eq(viewer.phase, 'ready', `a listed host’s store opened (${viewer.error ?? ''})`);
+  const cat = dataset.summary.obs.find((c) => c.kind === 'categorical').name;
+  const color = await runtime.backend.call('plot.color', { column: cat });
+  eq([color.kind, f.bodies.length > 0], ['categorical', true], 'its chunks read through the redirect');
+  await python.need();
+  const calls = made.at(-1).calls;
+  const stage = calls.find(([m]) => m === 'dataset.stage')[1].source;
+  eq([stage.url, stage.viewer.blocked], [store, ['blocked.example.org']], 'Python is given the link; the guard the deploy’s blocked hosts');
+  const link = U.viewLinks.build({ kind: 'plot', controls: {} }, true, '');
+  ok(link.url.includes(`#src=${store}`), 'Copy link: the link');
+  const said = JSON.stringify([calls, dataset.summary, link, await logParts(), html(AboutColumn), html(ViewerApp, { start: false }), viewerMode.srcFragment(), location.href, [...store_()], toasts.msgs, viewer.error]);
+  ok(said.includes('huggingface.co') && !FINAL.test(said), `nothing shown or recorded has the final address (${said.match(FINAL)?.[0]})`);
+
+  // every file redirected, the root metadata too: opened, and Python is shown the copy the reader read
+  globalThis.fetch = via();
+  await fresh(store);
+  await python.need();
+  const all = made.at(-1).calls.find(([m]) => m === 'dataset.stage')[1].source;
+  eq([viewer.phase, all.url, JSON.parse(all.viewer.meta?.root ?? '{}').zarr_format], ['ready', store, 3], `every file redirected: opened, the metadata kept (${viewer.error ?? ''})`);
+
+  // refused: the plain page's words, nothing to retry
+  for (const [src, o, detail] of [
+    [store, { to: () => 'https://10.0.0.1' }, R.redirectBlocked],
+    [store, { to: () => 'https://blocked.example.org' }, R.redirectBlocked],
+  ]) {
+    globalThis.fetch = via(o);
+    await fresh(src);
+    eq([viewer.phase, viewer.error, viewer.final], ['failed', R.cantReach('huggingface.co', detail), true], `refused: ${detail}`);
+    hasnt(html(ViewerApp, { start: false }), '>Retry<', 'nothing to retry');
+  }
+  {
+    const from = 'https://data.example.org/moved/';
+    globalThis.fetch = redirectFetch({ inner: base, from, at: HOST });
+    await fresh(`${from}small-csc.zarr`);
+    eq([viewer.phase, viewer.error], ['failed', R.cantReach('data.example.org', R.redirects)], 'an unlisted host’s store that redirects');
+  }
+  // an .h5ad: asked with the link, or refused
+  globalThis.fetch = host({});
+  await fresh(one);
+  eq([viewer.ask?.url, viewer.ask?.refused], [one, ''], 'an .h5ad on a listed host: asked, the link');
+  globalThis.fetch = host({ to: () => 'http://cdn.example.net' });
+  await fresh(one);
+  eq([viewer.ask, viewer.error, viewer.final], [null, R.cantReach('huggingface.co', R.redirectBlocked), true], 'an .h5ad redirected to http: refused');
+  // the worker's download refused after "Open": its words as they are, not "Can't open …"
+  globalThis.fetch = host({});
+  await fresh(one);
+  const call = StubPy.prototype.call;
+  StubPy.prototype.call = function (method, params) {
+    if (method === 'dataset.stage') return Promise.reject(Object.assign(new Error(R.cantReach('huggingface.co', R.redirectBlocked)), { name: 'LinkUnreachable' }));
+    return call.call(this, method, params);
+  };
+  await viewer.answer(true);
+  StubPy.prototype.call = call;
+  eq([viewer.phase, viewer.error], ['failed', R.cantReach('huggingface.co', R.redirectBlocked)], 'a download redirected to a blocked address');
+  globalThis.fetch = base;
+  Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
+  section('redirects');
 }
 
 // ---------------------------------------------------------------- the app's path without by_address

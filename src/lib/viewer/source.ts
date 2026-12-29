@@ -5,7 +5,7 @@
 // download); anything else is refused with the viewer's words. Pure: no page, no network.
 import { checkAddress } from '../../../packages/anndata-zarr/src/index';
 import { cleanValue, KEYS, readParams } from '../../embed/params';
-import { parseOpenArg } from '../urlArgs';
+import { LinkRedirectError, URL_ARGS_TEXT, mayRedirect, parseOpenArg, redirectFetch, type LinkAsk } from '../urlArgs';
 import { isSigned, queryOf, withoutQuery } from './signed';
 import { VIEWER_TEXT as T } from './text';
 
@@ -97,17 +97,33 @@ export function chooseSrc(src: string | undefined, blocked: readonly string[] = 
 }
 
 /** An `.h5ad`'s size for the cap, from one HEAD (or a one-byte range): bytes, 0 when not reported; why it can't be
- *  reached otherwise. No cookies, no referrer. */
-export async function headSize(url: string, f: (url: string, init: RequestInit) => Promise<Response> = (u, i) => fetch(u, i)): Promise<{ ok: true; bytes: number } | { ok: false; detail: string }> {
-  const init: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' };
+ *  reached otherwise (`final`: a redirect that isn't followed). No cookies, no referrer; redirects as a link's (urlArgs
+ *  redirectFetch; `blocked`: the deploy's hosts). A listed host's file address answers with a signed address that may
+ *  take GET only, so there any failed HEAD is asked again as the range. */
+export async function headSize(url: string, f: LinkAsk = (u, i) => fetch(u, i), blocked: readonly string[] = []): Promise<{ ok: true; bytes: number } | { ok: false; detail: string; final?: boolean }> {
+  const init: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
+  const ask = redirectFetch(f, blocked);
+  const listed = mayRedirect(url);
   try {
-    let r = await f(url, { ...init, method: 'HEAD' });
-    if (r.status === 405 || r.status === 501) r = await f(url, { ...init, headers: { Range: 'bytes=0-0' } });
+    let r: Response | null = null;
+    try {
+      r = await ask(url, { ...init, method: 'HEAD' });
+    } catch (e) {
+      if (!listed || e instanceof LinkRedirectError) throw e;
+    }
+    if (!r || r.status === 405 || r.status === 501 || (listed && !r.ok)) {
+      r = await ask(url, { ...init, headers: { Range: 'bytes=0-0' } });
+      // the headers are all we need (a server that ignores the range sends the file)
+      void r.body?.cancel().catch(() => {});
+    }
     if (!r.ok) return { ok: false, detail: `${r.status} ${r.statusText || 'Error'}` };
-    const n = Number(r.headers.get('Content-Range')?.split('/')[1] ?? r.headers.get('Content-Length'));
+    // a 206's Content-Length is the range's own: the file's size is in Content-Range only, which a cross-origin page
+    // can't read unless the server exposes it (not CORS-safelisted)
+    const n = Number(r.status === 206 ? r.headers.get('Content-Range')?.split('/')[1] : r.headers.get('Content-Length'));
     return { ok: true, bytes: n > 0 ? n : 0 };
-  } catch {
-    return { ok: false, detail: 'Blocked or no answer · server must allow this site (CORS)' };
+  } catch (e) {
+    if (e instanceof LinkRedirectError) return { ok: false, detail: e.message, final: e.message !== URL_ARGS_TEXT.blocked };
+    return { ok: false, detail: URL_ARGS_TEXT.blocked };
   }
 }
 

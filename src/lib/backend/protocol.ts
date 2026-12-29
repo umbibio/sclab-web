@@ -1863,10 +1863,11 @@ export interface PseudotimeStart {
  *  name (a check found one at the address: the URL tab's, `?open`'s), read with sclab's `format="zarr"`. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
  *  (the table browser starts there); never sent to the backend. `linked`: the URL came in a link (`?open`), so a kernel reads
  *  it without `trusted` (public addresses only). `viewer`: the viewer tier's dataset by address (viewer/fetchGuard.ts):
- *  the worker reads it with no redirect, no cookies or referrer and a cap on each response (`maxBytes`: an .h5ad's whole
+ *  the worker reads it with redirects only from a listed host (`blocked`: the deploy's hosts, for the final address),
+ *  no cookies or referrer and a cap on each response (`maxBytes`: an .h5ad's whole
  *  download, at most H5AD_MAX_BYTES); a Zarr's `query` (a signature) is added to each request, never given to Python. */
 export type DatasetSource =
-  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr'; viewer?: { query?: string; maxBytes?: number; meta?: { format: 2 | 3; root: string } | null } }
+  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr'; viewer?: { query?: string; maxBytes?: number; meta?: { format: 2 | 3; root: string } | null; blocked?: readonly string[] } }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
   | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
