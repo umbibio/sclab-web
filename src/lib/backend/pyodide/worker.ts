@@ -19,7 +19,7 @@ import type {
 import { objectUrl } from '../../storage/s3';
 import { receivedProblem } from '../../storage/hdf5Header';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
-import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
+import { blobToMemfs as blobToMemfsOf, memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
 import { ENGINE_FILES, runtimeBases } from './bases';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
@@ -674,20 +674,8 @@ async function whereOf(id: string, which: SnapDir): Promise<Place> {
   return which === 'restore' ? root.active : ((await placeOf(id)) ?? root.active);
 }
 
-/** A Blob streamed into a MEMFS file a slice at a time. */
-async function blobToMemfs(blob: Blob, path: string): Promise<void> {
-  const st = py.FS.open(path, 'w');
-  try {
-    for (let at = 0; at < blob.size; ) {
-      const buf = new Uint8Array(await blob.slice(at, at + 16 * 2 ** 20).arrayBuffer());
-      if (!buf.byteLength) throw { type: 'NotReadableError', message: `Read ${at} of ${blob.size} bytes` } satisfies BackendErrorInfo;
-      py.FS.write(st, buf, 0, buf.byteLength, at);
-      at += buf.byteLength;
-    }
-  } finally {
-    py.FS.close(st);
-  }
-}
+/** A Blob streamed into a MEMFS file a slice at a time (storage/memfs.ts). */
+const blobToMemfs = (blob: Blob, path: string) => blobToMemfsOf(py.FS as unknown as MemFS, blob, path);
 
 /** A folder snapshot's file: a dataset copy by its record, a restore point by name. */
 async function folderSnapFile(id: string, which: SnapDir): Promise<File> {

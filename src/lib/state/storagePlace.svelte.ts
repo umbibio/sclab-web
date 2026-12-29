@@ -164,7 +164,7 @@ class StoragePlace {
   /** the item moving and its bytes done */
   movingNow = $state.raw<{ item: MoveItem; done: number } | null>(null);
   /** a move that stopped on a failure: "Moved 2 of 4 · the disk is full" and Retry */
-  failure = $state.raw<{ text: string; retry: () => void } | null>(null);
+  failure = $state.raw<{ text: string; retry: () => Promise<unknown> } | null>(null);
   /** the page's root (listing, moves); the worker has its own */
   readonly root = new StorageRoot();
   /** where the folder is kept between visits (tests: another) */
@@ -400,10 +400,10 @@ class StoragePlace {
     try {
       items = await itemsIn(this.root, from);
     } catch (e) {
-      this.fail(0, 0, e, () => void this.moveAll(to, mode));
+      this.fail(0, 0, e, () => this.moveAll(to, mode));
       return false;
     }
-    return this.run(items, from, to, mode, () => void this.moveAll(to, mode));
+    return this.run(items, from, to, mode, () => this.moveAll(to, mode));
   }
 
   /** One dataset copy to the other place (an entry's Storage tab: Move to folder · Move to browser). */
@@ -412,7 +412,7 @@ class StoragePlace {
     const from: Place = to === 'folder' ? 'browser' : 'folder';
     const it = (await itemsIn(this.root, from).catch(() => [] as MoveItem[])).find((i) => i.kind === 'dataset' && i.id === id);
     if (!it) return false;
-    return this.run([it], from, to, 'move', () => void this.moveCopy(id, to));
+    return this.run([it], from, to, 'move', () => this.moveCopy(id, to));
   }
 
   /** Room in browser storage for `bytes` ('' enough or not known; else the refusal). */
@@ -427,7 +427,7 @@ class StoragePlace {
     }
   }
 
-  private async run(items: MoveItem[], from: Place, to: Place, mode: 'copy' | 'move', retry: () => void): Promise<boolean> {
+  private async run(items: MoveItem[], from: Place, to: Place, mode: 'copy' | 'move', retry: () => Promise<unknown>): Promise<boolean> {
     if (this.moving) return false;
     this.failure = null;
     if (!items.length) return true;
@@ -466,7 +466,7 @@ class StoragePlace {
     }
   }
 
-  private fail(done: number, n: number, e: unknown, retry: () => void, it?: MoveItem) {
+  private fail(done: number, n: number, e: unknown, retry: () => Promise<unknown>, it?: MoveItem) {
     const reason = e instanceof MoveError ? e.message : it ? T.unreadable(it.name) : T.lost(this.name);
     if (!(e instanceof MoveError)) console.warn('storage move', e);
     if (e instanceof MoveError && e.reason === 'lost') {

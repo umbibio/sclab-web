@@ -110,3 +110,31 @@ Build spec: `sclab-web-mockups/embed-viewer/SPEC.md` §2.11 and §4; the texts a
 | a one-finger drag across the plot, inline on touch | `Use two fingers to turn the plot` |
 | the band, no WebGL or a lost context; the off `3D`'s tooltip | `3D isn't available in this browser · showing 1 and 2` |
 | the end of the plot's accessible name | ` · 3D` |
+
+## Storage in a folder on this computer
+
+Mockups HANDOFF "Storage in a folder on this computer"; `docs/contracts/browser-storage.md` ("In a folder"); the texts
+are `PLACE_TEXT` in `src/lib/state/storagePlace.svelte.ts`. "Browser copy lost" is now `Stored copy lost` for either
+place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
+
+| Where | Text |
+| --- | --- |
+| Settings › Storage, first row | `Keep new data in` · `Browser storage` · `A folder` |
+| a folder connected | `<folder> · 4 stored · 2.9 GB` (the name in mono) · `Change folder…` · `Stop using folder…` |
+| no folder picker (Firefox, Safari, phones) | `Folders need Chrome or Edge on a computer · data stays in browser storage` |
+| sclab data found in the folder (toast) | `Found 3 stored datasets in <folder>` |
+| a `sclab/` that isn't sclab's | `<folder>/sclab holds other files · choose another folder` |
+| the first-time dialog | `Move browser storage to <folder>?` · `4 datasets · 2.9 GB · Files and snapshots included` · `Not now` · `Copy` · `Move` |
+| an entry's Storage tab | `Stored in <folder>` · `Stored in this browser` · `Move to folder` · `Move to browser` |
+| the moving strip | `Moving 2 of 4 · <name> · 1.2 GB` · `Stop` |
+| stopped (toast) | `Stopped · moved 2 of 4` |
+| a failed move | `Moved 2 of 4 · <reason>` · `Retry`; reasons `the disk is full`, `access to <folder> was lost`, `<name> couldn't be read` |
+| moving back without room | `Not enough browser storage · needs 2.9 GB · 1.1 GB free` |
+| Stop using | `Stop using <folder>?` · `Its data stays in the folder · new data goes to browser storage` · `Move its data to this browser first` · `Cancel` · `Stop using` |
+| the band (Datasets, Start) | `<folder> needs your permission again` · `Access to <folder> was denied` · `Allow access` |
+| the band, folder gone | `<folder> isn't found · moved or deleted` · `Choose folder…` · `Use browser storage` |
+| an entry's tag | `Not connected` · `Folder not found` (also Load's tooltip) · `Changed outside sclab` · `Stored copy lost` |
+| the status line of a lost copy | `Stored copy lost · open the source again` |
+| a save declined (toast) | `Not saved · <folder> isn't allowed` |
+| usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
+| Files page header | `In <folder>` · `In this browser` |

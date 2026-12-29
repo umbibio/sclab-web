@@ -71,9 +71,9 @@ const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
 export function safeName(name: string, maxBytes = 150, fallback = 'dataset'): string {
   let s = String(name ?? '')
     .normalize('NFC')
+    .replace(/\s+/g, ' ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '-')
-    .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\.+/, (m) => '-'.repeat(m.length));
   let out = '';
@@ -187,7 +187,8 @@ export class StorageRoot {
   set(folder: FileSystemDirectoryHandle | null, active: Place, name = '') {
     this.folder = folder;
     this.name = name || folder?.name || '';
-    this.active = folder && active === 'folder' ? 'folder' : 'browser';
+    // the folder stays active without access: its writes fail (FolderLost), none goes to the browser unasked
+    this.active = active;
     this.checked = null;
   }
 

@@ -76,3 +76,49 @@ Datasets page's list (Stored when not loaded); copies stored before the records 
 read. Unload keeps the last saved browser copy (the dataset becomes Stored); Delete browser copy (Storage tab) and
 Remove from list… delete it. The usage line ("4 stored · 2.9 GB of 10.9 GB", "Keep them") is in the page's toolbar,
 the Storage tab and Settings → Storage.
+
+## In a folder
+
+Mockups HANDOFF "Storage in a folder on this computer". Code: `src/lib/storage/place.ts` (the two places, the active
+root, the marker, safe names), `storage/folderCopies.ts` (copies and records in the folder), `storage/moves.ts`,
+`storage/library.ts` (layout `flat`), `state/storagePlace.svelte.ts`; the worker reads and writes through the root.
+Tests: `npm run test:storage-folder`; `npm run smoke` mirrors the worker's folder path on Pyodide.
+
+Two places: browser storage (the layout above, unchanged) and one folder the user picked (File System Access API,
+`showDirectoryPicker`, Chromium on a computer). The active one gets new saves, copies, restore points, Start over's
+kept columns and Files; a copy already stored is updated where it is (no silent moves). Settings, views, pins, the
+folder's handle (IndexedDB `sclab-storage-place`) and the Python package cache stay in the browser. Not shown on hub or
+kernel setups.
+
+```
+<picked folder>/sclab/
+  sclab-storage.json                {"v":1,"created":"…"}
+  datasets/<name> (<short id>).h5ad a copy (uncompressed, as in OPFS)
+  datasets/<name> (<short id>).json its record: the OPFS record plus "mtime" (the file's modified time)
+  files.json                        the Files library's index (relative names)
+  files/<original name>             a name taken gets " (2)"
+  snapshots/<id>.h5ad               the restore point
+  snapshots/start-over/<id>.h5      Start over's kept columns
+```
+
+- The app writes only inside a `sclab/` that holds `sclab-storage.json` (checked before the first use of each handle);
+  a picked folder holding the marker is used directly; a `sclab/` without it is refused with nothing written.
+- The short id is the id's page-local part (`d1` of `ds-k3f9qa-d1`), the longer one when another copy uses it. Names are
+  safe on every OS (characters illegal on Windows or macOS become `-`, reserved names get `-`, at most 150 bytes).
+- The record maps a file to its id. A `.h5ad` without one is a copy named after its file (id `file-<stem>`); its record
+  is written on its first Load. A size or modified time other than the record's: `Changed outside sclab`; Load updates
+  the record. A copy is deleted only when a record of sclab's names it; restore points and kept columns only by their
+  own name patterns; Clear removes only the files `files.json` names.
+- Writes use `createWritable` (a swap file: the old file stays on failure) a slice at a time from MEMFS; reads stream
+  the File into MEMFS a slice at a time. A failed write puts the old record back and leaves no partial new copy.
+- Moves run on the page, item by item (each copy checked by size and fingerprint before its old one is deleted); a
+  dropped file without a record is copied, never deleted.
+- Later visits: `queryPermission` at start (no prompt); `requestPermission` only in a click (Allow access, Load of a
+  folder copy, a save into the folder). While the folder can't be read, its entries keep their records (`Not connected`,
+  `Folder not found`), never `Stored copy lost`; the worker gets no handle and the folder stays the active place, so a
+  save fails (`Not saved · <folder> isn't allowed`) instead of going to the browser.
+- Entries carry `copy.place: 'folder'` and `copy.folder` (the marker's `created`); another folder's entries are not
+  listed (Stop using; choosing that folder again brings them back).
+- Testing in a browser: `showDirectoryPicker` needs a real gesture. Dev and test hooks: `window.__sclabPickFolder` (an
+  async function returning a directory handle, e.g. an OPFS subfolder), `window.__sclabFolderAccess` (`granted`,
+  `prompt`, `denied`: what queryPermission answers) and `window.__sclabFolderRequest` (requestPermission's answer).
