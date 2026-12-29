@@ -37,7 +37,7 @@ const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, runtime, steps, results, plots, tables, toasts, columns, enrichUi, TableExportForm, openPending } = U;
 const { PE_TEXT, binsError, harmonicsError, typed, historyParams, summaryText, profileCaption, peakRange, peakBands } = U;
 const { timeOptionLabel, fmtTime, fmtTimeRange, genesChoice, periodOfRecord, kindOf, fmtCell, reasonLink, rowParams, expandFigure, pickPeriodicGene } = U;
-const { ResultView, ProfileFigure, PeakTimes, PeriodicFields, FrameTools, DataGrid, ColumnsPanel } = U;
+const { ResultView, ProfileFigure, PeakTimes, PeriodicFields, StepPanel, FrameTools, DataGrid, ColumnsPanel } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -82,7 +82,7 @@ eq([harmonicsError(2, 'abc'), harmonicsError(0, 200)], ['', 'Use a whole number 
 eq([typed('12'), typed('1,000'), typed('ab')], [12, 1000, 'ab'], 'a typed field');
 const params = { time_key: 'pseudotime', n: 10, alpha: 0.05, n_harmonics: 1, layer: 'counts' };
 eq(historyParams(params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', "History's parameters");
-eq(rowParams('Periodic genes', params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'the History row');
+eq(rowParams('Periodic Genes', params), 'pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05', 'the History row');
 eq(summaryText({ n_periodic: 412, n_genes: 18204, bins: 10 }, params), '412 of 18,204 genes · 10 bins · 1 harmonic · adj. p 0.05 · counts', 'the summary');
 eq(profileCaption('SAG1', 0.31, 1.24, 2.1e-8, null), 'SAG1 · peak 0.31 · amplitude 1.24 · adj. p 2.1e-8', "Profile's caption");
 
@@ -338,6 +338,21 @@ eq(ticks(), [true, true, false], 'All ticks the tags');
 enrichUi.setLists('enrich', tagIds, false);
 eq(ticks(), [false, false, false], 'None unticks them');
 eq(Object.keys(enrichUi.of('enrich').lists), [], 'no tag among the lists');
+
+// Integration's Genes: sclab's options (highly variable, all, then the boolean var columns), read as the Genes choice
+const integration = steps.items.find((i) => i.step.name === 'integration');
+const genes = [['Highly variable genes', 'highly_variable'], ['All genes', null], ['periodic', 'periodic'], ['mt', 'mt']];
+integration.step.params.push({ type: 'Choice', name: 'mask_var', label: 'Genes', help: '', default: null, visible: true, enabled: true, omit_hidden: false, options: genes });
+steps.pick(integration.key);
+await until(() => steps.panels[integration.key] && !steps.refreshing[integration.key], 'the Integration panel');
+steps.panels[integration.key] = { ...steps.panels[integration.key], params: { ...steps.panels[integration.key].params, mask_var: { value: 'periodic', visible: true, enabled: true, options: genes } } };
+h = render(StepPanel, { props: {} }).body;
+const options = [...h.matchAll(/<option([^>]*)>([\s\S]*?)<\/option>/g)].map((m) => [text(m[2]).trim(), m[1].includes('disabled')]);
+eq(
+  options.filter(([label]) => /genes|mt/i.test(label)),
+  [['Highly variable genes · 20', false], [`All genes · ${dataset.summary.n_vars.toLocaleString('en-US')}`, false], ['Periodic genes · 3', false], ['mt · 0', true]],
+  "Integration's Genes",
+);
 
 console.log(`test-periodic-ui: ${n} checks passed`);
 process.exit(0);

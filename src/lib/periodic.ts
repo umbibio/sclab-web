@@ -6,8 +6,10 @@ import { fmtTime } from './timeGenes.ts';
 import { nb } from './nb.ts';
 
 export const PERIODIC_STEP = 'periodic_genes';
-/** the step's History description */
+/** the name shown */
 export const PERIODIC_TITLE = 'Periodic genes';
+/** the History entry's "step": the description of sclab's step, whose place the app's takes */
+export const PERIODIC_ENTRY = 'Periodic Genes';
 
 export const PE_TEXT = {
   catalogRow: 'Needs a periodic pseudotime',

@@ -23,6 +23,7 @@ export { default as ResultView } from '../src/lib/ui/results/ResultView.svelte';
 export { default as ProfileFigure } from '../src/lib/ui/results/ProfileFigure.svelte';
 export { default as PeakTimes } from '../src/lib/ui/results/PeakTimes.svelte';
 export { default as PeriodicFields } from '../src/lib/ui/workspace/PeriodicFields.svelte';
+export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { default as FrameTools } from '../src/lib/ui/history/FrameTools.svelte';
 export { default as DataGrid } from '../src/lib/ui/common/DataGrid.svelte';
 export { default as ColumnsPanel } from '../src/lib/ui/history/ColumnsPanel.svelte';

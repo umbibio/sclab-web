@@ -297,10 +297,11 @@
   );
   /** Periodic genes: its own fields, and "Under 5 s" above Run */
   const periodicStep = $derived(schema?.name === PERIODIC_STEP);
-  /** PCA's Genes mask reads as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a tag with no genes off) */
+  /** PCA's Genes mask and Integration's Genes read as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a
+   *  tag with no genes off) */
   /** the steps that read the neighbors graph: their line says which PCs it was built on */
   const graphReader = $derived(['umap', 'cluster', 'transfer_metadata'].includes(schema?.name ?? '') || (!!sct && sctBy === 'cells'));
-  const maskChoice = $derived(schema?.name === 'pca' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
+  const maskChoice = $derived(schema?.name === 'pca' || schema?.name === 'integration' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
   function maskState(ps: ParamState): ParamState {
     if (!maskChoice || !ps.options) return ps;
     const label = new Map(maskChoice.map((o) => [o.value, o.label]));

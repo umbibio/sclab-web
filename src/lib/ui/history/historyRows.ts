@@ -21,7 +21,7 @@ import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
 import { geneSetHistoryParams } from '../../geneSetSteps';
-import { historyParams, PERIODIC_STEP, PERIODIC_TITLE } from '../../periodic';
+import { historyParams, PERIODIC_ENTRY, PERIODIC_STEP } from '../../periodic';
 import { genomeName } from '../../state/geneSetSteps.svelte';
 import { burstText, bursts, INFO_STEP, INFO_TEXT, INFO_TITLE } from '../../datasetInfo';
 
@@ -159,7 +159,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   plain(outsideText(step, p)) ??
   plain(startOverText(step, p)) ??
-  plain((step === PERIODIC_TITLE || step === PERIODIC_STEP) && p ? historyParams(p) : null) ??
+  plain((step === PERIODIC_ENTRY || step === PERIODIC_STEP) && p ? historyParams(p) : null) ??
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
