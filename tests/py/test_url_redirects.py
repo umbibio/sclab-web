@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import re
 import socket
+import traceback
 import urllib.request
 from email.message import Message
 from pathlib import Path
@@ -16,6 +17,7 @@ from urllib.response import addinfourl
 import pytest
 
 import sclab_web.kernel as k
+from test_url_guard import DETAILS
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = b"cells" * 100
@@ -84,8 +86,9 @@ def clean(text: str):
 def refused(url, tmp_path, reason):
     with pytest.raises(k.HTTPError) as e:
         get(url, tmp_path)
-    assert str(e.value) == f"Could not download {k._url_name(url)}: {reason}"
-    clean(str(e.value) + k.scrub_urls(repr(e.value)))
+    assert str(e.value) == f"Can't download {k._url_name(url)} · {DETAILS[reason]}"
+    assert e.value.__notes__ == [f"Could not download {k._url_name(url)}: {reason}"]
+    clean("".join(traceback.format_exception(e.value)))
 
 
 @pytest.mark.parametrize(
@@ -155,7 +158,9 @@ def test_no_hop_address_in_errors(web, tmp_path):
     web.pages = {LINK: (302, CDN), CDN: (403, f"<Error><Code>AccessDenied</Code><Resource>{CDN}</Resource></Error>".encode())}
     with pytest.raises(k.HTTPError) as e:
         get(LINK, tmp_path)
-    assert str(e.value) == f"Could not download {LINK}: HTTP 403"
+    assert str(e.value) == "Can't download atlas.h5ad · HTTP 403"
+    assert e.value.__notes__ == [f"Could not download {LINK}: HTTP 403"]
+    clean("".join(traceback.format_exception(e.value)))
     for failure in (URLError(f"no route to {CDN}"), ValueError(f"URL can't contain control characters. '/blobs/abc?{SIG}'"), OSError(CDN)):
         web.pages = {LINK: (302, CDN), CDN: failure}
         with pytest.raises(k.Unreachable) as u:

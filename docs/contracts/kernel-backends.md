@@ -263,7 +263,8 @@ As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/conte
   came in a link is never `trusted`. Without `trusted` a redirect is followed only from an https URL on a listed host
   (`url-args.md` Redirects: huggingface.co, figshare.com, zenodo.org, github.com and subdomains); every hop must be a
   public host the app's reader doesn't block (`address.ts`), over https, resolving to public addresses; no hop's address
-  is in any result or error. Refused: `HTTPError` "Could not download <name>: <reason>".
+  is in any result or error. Refused: `HTTPError` "Can't download <name> · <detail>" (`wording.md`);
+  the raw text ("Could not download …: <reason>") is in the traceback, so in the app's log only.
 
 ## S3 with a kernel
 

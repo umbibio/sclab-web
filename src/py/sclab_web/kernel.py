@@ -494,7 +494,8 @@ class LinkExpired(Exception):
 
 
 class HTTPError(Exception):
-    """A refused download, as the browser words it: "Could not download <url without query>: HTTP 403"."""
+    """A refused download, in the app's words: "Can't download <name> · <detail>". The raw text ("Could not download
+    <url or name>: <reason>") is a note: in the traceback, so in the app's log only."""
 
 
 def _host(url: str) -> str:
@@ -549,6 +550,24 @@ _BLOCKED_HOSTS = (
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _PRIVATE = "private address refused"
 _PRIVATE_HOP = "redirect to a private address refused"
+_UNLISTED_HOP = "redirect refused · only some hosts may redirect"
+_BLOCKED_HOP = "redirect to a blocked address refused"
+_DOWNGRADE = "redirect from https to http refused"
+_SCHEME_HOP = "redirect to a non-http(s) URL refused"
+_TOO_MANY = "too many redirects"
+_ZARR_UNCHECKED = "a .zarr is read in place, its redirects unchecked: refused"
+# what the app shows for each (the browser's words for a link's redirects: urlArgs.ts redirects, redirectBlocked)
+_TO_BLOCKED = "Redirects to a blocked address"
+_DETAILS = {
+    _PRIVATE: "Private address refused",
+    _PRIVATE_HOP: _TO_BLOCKED,
+    _BLOCKED_HOP: _TO_BLOCKED,
+    _DOWNGRADE: _TO_BLOCKED,
+    _SCHEME_HOP: _TO_BLOCKED,
+    _UNLISTED_HOP: "Redirects elsewhere · use the direct address",
+    _TOO_MANY: "Too many redirects",
+    _ZARR_UNCHECKED: "A .zarr is read in place, its redirects unchecked",
+}
 
 
 def _public_address(ip: str) -> bool:
@@ -609,8 +628,15 @@ def _public_name(url: str) -> bool:
     return not _under(host, _PRIVATE_SUFFIXES) and not _under(host, _BLOCKED_HOSTS)
 
 
+def _http_error(url: str, detail: str, raw: str) -> HTTPError:
+    e = HTTPError(f"Can't download {_url_name(url)} · {detail}")
+    e.add_note(raw)
+    return e
+
+
 def _refused(url: str, reason: str) -> HTTPError:
-    e = HTTPError(f"Could not download {_url_name(url)}: {reason}")
+    """A URL or a redirect refused; ``reason`` (source.probe's, and the log's): _DETAILS says it in the app's words."""
+    e = _http_error(url, _DETAILS[reason], f"Could not download {_url_name(url)}: {reason}")
     e.reason = reason
     return e
 
@@ -671,20 +697,20 @@ def _open(req, timeout: float, trusted: bool):
             nonlocal hops, public_only
             hops += 1
             if hops > MAX_REDIRECTS:
-                raise _refused(url, "too many redirects")
+                raise _refused(url, _TOO_MANY)
             scheme = urlsplit(newurl).scheme.lower()
             if scheme not in ("http", "https"):
-                raise _refused(url, "redirect to a non-http(s) URL refused")
+                raise _refused(url, _SCHEME_HOP)
             if scheme == "http" and urlsplit(r.full_url).scheme.lower() == "https":
-                raise _refused(url, "redirect from https to http refused")
+                raise _refused(url, _DOWNGRADE)
             if trusted is not True and not _may_redirect(url):
-                raise _refused(url, "redirect refused · only some hosts may redirect")
+                raise _refused(url, _UNLISTED_HOP)
             if not public_only:  # trusted: private is refused only for a URL that is public itself
                 public_only = origin_public if origin_public is not None else _is_public(url) is not False
             if public_only:
                 require_public(newurl, _PRIVATE_HOP)
             if trusted is not True and not _public_name(newurl):  # https: the listed URL is, and no hop downgrades
-                raise _refused(url, "redirect to a blocked address refused")
+                raise _refused(url, _BLOCKED_HOP)
             return super().redirect_request(r, fp, code, msg, headers, newurl)
 
     if public_only:
@@ -743,7 +769,7 @@ def _get(url: str, part: str, on_bytes, trusted: bool = False) -> int:
             return have  # the partial file was complete
         if expired:
             raise LinkExpired("Download link expired") from None
-        raise HTTPError(f"Could not download {_plain(url)}: HTTP {status}") from None
+        raise _http_error(url, f"HTTP {status}", f"Could not download {_plain(url)}: HTTP {status}") from None
     except ValueError:
         raise ValueError(f"Not a URL: {_plain(url)}") from None
     except (URLError, OSError, HTTPException):
@@ -795,7 +821,7 @@ def fetch_url(url: str, name: str | None = None, key: str | None = None, trusted
     name = name or _url_name(url)
     if format == "zarr" or name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
         if trusted is not True:
-            raise _refused(url, "a .zarr is read in place, its redirects unchecked: refused")
+            raise _refused(url, _ZARR_UNCHECKED)
         return {"path": url, "name": name, "bytes": 0, "format": "zarr"}
     # a plugin's type keeps its whole suffix (".foo.gz"): sclab picks the reader by it
     found = rpc.plugin_reader(name)
