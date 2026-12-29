@@ -241,8 +241,10 @@ def test_infer_names_case_and_separators(tmp_path):
 def test_infer_velocity_never_counts(tmp_path):
     c = _counts()
     _, e = _infer(tmp_path, {"spliced": c, "unspliced": _counts(1), "ambiguous": _counts(2)}, x=c)
-    assert e["roles"] == {} and e["analyze"] is None  # Decide later
-    assert all(v == (None, None) for v in _rows(e).values())
+    # the velocity layers never; X, the one other integer matrix, Raw counts from its content (scVelo's layout)
+    assert e["roles"] == {"X": "counts"} and e["analyze"] == "X"
+    assert _rows(e) == {"X": ("content", None), "spliced": (None, None), "unspliced": (None, None),
+                        "ambiguous": (None, None)}
     _, e = _infer(tmp_path, {"spliced": c, "unspliced": _counts(1), "logcounts": _lognorm(c)}, x=c)
     assert e["roles"] == {"logcounts": "lognorm"} and e["analyze"] == "logcounts"
 
@@ -280,10 +282,108 @@ def test_infer_unknown_names(tmp_path):
     assert e["roles"] == {} and e["analyze"] is None and e["show"]
 
 
-# ---------------------------------------------------------------- adata.raw
+# ---------------------------------------------------------------- roles from content next to other matrices
 
 
 GENES = [f"g{i}" for i in range(G)]
+
+
+def _cxg_x(c, dropped=5, seed=11):
+    """CELLxGENE-style X that neither inverts exactly nor sums to a constant: counts made non-integer (ambient-corrected),
+    normalized to 1e4 per cell with ``dropped`` low-expression genes, then those genes dropped (as CELLxGENE keeps only
+    its reference genes): the expm1 row sums sit at or just under 1e4."""
+    rng = np.random.default_rng(seed)
+    full = np.hstack([c, rng.poisson(0.02, (N, dropped)).astype(np.float64)])
+    full = full * rng.uniform(0.31, 0.93, full.shape)
+    return _lognorm(full)[:, :G]
+
+
+def test_kind_under_ceiling():
+    c = _counts()
+    m = sp.csr_matrix(_cxg_x(c).astype(np.float32))
+    sums = np.expm1(m.toarray().astype(np.float64)).sum(1)
+    assert sums.max() <= 1e4 * 1.001 and sums.min() < 1e4 * 0.99  # not constant: the old rule said "other"
+    assert expression._classify_csr(m.data, m.indptr) == {"kind": "lognorm", "target_sum": None}
+
+
+def test_kind_log2():
+    # scater's logNormCounts: log2(counts / size factor + 1)
+    c = _counts()
+    x = np.log2(1 + c / (c.sum(1, keepdims=True) / c.sum(1).mean()))
+    m = sp.csr_matrix(x.astype(np.float32))
+    assert expression._classify_csr(m.data, m.indptr) == {"kind": "lognorm", "target_sum": None, "log_base": 2}
+
+
+@pytest.mark.parametrize("what", ["cpm", "cp10k", "sqrt", "fractional"])
+def test_kind_not_log(what):
+    # scaled but not logged (expm1 overflowed and passed as reversible before), sqrt counts, non-integer counts
+    c = _counts()
+    rng = np.random.default_rng(2)
+    x = {"cpm": c / c.sum(1, keepdims=True) * 1e6, "cp10k": c / c.sum(1, keepdims=True) * 1e4, "sqrt": np.sqrt(c),
+         "fractional": c * rng.uniform(0.31, 0.93, c.shape)}[what]
+    m = sp.csr_matrix(x.astype(np.float32))
+    assert expression._classify_csr(m.data, m.indptr)["kind"] == "other"
+
+
+def test_infer_cellxgene(tmp_path):
+    # adata.raw integer counts, X log-normalized (reversible, or under a ceiling): raw Raw counts, X Log-normalized
+    c = _counts()
+    for x, kind in ((_lognorm(c), "lognorm_reversible"), (_cxg_x(c), "lognorm")):
+        _, e = _infer(tmp_path, {}, x=x, raw=(c, GENES))
+        assert e["layers"][0]["kind"] == kind
+        assert e["roles"] == {"raw": "counts", "X": "lognorm"} and e["analyze"] == "X" and e["show"]
+        assert _rows(e) == {"X": ("content", None), "raw": ("content", None)}
+    # a layer Log-normalized by name: X stays unset, raw still Raw counts
+    _, e = _infer(tmp_path, {"logcounts": _lognorm(c)}, x=_cxg_x(c), raw=(c, GENES))
+    assert e["roles"] == {"logcounts": "lognorm", "raw": "counts"} and e["analyze"] == "logcounts"
+    assert _rows(e)["X"] == (None, None)
+    # X not log data (CPM, scaled), or X integer too: nothing from content
+    for x in (c / c.sum(1, keepdims=True) * 1e6, _scaled(c), c):
+        _, e = _infer(tmp_path, {}, x=x, raw=(c, GENES))
+        assert e["roles"] == {} and e["analyze"] is None
+
+
+def test_open_cellxgene_no_dialog(tmp_path):
+    # an open with no dialog applies them: adata.raw becomes the counts layer (a reference), X analyzed
+    c = _counts()
+    path, _ = _infer(tmp_path, {}, x=_cxg_x(c), raw=(c, GENES))
+    s = call("dataset.open", path=path, name=os.path.basename(path))
+    assert s["expression"]["roles"] == {"raw": "counts", "X": "lognorm"} and s["expression"]["analyze"] == "X"
+    a = rpc.S.adata
+    assert a.layers["raw"] is a.raw.X and rpc.S.session.dataset.counts_layer == "raw"
+    assert call("step.panel_state", step="qc")["reason"] is None
+
+
+def test_infer_x_counts_next_to_velocity(tmp_path):
+    # scVelo's layout: X integer, spliced / unspliced integer (velocity, never Raw counts): X Raw counts
+    c = _counts()
+    path, e = _infer(tmp_path, {"spliced": _counts(1), "unspliced": _counts(2)}, x=c)
+    assert e["roles"] == {"X": "counts"} and e["analyze"] == "X" and _rows(e)["X"] == ("content", None)
+    s = call("dataset.open", path=path, name=os.path.basename(path))
+    assert "open_warnings" not in s and s["expression"]["counts_layer"] == "counts"
+    assert call("step.panel_state", step="qc")["reason"] is None
+    # another integer matrix that isn't velocity, or adata.raw with counts: two candidates, X unset
+    for layers, raw in (({"foo": _counts(1)}, None), ({"spliced": _counts(1)}, (c, GENES))):
+        _, e = _infer(tmp_path, layers, x=c, raw=raw)
+        assert e["roles"] == {} and e["analyze"] is None and _rows(e)["X"] == (None, None)
+
+
+def test_content_roles_not_for_files_saved_by_sclab(tmp_path):
+    # saved by sclab: no section and nothing applied at open, as before
+    c = _counts()
+    for layers, x, raw in (({}, _cxg_x(c), (c, GENES)), ({"spliced": _counts(1)}, c, None)):
+        path, _ = _infer(tmp_path, layers, x=x, raw=raw)
+        a = ad.read_h5ad(path)
+        a.uns["sclab"] = {"history": "[]"}
+        a.write_h5ad(path)
+        e = call("dataset.inspect", path=path)["expression"]
+        assert e["from_sclab"] is True and e["show"] is False
+        s = call("dataset.open", path=path, name=os.path.basename(path))
+        assert "expression" not in s
+        call("dataset.close")
+
+
+# ---------------------------------------------------------------- adata.raw
 
 
 def test_raw_same_genes_a_row(tmp_path):
@@ -291,7 +391,9 @@ def test_raw_same_genes_a_row(tmp_path):
     path, e = _infer(tmp_path, {}, x=_lognorm(c), raw=(c, GENES))
     assert [(l["name"], l.get("raw", False), l["kind"]) for l in e["layers"]] == [("X", False, "lognorm_reversible"),
                                                                                   ("raw", True, "counts")]
-    assert e["roles"] == {} and e["analyze"] is None and "raw_other" not in e  # never inferred: no name
+    # CELLxGENE's layout, from content: adata.raw Raw counts, X Log-normalized
+    assert e["roles"] == {"raw": "counts", "X": "lognorm"} and e["analyze"] == "X" and "raw_other" not in e
+    assert _rows(e) == {"X": ("content", None), "raw": ("content", None)}
     s = call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "lognorm", "raw": "counts"}, analyze="X")
     a = rpc.S.adata
     assert "raw" in a.layers and a.layers["raw"] is a.raw.X  # adata.raw as a layer, by reference
