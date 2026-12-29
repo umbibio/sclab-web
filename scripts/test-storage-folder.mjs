@@ -822,10 +822,10 @@ failWrite = () => null;
 const counted = [...strips].filter((x) => x.startsWith('Moving ') && / of /.test(x));
 ok(dsItems.length < items3.length && strips.has(`Moving 1 of ${dsItems.length} · ${dsItems[0].name} · x`) && counted.every((x) => x.includes(` of ${dsItems.length} · `)), `the count: datasets only, of ${dsItems.length} (${[...strips].join(' | ')})`);
 ok(strips.has('Moving files · along.csv') && strips.has('Moving restore points'), 'files and restore points: their own strip text');
-eq(sp.notes, ['diff left in this browser · another copy in fixes'], 'what a move left where it was: its note');
+eq(sp.notes, ['diff not moved · a different copy is already in fixes'], 'what a move left where it was: its note');
 await dp.refresh();
 eq(records.list.filter((e) => e.copy?.id === 'ds-cnt-d0').map((e) => [e.id, e.copy.place ?? 'browser']), [[c1Entry.id, 'folder']], 'a moved copy: its entry follows it (no second entry, not lost)');
-ok(text(html(PlaceStrip)).includes('diff left in this browser · another copy in fixes'), 'the note under the strip');
+ok(text(html(PlaceStrip)).includes('diff not moved · a different copy is already in fixes'), 'the note under the strip');
 section('the strip: datasets counted');
 
 // restore points: the strip after 2 s (here 5 ms), no Stop; a failure with Retry
@@ -859,7 +859,7 @@ await rejects(
 );
 eq(sp.failure.text, 'Restore point not saved · the disk is full', 'Restore point not saved · <reason>');
 h = html(PlaceStrip);
-ok(/<button[^>]*class="btn btn-sm"[^>]*data-sc="btn-quiet"[^>]*data-place-retry/.test(h), "Retry in the app's button style");
+ok(/<button[^>]*class="btn btn-sm"[^>]*data-sc="btn-secondary"[^>]*data-place-retry/.test(h), 'Retry: a secondary small button');
 await sp.failure.retry();
 eq([retried, sp.failure], [1, null], 'Retry runs it again');
 section('restore points');
@@ -927,7 +927,7 @@ ok(text(h).includes('Waiting to move · saving') && h.includes('data-place-stop-
 const t9 = toasts.msgs.length;
 sp.stopMove();
 eq(await mvW, false, 'Stop while waiting: the move ends');
-eq([toasts.msgs.length - t9, lastToast(), sp.waiting, sp.strip, sp.failure, storageLock.held], [1, 'Move canceled', false, '', null, false], 'only "Move canceled"; the strip gone, the lock free');
+eq([toasts.msgs.length - t9, lastToast(), sp.waiting, sp.strip, sp.failure, storageLock.held], [1, 'Stopped · nothing moved', false, '', null, false], 'only "Stopped · nothing moved"; the strip gone, the lock free');
 ok(opfsDs3.kids.has('ds-wait-d1.h5ad') && !(await inFolder()), 'nothing moved');
 holdSave();
 await saving;
@@ -941,9 +941,9 @@ eq(await mvW2, true, 'the save ends: the move runs');
 ok(!opfsDs3.kids.has('ds-wait-d1.h5ad') && (await inFolder()), 'moved');
 section('a move waiting for a save');
 
-// a step running: no move starts ("Wait for the running step")
+// a step running: no move starts ("Unavailable while a step runs")
 Object.defineProperty(steps, 'busy', { get: () => true, configurable: true });
-eq(sp.moveOff, 'Wait for the running step', 'a step running: moves off');
+eq(sp.moveOff, 'Unavailable while a step runs', 'a step running: moves off');
 await put(opfsDs3, 'ds-step-d1.h5ad', bytes(31, 110));
 await writeRecord(opfsDs3, makeRecord('ds-step-d1', meta('stepping'), 110, new Date(Date.UTC(2026, 11, 26))));
 const t10 = toasts.msgs.length;
@@ -952,25 +952,25 @@ ok(opfsDs3.kids.has('ds-step-d1.h5ad'), 'nothing moved');
 await dp.refresh();
 const stepRow = dp.rows.find((r) => r.e.copy?.id === 'ds-step-d1');
 eq(await dp.moveCopy(stepRow, 'folder').then(() => opfsDs3.kids.has('ds-step-d1.h5ad')), true, 'Move to folder refused');
-eq(dp.placeOf(stepRow).move.block, 'Wait for the running step', "the Storage tab's Move: its reason");
+eq(dp.placeOf(stepRow).move.block, 'Unavailable while a step runs', "the Storage tab's Move: its reason");
 dp.show(stepRow.id, 'storage');
 h = html(DatasetView);
-ok(/<button[^>]*data-dsv-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'Move to folder off with the tooltip');
+ok(/<button[^>]*data-dsv-move[^>]*disabled[^>]*title="Unavailable while a step runs"/.test(h), 'Move to folder off with the tooltip');
 sp.moveAsk = { n: 1, bytes: 110 };
 h = html(PlaceDialogs);
-ok(/data-place-copy[^>]*disabled[^>]*title="Wait for the running step"/.test(h) && /data-place-move[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'the first-time dialog: Copy and Move off with the tooltip');
+ok(/data-place-copy[^>]*disabled[^>]*title="Unavailable while a step runs"/.test(h) && /data-place-move[^>]*disabled[^>]*title="Unavailable while a step runs"/.test(h), 'the first-time dialog: Copy and Move off with the tooltip');
 sp.answerMove('move');
 ok(sp.moveAsk && !sp.moving && !sp.waiting, 'Move in the dialog: nothing starts, the dialog stays');
 sp.moveAsk = null;
 sp.stopAsk = { moveFirst: true, block: '' };
 h = html(PlaceDialogs);
-ok(/name="place-move-first"[^>]*disabled/.test(h) && text(h).includes('Wait for the running step'), 'Stop using: "move first" off with the reason');
+ok(/name="place-move-first"[^>]*disabled/.test(h) && text(h).includes('Unavailable while a step runs'), 'Stop using: "move first" off with the reason');
 await sp.confirmStop();
 eq([sp.active, sp.moving], ['folder', null], 'Stop using with "move first" while a step runs: nothing moved, still connected');
 sp.stopAsk = null;
 sp.failure = { text: 'Moved 0 of 1 · the disk is full', retry: async () => {} };
 h = html(PlaceStrip);
-ok(/data-place-retry[^>]*disabled[^>]*title="Wait for the running step"/.test(h), 'Retry off while a step runs');
+ok(/data-place-retry[^>]*disabled[^>]*title="Unavailable while a step runs"/.test(h), 'Retry off while a step runs');
 sp.failure = null;
 delete steps.busy;
 eq(sp.moveOff, '', 'the step ends: moves on');
@@ -1080,7 +1080,7 @@ const sizeOf = (row) => dp.storageRows(row).find((x) => x.label === 'Size');
 eq(sizeOf(fRow2).value, placeSize(fRow2.e.copy.bytes), "a folder copy not loaded: Size is its file's size");
 const hand = rowsIn('folder').find((r) => r.e.copy.adopted);
 ok(hand, 'a dropped file listed');
-eq([dp.storageRows(hand).find((x) => x.label === 'Source').value, sizeOf(hand).value], [hand.src || 'Added to the folder by hand', placeSize(hand.e.copy.bytes)], 'a dropped file: Source "Added to the folder by hand", its size');
+eq([dp.storageRows(hand).find((x) => x.label === 'Source').value, sizeOf(hand).value], [hand.src || 'Added to fixes outside sclab', placeSize(hand.e.copy.bytes)], 'a dropped file: Source "Added to fixes outside sclab", its size');
 ok(!hand.src, '(a dropped file has no source of its own)');
 section('where each copy is; Size and Source');
 

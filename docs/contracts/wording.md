@@ -156,12 +156,12 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | an entry's Storage tab, folder data | `Stored copy` · `Delete stored copy` · `Delete the stored copy of <name>?` · toast `Deleted stored copy · 28 MB freed`; the place section's heading `Stored in <folder>` with `4 stored · 2.9 GB` (no browser warning) |
 | the moving strip | `Moving 2 of 4 · <name> · 1.2 GB` · `Stop` (datasets counted; files and restore points move along uncounted) |
 | the moving strip, files and restore points | `Moving files · <name>` · `Moving restore points` |
-| after a move (under the strip) | `<name> left in <folder>` (a file dropped there by hand: copied, never deleted) · `<name> left in <place> · another copy in <place>` (the other place holds another save of it; *invented*), places `<folder>` or `this browser` |
+| after a move (under the strip) | `<name> left in <folder>` (a file dropped there by hand: copied, never deleted) · `<name> not moved · a different copy is already in <place>` (the other place holds another save of it), places `<folder>` or `this browser` |
 | a restore point written to the folder (over 2 s) | `Saving restore point · 1.2 GB` (no Stop) |
 | a restore point not written | `Restore point not saved · <reason>` · `Retry` |
 | stopped (toast) | `Stopped · moved 2 of 4` (datasets) |
-| a move waiting for a save under way | strip `Waiting to move · saving` (no progress) · `Stop`; stopped while waiting: toast `Move canceled` (nothing moved) |
-| a step running | `Move` · `Copy` · `Move to folder` · `Move to browser` · `Retry` off, tooltip `Wait for the running step`; Stop using's `Move its data to this browser first` off with the same line under it |
+| a move waiting for a save under way | strip `Waiting to move · saving` (no progress) · `Stop`; stopped while waiting: toast `Stopped · nothing moved` |
+| a step running | `Move` · `Copy` · `Move to folder` · `Move to browser` · `Retry` off, tooltip `Unavailable while a step runs`; Stop using's `Move its data to this browser first` off with the same line under it |
 | a failed move | `Moved 2 of 4 · <reason>` · `Retry`; reasons `the disk is full`, `access to <folder> was lost`, `<name> couldn't be read` |
 | a move whose datasets moved, a file or restore point not | `Files not moved · <reason>` · `Retry` (*invented*) |
 | moving back without room | `Not enough browser storage · needs 2.9 GB · 1.1 GB free` |
@@ -176,7 +176,7 @@ place (`BACKING_TEXT`, `DSP_TEXT.copyLost`).
 | a copy that is gone (load, merge, duplicate) | `Can't load <name> · its stored copy is gone` · `Can't merge · <name>'s stored copy is gone` · `Can't duplicate <name> · its stored copy is gone` |
 | the Start page's stored list | heading `Stored datasets`; both places holding data: line 2 ends `· in this browser` or `· in <folder>` |
 | the Datasets page, both places holding data | a row's line under its name ends `· in this browser` or `· in <folder>`; the detail header: a muted tag `in this browser` / `in <folder>` |
-| an entry's Storage tab, a copy not loaded yet | `Size` its file's size (no in-memory note); a dropped file's `Source`: `Added to the folder by hand` (*invented*) |
+| an entry's Storage tab, a copy not loaded yet | `Size` its file's size (no in-memory note); a dropped file's `Source`: `Added to <folder> outside sclab` |
 | sizes under 1 MB | `28 B` · `24 KB` (not `0 MB`) |
 | usage lines (Datasets toolbar, Settings) | `4 stored in <folder> · 2.9 GB` · `2 stored in this browser · 0.4 GB` |
 | Files page header | `In <folder>` · `In this browser` |

@@ -6,6 +6,7 @@
 // folder's handle and the active place (backend.setStorageRoot); this page lists and moves through its own root.
 // Not on hub or kernel setups (server files there): the option isn't shown. Folders need showDirectoryPicker (Chrome
 // or Edge on a computer); elsewhere a muted line says so.
+import { MAKE_BUSY } from './columns';
 import { pageProfile } from '../backend';
 import { sizeText } from '../memory';
 import { fmtSize } from '../nb';
@@ -42,8 +43,8 @@ export const PLACE_TEXT = {
   failed: (i: number, n: number, reason: string) => `Moved ${i} of ${n} · ${reason}`,
   /** the datasets moved, a file or restore point not (*invented*) */
   filesNotMoved: (reason: string) => `Files not moved · ${reason}`,
-  /** a dropped file's Source (*invented*) */
-  addedByHand: 'Added to the folder by hand',
+  /** a dropped file's Source */
+  addedOutside: (folder: string) => `Added to ${folder} outside sclab`,
   diskFull: 'the disk is full',
   lost: (folder: string) => `access to ${folder} was lost`,
   unreadable: (name: string) => `${name} couldn't be read`,
@@ -78,12 +79,13 @@ export const PLACE_TEXT = {
   movingFiles: (name: string) => `Moving files · ${name}`,
   movingRestore: 'Moving restore points',
   waitingToMove: 'Waiting to move · saving',
-  moveCanceled: 'Move canceled',
-  waitStep: 'Wait for the running step',
+  moveCanceled: 'Stopped · nothing moved',
+  /** the app's reason (state/columns.ts) */
+  waitStep: MAKE_BUSY,
   /** a file dropped in the folder by hand: copied, left there */
   leftIn: (name: string, where: string) => `${name} left in ${where}`,
   /** invented: the other place holds another copy of the same dataset (both kept) */
-  differs: (name: string, where: string, other: string) => `${name} left in ${where} · another copy in ${other}`,
+  differs: (name: string, _where: string, other: string) => `${name} not moved · a different copy is already in ${other}`,
   thisBrowser: 'this browser',
   savingRestore: (size: string) => `Saving restore point · ${size}`,
   restoreFailed: (reason: string) => `Restore point not saved · ${reason}`,

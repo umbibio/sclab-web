@@ -17,7 +17,7 @@
   {@const retry = sp.failure.retry}
   <div class="strip fail" role="alert" data-place-failure>
     <span class="text sc-num">{sp.failure.text}</span>
-    {#if retry}<button type="button" class="btn btn-sm" data-sc="btn-quiet" data-place-retry disabled={!!sp.moveOff} title={sp.moveOff || undefined} onclick={() => void retry()}>{T.retry}</button>{/if}
+    {#if retry}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-place-retry disabled={!!sp.moveOff} title={sp.moveOff || undefined} onclick={() => void retry()}>{T.retry}</button>{/if}
   </div>
 {/if}
 {#if !sp.strip && sp.notes.length}

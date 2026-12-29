@@ -1205,7 +1205,7 @@ class DatasetsPage {
     const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
     // a file dropped into the folder by hand: no source of its own
     const byHand = !row.src && !!e.copy?.adopted;
-    out.push({ label: T.source, value: row.src || (byHand ? PLACE_TEXT.addedByHand : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
+    out.push({ label: T.source, value: row.src || (byHand ? PLACE_TEXT.addedOutside(storagePlace.name) : '—'), note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
     const bytes = row.r?.bytes || e.bytes;
     // not loaded yet (a folder copy, a dropped file): its file's size
     out.push({ label: T.size, value: bytes ? sizeText(bytes) : copy ? placeSize(copy.bytes) : '—', note: bytes ? (row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded) : '', warn: false });
