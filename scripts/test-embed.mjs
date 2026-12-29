@@ -692,12 +692,32 @@ function hostScript(code) {
     eq(ends, ['abcdefghX…', 'abcdefghY…'], 'cutLabels: told apart only by an end cut (the start kept, "…" at the end)');
     eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 0), 'abcdefghX…', 'keepSplit: tail 0, the start only');
     eq(E.keepSplit('abcdefghXjklmnopqrst', 9, 3), 'abcdef…rst', 'keepSplit: 3 from the end');
-    // nothing tells them apart within the width: kept as the middle cut makes them
+    // no start and end tells them apart within the width: the part where they differ, '…' on both sides
     const deep = ['abcdefghijklmXnopqrstuvwxyz', 'abcdefghijklmYnopqrstuvwxyz'];
-    eq(E.cutLabels(mono, deep, 9 * 7), deep.map((g) => E.cutLabel(mono, g, 9 * 7)), 'cutLabels: no split tells them apart: the default cut kept');
+    eq(E.cutLabels(mono, deep, 9 * 7), ['…klmXnop…', '…klmYnop…'], 'cutLabels: the part where they differ when no start and end does');
+    eq(E.keepWindow('gametocyte_STAGE_HR1_replicate_A', 4, 19, 1), '…HR1_…', 'keepWindow: a few characters before the difference, the rest after');
+    // the case of the browser check: gametocyte_STAGE_HR1/2/3_replicate_A, every width, one or one per label
+    const hr = [1, 2, 3].map((k) => `gametocyte_STAGE_HR${k}_replicate_A`);
+    for (const n of [6, 8, 11, 14, 17, 20, 25]) {
+      const t = E.cutLabels(mono, hr, n * 7);
+      eq(new Set(t).size, 3, `cutLabels: HR1/2/3 told apart at ${n} characters (${t.join(', ')})`);
+      ok(t.every((c, k) => (c.includes(`R${k + 1}`) || c.includes(`${k + 1}_`)) && c.length <= n + 1), `cutLabels: each keeps its HR number, within ${n} characters`);
+    }
+    // past 400 labels: still told apart where the cut reads the same (checked against those only); fast
+    const lots = [...hr, ...Array.from({ length: 600 }, (_, k) => `other_group_${k}`)];
+    const t0 = Date.now();
+    const lotsCut = E.cutLabels(mono, lots, 11 * 7);
+    eq(new Set(lotsCut.slice(0, 3)).size, 3, `cutLabels: 603 labels, HR1/2/3 told apart (${lotsCut.slice(0, 3).join(', ')})`);
+    ok(Date.now() - t0 < 1000, `cutLabels: 603 labels in ${Date.now() - t0} ms`);
+    const hrPer = E.cutLabels(mono, hr, [9 * 7, 20 * 7, 19 * 7]);
+    eq(new Set(hrPer).size, 3, `cutLabels: one width per label, the cuts' texts differing yet reading alike, told apart (${hrPer.join(', ')})`);
+    ok(hrPer.every((c, k) => c.includes(`R${k + 1}`) || c.includes(`${k + 1}_`)), 'cutLabels: one width per label: each keeps its HR number');
     // too short a room to tell male from female (female ends in male_late_A): those keep their first cut, never a
     // different-looking text that could still be either; mixed is told apart
-    eq(E.cutLabels(mono, gam.slice(0, 3), 11 * 7), ['gameto…te_A', 'gameto…te_A', 'ga…d_late_A'], 'cutLabels: what no split tells apart keeps its first cut');
+    // (female ends in male_late_A): no start and end tells male from female; the part where they differ does
+    eq(E.cutLabels(mono, gam.slice(0, 3), 11 * 7), ['…te_male_l…', '…e_female_…', 'ga…d_late_A'], 'cutLabels: male and female by the part where they differ, never a text that could be either');
+    // too short for any cut to tell them apart: the first cut kept
+    eq(E.cutLabels(mono, ['xx_aaaa_X_bbbb', 'xx_aaaa_Y_bbbb'], 2 * 7), ['x…', 'x…'], 'cutLabels: what no cut tells apart keeps its first cut');
     // the same name twice (two plots' rows) is not a clash; a cut equal to another label's whole name is
     eq(E.cutLabels(mono, ['abcdefghijklmnop', 'abcdefghijklmnop'], 9 * 7), ['abcd…mnop', 'abcd…mnop'], 'cutLabels: one name twice reads the same, rightly');
     const vsWhole = E.cutLabels(mono, ['abcd…mnop', 'abcdefghijklmnop'], 9 * 7);

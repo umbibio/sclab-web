@@ -226,6 +226,19 @@ eq(A.PUBLIC_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'n
   ok(/installLinkFetch\(self, \(\) => linkBases\)/.test(w) && /if \(src\.kind === 'url' && src\.linked && !src\.viewer\)/.test(w), "a link's base registered under the worker's fetch (Python's Zarr reads too)");
 }
 eq(A.LINK_GET, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' }, 'LINK_GET: no redirect either');
+// a link's download that fails (a redirect refused, no CORS, an HTTP error): the check's words, the host only
+{
+  const url = 'https://data.example.org/files/secret-token/a.h5ad?X-Amz-Signature=abc';
+  eq(A.linkDownloadError(url), { type: 'LinkUnreachable', message: "Can't reach data.example.org · Blocked or no answer · server must allow this site (CORS)" }, "a link's download refused: the check's words");
+  eq(A.linkDownloadError(url, 404).message, "Can't reach data.example.org · HTTP 404", "a link's download answering 404");
+  ok(!A.linkDownloadError(url).message.includes('secret') && !A.linkDownloadError(url, 403).message.includes('https://'), 'never the address');
+  eq(A.linkDownloadError('not a url').message.startsWith("Can't reach the server · "), true, 'no host: "the server"');
+  const w = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
+  ok(/if \(o\.link\) throw linkDownloadError\(url\)/.test(w) && /throw o\.link \? \(linkDownloadError\(url, res\.status\)/.test(w), "the worker's download: a link's errors through linkDownloadError");
+  ok(/if \(src\.linked\) return \{[^}]*link: true \}/.test(w), "a link's download: link set");
+  const sd = readFileSync(join(root, 'src/lib/ui/picker/SelectedData.svelte'), 'utf8');
+  ok(/\{#if err\.type === 'LinkUnreachable'\}\s*<span>\{err\.message\}<\/span>/.test(sd), 'Selected data: a link\'s error shown as its words alone (no "Can\'t open · LinkUnreachable:")');
+}
 eq(A.LINK_MAX_BYTES, 4 * 1024 ** 3, "a link's download: at most 4 GiB");
 {
   // the worker's fetch to a link's origin: no cookies, referrer or redirect; other origins and the app's own as they were
@@ -290,6 +303,20 @@ section("?open's host checked as the embed's (no request to a refused one)");
   eq(a.name, 'a_b_c.h5ad', '"/" and "\\" in an address-derived name made "_"');
   const z = parseOpenArg('https://zenodo.org/api/records/7/files/abc/content');
   eq([z.name, z.fileName], ['abc.h5ad', 'abc.h5ad'], 'an address without a file type: the dialog names it with .h5ad');
+  // wherever the serving word sits (after the name, before it): named as a file; no serving word (a store's path):
+  // its last segment
+  for (const [v, want] of [
+    ['https://data.example.org/download/abc', 'abc.h5ad'],
+    ['https://data.example.org/abc/download', 'abc.h5ad'],
+    ['https://data.example.org/files/abc/', 'abc.h5ad'],
+    ['https://data.example.org/api/v1/records/7', '7.h5ad'],
+    ['https://data.example.org/abc', 'abc'],
+    ['https://data.example.org/stores/atlas', 'atlas'],
+    ['https://data.example.org/download/abc.h5', 'abc.h5'],
+    ['https://data.example.org/download/a.csv', 'a.csv'],
+    ['https://data.example.org/download/v1.', 'v1..h5ad'],
+  ])
+    eq(parseOpenArg(v).name, want, `the dialog's name of ${v}: ${want}`);
 }
 section('names in notes capped; format characters dropped; separators replaced');
 

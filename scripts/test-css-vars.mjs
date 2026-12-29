@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** set by a component itself (a style attribute, style:--x, or its own CSS) */
-const INLINE = new Set(['--grid-bg', '--arrow', '--tools-w', '--legend-inset', '--v-line', '--v-fill']);
+const INLINE = new Set(['--grid-bg', '--arrow', '--tools-w', '--legend-inset', '--v-line', '--v-fill', '--vv-w', '--vv-h']);
 /** used but not defined yet (file: what is needed); fix by defining the token or swapping to an existing one */
 const KNOWN_UNDEFINED = new Set([]);
 

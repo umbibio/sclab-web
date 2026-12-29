@@ -396,6 +396,23 @@ for (const w of want.dots) {
     }
   }
 
+  // gametocyte_STAGE_HR1/2/3_replicate_A (the browser check: "gametoc…te_A" three times in the Genes tab,
+  // "gametocyte_ST…cate_A" in the embed at 390 px): told apart, each keeping its HR number
+  {
+    const names = [1, 2, 3].map((k) => `gametocyte_STAGE_HR${k}_replicate_A`);
+    const cat = { codes: many.codes.map((c) => c % 3), categories: names };
+    const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'cell_type', layer: 'X' }), title: 't', xName: 'cell_type', split: '', log: false };
+    const isHr = (t) => t.includes('…') && names.some((n) => t.split('…').filter(Boolean).every((p) => n.includes(p)));
+    for (const [w, h] of [[390, 400], [390, 700], [390, 844], [200, 400], [150, 400], [120, 300]]) {
+      const ch = fakeCanvas();
+      G.genesPaint(fakeCanvas(), ch, d, th, w, h, 1, -1);
+      const labs = ch.ops.filter((o) => o[0] === 'fillText' && typeof o[1] === 'string' && isHr(o[1])).map((o) => o[1]);
+      eq(labs.length, 3, `HR1/2/3_replicate_A at ${w} × ${h}: 3 cut labels (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `HR1/2/3_replicate_A at ${w} × ${h}: told apart (${labs.join(', ')})`);
+      ok(labs.every((t, k) => t.includes(`R${k + 1}`) || t.includes(`${k + 1}_`)), `HR1/2/3_replicate_A at ${w} × ${h}: each keeps its number (${labs.join(', ')})`);
+    }
+  }
+
   // the labels' overhang (room left of the first group) at most BAND_MAX_FRAC of the width, as their band is of the
   // height: at 390 px long names don't push the violins into the right of the chart; the first labels cut to the room
   {

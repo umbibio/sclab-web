@@ -29,3 +29,4 @@ export { default as ViewLinkBanner } from '../src/lib/ui/workspace/ViewLinkBanne
 export { default as SizeCheck } from '../src/lib/ui/sizecheck/SizeCheck.svelte';
 export { ROLES_STEP } from '../src/lib/state/expression';
 export { default as RolesTable } from '../src/lib/ui/common/RolesTable.svelte';
+export { visualBoxStyle } from '../src/lib/ui/common/popover';

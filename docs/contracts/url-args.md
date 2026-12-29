@@ -25,15 +25,18 @@ host (the embed's check, `packages/anndata-zarr/src/address.ts` `checkAddress`, 
 
 A file keeps its whole address (a download link's query too). A Zarr store is its origin and path only (the query and
 fragment are dropped: every key is read under the path), named by the path's last segment (`atlas.zarr`; the host for a
-bare host; decoded, `/` and `\` in it made `_`). Its dialog says "Size unknown".
+bare host; decoded, `/` and `\` in it made `_`); an address without `.zarr` with a serving word in its path (below)
+whose last segment has no file type is named as a file (`abc.h5ad`). Its dialog says "Size unknown".
 
 Every request for a link's address (the checks, the download, a Zarr's reads) goes without cookies or a referrer, past
 the cache, and follows no redirect (`LINK_GET`: a redirect to a private host would get past the host check; a host that
 answers with a redirect is refused as unreachable). The file's check (HEAD, then a GET of its first byte) gives up after
 8 s per request (`HEAD_CHECK_MS`, as the Zarr check). In Pyodide the worker's fetch takes the same options for anything
 under a link's address (`backend/pyodide/linkFetch.ts`): the `.h5ad` download and Python's Zarr reads (no Referer on a
-chunk); the download stops past 4 GiB (`LINK_MAX_BYTES`: "Too large · over 4.3 GB · limit 4.3 GB"). A Jupyter kernel
-reads with its own client (below).
+chunk); the download stops past 4 GiB (`LINK_MAX_BYTES`: "Too large · over 4.3 GB · limit 4.3 GB"). A download that
+fails (a redirect refused, no CORS, no answer, an HTTP error) is shown in the check's words, the host only, never the
+address: "Can't reach <host> · Blocked or no answer · server must allow this site (CORS)", "Can't reach <host> · HTTP 404"
+(`linkDownloadError`, type `LinkUnreachable`). A Jupyter kernel reads with its own client (below).
 
 A file whose check fails is refused with "Can't reach <host> · <why>". A reachable one asks "Open this dataset?"
 (name, size, host). Open puts the URL in the URL tab and goes through its open path: the dataset is staged, then the
@@ -63,7 +66,9 @@ path and the size check; the worker downloads it the same way (`LINK_GET`). An a
 downloaded with `PUBLIC_GET` (`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`; redirects
 followed); the deploy's own files (same origin: the examples) and a signed bucket object with the defaults. Its name: the last path segment naming an `.h5ad` or `.h5`, else the last that isn't a serving word
 (`content`, `download`, `raw`, `files`, `api`, …), else the host; `.h5ad` added when it has no file type. The dialog
-shows that name too (`abc.h5ad`, not `content` or `abc`); the dataset is then named as any file is, without `.h5ad`. The download itself is the URL tab's.
+shows that name too, wherever the serving word sits (`/abc/download` and `/download/abc` both `abc.h5ad`); a last
+segment with a file type keeps its name (`a.csv`), and a path without a serving word keeps its last segment (a store's:
+`/stores/atlas` is `atlas`); the dataset is then named as any file is, without `.h5ad`. The download itself is the URL tab's.
 
 ## Roles, title, basis, color: `?open=<url>&roles=…&title=…&basis=…&color=…`
 

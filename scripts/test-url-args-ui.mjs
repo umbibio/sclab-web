@@ -33,7 +33,7 @@
 //   - the first plot: the dataset info's default embedding.
 //
 //   node scripts/test-url-args-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -993,6 +993,30 @@ await runtime.boot();
     srv.close();
   }
   section('a local server: no store, HEAD refused, a ranged GET; a whole body dropped; no cookies; a link refuses a redirect; a time limit');
+}
+
+// the dialog on a phone: the layout viewport is the app's min-width (1280 px), the visible one 390 × 844; the scrim
+// covers the visible one, the dialog centred in it (width capped to it), rendered at the end of <body>
+{
+  const { visualBoxStyle } = U;
+  const phone = visualBoxStyle({ offsetLeft: 0, offsetTop: 0, width: 390, height: 844 });
+  eq(phone, 'left:0px;top:0px;width:390px;height:844px;right:auto;bottom:auto;--vv-w:390px;--vv-h:844px', 'a phone: the scrim over the visible 390 × 844');
+  const scrolled = visualBoxStyle({ offsetLeft: 600.4, offsetTop: 120, width: 390, height: 700 });
+  ok(scrolled.startsWith('left:600px;top:120px;width:390px;height:700px'), 'scrolled sideways in the 1280 px layout: the scrim follows the visible part');
+  // the dialog's width from its CSS: 480 px, capped to the visible width less 2 × 16 px; centred in the scrim
+  const src = readFileSync(join(root, 'src/lib/ui/workspace/UrlArgsDialog.svelte'), 'utf8');
+  ok(/<div class="scrim" style=\{box \|\| undefined\} use:portal>/.test(src), 'the scrim: at the end of <body>, over the visible viewport');
+  ok(/const vv = a \? window\.visualViewport : null;[\s\S]*vv\.addEventListener\('resize', set\);\s*vv\.addEventListener\('scroll', set\);/.test(src), 'followed as the visible viewport moves or resizes');
+  ok(src.includes('max-width: calc(var(--vv-w, 100vw) - 2 * var(--sc-s-4));') && src.includes('max-height: calc(var(--vv-h, 100dvh) - 96px - var(--sc-s-4));'), "the dialog's caps: the visible viewport's size, not the layout's");
+  const w = Math.min(480, 390 - 32);
+  eq((390 - w) / 2, 16, 'at 390 px: the dialog 358 px wide from x 16 (Open on screen)');
+  // SSR: no window, no style (the CSS inset: 0 stays the fallback)
+  goTo('/?backend=mock&open=https%3A%2F%2Fdata.example.org%2Fs%2Fatlas.zarr');
+  await urlArgs.start();
+  const h = html(UrlArgsDialog);
+  ok(/<div class="scrim[^"]*">/.test(h), `rendered without a style on the server (${h.match(/<div class="scrim[^>]*>/)?.[0]})`);
+  urlArgs.dismiss();
+  section('the dialog on a phone: over the visible viewport, at the end of <body>');
 }
 
 console.log(`url args UI: ${n} checks passed`);

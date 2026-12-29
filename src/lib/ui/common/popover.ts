@@ -17,6 +17,17 @@ export function popoverPlace(r: Rect, vw: number, vh: number, width: number, wan
   return `left:${left}px;max-height:${room}px;` + (down ? `top:${r.bottom + 4}px;` : `bottom:${vh - r.top + 4}px;`);
 }
 
+/** The visible viewport (window.visualViewport: its size and where it sits in the layout viewport, CSS px). */
+export type VisualBox = { offsetLeft: number; offsetTop: number; width: number; height: number };
+
+/** Fixed-position CSS that covers the visible viewport `v`, for a modal's scrim: on a phone the layout viewport is the
+ *  app's min-width (1280 px), so `inset: 0` and 100vw would centre a dialog off screen. Its size also as --vv-w and
+ *  --vv-h (the dialog's caps). */
+export function visualBoxStyle(v: VisualBox): string {
+  const px = (n: number) => `${Math.round(n)}px`;
+  return `left:${px(v.offsetLeft)};top:${px(v.offsetTop)};width:${px(v.width)};height:${px(v.height)};right:auto;bottom:auto;--vv-w:${px(v.width)};--vv-h:${px(v.height)}`;
+}
+
 /** Svelte action: render the node at the end of <body>. */
 export function portal(node: HTMLElement) {
   document.body.appendChild(node);

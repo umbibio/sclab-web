@@ -348,6 +348,35 @@ const button = () => text(html(DotRowsMenu, { info: info(), identity: results.vi
       ok(lefts.length > 0 && Math.min(...lefts) >= 0, `${mini ? 'mini' : 'full'} at ${w} px: every slanted label on the canvas`);
     }
   }
+  // gametocyte_STAGE_HR1/2/3_replicate_A (the browser check: "gam…te_A" three times over the brackets): told apart,
+  // each keeping its HR number; over the brackets (genes across, full, several sizes) and across (groups across)
+  {
+    const hr = [1, 2, 3].map((k) => `gametocyte_STAGE_HR${k}_replicate_A`);
+    const isHr = (t) => t.includes('…') && hr.some((n) => t.split('…').filter(Boolean).every((p) => n.includes(p)));
+    const keeps = (labs) => labs.every((t, k) => t.includes(`R${k + 1}`) || t.includes(`${k + 1}_`));
+    const genes = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
+    let cutSeen = 0;
+    for (const [w, h, spans] of [[400, 300, [1, 2, 3]], [400, 200, [1, 2, 3]], [390, 844, [2, 2, 2]], [800, 300, [2, 2, 2]], [300, 160, [1, 1, 4]]]) {
+      let at = 0;
+      const bands = hr.map((label, k) => ({ label, start: at, end: (at += spans[k]) }));
+      const M = dotMatrix(dm(hr, genes, bands));
+      const L = dotLayout(rec(), M, w, h, false, false, theme);
+      const labs = draw(M, L).filter((d) => d.y < L.gy && (isHr(d.s) || hr.includes(d.s))).map((d) => d.s);
+      eq(labs.length, 3, `brackets, HR1/2/3_replicate_A at ${w} × ${h}: a name over each (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `brackets, HR1/2/3_replicate_A at ${w} × ${h}: told apart (${labs.join(', ')})`);
+      ok(keeps(labs), `brackets, HR1/2/3_replicate_A at ${w} × ${h}: each keeps its number (${labs.join(', ')})`);
+      cutSeen += labs.filter((t) => t.includes('…')).length;
+    }
+    ok(cutSeen >= 9, `brackets, HR1/2/3_replicate_A: cut at most sizes (${cutSeen} cut names)`);
+    for (const [w, mini] of [[390, true], [390, false], [300, false]]) {
+      const M = dotMatrix(dm(hr, ['GENE_A', 'GENE_B']));
+      const L = dotLayout(rec(), M, w, 400, mini, true, theme);
+      const labs = draw(M, L).filter((d) => isHr(d.s)).map((d) => d.s);
+      eq(labs.length, 3, `${mini ? 'mini' : 'full'} at ${w}, HR1/2/3_replicate_A across: 3 cut labels (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `${mini ? 'mini' : 'full'} at ${w}, HR1/2/3_replicate_A across: told apart (${labs.join(', ')})`);
+      ok(keeps(labs), `${mini ? 'mini' : 'full'} at ${w}, HR1/2/3_replicate_A across: each keeps its number`);
+    }
+  }
   // genes across, full: the gene blocks' group names over their brackets: long names over narrow blocks at -45°,
   // up-right from the block's center, above the bracket and on the canvas, told apart; short names level, each within
   // its bracket (neighbours never overlap)

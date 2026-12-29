@@ -848,6 +848,20 @@ function transform1(v) {
       eq(new Set(labs).size, 3, `1D, gametocyte_…_A ${tag}: told apart (${labs.join(", ")})`);
     }
   }
+  // gametocyte_STAGE_HR1/2/3_replicate_A (the browser check): told apart, each keeping its HR number, at every size
+  {
+    const hr = [1, 2, 3].map((k) => `gametocyte_STAGE_HR${k}_replicate_A`);
+    const isHr = (t) => t.includes('…') && hr.some((n) => n.includes(t.split('…').filter(Boolean)[0] ?? '\0'));
+    for (const [cw, w, h] of [[12, 300, 600], [6, 360, 300], [7, 390, 400], [7, 150, 400], [7, 200, 300]]) {
+      texts.length = 0;
+      const m = S.distModel({ values: vals, scale: 'linear', group: { codes: codes.map((c) => c % 3), categories: hr } });
+      S.drawDist(rec(cw), m, w, h, 1, opt);
+      const labs = texts.filter(isHr);
+      eq(labs.length, 3, `1D, HR1/2/3_replicate_A at ${w} × ${h}: 3 cut labels (${labs.join(', ')})`);
+      eq(new Set(labs).size, 3, `1D, HR1/2/3_replicate_A at ${w} × ${h}: told apart (${labs.join(', ')})`);
+      ok(labs.every((t, k) => t.includes(`R${k + 1}`) || t.includes(`${k + 1}_`)), `1D, HR1/2/3_replicate_A at ${w} × ${h}: each keeps its number`);
+    }
+  }
   // the Genes tab (scrolling slots): -45° with room left of the first group, the band capped, hover along a label
   {
     const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);

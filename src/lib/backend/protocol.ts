@@ -2577,7 +2577,8 @@ export interface BackendErrorInfo {
    *  server answers, but not to this page's origin), 'KernelAuth' (under a JupyterHub: signed out), 'KernelServerStopped' (the
    *  JupyterHub server stopped),
    *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
-   *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
+   *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel); a link's download: 'LinkUnreachable'
+   *  (its message the whole line, "Can't reach <host> · …") */
   type: string;
   message: string;
   traceback?: string;

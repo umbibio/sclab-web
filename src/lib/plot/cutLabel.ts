@@ -57,64 +57,121 @@ export function keepSplit(s: string, n: number, tail: number): string {
   return t ? s.slice(0, n - t) + '…' + s.slice(s.length - t) : s.slice(0, Math.max(0, n)) + '…';
 }
 
-/** Text `c` (a label as drawn) may be `name`: the name itself, or a cut of it (its start before '…', its end after). */
+/** `s` keeping `n` characters around where a group's names differ (from `d`, `r` characters: their common start and
+ *  end left out), '…' on each side cut (`…HR1_…`, `…R1_replicate_A`): a few characters before the difference, the
+ *  rest after. */
+export function keepWindow(s: string, n: number, d: number, r: number): string {
+  if (n >= s.length) return s;
+  const a = Math.max(0, Math.min(s.length - n, d - Math.ceil(Math.max(0, n - r) / 2)));
+  return (a > 0 ? '…' : '') + s.slice(a, a + n) + (a + n < s.length ? '…' : '');
+}
+
+/** Text `c` (a label as drawn) may be `name`: the name itself, or a cut of it (its start before the first '…', its end
+ *  after the last, the parts between found in that order in between). */
 const mayRead = (c: string, name: string): boolean => {
   if (c === name) return true;
-  const k = c.indexOf('…');
-  if (k < 0) return false;
-  const head = c.slice(0, k);
-  const tail = c.slice(k + 1);
-  return name.length > head.length + tail.length && name.startsWith(head) && name.endsWith(tail);
+  const parts = c.split('…');
+  if (parts.length < 2) return false;
+  const head = parts[0];
+  const tail = parts[parts.length - 1];
+  if (!name.startsWith(head) || !name.endsWith(tail)) return false;
+  let pos = head.length;
+  const end = name.length - tail.length;
+  if (end < pos) return false;
+  for (const p of parts.slice(1, -1)) {
+    const k = name.indexOf(p, pos);
+    if (k < 0 || k + p.length > end) return false;
+    pos = k + p.length;
+  }
+  return name.length > parts.reduce((n, p) => n + p.length, 0);
 };
 
 /** Collision groups past this size are left as cut (each candidate measures every member). */
 const UNIQUE_MAX_GROUP = 64;
+/** Past this many labels, a cut is checked only against the labels cut to the same text (not every name). */
+const UNIQUE_MAX_LABELS = 400;
 
 /**
  * One plot's labels, each cut (cutLabel) to its `max` px (one for all, or one per label), told apart: labels of
  * different names that a cut made read the same ("gametoc…te_A" three times) are cut again, at the same widths, with
  * the head and tail split elsewhere: the tail grown (or the head) until none could be another of their names
- * and none reads as the plot's other labels; failing that, cut at the end (the start kept, "gametocyte_ma…"); one
- * that no split tells apart (too short a room) keeps its first cut. '…' alone (nothing fits) stays.
+ * and none reads as the plot's other labels; failing that, the end alone ("…R1_replicate_A"), the start alone
+ * ("gametocyte_ma…"), then the part where they differ ("…HR1_…"); one that no cut tells apart (too short a room)
+ * keeps its first cut. Labels group by what their cut may read as, not by equal text (cut to different widths, two
+ * may differ and still read as each other's names). '…' alone (nothing fits) stays.
  */
 export function cutLabels(ctx: Measure, labels: readonly string[], max: number | readonly number[]): string[] {
   const mx = (i: number) => (typeof max === 'number' ? max : max[i]);
   const out = labels.map((l, i) => cutLabel(ctx, l, mx(i)));
-  const byCut = new Map<string, number[]>();
+  // labels whose cut could be another label's name, grouped with those names (a cut of each width: the room left of a
+  // slanted label differs, so their texts may differ and still read as each other's)
+  // (past UNIQUE_MAX_LABELS: by equal text only, each against the labels cut alike)
+  const many = labels.length > UNIQUE_MAX_LABELS;
+  const sameCut = new Map<string, number[]>();
+  out.forEach((c, i) => sameCut.set(c, [...(sameCut.get(c) ?? []), i]));
+  const peers = (i: number) => (many ? sameCut.get(out[i])! : labels.map((_, j) => j));
+  const up = labels.map((_, i) => i);
+  const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])));
+  const clash = new Set<number>();
   out.forEach((c, i) => {
     if (c === labels[i] || c === '…') return;
-    const g = byCut.get(c);
-    if (g) g.push(i);
-    else byCut.set(c, [i]);
+    for (const j of peers(i))
+      if (labels[j] !== labels[i] && mayRead(c, labels[j])) {
+        clash.add(i);
+        up[find(i)] = find(j);
+      }
   });
-  for (const [cut, idx] of byCut) {
-    // every label reading `cut`: uncut ones of that text too (a name equal to another's cut)
-    const all = out.flatMap((c, i) => (c === cut ? [i] : []));
+  const groups = new Map<number, number[]>();
+  labels.forEach((_, i) => {
+    if (!clash.has(i) && !labels.some((_, j) => clash.has(j) && find(j) === find(i))) return;
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(i);
+    else groups.set(r, [i]);
+  });
+  for (const all of groups.values()) {
     if (new Set(all.map((i) => labels[i])).size < 2 || all.length > UNIQUE_MAX_GROUP) continue;
-    const others = new Set(out.filter((c) => c !== cut));
-    const moving = idx; // the cut ones; an uncut label of that text stays as it is
+    const inGroup = new Set(all);
+    const others = new Set(out.filter((_, i) => !inGroup.has(i)));
+    const moving = all.filter((i) => out[i] !== labels[i] && out[i] !== '…'); // the cut ones; uncut ones stay
+    if (!moving.length) continue;
     const kept = moving.map((i) => keptChars(labels[i], out[i]));
     const nMax = Math.max(...kept);
     const orig = moving.map((i) => out[i]);
-    // the splits to try: tails nearest the default first (grown before shrunk), then the end cut (tail 0)
+    // the splits to try: tails nearest the default first (grown before shrunk)
     const base = kept[0] - out[moving[0]].indexOf('…');
     const tails: number[] = [];
-    for (let d = 1; d < nMax; d++) for (const t of [base + d, base - d]) if (t >= 1 && t < nMax) tails.push(t);
-    tails.push(0);
-    // a label told apart: its text could be no other name's in the group (a cut keeps a start and an end: no other
-    // name starts and ends so), nor reads as a label outside it (the same name twice reads the same, rightly)
-    const told = (i: number, c: string) => c !== '…' && !others.has(c) && all.every((j) => labels[j] === labels[i] || !mayRead(c, labels[j]));
+    for (let j = 1; j < nMax; j++) for (const t of [base + j, base - j]) if (t >= 1 && t < nMax) tails.push(t);
+    // a label told apart: its text could be no other label's name (a cut keeps a start and an end: no other name
+    // starts and ends so), nor reads as a label outside its group (the same name twice reads the same, rightly)
+    const told = (i: number, c: string) => c !== '…' && !others.has(c) && (many ? all.map((j) => labels[j]) : labels).every((l) => l === labels[i] || !mayRead(c, l));
     const score = (cand: string[]) => cand.reduce((n, c, k) => n + (told(moving[k], c) ? 1 : 0), 0);
-    const candOf = (i: number, k: number, t: number) => {
+    // where the names differ: their common start (`d` characters) and end (`e`) left out
+    const names = [...new Set(all.map((i) => labels[i]))];
+    let d = 0;
+    while (names.every((n) => d < n.length && n[d] === names[0][d])) d++;
+    let e = 0;
+    while (names.every((n) => e < n.length - d && n[n.length - 1 - e] === names[0][names[0].length - 1 - e])) e++;
+    // the cuts to try, in order: start and end around '…' (tails nearest the default first), the end alone
+    // ('…R1_replicate_A'), the start alone ('gametocyte_ma…'), the part where they differ ('…HR1_…')
+    type Make = (s: string, n: number) => string;
+    const splits = tails.map((t): Make => (s, n) => keepSplit(s, n, t));
+    const makes: Make[] = [
+      ...splits,
+      (s, n) => (n >= s.length ? s : '…' + s.slice(s.length - n)),
+      (s, n) => keepSplit(s, n, 0),
+      (s, n) => keepWindow(s, n, d, Math.max(1, s.length - d - e)),
+    ];
+    const candOf = (i: number, k: number, make: Make) => {
       let n = kept[k];
-      let c = keepSplit(labels[i], n, t);
-      while (n > 1 && ctx.measureText(c).width > mx(i)) c = keepSplit(labels[i], --n, t);
-      return c;
+      let c = make(labels[i], n);
+      while (n > 1 && ctx.measureText(c).width > mx(i)) c = make(labels[i], --n);
+      return ctx.measureText(c).width > mx(i) ? '…' : c; // too wide still ('…X…' in 2 characters): no candidate
     };
-    // one split for all of them, the first that tells them all apart ...
+    // one split for all of them (start and end), the first that tells them all apart, else the one telling most ...
     let best = moving.map((i) => out[i]);
     let bestScore = score(best);
-    for (const t of tails) {
+    for (const t of splits) {
       const cand = moving.map((i, k) => candOf(i, k, t));
       const sc = score(cand);
       if (sc > bestScore) {
@@ -125,9 +182,9 @@ export function cutLabels(ctx: Measure, labels: readonly string[], max: number |
     }
     moving.forEach((i, k) => (out[i] = best[k]));
     if (bestScore === moving.length) continue;
-    // ... else one at a time (labels cut to different widths: the room left of a slanted one), each not yet told
-    // apart taking the first split that tells it apart; none does: kept as cut
-    for (const t of tails)
+    // ... else one at a time (labels cut to different widths: the room left of a slanted one; a room too short for a
+    // start and an end), each not yet told apart taking the first cut that tells it apart; none does: kept as cut
+    for (const t of makes)
       moving.forEach((i, k) => {
         if (told(i, out[i])) return;
         const c = candOf(i, k, t);

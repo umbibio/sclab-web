@@ -24,6 +24,8 @@ export const URL_ARGS_TEXT = {
   close: 'Close',
   onlyHttps: 'Only https addresses can be opened',
   cantReach: (host: string, detail: string) => `Can't reach ${host} · ${detail}`,
+  /** a request refused by the browser (no CORS, a redirect under a link, no answer): the URL tab's check's words */
+  blocked: 'Blocked or no answer · server must allow this site (CORS)',
   /** a Zarr address, after Open: neither key answered (the embed's wording, SPEC §2.6 not-zarr) */
   notZarr: 'Not a Zarr store · no zarr.json or .zmetadata at this address',
   /** a Zarr v3 store without consolidated metadata (the URL tab's words) */
@@ -189,6 +191,9 @@ function lastSegment(path: string): string {
  *  skipped when an address without a file type is named. */
 const SERVE_SEGMENTS = new Set(['content', 'download', 'downloads', 'raw', 'view', 'file', 'files', 'dl', 'get', 'media', 'blob', 'data', 'api']);
 
+/** A name with a file type: ends in a dot and 1–10 letters or digits ("abc.h5ad", "x.zip"; not "abc", "v1."). */
+const HAS_TYPE = /\.[A-Za-z0-9]{1,10}$/;
+
 /** The name of a file at an address whose path has no file type (an API's download link): the last segment that names
  *  an .h5ad or .h5, else the last one that isn't a serving word (`SERVE_SEGMENTS`), else the host; ".h5ad" added when
  *  it has no file type (the file is read as an .h5ad). */
@@ -214,7 +219,8 @@ function meaningfulSegment(u: URL): string {
 
 /** `?open=<https URL>`: an https address, else the refusal's words. An .h5ad or 10x .h5 file keeps its query (a
  *  download link's); a Zarr store (or maybe one) is its origin and path only, every key read under it. Its name: the
- *  path's last segment (the host for a bare host). Maybe a Zarr store: also the whole address and a file name, for
+ *  path's last segment (the host for a bare host); maybe a Zarr store at a path with a serving word, one without a
+ *  file type named as a file (`fileNameOf`: ".h5ad" added). Maybe a Zarr store: also the whole address and a file name, for
  *  when no store is found there (an API's download link: read as an .h5ad file). */
 export function parseOpenArg(value: string): OpenArg {
   const v = value.trim();
@@ -228,11 +234,26 @@ export function parseOpenArg(value: string): OpenArg {
   if (/\.(h5ad|h5)$/i.test(u.pathname)) return { kind: 'ok', url: u.href, name: lastSegment(u.pathname), host: u.host, format: 'file' };
   const format: OpenFormat = /\.zarr\/*$/i.test(u.pathname) ? 'zarr' : 'maybe-zarr';
   const last = lastSegment(u.pathname);
-  // maybe a Zarr store: named by its last segment, unless that only says how it is served ("content", "download"):
-  // then an API's download link, most likely a file, named as one (".h5ad" added)
-  const name = format === 'maybe-zarr' && SERVE_SEGMENTS.has(last.toLowerCase()) ? fileNameOf(u) : last || u.host;
+  // maybe a Zarr store: named by its last segment, unless the path has a serving word ("content", "download"), wherever
+  // it sits ("/abc/download", "/download/abc"), and that segment says how it is served or has no file type: then most
+  // likely an API's download link, a file, named as one (".h5ad" added). "/stores/atlas" keeps "atlas".
+  const served = u.pathname.split('/').some((seg) => SERVE_SEGMENTS.has(seg.toLowerCase()));
+  const name = format === 'maybe-zarr' && served && (SERVE_SEGMENTS.has(last.toLowerCase()) || !HAS_TYPE.test(last)) ? fileNameOf(u) : last || u.host;
   const base = { kind: 'ok' as const, url: `${u.origin}${u.pathname}`, name, host: u.host, format };
   return format === 'zarr' ? base : { ...base, fileUrl: u.href, fileName: fileNameOf(u) };
+}
+
+/** A link's download that failed (worker.ts download): in the link check's words, its host only, never the address
+ *  (a signed query, a token in its path). `status`: the HTTP status it answered; none: refused by the browser (a
+ *  redirect under a link, no CORS) or no answer. */
+export function linkDownloadError(url: string, status?: number): { type: 'LinkUnreachable'; message: string } {
+  let host = '';
+  try {
+    host = new URL(url).host;
+  } catch {
+    // not an address: no host to name
+  }
+  return { type: 'LinkUnreachable', message: URL_ARGS_TEXT.cantReach(host || 'the server', status ? `HTTP ${status}` : URL_ARGS_TEXT.blocked) };
 }
 
 // ---------------------------------------------------------------- the link's roles, title, basis, color

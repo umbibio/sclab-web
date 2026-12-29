@@ -27,7 +27,7 @@ import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
-import { LINK_GET, LINK_MAX_BYTES, PUBLIC_GET } from '../../urlArgs';
+import { LINK_GET, LINK_MAX_BYTES, PUBLIC_GET, linkDownloadError } from '../../urlArgs';
 import { installLinkFetch, linkBase } from './linkFetch';
 import { capBody, installGuard, RefusedError, stageGuard, TooLargeError, type Guard, type ViewerStage } from '../../viewer/fetchGuard';
 import { H5AD_MAX_BYTES } from '../../viewer/limits';
@@ -366,8 +366,9 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
  *  redirect, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature.
  *  `o.init`: a user's address (URL tab) goes without cookies or a referrer and past the cache (PUBLIC_GET), a link's
  *  without a redirect either (LINK_GET); the deploy's own files and a bucket's object keep the defaults. `o.maxBytes`:
- *  a link's cap (TooLarge past it, whatever the server said). */
-async function download(url: string, progress: (done: number, total: number | undefined) => void, o: { init?: RequestInit; maxBytes?: number; viewer?: boolean } = {}): Promise<Uint8Array> {
+ *  a link's cap (TooLarge past it, whatever the server said). `o.link`: a link's address, its errors in the link check's
+ *  words with its host only ("Can't reach <host> · Blocked or no answer · …", LinkUnreachable), never the address. */
+async function download(url: string, progress: (done: number, total: number | undefined) => void, o: DownloadOpts = {}): Promise<Uint8Array> {
   const shown = shownAddress(url);
   const tooLarge = (e: TooLargeError) =>
     ({ type: 'TooLarge', message: `Too large${o.viewer === false ? '' : ' for the viewer'} · ${e.whole ? fmtBytes(e.bytes) : `over ${fmtBytes(e.max)}`} · limit ${fmtBytes(e.max)}` }) satisfies BackendErrorInfo;
@@ -377,9 +378,10 @@ async function download(url: string, progress: (done: number, total: number | un
     if (o.maxBytes) res = capBody(res, o.maxBytes, url);
   } catch (e) {
     if (e instanceof TooLargeError) throw tooLarge(e);
+    if (o.link) throw linkDownloadError(url) satisfies BackendErrorInfo; // a redirect refused, no CORS, no answer
     throw { type: 'HTTPError', message: `Could not download ${shown}: ${e instanceof Error ? e.message : String(e)}` } satisfies BackendErrorInfo;
   }
-  if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${shown}: HTTP ${res.status}` } satisfies BackendErrorInfo;
+  if (!res.ok) throw o.link ? (linkDownloadError(url, res.status) satisfies BackendErrorInfo) : ({ type: 'HTTPError', message: `Could not download ${shown}: HTTP ${res.status}` } satisfies BackendErrorInfo);
   const total = Number(res.headers.get('Content-Length')) || undefined;
   const chunks: Uint8Array[] = [];
   let done = 0;
@@ -402,10 +404,12 @@ async function download(url: string, progress: (done: number, total: number | un
 /** How a URL source is downloaded: a link's (`linked`) as LINK_GET, capped at LINK_MAX_BYTES; a user's address on
  *  another origin (the URL tab) as PUBLIC_GET; the deploy's own files (same origin: the examples), a signed bucket's
  *  object and the viewer tier's (guarded, fetchGuard.ts) with the defaults. */
-function downloadOpts(src: Extract<DatasetSource, { kind: 'url' }>): { init?: RequestInit; maxBytes?: number; viewer?: boolean } {
+type DownloadOpts = { init?: RequestInit; maxBytes?: number; viewer?: boolean; link?: boolean };
+
+function downloadOpts(src: Extract<DatasetSource, { kind: 'url' }>): DownloadOpts {
   if (src.viewer) return {};
   if (src.s3) return { viewer: false };
-  if (src.linked) return { init: LINK_GET, maxBytes: LINK_MAX_BYTES, viewer: false };
+  if (src.linked) return { init: LINK_GET, maxBytes: LINK_MAX_BYTES, viewer: false, link: true };
   const own = new URL(src.url, self.location.href).origin === self.location.origin;
   return own ? { viewer: false } : { init: PUBLIC_GET, viewer: false };
 }

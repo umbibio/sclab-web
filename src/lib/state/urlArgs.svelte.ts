@@ -122,7 +122,7 @@ export async function checkZarr(url: string, ms = ZARR_CHECK_MS): Promise<ZarrCh
 function zarrRefusal(c: ZarrCheck, host: string): { text: string; mono: boolean } | null {
   switch (c.st) {
     case 'blocked':
-      return { text: T.cantReach(host, 'Blocked or no answer · server must allow this site (CORS)'), mono: true };
+      return { text: T.cantReach(host, T.blocked), mono: true };
     case 'timeout':
       return { text: T.cantReach(host, T.noAnswer), mono: true };
     case 'http':
