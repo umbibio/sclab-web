@@ -265,8 +265,9 @@ const finfo = await call('dataset.inspect', { path: '/data/cells.fakecsv' });
 check(finfo.format === 'plugin' && finfo.format_label === 'Fake CSV .fakecsv · wasm-plug' && finfo.n_obs === null && !finfo.can_cap_barcodes, "dataset.inspect: the plugin's type, named (the size check's Format)");
 const fopen = await call('dataset.open', { path: '/data/cells.fakecsv', name: 'cells.fakecsv', workflow: 'standard' });
 check(fopen.n_obs === 40 && fopen.n_vars === 8 && fopen.lazy === false && fopen.name === 'cells.fakecsv', 'dataset.open: read in full by its reader (not view only)');
-const fqc = await call('step.run', { step: 'qc', params: {} });
-check(fqc.entry.status === 'success', 'a step runs on it');
+// (8 genes: QC's defaults would leave no cell. Cells 0, 5, … have no counts, so 32 of the 40 are kept)
+const fqc = await call('step.run', { step: 'qc', params: { min_counts: 1, min_genes: 1 } });
+check(fqc.entry.status === 'success' && fqc.summary.n_obs === 32, 'a step runs on it');
 check((await call('session.code')).code.includes('cells.fakecsv'), 'the generated code reads it by its name');
 py.FS.writeFile('/data/cells.unknowncsv', new TextEncoder().encode(fcsv));
 const unk = JSON.parse(await rpcReply(py, 'dataset.open', { path: '/data/cells.unknowncsv', name: 'cells.unknowncsv' }));
