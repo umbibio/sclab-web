@@ -9,6 +9,7 @@
   import { xlsxSizeText } from '../../sizing';
   import { fmtInt } from '../../state/clock.svelte';
   import { kindOf } from '../../state/resultKinds';
+  import { PE_TEXT } from '../../periodic';
   import { results } from '../../state/results.svelte';
   import { exportingText, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -37,8 +38,14 @@
   const filtered = $derived(
     !!view && (view.q.trim() !== '' || !!results.brushOf(info.key, view.group, view.identity) || (allN !== null && shownN !== null && shownN < allN)),
   );
-  const csvLabel = $derived(`This contrast · CSV${shownN === null ? '' : ` · ${nRows(shownN)}`}`);
+  /** Periodic genes: no contrasts; its menu is Copy genes and "Download CSV · 412 rows" */
+  const periodic = $derived(info.kind === 'periodic_genes' ? (info.periodic ?? null) : null);
+  const csvLabel = $derived(periodic ? PE_TEXT.csv(shownN ?? (view?.group === 'all' ? periodic.n_genes : periodic.n_periodic)) : `This contrast · CSV${shownN === null ? '' : ` · ${nRows(shownN)}`}`);
   const allLabel = $derived(`This contrast · all rows · CSV${allN === null ? '' : ` · ${nRows(allN)}`}`);
+  function copyGenes() {
+    closeMenu(true);
+    results.copyGenes(info);
+  }
 
   let confirming = $state(false);
   let menuOpen = $state(false);
@@ -148,11 +155,16 @@
         {#if menuOpen}
           <!-- svelte-ignore a11y_interactive_supports_focus -->
           <div class="menu" role="menu" aria-label="Export" bind:this={menu} onkeydown={menuKey}>
-            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
-            {#if filtered}
-              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
+            {#if periodic}
+              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={copyGenes}>{PE_TEXT.copy}</button>
+              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
+            {:else}
+              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
+              {#if filtered}
+                <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
+              {/if}
+              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
             {/if}
-            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
           </div>
         {/if}
       </span>
@@ -192,6 +204,7 @@
     {/if}
   </div>
   <p class="summary" title={kind.summary(info)}>{kind.summary(info)}</p>
+  {#if periodic?.stale}<p class="stale" data-stale>{PE_TEXT.stale(periodic.time_key)}</p>{/if}
 </header>
 
 <style>
@@ -246,6 +259,11 @@
   }
   .full .summary {
     padding-right: 0;
+  }
+  .stale {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-warn-ink);
   }
   .delwrap,
   .popwrap {

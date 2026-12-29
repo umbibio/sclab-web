@@ -5,7 +5,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { resultViews, VIEWS_TEXT } from '../../state/resultViews.svelte';
   import { steps } from '../../state/steps.svelte';
-  import { openViews } from './actions';
+  import { openResult, openViews } from './actions';
   import { results } from '../../state/results.svelte';
   import { openEnrichment } from '../../state/enrichmentView.svelte';
 
@@ -18,8 +18,10 @@
   });
   /** an Enrichment run's entry: its result in its plot tab (enrichment-mock.md), not History & tables */
   const enr = $derived(at !== null && at >= 0 ? results.list.find((r) => r.kind === 'enrichment' && r.history_id === at) : undefined);
-  const shown = $derived(at !== null && at >= 0 && (!!enr || resultViews.has(at)));
-  const open = (i: number) => (enr ? openEnrichment(enr.key) : openViews(i));
+  /** a Periodic genes run's entry: its result in History & tables */
+  const per = $derived(at !== null && at >= 0 ? results.list.find((r) => r.kind === 'periodic_genes' && r.history_id === at) : undefined);
+  const shown = $derived(at !== null && at >= 0 && (!!enr || !!per || resultViews.has(at)));
+  const open = (i: number) => (enr ? openEnrichment(enr.key) : per ? openResult(per.key) : openViews(i));
 </script>
 
 {#if shown && at !== null}

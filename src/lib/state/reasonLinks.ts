@@ -18,6 +18,9 @@ export type ReasonTarget = { step: string } | { settings: SetSection };
 export const REASON_LINKS: { text: string; target: ReasonTarget; lead?: string; also?: { text: string; target: ReasonTarget }[]; whole?: boolean }[] = [
   { text: `see ${SECTION_TITLE}`, lead: 'see ', target: { step: LAYER_ROLES_STEP }, also: [{ text: TRANSFORM_LINK, target: { step: TRANSFORM_STEP } }] },
   { text: SET_ROLES_FIRST, target: { step: LAYER_ROLES_STEP }, whole: true },
+  // Periodic genes' missing time (docs/contracts/periodic-genes.md)
+  { text: 'see Guided Pseudotime', lead: 'see ', target: { step: 'guided_pseudotime' } },
+  { text: 'fit a closed path in Guided Pseudotime', lead: 'fit a closed path in ', target: { step: 'guided_pseudotime' } },
   { text: 'install it in Settings → Packages', target: { settings: 'packages' } },
   { text: 'Settings › Backend', target: { settings: 'backend' } },
 ];

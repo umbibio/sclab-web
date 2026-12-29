@@ -2,6 +2,7 @@
 import { valsText, type CatsShape, type SelOp } from '../../plot/select';
 import { plotData } from '../../state/plotData.svelte';
 import { resultViews } from '../../state/resultViews.svelte';
+import { results } from '../../state/results.svelte';
 import { plots, type PlotTab } from '../../state/plots.svelte';
 import { SCTYPE_UNKNOWN } from '../../state/sctype';
 import { selection } from '../../state/selection.svelte';
@@ -30,6 +31,28 @@ export function pickEntity(type: string, value: string, newTab: boolean, from: O
     });
   }
   return tab;
+}
+
+/** A click on a Periodic genes row: Profile draws its gene and the cell plot follows the click rule (colors by it);
+ *  Cmd/Ctrl+click opens a Genes tab along the result's time ("SAG1 · along pseudotime"). */
+export function pickPeriodicGene(key: string, time: string, gene: string, newTab: boolean, from: Origin) {
+  if (!newTab) {
+    results.setGene(key, gene);
+    pickEntity('gene', gene, false, from);
+    return;
+  }
+  const id = plots.openGenes({ gene, x: time }, true);
+  if (from === 'data') {
+    const tab = plots.tabs.find((t) => t.id === id);
+    if (tab)
+      toasts.push('info', `Opened ${plots.label(tab)}`, {
+        label: 'Open',
+        run: () => {
+          plots.focus(id);
+          ui.section = 'analyze';
+        },
+      });
+  }
 }
 
 /** Click on a group label (dot plot): the cell plot takes the column's colors with the group highlighted (the legend's
@@ -69,10 +92,20 @@ export async function selectCategory(column: string, value: string, op: SelOp, f
 }
 
 /** Expand a result's figure into a plot tab: the volcano of a group, or the dot plot of the result. */
-export function expandFigure(fig: 'volcano' | 'dot', key: string, group: string, identity: string | null, groupby: string, from: Origin) {
-  if (fig === 'dot') plots.openDot(key, identity, groupby);
+export function expandFigure(fig: 'volcano' | 'dot' | 'profile' | 'peaks', key: string, group: string, identity: string | null, groupby: string, from: Origin) {
+  if (fig === 'profile' || fig === 'peaks') plots.openPeriodic(fig, key);
+  else if (fig === 'dot') plots.openDot(key, identity, groupby);
   else plots.openVolcano(key, group, identity);
   if (from === 'data') ui.section = 'analyze';
+}
+
+/** History & tables on the Results tab, showing the result `key`. */
+export function openResult(key: string) {
+  results.pick(key);
+  ui.closeCatalog();
+  ui.closePeek();
+  ui.goto('data');
+  ui.secTab = 'results';
 }
 
 /** "View results" (the step panel's done line) and a History row's "Results": History & tables on the Results tab,

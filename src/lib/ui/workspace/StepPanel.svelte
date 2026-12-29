@@ -55,9 +55,12 @@
   import GeneInfoFields from './GeneInfoFields.svelte';
   import GeneSetsFields from './GeneSetsFields.svelte';
   import EnrichmentFields from './EnrichmentFields.svelte';
+  import PeriodicFields from './PeriodicFields.svelte';
+  import { PERIODIC_STEP } from '../../periodic';
+  import { genesChoice } from '../../timeGenes';
   import QcFilters from './QcFilters.svelte';
   import { EN_STEP, GS_STEP, enrichUi } from '../../state/geneSetSteps.svelte';
-  import { estimateLine } from '../../geneSetSteps';
+  import { EN_TEXT, estimateLine } from '../../geneSetSteps';
   import { GENE_INFO_STEP } from '../../state/geneInfoStep';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
@@ -289,7 +292,17 @@
         })
       : null,
   );
-  const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
+  /** Periodic genes: its own fields, and "Under 5 s" above Run */
+  const periodicStep = $derived(schema?.name === PERIODIC_STEP);
+  /** PCA's Genes mask reads as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a tag with no genes off) */
+  const maskChoice = $derived(schema?.name === 'pca' ? genesChoice(dataset.summary?.n_vars ?? 0, dataset.summary?.gene_tags ?? []) : null);
+  function maskState(ps: ParamState): ParamState {
+    if (!maskChoice || !ps.options) return ps;
+    const label = new Map(maskChoice.map((o) => [o.value, o.label]));
+    return { ...ps, options: (ps.options as [string, unknown][]).map(([l, v]): [string, unknown] => [label.get(v as string | null) ?? l, v]) };
+  }
+  const maskOff = $derived<Record<string, string>>(Object.fromEntries((maskChoice ?? []).filter((o) => o.disabled && o.value !== null).map((o) => [o.value as string, ''])));
+  const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep && !periodicStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
   /** "Use harmony": switches the flavor, other values stay. */
   const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
   /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
@@ -421,14 +434,14 @@
   <ParamField
     step={name}
     {p}
-    ps={panelParams[p.name]}
+    ps={p.name === 'mask_var' ? maskState(panelParams[p.name]) : panelParams[p.name]}
     value={hvg ? hvg.value : vals[p.name]}
     locked={ctlOff}
     onchange={(v) => steps.setValue(name, p.name, v)}
     promised={queue.promisedFor(name, p.name)}
     tip={sct && p.name === 'match_case' && typeof p.help === 'string' ? p.help : (hvg?.tip ?? '')}
     disabled={hvg?.disabled ?? false}
-    offOptions={tf && p.name === 'operation' ? tfOff : {}}
+    offOptions={tf && p.name === 'operation' ? tfOff : p.name === 'mask_var' ? maskOff : {}}
     note={sct && p.name === 'save_scores' ? SCTYPE_NOTES.saveScores : sct && p.name === 'match_case' ? '' : (hvg?.note ?? null)}
   />
   {/if}
@@ -538,6 +551,8 @@
           <GeneSetsFields key={name} {panel} values={vals} locked={ctlOff} />
         {:else if enStep}
           <EnrichmentFields key={name} {panel} values={vals} locked={ctlOff} />
+        {:else if periodicStep}
+          <PeriodicFields key={name} {panel} values={vals} locked={ctlOff} />
         {:else if kdView}
           <div class="kd" role="group" aria-label="Filters">
             {#if kdCols}
@@ -611,6 +626,9 @@
               {#if enEst.warn}<Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:1px" />{/if}
               <span>{enEst.text}</span>
             </p>
+          {/if}
+          {#if periodicStep && !mine && !panel.reason}
+            <p class="size enest" role="status"><span>{EN_TEXT.under5}</span></p>
           {/if}
           <div class="runrow">
             {#if mine && !(job.action in PREVIEWS)}

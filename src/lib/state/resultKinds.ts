@@ -8,6 +8,7 @@ import { historyFile } from './files.svelte';
 import { SCTYPE_TITLE, sctypeText } from './sctype';
 import { enrichmentSummary } from './enrichment';
 import type { CellFormat } from './cellText';
+import { PE_TEXT, PERIODIC_TITLE, summaryText } from '../periodic';
 
 export type { CellFormat };
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
@@ -36,7 +37,7 @@ export interface ColumnSpec {
 }
 
 export interface FigureSpec {
-  id: 'volcano' | 'dot';
+  id: 'volcano' | 'dot' | 'profile' | 'peaks';
   label: string;
 }
 
@@ -50,6 +51,8 @@ export interface KindSpec {
   searchPlaceholder: string | null;
   /** the header's Export menu and Delete (scType's labels are data columns: neither) */
   exportable: boolean;
+  /** columns a CSV carries though the table doesn't show them */
+  csvExtra?: string[];
   deletable: boolean;
   /** Adjusted p-value cut-offs of the "padj ≤" selector (the first is the default); the cut-off filters the table and
    *  sets the volcano's threshold line. null: no such selector. */
@@ -167,7 +170,42 @@ const ENRICHMENT: KindSpec = {
   code: (info) => `df = adata.uns[${q(info.key)}]["table"]\n`,
 };
 
-export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE, enrichment: ENRICHMENT };
+/** Periodic genes (docs/contracts/periodic-genes.md): the groups are "periodic" and "all" (a segmented selector),
+ *  Profile and Peak times its figures; no cut-off selector (the run's adj. p is in the summary). */
+const PERIODIC: KindSpec = {
+  label: PERIODIC_TITLE,
+  unit: ['gene', 'genes'],
+  icon: 'chart-column',
+  layout: ['header', 'selectors', 'figure', 'table'],
+  figures: [
+    { id: 'profile', label: PE_TEXT.profile },
+    { id: 'peaks', label: PE_TEXT.peaks },
+  ],
+  searchPlaceholder: PE_TEXT.search,
+  exportable: true,
+  deletable: false,
+  csvExtra: ['cosinor_phase'],
+  padj: null,
+  hasPValues: () => false,
+  defaultSort: () => ({ column: 'cosinor_padj', desc: false }),
+  columns: [
+    { name: 'gene', label: () => 'Gene', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
+    { name: 'cosinor_amplitude', label: () => 'Amplitude', format: 'num', firstSort: 'desc', w: '72px', wf: '96px' },
+    { name: 'cosinor_peak_time', label: () => 'Peak time', format: 'time', firstSort: 'asc', w: '72px', wf: '96px' },
+    { name: 'cosinor_padj', label: () => 'adj. p-value', short: 'adj. p', format: 'p', firstSort: 'asc', w: '72px', wf: '96px' },
+    { name: 'cosinor_r_squared', label: () => 'R²', format: 'num', firstSort: 'desc', w: '64px', wf: '72px', full: true },
+    { name: 'cosinor_pvalue', label: () => 'p-value', format: 'p', firstSort: 'asc', w: '72px', wf: '80px', full: true },
+    { name: 'cosinor_intercept', label: () => 'Mean', format: 'num', firstSort: 'desc', w: '64px', wf: '80px', full: true },
+  ],
+  summary: (info) => (info.periodic ? summaryText(info.periodic, info.params) : ''),
+  code(_info, group) {
+    const cols = '["cosinor_amplitude", "cosinor_peak_time", "cosinor_padj"]';
+    const rows = group === 'all' ? ':' : 'adata.var["periodic"]';
+    return `df = adata.var.loc[${rows}, ${cols}].sort_values("cosinor_padj")\n`;
+  },
+};
+
+export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE, enrichment: ENRICHMENT, periodic_genes: PERIODIC };
 
 export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 

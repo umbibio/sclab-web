@@ -10,7 +10,10 @@
   import { results } from '../../state/results.svelte';
   import Icon from '../Icon.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
-  import { expandFigure, pickEntity, pickGroup, selectCategory, type Origin } from './actions';
+  import { expandFigure, pickEntity, pickGroup, pickPeriodicGene, selectCategory, type Origin } from './actions';
+  import { PE_TEXT } from '../../periodic';
+  import PeakTimes from './PeakTimes.svelte';
+  import ProfileFigure from './ProfileFigure.svelte';
   import { opOf } from '../../plot/selKeys';
   import DotPlot from './DotPlot.svelte';
   import DotRowsMenu from './DotRowsMenu.svelte';
@@ -36,7 +39,10 @@
   /** Skipped contrasts stay in the list, disabled, marked in the option text (native popups don't show tooltips). */
   const contrastOption = (g: string): Option =>
     info.skipped.some((x) => x.group === g) ? { v: g, label: `${groupLabel(g)} · not tested`, disabled: true } : { v: g, label: groupLabel(g) };
-  const selectors = $derived<{ id: string; label: string; value: string; options: Option[] }[]>([
+  /** Periodic genes: the two groups as a segmented selector with their sizes ("Periodic · 412" | "All · 18,204") */
+  const periodic = $derived(info.kind === 'periodic_genes' ? (info.periodic ?? null) : null);
+  const segments = $derived(periodic ? [{ v: 'periodic', label: PE_TEXT.periodic(periodic.n_periodic) }, { v: 'all', label: PE_TEXT.all(periodic.n_genes) }] : null);
+  const selectors = $derived<{ id: string; label: string; value: string; options: Option[] }[]>(periodic ? [] : [
     ...(info.identities.length
       ? [{ id: 'identity', label: 'Cell identity', value: view?.identity ?? '', options: info.identities.map((g) => ({ v: g, label: g })) }]
       : []),
@@ -58,7 +64,15 @@
   <section class="rv" class:full aria-label={info.name}>
     {#if kind.layout.includes('header')}<ResultHeader {info} {size} />{/if}
 
-    {#if kind.layout.includes('selectors')}
+    {#if segments}
+      <div class="sel segsel" class:full>
+        <div class="seg" role="radiogroup" aria-label="Genes">
+          {#each segments as s (s.v)}
+            <button type="button" data-sc="seg" role="radio" aria-checked={view.group === s.v} class:on={view.group === s.v} onclick={() => results.setGroup(info.key, s.v)}>{s.label}</button>
+          {/each}
+        </div>
+      </div>
+    {:else if kind.layout.includes('selectors')}
       <div class="sel" class:full>
         {#each selectors as s (s.id)}
           <label>
@@ -98,6 +112,15 @@
               <Icon name="maximize-2" size={16} />
             </button>
           </div>
+          {#if periodic}
+            <div class="canvas periodic" class:full>
+              {#if fig.id === 'peaks'}
+                <PeakTimes {info} size={full ? 'full' : 'mini'} />
+              {:else}
+                <ProfileFigure {info} size={full ? 'full' : 'mini'} />
+              {/if}
+            </div>
+          {:else}
           <div class="caption">
             {#if fig.id === 'dot'}
               <span>{groupKey} · {dotLayerText(info)}{view.identity !== null ? ` · ${view.identity}` : ''}</span>
@@ -140,6 +163,7 @@
               />
             {/if}
           </div>
+          {/if}
         </div>
       {/if}
       {#if kind.layout.includes('table')}
@@ -148,7 +172,11 @@
           {view}
           {size}
           onentity={(type, value, newTab, e) =>
-            type === 'category' ? void selectCategory(String(info.params.key_added ?? info.key), value, opOf(e), from) : pickEntity(type, value, newTab, from)}
+            type === 'category'
+              ? void selectCategory(String(info.params.key_added ?? info.key), value, opOf(e), from)
+              : periodic
+                ? pickPeriodicGene(info.key, periodic.time_key, value, newTab, from)
+                : pickEntity(type, value, newTab, from)}
         />
       {/if}
     </div>
@@ -322,6 +350,13 @@
   /* the mini dot plot keeps its 160 px, its caption under it */
   .canvas.captioned {
     height: 180px;
+  }
+  /* Profile and Peak times carry their own caption and note */
+  .canvas.periodic {
+    height: 196px;
+  }
+  .segsel {
+    display: flex;
   }
   .canvas.full {
     flex: 1 1 0;

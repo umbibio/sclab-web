@@ -16,6 +16,7 @@
   import ColumnsMenu from '../common/ColumnsMenu.svelte';
   import DataGrid, { type GridColumn } from '../common/DataGrid.svelte';
   import Icon from '../Icon.svelte';
+  import { PE_TEXT } from '../../periodic';
 
   let {
     info,
@@ -122,8 +123,9 @@
   $effect(() => {
     void results.gen;
     const v = $state.snapshot(view);
-    if (steps.busy || (v.padj === null && !brush)) {
-      if (v.padj === null && !brush) groupTotal = null;
+    const cut = v.padj !== null || !!brush || !!v.peak;
+    if (steps.busy || !cut) {
+      if (!cut) groupTotal = null;
       return;
     }
     let live = true;
@@ -191,8 +193,10 @@
   const canPrev = $derived(view.offset > 0);
   const canNext = $derived(shown ? shown.offset + rows.length < total : false);
   const selectedGene = $derived(plots.shownColor?.gene ?? null);
+  /** Periodic genes' Periodic list of a run that found none: its own line, with "Show all" */
+  const noneFound = $derived(info.kind === 'periodic_genes' && view.group === 'periodic' && info.periodic?.n_periodic === 0);
   const emptyText = $derived(
-    hiddenMatches ? '' : brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
+    hiddenMatches || noneFound ? '' : view.peak ? 'No matches' : brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
   );
 
   /** the registry's columns as the grid shows them; a gene column shows the symbol (the id in the tooltip), then the ID
@@ -209,7 +213,7 @@
         w: full ? (c.wf ?? c.w) : c.w,
         right: i > 0,
         mono: gene,
-        text: (v) => fmtCell(v, c.format),
+        text: (v) => fmtCell(v, c.format, info.periodic?.t_units),
       };
       if (!gene) {
         out.push(col);
@@ -278,6 +282,12 @@
     danger={!!error}
   >
     {#snippet after()}
+      {#if noneFound && !error && shown && !shown.total}
+        <p class="more" data-none>
+          {PE_TEXT.none(Number(info.params.alpha))} ·
+          <button type="button" data-sc="btn-ghost" class="link" onclick={() => results.setGroup(info.key, 'all')}>{PE_TEXT.showAll}</button>
+        </p>
+      {/if}
       {#if hiddenMatches && !error}
         <!-- also the empty state when every match is above the cut-off -->
         <p class="more">
