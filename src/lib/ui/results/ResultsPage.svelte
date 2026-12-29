@@ -11,6 +11,7 @@
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
   import EnrichmentView from './EnrichmentView.svelte';
+  import PcaView from './PcaView.svelte';
   import { entryIcon } from './views/registry';
   import ViewsPane from './views/ViewsPane.svelte';
 
@@ -77,7 +78,7 @@
       {#if curViews}
         {#key curViews.entry}<ViewsPane entry={curViews} />{/key}
       {:else if cur}
-        {#key cur.key}{#if cur.kind === 'enrichment'}<EnrichmentView info={cur} from="data" />{:else}<ResultView info={cur} size="full" />{/if}{/key}
+        {#key cur.key}{#if cur.kind === 'enrichment'}<EnrichmentView info={cur} from="data" />{:else if cur.kind === 'pca'}<PcaView from="data" />{:else}<ResultView info={cur} size="full" />{/if}{/key}
       {/if}
     </div>
   </div>

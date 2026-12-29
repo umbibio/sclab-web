@@ -4,6 +4,8 @@
 // "UMAP 2 ≤ 3.2"), the precision (3 significant figures of the axis span) and the out-of-range message ("UMAP 1 runs
 // from −8.2 to 12.4"). The raw key is for tooltips only.
 
+import { subsetPcs } from '../pcs.ts';
+
 export const OBSM_PREFIX = 'obsm:';
 
 /** The filter key of component `dim` (0-based) of the embedding `key`. */
@@ -29,7 +31,10 @@ export function axisBase(key: string): string {
 }
 
 /** "UMAP 1": component `dim` (0-based) counted from 1. */
-export const axisLabel = (key: string, dim: number): string => `${axisBase(key)} ${dim + 1}`;
+export function axisLabel(key: string, dim: number): string {
+  const pcs = subsetPcs(key); // a PC subset's components keep their PCA numbers
+  return pcs ? `PC ${pcs[dim] ?? dim + 1}` : `${axisBase(key)} ${dim + 1}`;
+}
 
 /** The label of a filter key ("obsm:X_umap:0" → "UMAP 1"); an obs column stays as it is. */
 export function columnLabel(column: string): string {

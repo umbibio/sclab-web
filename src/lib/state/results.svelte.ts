@@ -234,6 +234,7 @@ class Results {
       if (t.kind === 'dot') return list.some((r) => r.key === t.key && (t.identity === null || r.identities.includes(t.identity)));
       if (t.kind === 'enrichment') return list.some((r) => r.key === t.key && r.kind === 'enrichment');
       if (t.kind === 'profile' || t.kind === 'peaks') return list.some((r) => r.key === t.key && r.kind === 'periodic_genes');
+      if (t.kind === 'pca') return list.some((r) => r.kind === 'pca');
       return true;
     });
     // an Enrichment tab is named after its result
@@ -617,7 +618,7 @@ class Results {
       if (err.type !== 'Stopped') toasts.push('error', `Can't delete · ${err.type}: ${firstLine(err.message)}`);
       return;
     }
-    plots.keepOnly((t) => t.kind === 'color' || t.kind === 'expr' || t.kind === 'fitpreview' || t.kind === 'start' || t.kind === 'variance' || t.kind === 'genes' || t.key !== info.key);
+    plots.keepOnly((t) => t.kind === 'color' || t.kind === 'expr' || t.kind === 'fitpreview' || t.kind === 'start' || t.kind === 'variance' || t.kind === 'genes' || t.kind === 'pca' || t.key !== info.key);
     toasts.push('info', `${info.name} deleted`);
     await this.reload();
   }

@@ -1,0 +1,167 @@
+<!-- Components × obs columns (docs/contracts/pca-tools.md): a grid of the first 20 components shaded by strength (R² of
+     a category, r² of a number), then the selected component's table, strongest first, and the columns without a
+     number. A square selects its component and colors the cell plot by its column. -->
+<script lang="ts">
+  import { PCA_TEXT, statValue, strength } from '../../pcs';
+  import { pcaViews } from '../../state/pcaView.svelte';
+  import { pickEntity, type Origin } from './actions';
+
+  let { from = 'inspector' }: { from?: Origin } = $props();
+
+  const s = $derived(pcaViews.summary);
+  const across = $derived(Array.from({ length: Math.min(20, s?.n ?? 0) }, (_, i) => i + 1));
+  const table = $derived.by(() => {
+    const i = pcaViews.pc - 1;
+    return [...(s?.columns ?? [])].sort((a, b) => strength(b.kind, b.values[i]) - strength(a.kind, a.values[i]));
+  });
+
+  const stat = (kind: 'numeric' | 'categorical', v: number | null) => `${kind === 'numeric' ? PCA_TEXT.r : PCA_TEXT.r2} ${statValue(v)}`;
+  const pick = (column: string, newTab: boolean) => pickEntity('obs', column, newTab, from);
+</script>
+
+<section aria-label={PCA_TEXT.columnsHead}>
+  <h3>{PCA_TEXT.columnsHead}</h3>
+  {#if s?.columns.length}
+    <div class="scroll">
+      <div class="matrix" role="group" aria-label={PCA_TEXT.grid} style="grid-template-columns: minmax(64px, 120px) repeat({across.length}, 14px)">
+        <span class="corner">{PCA_TEXT.grid}</span>
+        {#each across as pc (pc)}<span class="pcn sc-num" class:on={pc === pcaViews.pc}>{pc}</span>{/each}
+        {#each s.columns as c (c.key)}
+          <span class="rowname" title={c.key}>{c.key}</span>
+          {#each across as pc (pc)}
+            <button
+              type="button"
+              class="sq"
+              class:on={pc === pcaViews.pc}
+              data-sc="btn-icon"
+              title="{c.key} · PC {pc} · {stat(c.kind, c.values[pc - 1])}"
+              aria-label="{c.key} · PC {pc} · {stat(c.kind, c.values[pc - 1])}"
+              onclick={(e) => {
+                pcaViews.select(pc);
+                pick(c.key, e.ctrlKey || e.metaKey);
+              }}><span class="shade" style="opacity:{strength(c.kind, c.values[pc - 1])}"></span></button
+            >
+          {/each}
+        {/each}
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr><th>{PCA_TEXT.column}</th><th>{PCA_TEXT.type}</th><th class="n">{PCA_TEXT.r}</th><th class="n">{PCA_TEXT.r2}</th></tr>
+      </thead>
+      <tbody>
+        {#each table as c (c.key)}
+          <tr>
+            <td><button type="button" class="link" data-sc="link" title={c.key} onclick={(e) => pick(c.key, e.ctrlKey || e.metaKey)}>{c.key}</button></td>
+            <td>{c.kind === 'numeric' ? PCA_TEXT.number : PCA_TEXT.category}</td>
+            <td class="n sc-num">{c.kind === 'numeric' ? statValue(c.values[pcaViews.pc - 1]) : ''}</td>
+            <td class="n sc-num">{c.kind === 'categorical' ? statValue(c.values[pcaViews.pc - 1]) : ''}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#if s?.left_out.length}<p class="muted" title={s.left_out.join(', ')}>{PCA_TEXT.leftOut(s.left_out.length)}</p>{/if}
+</section>
+
+<style>
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    min-width: 0;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  .matrix {
+    display: grid;
+    gap: 1px;
+    align-items: center;
+    width: max-content;
+  }
+  .corner,
+  .rowname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-right: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+  }
+  .corner,
+  .pcn {
+    color: var(--sc-muted);
+  }
+  .pcn {
+    font-size: var(--sc-fs-sm);
+    text-align: center;
+    writing-mode: vertical-rl;
+    justify-self: center;
+  }
+  .pcn.on {
+    color: var(--sc-ink);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .sq {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-xs);
+    background: var(--sc-surface);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .sq.on {
+    border-color: var(--sc-ink);
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background: var(--sc-accent-11);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: var(--sc-fs-sm);
+  }
+  th {
+    padding: var(--sc-s-half) var(--sc-s-1);
+    border-bottom: 1px solid var(--sc-line-soft);
+    color: var(--sc-muted);
+    font-weight: var(--sc-fw-medium);
+    text-align: left;
+  }
+  th:not(:first-child) {
+    width: 64px;
+  }
+  td {
+    padding: var(--sc-s-half) var(--sc-s-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .n {
+    text-align: right;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--sc-link);
+    cursor: pointer;
+  }
+  .muted {
+    margin: 0;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+</style>

@@ -31,6 +31,7 @@
   import FitPreviewFigure from '../plot/FitPreviewFigure.svelte';
   import GenesPlot from '../plot/GenesPlot.svelte';
   import VarianceFigure from '../plot/VarianceFigure.svelte';
+  import PcaView from '../results/PcaView.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
@@ -262,7 +263,7 @@
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
-    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false, table: t.kind === 'enrichment' })),
+    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false, table: t.kind === 'enrichment' || t.kind === 'pca' })),
   ]);
 
   function onKey(e: KeyboardEvent, i: number) {
@@ -374,6 +375,8 @@
         <FitPreviewFigure step={act.step} />
       {:else if act.kind === 'genes'}
         {#key act.id}<GenesPlot tab={act} />{/key}
+      {:else if act.kind === 'pca'}
+        <PcaView />
       {:else if act.kind === 'variance'}
         <div class="startfig"><VarianceFigure data={act.data} /></div>
       {:else if act.kind === 'start'}
