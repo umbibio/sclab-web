@@ -311,38 +311,75 @@ for (const w of want.dots) {
     }
   }
 
-  // group labels: level while the slot keeps 6 characters (or a shorter label whole), else all at -45° cut to 80 px;
-  // never "…" alone; the same rule at every size
+  // group labels: level while the slot keeps 6 characters (or a shorter label whole), else all at -45°, the band at
+  // most 30% of the plot's height; cut in the middle (start and at least 4 characters of the end); never "…" alone; the
+  // same rule at every size
+  /** `t` is `l` whole, or cut in the middle: its start and its end around "…" (at least 4 of the end, or the start only
+   *  under 5 characters kept) */
+  const cutOf = (t, l) => {
+    if (t === l) return true;
+    const k = t.indexOf('…');
+    if (k < 0) return false;
+    const head = t.slice(0, k);
+    const tail = t.slice(k + 1);
+    return l.startsWith(head) && l.endsWith(tail) && (tail.length >= 4 || (tail === '' && head.length < 5));
+  };
+  const kept = (t, l) => (t === l ? l.length : t.length - 1);
   {
     const texts = (c) => c.ops.filter((o) => o[0] === 'fillText').map((o) => o[1]);
     const rotated = (c) => c.ops.some((o) => o[0] === 'rotate' && Math.abs(o[1] + Math.PI / 4) < 1e-9);
     const named = (labels) => ({ codes: many.codes.map((c) => c % labels.length), categories: labels });
     const shortL = named(['A', 'B', 'C', 'D']);
     const longL = named(Array.from({ length: 12 }, (_, k) => `Dendritic cell type ${k}`));
-    for (const [tag, cat, w, rot] of [
-      ['4 short labels, 390 px', shortL, 390, false],
-      ['4 short labels, 1000 px', shortL, 1000, false],
-      ['12 long labels, 390 px', longL, 390, true],
-      ['12 long labels, 1000 px (6 characters and more kept)', longL, 1000, false],
-      ['40 long labels, 1000 px', named(Array.from({ length: 40 }, (_, k) => `Dendritic cell type ${k}`)), 1000, true],
+    for (const [tag, cat, w, h, rot] of [
+      ['4 short labels, 390 px', shortL, 390, 400, false],
+      ['4 short labels, 1000 px', shortL, 1000, 400, false],
+      ['12 long labels, 390 px', longL, 390, 400, true],
+      ['12 long labels, 390 × 200 px (the band capped)', longL, 390, 200, true],
+      ['12 long labels, 1000 px (6 characters and more kept)', longL, 1000, 400, false],
+      ['40 long labels, 1000 px', named(Array.from({ length: 40 }, (_, k) => `Dendritic cell type ${k}`)), 1000, 400, true],
     ]) {
       const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'g', layer: 'X' }), title: 't', xName: 'g', split: '', log: false };
       const ax = fakeCanvas();
       const ch = fakeCanvas();
-      const p = G.genesPaint(ax, ch, d, th, w, 400, 1, -1);
+      const p = G.genesPaint(ax, ch, d, th, w, h, 1, -1);
       eq([!!p.g.G.rot, rotated(ch)], [rot, rot], `labels, ${tag}: ${rot ? '-45°' : 'level'}`);
       ok(!texts(ch).includes('…'), `labels, ${tag}: never "…" alone`);
+      const labs = texts(ch).filter((t) => cat.categories.some((c) => cutOf(t, c)));
       if (rot) {
-        ok(texts(ch).every((t) => t.length * 6.5 <= G.ROT_MAX_PX), `labels, ${tag}: cut to ${G.ROT_MAX_PX} px`);
-        ok(p.g.G.t0 - p.g.G.lab >= Math.min(...texts(ch).map((t) => t.length * 6.5)) * Math.SQRT1_2, `labels, ${tag}: the label row as high as they hang`);
+        const H = Math.max(200, h);
+        const cap = Math.max(10 * 6.5, (G.BAND_MAX_FRAC * H - 12) / Math.SQRT1_2);
+        ok(labs.length > 0 && labs.every((t) => t.length * 6.5 <= cap + 1e-9), `labels, ${tag}: cut to the band (${cap.toFixed(0)} px)`);
+        const labH = p.g.G.t0 - p.g.G.y1 - 2;
+        ok(labH <= Math.ceil(G.BAND_MAX_FRAC * H) + 1, `labels, ${tag}: the band ${labH} px, at most 30% of ${H} px`);
+        ok(p.g.G.t0 - p.g.G.lab >= Math.min(...labs.map((t) => t.length * 6.5)) * Math.SQRT1_2, `labels, ${tag}: the label row as high as they hang`);
+        ok(labs.every((t, k) => cutOf(t, cat.categories[k])), `labels, ${tag}: each whole or cut in the middle (${labs.slice(0, 3).join(', ')})`);
+        eq(new Set(labs).size, labs.length, `labels, ${tag}: look-alike names stay distinct`);
         const hit = G.genesHover(d, p.g, p.g.G.x0 + p.g.G.slot / 2, p.g.G.lab + 4);
         eq(hit?.title.includes('Dendritic cell type 0'), true, `labels, ${tag}: the full name in the tooltip`);
+        // down the slanted label (45° down-left from its slot's center): still the first group
+        const hit2 = G.genesHover(d, p.g, p.g.G.x0 + p.g.G.slot / 2 - 20, p.g.G.lab + 4 + 20);
+        eq(hit2?.title.includes(cat.categories[0]), true, `labels, ${tag}: hovering along the slanted label names its group`);
       } else {
-        const labs = texts(ch).filter((t) => cat.categories.some((c) => c === t || (t.endsWith('…') && c.startsWith(t.slice(0, -1)))));
         eq(labs.length, cat.categories.length, `labels, ${tag}: every label drawn`);
-        ok(labs.every((t) => !t.endsWith('…') || t.length - 1 >= 6), `labels, ${tag}: whole, or 6 characters and more`);
+        ok(labs.every((t, k) => kept(t, cat.categories[k]) >= Math.min(6, cat.categories[k].length)), `labels, ${tag}: whole, or 6 characters and more`);
       }
     }
+  }
+
+  // look-alike names (gametocyte_STAGE_HR1…HR5) at -45° under a short band: cut in the middle, all distinct
+  {
+    const names = [1, 2, 3, 4, 5].map((k) => `gametocyte_STAGE_HR${k}`);
+    const cat = { codes: many.codes.map((c) => c % 5), categories: names };
+    const d = { res: G.byGroup(v, cat, null, { gene: 'g_dense', groupby: 'STAGE_HR2', layer: 'X' }), title: 't', xName: 'STAGE_HR2', split: '', log: false };
+    const ch = fakeCanvas();
+    const p = G.genesPaint(fakeCanvas(), ch, d, th, 200, 200, 1, -1);
+    const labs = ch.ops.filter((o) => o[0] === 'fillText' && names.some((n) => cutOf(o[1], n))).map((o) => o[1]);
+    ok(p.g.G.rot, 'look-alike names: -45°');
+    eq(labs.length, 5, `look-alike names: 5 labels (${labs.join(', ')})`);
+    ok(labs.some((t) => t.includes('…')), 'look-alike names: cut');
+    eq(new Set(labs).size, 5, 'look-alike names: distinct');
+    ok(labs.every((t, k) => t.endsWith(`HR${k + 1}`)), 'look-alike names: each keeps its end');
   }
 
   // the first rotated labels get room on the left: every group's label drawn, whole or 6 characters and more, at
@@ -358,7 +395,7 @@ for (const w of want.dots) {
         const ch = fakeCanvas();
         const p = G.genesPaint(fakeCanvas(), ch, d, th, w, 700, 1, -1);
         const labs = ch.ops.filter((o) => o[0] === 'fillText' && !/%$/.test(o[1])).map((o) => o[1]);
-        const ok6 = (t, l) => t === l || (t.endsWith('…') && t.length - 1 >= 6 && l.startsWith(t.slice(0, -1)));
+        const ok6 = (t, l) => cutOf(t, l) && kept(t, l) >= Math.min(6, l.length);
         ok(p.g.G.rot, `${tag} at ${w} px: labels at -45°`);
         eq(labs.length, 12, `${tag} at ${w} px: a label for every group (${labs.join(', ')})`);
         ok(labs.every((t, k) => ok6(t, types[k])), `${tag} at ${w} px: each whole or 6 characters and more`);

@@ -8,9 +8,9 @@ import { readTheme, type PlotTheme } from '../lib/plot/colormaps';
 import { viewTicks } from '../lib/plot/ticks';
 import { drawTicks, TICK_MARGIN } from '../lib/plot/axes';
 import { finiteRange } from '../lib/plot/scale';
-import { distModel, drawDist, distHeight, binAt, slotAt, pointAt, type DistGeometry, type DistModel } from '../lib/plot/dist1dDraw';
-import { cutLabel } from '../lib/plot/cutLabel';
-import { drawAxis, drawCat, drawNum, fontOf, geometry, hitAt, tipOf, yScale, AXIS_W, type CatModel, type GenesDrawOpts, type GenesGeo, type GenesTheme, type NumModel, type YScale } from '../lib/plot/genesDraw';
+import { distModel, drawDist, distHeight, binAt, groupAt, slotAt, pointAt, type DistGeometry, type DistModel } from '../lib/plot/dist1dDraw';
+import { BAND_MAX_FRAC, LEVEL_MIN_CHARS } from '../lib/plot/cutLabel';
+import { drawAxis, drawCat, drawNum, fontOf, geometry, hitAt, labeledGeometry, tipOf, yScale, AXIS_W, type CatModel, type GenesDrawOpts, type GenesGeo, type GenesTheme, type NumModel, type YScale } from '../lib/plot/genesDraw';
 import { genesModel, genesTheme } from '../lib/plot/genesFigure';
 import { cellCenter, dotMatrix, dotRadius, dotTarget, dotTheme, drawDot, type DotLayout, type DotMatrix, type DotTheme } from '../lib/plot/dotFigure';
 import { fmtCell, fmtNum } from '../lib/state/cellText';
@@ -210,7 +210,8 @@ export function distHover(d: DistData, g: DistGeometry, x: number, y: number, fm
     const grp = d.model.input.group;
     return { title: grp ? (grp.categories[grp.codes[i] as number] ?? '') : '', value: `${d.name} ${fmt(d.model.input.values[i])}` };
   }
-  const c = slotAt(g, x, y);
+  // a group's slot, or its label (the full name: a label may be cut)
+  const c = slotAt(g, x, y) ?? groupAt(g, x, y);
   if (c !== null && d.model.groups) {
     const s = d.model.groups.find((q) => q.code === c);
     const name = d.model.input.group?.categories[c] ?? '';
@@ -237,10 +238,9 @@ export interface GenesData {
 
 /** a split violin's least width (Mockups): narrower, the chart is drawn unsplit with a note */
 export const SPLIT_MIN_PX = 12;
-/** a group label kept level when the slot leaves it this many characters (or all of a shorter one); else -45° */
-export const LEVEL_MIN_CHARS = 6;
-/** -45° group labels: cut to this many px */
-export const ROT_MAX_PX = 80;
+/** group labels: level while the slot leaves LEVEL_MIN_CHARS characters, else -45°, the band at most BAND_MAX_FRAC of
+ *  the plot's height (cutLabel.ts: the app's rule too) */
+export { LEVEL_MIN_CHARS, BAND_MAX_FRAC };
 
 /** The Genes tab's display options as a new tab has them (violins of the expressing cells with a box over all cells;
  *  the trend's bins, points, the LOESS and its band), so Explore in viewer draws the same. */
@@ -257,7 +257,8 @@ export interface GenesDrawn {
 /** The chart's model and geometry in a w × h box (the y axis column apart, AXIS_W wide): the groups fit the width
  *  (thinner slots, labels cut; no sideways scroll), the box's height. A split whose violins would be under
  *  SPLIT_MIN_PX is drawn unsplit (`unsplit`). With `ctx` (to measure): group labels the slots would cut under
- *  LEVEL_MIN_CHARS characters are drawn at -45°, the label row as high as they need. `splitW`: the width the split is
+ *  LEVEL_MIN_CHARS characters are drawn at -45°, the label row as high as they need, up to BAND_MAX_FRAC of the height
+ *  (slantOf). `splitW`: the width the split is
  *  judged at (the box's with the split's legend beside it: hiding that legend for an unsplit chart changes nothing). */
 export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number, ctx?: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, splitW = w): GenesDrawn {
   const W = Math.max(120, w - AXIS_W);
@@ -271,26 +272,7 @@ export function genesLayout(d: GenesData, th: GenesTheme, w: number, h: number, 
     G = geometry(m, W, H, true);
     narrow = true;
   }
-  if (ctx && m.kind === 'cat' && G.kind === 'cat') {
-    ctx.font = fontOf(th, 12, 600);
-    const labels = G.split ? [...new Map(m.units.map((u) => [u.gi, u.label])).values()] : m.units.map((u) => u.label);
-    const room = G.gslot - 6;
-    const short = labels.some((l) => {
-      const t = cutLabel(ctx, l, room);
-      return t !== l && t.length - 1 < Math.min(LEVEL_MIN_CHARS, l.length);
-    });
-    if (short) {
-      let wide = 0;
-      for (const l of labels) wide = Math.max(wide, ctx.measureText(cutLabel(ctx, l, ROT_MAX_PX)).width);
-      wide = Math.min(wide, ROT_MAX_PX);
-      // room left of the groups for the first labels to hang in, whole (their cut at ROT_MAX_PX): what the longest
-      // reaches left of its slot's center, less the half slot it starts from (the slot without the room: a bound)
-      const nSlots = G.split ? m.nG : m.units.length;
-      const half = (W - wide * Math.SQRT1_2 - 4) / Math.max(1, nSlots) / 2;
-      const pad = Math.max(0, Math.ceil(wide * Math.SQRT1_2 + 4 - half));
-      G = geometry(m, W, H, true, { h: Math.ceil(wide * Math.SQRT1_2) + 12, rot: ROT_MAX_PX, pad });
-    }
-  }
+  if (ctx) G = labeledGeometry(ctx, th, m, W, H, true);
   return { m, G, Ys: yScale(m, G), narrow };
 }
 

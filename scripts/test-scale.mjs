@@ -775,6 +775,90 @@ function transform1(v) {
   section('1D violins: Split by');
 }
 
+// ---------------------------------------------------------------- group labels in the app (HANDOFF 2026-12-28): the
+// embed's rule in the 1D violins and strips and the Genes tab: level while every slot keeps 6 characters, else -45°, the
+// band at most 30% of the plot's (row's) height, cut in the middle; the full name on hover along the slanted label
+{
+  const th = { fsSm: 12, font: 'sans', axis: '#000', frame: '#ccc', ink: '#000', ink2: '#333', muted: '#777', line: '#ddd', surface: '#fff', bg: '#fff', point: '#888', pointSel: '#000', na: '#bbb', overlay: '#000', halo: '#fff', accent: '#00f', cat: ['#111', '#222', '#333'], mono: 'mono', unused: '#999' };
+  const texts = [];
+  let rotated = 0;
+  // `cw` px a character: 12 makes a 52 px slot (the 1D plot's least) keep under 6 characters
+  const rec = (cw = 6) => {
+    const o = { measureText: (t) => ({ width: String(t).length * cw }), font: '', textAlign: 'start', textBaseline: 'alphabetic', fillStyle: '', strokeStyle: '', globalAlpha: 1 };
+    return new Proxy(o, {
+      get: (t, k) => {
+        if (k === 'fillText') return (s) => texts.push(String(s));
+        if (k === 'rotate') return (a) => Math.abs(a + Math.PI / 4) < 1e-9 && rotated++;
+        return k in t ? t[k] : () => ({ addColorStop() {} });
+      },
+      set: (t, k, v) => ((t[k] = v), true),
+    });
+  };
+  const names = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => `gametocyte_STAGE_HR${k}`);
+  const N = 800;
+  const vals = Float32Array.from({ length: N }, (_, i) => ((i * 37) % 97) / 10);
+  const codes = Uint8Array.from({ length: N }, (_, i) => i % names.length);
+  const opt = { hist: 'hist', bins: 'auto', gkind: 'violin', highlight: [], band: null, cells: null, theme: th, right: 0 };
+  const own = (t, l) => t === l || (t.includes('…') && l.startsWith(t.slice(0, t.indexOf('…'))) && l.endsWith(t.slice(t.indexOf('…') + 1)) && t.length - t.indexOf('…') - 1 >= 4);
+  for (const [tag, w, gkind] of [['1D violins', 500, 'violin'], ['1D strips', 500, 'strip']]) {
+    texts.length = 0;
+    rotated = 0;
+    const m = S.distModel({ values: vals, scale: 'linear', group: { codes, categories: names } });
+    const g = S.drawDist(rec(12), m, w, 300, 1, { ...opt, gkind });
+    const labs = texts.filter((t) => names.some((n) => own(t, n)));
+    ok(g.rot && rotated === names.length, `${tag}: ${names.length} look-alike labels at -45° (slot ${g.slot.toFixed(0)} px)`);
+    eq(labs.length, names.length, `${tag}: every label drawn (${labs.slice(0, 2).join(', ')}, …)`);
+    eq(new Set(labs).size, names.length, `${tag}: the labels stay distinct`);
+    ok(labs.every((t, k) => t.endsWith(`HR${k + 1}`)), `${tag}: each keeps its end`);
+    const rowH = g.rows[0].y1 + g.labH - g.rows[0].y0 + 6;
+    ok(g.labH <= Math.ceil(0.3 * rowH) + 1, `${tag}: the band ${g.labH} px, at most 30% of the row (${rowH.toFixed(0)} px)`);
+    // hover: on the label's start, and 20 px down along it (down-left at 45°)
+    const cx = g.x0 + g.slot / 2;
+    eq(S.groupAt(g, cx, g.rows[0].y1 + 10), 0, `${tag}: the first label under the pointer`);
+    eq(S.groupAt(g, cx + g.slot - 20, g.rows[0].y1 + 30), 1, `${tag}: along the second label, its group`);
+  }
+  // 6 characters and more kept: level, cut in the middle
+  {
+    texts.length = 0;
+    rotated = 0;
+    const m = S.distModel({ values: vals, scale: 'linear', group: { codes, categories: names } });
+    const g = S.drawDist(rec(), m, 500, 300, 1, opt);
+    const labs = texts.filter((t) => names.some((n) => own(t, n)));
+    ok(!g.rot && rotated === 0, `1D: a ${g.slot.toFixed(0)} px slot keeps 6 characters: level`);
+    ok(labs.length === names.length && new Set(labs).size === names.length && labs.every((t, k) => t.includes('…') && t.endsWith(`HR${k + 1}`)), `1D level: cut in the middle, distinct (${labs[0]})`);
+  }
+  // short labels: level, as before
+  {
+    texts.length = 0;
+    rotated = 0;
+    const m = S.distModel({ values: vals, scale: 'linear', group: { codes: codes.map((c) => c % 3), categories: ['a', 'b', 'c'] } });
+    const g = S.drawDist(rec(), m, 500, 300, 1, opt);
+    ok(!g.rot && rotated === 0 && ['a', 'b', 'c'].every((l) => texts.includes(l)), '1D: short labels level and whole');
+  }
+  // the Genes tab (scrolling slots): -45° with room left of the first group, the band capped, hover along a label
+  {
+    const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);
+    const unit = (gi) => ({ label: names[gi], slab: '', gi, si: 0, color: '#111', n: 100, pct: 0.6, q1: 0.5, med: 1.5, q3: 3, tlo: 0, thi: 5, p5: 0, p95: 4.5, dens: Float32Array.from(grid, () => 0.2), peak: 0.2, pts: [] });
+    const m = { kind: 'cat', units: names.map((_, gi) => unit(gi)), grid, wmax: 0.2, nG: names.length, nS: 1, nAll: names.length, split: '', splitLabels: [], splitColors: [], ylo: 0, yhi: 5, n: 100 };
+    const gth = { ink: '#000', axis: '#000', frame: '#ccc', track: '#eee', point: '#888', halo: '#fff', hover: '#f0f0f0', cat: th.cat, font: 'sans', mono: 'mono' };
+    const gopts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', band: false };
+    const level = S.geometry(m, 300, 400);
+    const G = S.labeledGeometry(rec(), gth, m, 300, 400);
+    ok(G.rot && !level.rot, `Genes: look-alike labels at -45° (slot ${G.slot.toFixed(0)} px)`);
+    ok(G.t0 - G.y1 - 2 <= Math.ceil(0.3 * 400) + 1, 'Genes: the band at most 30% of the height');
+    ok(G.x0 >= G.rot * Math.SQRT1_2 + 4 - G.slot / 2 - 1, 'Genes: room left of the first group for its label');
+    texts.length = 0;
+    rotated = 0;
+    S.drawCat(rec(), gth, m, G, S.yScale(m, G), gopts, -1);
+    const labs = texts.filter((t) => names.some((n) => own(t, n)));
+    eq(labs.length, names.length, `Genes: every label drawn (${labs[0]}, …)`);
+    eq(new Set(labs).size, names.length, 'Genes: the labels stay distinct');
+    eq(S.hitAt(m, G, G.x0 + G.slot * 1.5 - 20, G.lab + 4 + 20), 1, 'Genes: along the second label, its group');
+    ok(S.labeledGeometry(rec(), gth, { ...m, units: m.units.map((u, k) => ({ ...u, label: 'abc'[k % 3] })) }, 300, 400).rot === undefined, 'Genes: short labels level');
+  }
+  section('group labels: -45°, cut in the middle, the band capped, hover along a label');
+}
+
 function G2() {
   const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);
   const unit = { label: 'a', slab: '', gi: 0, si: 0, color: '#000', n: 100, pct: 0.6, q1: 0.5, med: 1.5, q3: 3, tlo: 0, thi: 5, p5: 0, p95: 4.5, dens: Float32Array.from(grid, () => 0.2), peak: 0.2, pts: [0, 1, 2] };

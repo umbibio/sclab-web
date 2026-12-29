@@ -12,7 +12,7 @@ import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
 import { textBox, type Box } from './labelBoxes';
 import { splitPlace, violinPath } from './split';
-import { cutLabel } from './cutLabel';
+import { cutLabel, slantOf } from './cutLabel';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -314,30 +314,50 @@ export type GenesGeo = CatGeo | NumGeo;
 
 /** The chart's geometry in a `W` x `H` box (the y axis column is apart): group slots 34-96 px (sub-slots 14-56 px with a
  *  0.7 sub-slot gap between groups), wider than the box: it scrolls. `fit` (the embed): no smallest slot, the groups
- *  always fit the width (labels cut, the tooltip names them). `lab` (the embed): the group labels' row height, their
- *  -45° cut (CatGeo.rot) and room kept left of the groups for the first labels (`pad`, fitted only). */
+ *  always fit the width (labels cut, the tooltip names them). `lab` (labeledGeometry): the group labels' row height,
+ *  their -45° cut (CatGeo.rot) and room kept left of the groups for the first labels (`pad`). */
 export function geometry(m: CatModel | NumModel, W: number, H: number, fit = false, lab?: { h: number; rot: number; pad?: number }): GenesGeo {
   if (m.kind === 'cat') {
     const y0 = 14;
     const labH = lab?.h ?? LABEL_H;
     const y1 = H - 8 - CAT_TRACK_H - labH;
     const rot = lab ? { rot: lab.rot } : {};
-    const pad = fit ? Math.min(lab?.pad ?? 0, W / 2) : 0;
+    const pad = Math.min(lab?.pad ?? 0, W / 2);
     const Wg = W - pad;
     if (m.split) {
       const units = m.nG * (m.nS + SUB_GAP);
-      const sw = fit ? Math.min(Wg / Math.max(1, units), MAX_SUB) : clamp(W / Math.max(1, units), MIN_SUB, MAX_SUB);
+      const sw = fit ? Math.min(Wg / Math.max(1, units), MAX_SUB) : clamp(Wg / Math.max(1, units), MIN_SUB, MAX_SUB);
       const gs = sw * (m.nS + SUB_GAP);
-      const cw = fit ? W : Math.max(W, Math.ceil(gs * m.nG));
+      const cw = fit ? W : Math.max(W, Math.ceil(pad + gs * m.nG));
       return { kind: 'cat', split: true, slot: sw, gslot: gs, cw, x0: pad + Math.max(0, (Wg - gs * m.nG) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
     }
     const n = m.units.length;
-    const slot = fit ? Math.min(Wg / Math.max(1, n), MAX_SLOT) : clamp(W / Math.max(1, n), MIN_SLOT, MAX_SLOT);
-    const cw = fit ? W : Math.max(W, Math.ceil(slot * n));
+    const slot = fit ? Math.min(Wg / Math.max(1, n), MAX_SLOT) : clamp(Wg / Math.max(1, n), MIN_SLOT, MAX_SLOT);
+    const cw = fit ? W : Math.max(W, Math.ceil(pad + slot * n));
     return { kind: 'cat', split: false, slot, gslot: slot, cw, x0: pad + Math.max(0, (Wg - slot * n) / 2), y0, y1, lab: y1 + 6, t0: y1 + labH + 2, scroll: cw > W + 1, ...rot };
   }
   const py1 = H - 6 - 40 - NUM_TRACK_H - 12;
   return { kind: 'num', cw: W, x0: 12, x1: W - 20, y0: 14, y1: py1, t0: py1 + 12, t1: py1 + 12 + NUM_TRACK_H };
+}
+
+/** The chart's geometry (geometry) with the group labels' rule, the app's and the embed's (cutLabel.ts slantOf): level
+ *  while every slot keeps LEVEL_MIN_CHARS characters of its label, else all at -45°, the band as high as the longest
+ *  (cut) label hangs, up to BAND_MAX_FRAC of `H`, and room left of the groups for the first labels to hang in whole.
+ *  `ctx` measures (its font is set). */
+export function labeledGeometry(ctx: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, th: GenesTheme, m: CatModel | NumModel, W: number, H: number, fit = false): GenesGeo {
+  const G = geometry(m, W, H, fit);
+  if (m.kind !== 'cat' || G.kind !== 'cat') return G;
+  ctx.font = fontOf(th, 12, 600);
+  const labels = G.split ? [...new Map(m.units.map((u) => [u.gi, u.label])).values()] : m.units.map((u) => u.label);
+  const sl = slantOf(ctx, labels, G.gslot - 6, H);
+  if (!sl) return G;
+  // room left of the groups for the first labels to hang in, whole (their cut at sl.len): what the longest reaches
+  // left of its slot's center, less the half slot it starts from (the slot without the room: a bound)
+  // (scrolling slots: about the slot without it)
+  const nSlots = G.split ? m.nG : m.units.length;
+  const hang = sl.len * Math.SQRT1_2 + 4;
+  const half = fit ? (W - hang) / Math.max(1, nSlots) / 2 : G.gslot / 2;
+  return geometry(m, W, H, fit, { h: sl.h, rot: sl.len, pad: Math.max(0, Math.ceil(hang - half)) });
 }
 
 /** Center of a unit (violin) `q`. */
@@ -873,6 +893,8 @@ export function drawNum(ctx: CanvasRenderingContext2D, th: GenesTheme, m: NumMod
 export function hitAt(m: CatModel | NumModel, G: GenesGeo, x: number, y: number): number {
   if (m.kind === 'cat' && G.kind === 'cat') {
     if (y < G.y0 - 6) return -1;
+    // a -45° label hangs down-left from its slot's center: along it, the slot it starts from
+    if (G.rot && y > G.lab + 4) x += y - G.lab - 4;
     if (G.split) {
       const gq = Math.floor((x - G.x0) / G.gslot);
       const sq = Math.floor((x - G.x0 - gq * G.gslot - (SUB_GAP * G.slot) / 2) / G.slot);

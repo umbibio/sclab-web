@@ -616,24 +616,62 @@ function hostScript(code) {
   ok(/changesLater\(\(n: boolean\) => onnarrow\?\.\(n\), \(f\) => requestAnimationFrame\(f\)\)/.test(plotSrc) && !/onnarrow\?\.\(r\./.test(plotSrc), 'Plot.svelte: onnarrow only through changesLater and requestAnimationFrame');
 }
 
-// group labels cut to their slot: the same text as the old two-characters-at-a-time loop, and few measures for a long one
+// group labels cut to their slot (cutLabel): in the middle, the start and at least 4 characters of the end kept
+// (look-alike names stay distinct); the longest such cut that fits (the same as trying every length); "…" alone only
+// when nothing fits; few measures for a long one
 {
   const w = (t) => [...t].reduce((a, c) => a + (c === '…' ? 7 : c === 'i' ? 2 : c === 'W' ? 9 : 5.5), 0);
   let calls = 0;
   const ctx = { measureText: (t) => (calls++, { width: w(t) }) };
-  const old = (s, max) => {
-    let lab = s;
-    while (lab.length > 1 && w(lab) > max) lab = lab.slice(0, -2) + '…';
-    return lab;
+  /** every cut keepChars makes, longest first: the first that fits (at most length - 2 characters kept) */
+  const slow = (s, max) => {
+    if (s.length <= 1 || w(s) <= max) return s;
+    for (let n = s.length - 2; n >= 1; n--) {
+      const t = E.keepChars(s, n);
+      if (w(t) <= max) return t;
+    }
+    return '…';
   };
   let same = true;
-  const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300)];
+  let bad = '';
+  const words = ['', 'a', 'ab', 'abc', 'T cell', 'Monocyte', 'Dendritic cell', 'iiiiiiiiiiiiiiiiiiiiWWWW', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'x'.repeat(300), 'gametocyte_STAGE_HR2'];
   // up to 600 px: the Box's split groups (genesDraw) are up to 56 × 8.7 px wide
-  for (const s of [...words, 'i'.repeat(400), 'ab'.repeat(200)]) for (let max = 0; max <= 600; max += 3) if (E.cutLabel(ctx, s, max) !== old(s, max)) same = false;
-  ok(same, 'cutLabel: the same labels as the old loop');
+  for (const s of [...words, 'ab'.repeat(200)])
+    for (let max = 0; max <= 600; max += 3) {
+      const got = E.cutLabel(ctx, s, max);
+      // the doubling/halving search assumes wider for more characters kept; the 'iii…WWW' label breaks that (its end
+      // is wide), so there only "fits and is a keepChars cut" is checked
+      const want = slow(s, max);
+      if (s.startsWith('iii') ? !(w(got) <= max || got === '…') || (got !== s && got !== '…' && got !== E.keepChars(s, got.length - 1)) : got !== want) {
+        same = false;
+        bad ||= `${s.slice(0, 20)} @ ${max}: ${got} (want ${want})`;
+      }
+    }
+  ok(same, `cutLabel: the longest middle cut that fits${bad ? ` · ${bad}` : ''}`);
+  eq(E.keepChars('gametocyte_STAGE_HR2', 11), 'gametoc…_HR2', 'keepChars: 11 characters, the end 4 of them');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 21), 'gametocyte_STAGE_HR2', 'keepChars: all, uncut');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 4), 'game…', 'keepChars: under 5 characters, the start only');
+  eq(E.keepChars('gametocyte_STAGE_HR2', 18), 'gametocyte_S…GE_HR2', 'keepChars: the end a third of them');
+  const look = [1, 2, 3, 4, 5].map((k) => E.cutLabel(ctx, `gametocyte_STAGE_HR${k}`, 60));
+  eq(new Set(look).size, 5, `cutLabel: look-alike names stay distinct (${look.join(', ')})`);
+  ok(look.every((t, k) => t.includes('…') && t.endsWith(`_HR${k + 1}`)), 'cutLabel: each keeps at least 4 characters of its end');
   calls = 0;
   E.cutLabel(ctx, 'y'.repeat(16384), 60);
   ok(calls < 40, `cutLabel: a 16 KB label in ${calls} measures`);
+  calls = 0;
+  E.cutLabel(ctx, `${'y'.repeat(16380)}_HR2`, 600);
+  ok(calls < 40, `cutLabel: a 16 KB label at 600 px in ${calls} measures`);
+  // the slant rule: level while every slot keeps 6 characters; -45° past that, the band at most 30% of the height
+  ctx.font = '';
+  eq(E.slantOf(ctx, ['T cell', 'B cell'], 80, 300), null, 'slantOf: whole labels stay level');
+  eq(E.slantOf(ctx, ['Monocyte', 'Dendritic cell'], 6 * 5.5 + 7, 300), null, 'slantOf: 6 characters kept, level');
+  const sl = E.slantOf(ctx, ['Monocyte', 'Dendritic cell'], 4 * 5.5 + 7, 300);
+  ok(sl && sl.len === w('Dendritic cell'), 'slantOf: under 6 characters, -45°, as long as the longest label');
+  ok(sl && sl.h === Math.ceil(sl.len * Math.SQRT1_2) + 12, 'slantOf: the band as high as it hangs');
+  const capped = E.slantOf(ctx, ['x'.repeat(200), 'y'.repeat(200)], 20, 300);
+  ok(capped && capped.h <= Math.ceil(0.3 * 300) + 1, `slantOf: the band at most 30% of the height (${capped?.h} of 300 px)`);
+  const tiny = E.slantOf(ctx, ['x'.repeat(200)], 20, 40);
+  ok(tiny && tiny.len >= w(E.keepChars('x'.repeat(200), 6)), 'slantOf: never less than 6 characters and "…"');
 }
 
 // ---------------------------------------------------------------- 3D embeddings (SPEC §2.11)
