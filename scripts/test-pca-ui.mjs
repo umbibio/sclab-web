@@ -86,6 +86,14 @@ eq(repList(['X_harmony', 'X_pca'], 30, false, basisName).map((o) => o.key), ['X_
 eq([basisName(KEY), componentName(KEY, 5), componentName('X_pca_pcs_2-3', 0)], ['PCA · PCs 1–5, 7', 'PC7', 'PC2'], "a subset's names keep PCA's numbers");
 eq([basisName(`${KEY}_harmony`), componentName(`${KEY}_harmony`, 0)], ['PCA · PCs 1–5, 7 harmony', 'PCA · PCs 1–5, 7 harmony 1'], 'integrated on a subset');
 eq(axisLabel(KEY, 5), 'PC 7', 'an axis');
+const HUGE = 'X_pca_pcs_1-1000000000';
+const t0 = performance.now();
+eq(['X_pca_pcs_1-10001', 'X_pca_pcs_10001', 'X_pca_pcs_1-10000_1-10000', 'X_pca_pcs_5-3', HUGE].map(subsetPcs), [null, null, null, null, null], 'too many or too high: not a subset');
+eq([basisName(HUGE), componentName(HUGE, 0), basisName(`${HUGE}_harmony`)], ['PCA pcs 1-1000000000', 'PCA pcs 1-1000000000 1', 'PCA pcs 1-1000000000 harmony'], 'a plain embedding name');
+eq(repList(['X_pca', HUGE], 30, true, basisName).map((o) => o.label), ['PCA · all 30', 'PCA pcs 1-1000000000'], 'in the lists');
+eq(rowParams('Neighbors', { use_rep: HUGE }), `use_rep=${HUGE}`, 'in History');
+ok(axisLabel(HUGE, 0).length < 60 && performance.now() - t0 < 500, 'at once');
+eq(subsetPcs('X_pca_pcs_1-10000').length, 10000, 'at the cap');
 
 eq(rowParams('PC subset', { pcs: [1, 2, 3, 4, 5, 7], of: 30, key_added: KEY }), 'PCs 1–5, 7 · 6 of 30', "History: a subset");
 eq(rowParams('pc_subset', { pcs: [2, 3], of: 30 }), 'PCs 2–3 · 2 of 30', 'a cancelled one (the step name)');

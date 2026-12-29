@@ -4,6 +4,9 @@
 /** select_pcs on X_pca: "X_pca_pcs_1-5_7" */
 const KEY = /^X_pca_pcs_(\d+(?:-\d+)?(?:_\d+(?:-\d+)?)*)$/;
 
+/** A key naming more (or a higher PC) is a plain embedding: its ranges are never expanded. */
+const MAX_PC = 10_000;
+
 /** The PCs (1-based) of a subset's key, null for any other key. */
 export function subsetPcs(key: string): number[] | null {
   const m = KEY.exec(key);
@@ -11,6 +14,7 @@ export function subsetPcs(key: string): number[] | null {
   const out: number[] = [];
   for (const run of m[1].split('_')) {
     const [a, b = a] = run.split('-').map(Number);
+    if (a < 1 || b < a || b > MAX_PC || out.length + (b - a + 1) > MAX_PC) return null;
     for (let i = a; i <= b; i++) out.push(i);
   }
   return out;
