@@ -588,10 +588,10 @@ class Results {
   }
 
   /** Periodic genes: the peak times of the shown genes (group and search, not the dragged range). */
-  peaks(v: ResultViewState): Promise<PeriodicPeaks> {
+  peaks(group: string, q: string): Promise<PeriodicPeaks> {
     return runtime.backend.call('periodic.peaks', {
-      group: v.group,
-      query: v.q.trim() || null,
+      group,
+      query: q.trim() || null,
       label_cols: [geneLabels.cols.names, geneLabels.cols.descs].filter((c): c is string => !!c),
     });
   }

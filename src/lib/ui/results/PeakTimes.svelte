@@ -15,18 +15,20 @@
   const view = $derived(results.view(info.key));
   const units = $derived(info.periodic?.t_units ?? null);
   const range = $derived(view?.peak ?? null);
+  const group = $derived(view?.group);
+  const query = $derived(view?.q ?? '');
 
   let data = $state.raw<PeriodicPeaks | null>(null);
   let error = $state('');
   $effect(() => {
     void results.gen;
     // the histogram follows the group and the search, not its own range
-    const group = view?.group;
-    void view?.q;
-    if (!view || group === undefined || steps.busy) return;
+    const g = group;
+    const q = query;
+    if (g === undefined || steps.busy) return;
     let live = true;
     error = '';
-    results.peaks($state.snapshot(view)).then(
+    results.peaks(g, q).then(
       (d) => live && (data = d),
       (e) => {
         if (!live) return;
