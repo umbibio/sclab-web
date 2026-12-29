@@ -982,6 +982,7 @@ def dataset_close():
             _close_store(slot)
         S.datasets.clear()
     _MERGE.clear()
+    viewer_temp.clear()
     gc.collect()
     return {}
 
@@ -3446,10 +3447,20 @@ def estimate_pipeline(after: str = "qc", heap_bytes: int | None = None):
 _DE_KINDS = {"gene": "gene", "contrast": "text", "cell_identity": "text"}
 
 
+def _temp_entry(key: str):
+    """A temporary result's entry (the viewer tier, viewer_temp.py), else None."""
+    if not str(key).startswith("temporary:"):
+        return None
+    from . import viewer_temp
+
+    t = viewer_temp.TEMP.get(str(key))
+    return t["entry"] if t else None
+
+
 def _de_table(key: str):
     import pandas as pd
 
-    entry = S.adata.uns.get(key) if S.adata is not None else None
+    entry = _temp_entry(key) or (S.adata.uns.get(key) if S.adata is not None else None)
     if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
         raise KeyError(f"No result {key!r}")
     t = entry["table"]
@@ -3504,8 +3515,11 @@ def _find_results() -> list[dict]:
     registry = _registry_tables()
     dot_rows = _dot_rows()
     keys = list(registry) if registry is not None else list(S.adata.uns.keys())
-    for key in keys:
-        entry = S.adata.uns.get(key)
+    from . import viewer_temp
+
+    temp = viewer_temp.TEMP  # the viewer tier's temporary results: listed first
+    for key in [*temp, *keys]:
+        entry = temp[key]["entry"] if key in temp else S.adata.uns.get(key)
         if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
             continue
         try:
@@ -3533,11 +3547,14 @@ def _find_results() -> list[dict]:
         expected = [f"{c}_vs_{ref}" for c in (p.get("condition_group") or []) if str(c) != ref]
         skipped = [c for c in expected if c not in tested]
         identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
+        if key in temp:
+            hid, rec = None, {"created": temp[key]["time"]}
         out.append({
             "key": str(key),
             "kind": "de",
+            **({"temporary": True} if key in temp else {}),
             "dot_rows": dot_rows.get(str(key), {}),
-            "name": _de_label(str(key), p, (hist[hid].get("params") or {}) if hid is not None else {}),
+            "name": temp[key]["name"] if key in temp else _de_label(str(key), p, (hist[hid].get("params") or {}) if hid is not None else {}),
             "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
             "history_id": hid,
             # ISO end time of the history entry that wrote it, when known
@@ -6674,3 +6691,5 @@ from . import files  # noqa: E402
 from . import cells_export  # noqa: E402  (Export table: table.export_info, table.export_csv)
 # the debug UMAP explorer's grid (debug.umap_grid; the app shows it with ?debug=umap): registers with this module
 from . import umapgrid  # noqa: E402,F401
+# the viewer tier's temporary analyses (viewer.temp_de, viewer.temp_score, viewer.temp_discard): register with this module
+from . import viewer_temp  # noqa: E402,F401

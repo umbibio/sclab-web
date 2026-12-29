@@ -41,6 +41,7 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { controlsOf, genesFigOf, views } from './views.svelte';
 import { viewerMode } from '../viewer/mode';
+import { VIEWER_TEXT } from '../viewer/text';
 import {
   cleanAddress,
   decodeFragment,
@@ -148,7 +149,9 @@ class ViewLinks {
   private clean() {
     if (typeof history === 'undefined' || typeof location === 'undefined') return;
     try {
-      history.replaceState(history.state, '', cleanAddress(location));
+      // the viewer tier keeps its dataset's address (`#src=…`): a reload opens the same data
+      const keep = viewerMode.on ? viewerMode.srcFragment() : '';
+      history.replaceState(history.state, '', `${cleanAddress(location)}${keep ? `#${keep}` : ''}`);
     } catch {
       // a sandboxed page: the fragment stays, it was read
     }
@@ -405,7 +408,13 @@ class ViewLinks {
   // ---------------------------------------------------------------- copying a link
 
   /** The link of a tab's state (`withSel`: the selection too, when it is a rule): on the clipboard, with its toast. */
+  /** Why Copy link is off ('' = it isn't): the viewer tier's signed address is never in a link (SPEC §3.12). */
+  get off(): string {
+    return viewerMode.signed ? VIEWER_TEXT.cantLinkSigned : '';
+  }
+
   async copy(state: LinkState, withSel = true): Promise<boolean> {
+    if (this.off) return false;
     const rec = datasets.current;
     if (!rec || !dataset.summary) return false;
     const built = this.build(state, withSel, await datasetFingerprint(rec));
@@ -424,7 +433,7 @@ class ViewLinks {
    *  with no dataset. In the viewer: the full viewer's link (its dataset named, no `?embed`). */
   build(state: LinkState, withSel: boolean, fp: string): { url: string; left: '' | 'mask' | 'long' } | null {
     const rec = datasets.current;
-    if (!rec || !dataset.summary) return null;
+    if (!rec || !dataset.summary || viewerMode.signed) return null;
     const rule = withSel ? selRule() : null;
     const link: ViewLinkData = { kind: state.kind, name: linkName(rec.name), fp, sel: rule && rule !== 'mask' ? rule : null };
     if (state.kind === 'plot') link.plot = plotDiff(state.controls, freshControls());
@@ -440,7 +449,9 @@ class ViewLinks {
       frag = encodeFragment(link);
     }
     // an example dataset: "?demo=<id>#…", opening it loads the example first
-    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, frag, viewerMode.on ? null : dataset.summary?.example?.id);
+    // the viewer tier: the dataset's address beside the payload (`#src=…&v=1&view=…`)
+    const src = viewerMode.on ? viewerMode.srcFragment() : '';
+    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, src ? `${src}&${frag}` : frag, viewerMode.on ? null : dataset.summary?.example?.id);
     return { url, left };
   }
 

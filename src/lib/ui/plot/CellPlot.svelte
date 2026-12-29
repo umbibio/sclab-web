@@ -99,6 +99,7 @@
   import type { View } from '../../plot/render';
   import { readTheme } from '../../plot/colormaps';
   import { pathKey } from '../../util/keys';
+  import { plotDrawn } from '../../plot/firstDraw';
   import { keysText, withKeys } from '../../util/shortcuts';
   import Icon from '../Icon.svelte';
   import Dist1D from './Dist1D.svelte';
@@ -202,6 +203,7 @@
       shown = null;
       shown1 = null;
       splitMsg = '';
+      plotDrawn.fail();
     }
   };
 
@@ -1171,9 +1173,11 @@
         class="tb"
         data-copy-link="plot"
         aria-label={VIEW_LINK_TEXT.copy}
-        title={VIEW_LINK_TEXT.copy}
+        aria-disabled={viewLinks.off ? true : undefined}
+        title={viewLinks.off || VIEW_LINK_TEXT.copy}
         onclick={() => {
           menu = '';
+          if (viewLinks.off) return;
           void viewLinks.copy({ kind: 'plot', controls });
         }}
       >

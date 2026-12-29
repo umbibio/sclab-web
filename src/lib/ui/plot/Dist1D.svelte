@@ -14,6 +14,7 @@
   import { selMode } from '../../state/selMode.svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { splitRows } from '../../plot/split';
+  import { plotDrawn } from '../../plot/firstDraw';
   import { binAt, distHeight, distModel, drawDist, groupAt, pointAt, pointXY, rowValueAt, selectedCounts, slotAt, unitAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
   import type { Encoded } from '../../plot/encode';
   import { fmtAxis, inv } from '../../plot/scale';
@@ -139,6 +140,7 @@
     const ctx = cv.getContext('2d');
     if (!ctx) return;
     geo = drawDist(ctx, m, w, ch, dpr, { hist, bins, gkind, highlight, band: shown, cells, theme, right, color });
+    plotDrawn.mark();
   });
 
   const local = (e: PointerEvent) => {

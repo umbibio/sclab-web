@@ -16,7 +16,7 @@
   import ProgressBar from '../common/ProgressBar.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
-  import { bootCauses, bootTotal, headline, phaseRows, phaseTitle } from './bootModel';
+  import { bootCauses, bootTotal, headline, phaseNum, phaseRows, phaseTitle } from './bootModel';
   import Notices from './Notices.svelte';
 
   let { title, sub, children }: { title?: string; sub?: string; children?: Snippet } = $props();
@@ -48,7 +48,7 @@
   async function copyDetails() {
     const e = runtime.error;
     const text = [
-      `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`,
+      `Failed in phase ${phaseNum(PHASES[failIdx])}: ${phaseTitle(PHASES[failIdx])}`,
       e ? `${e.type}: ${e.message}` : '',
       e?.traceback ?? '',
       `Browser: ${BROWSERS[browser].name}`,
@@ -133,7 +133,7 @@
           <div class="fail-box" role="alert">
             <div class="fail-head">
               <Icon name="x" size={16} style="color:var(--sc-danger)" />
-              <span>{kernel ? 'Kernel connection failed' : `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`}</span>
+              <span>{kernel ? 'Kernel connection failed' : `Failed in phase ${phaseNum(PHASES[failIdx])}: ${phaseTitle(PHASES[failIdx])}`}</span>
             </div>
             <pre>{failText}</pre>
             <div class="actions">

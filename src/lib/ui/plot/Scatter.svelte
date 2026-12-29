@@ -23,6 +23,7 @@
   import { selMode } from '../../state/selMode.svelte';
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
+  import { plotDrawn } from '../../plot/firstDraw';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
@@ -298,6 +299,7 @@
       ctx.restore();
     }
     drawOverlays(ctx);
+    plotDrawn.mark();
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
       // the nearest cell: a 2 px ink ring

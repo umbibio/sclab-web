@@ -14,7 +14,7 @@ into viewer mode:
 
 | Key | Type | Content |
 | --- | --- | --- |
-| `datasets` | list, at least one | the datasets, the first shown by default |
+| `datasets` | list, at least one (may be empty with `by_address`) | the datasets, the first shown by default |
 | `datasets[].id` | string, `[A-Za-z0-9._-]`, unique | `?dataset=<id>`; the key of this browser's pinned views |
 | `datasets[].title` | string | the top bar, the left column, the Boot screen |
 | `datasets[].description_md` | string | the short description: markdown, rendered safely (below) |
@@ -25,8 +25,10 @@ into viewer mode:
 | `datasets[].data_links` | list of `{label, url}`, optional | "Data": download and repository links (http/https) |
 | `datasets[].figures` | list of `{label, view}`, optional | "Figures": curated views; `view` is a view link's fragment (`v=1&view=…`, see view-links.md) or a whole copied link |
 | `datasets[].code_url` | https address, optional | the data download address the Code's script reads; default: the address the viewer loads |
+| `by_address` | boolean, optional | the viewer tier (a by_address deployment): also any public dataset by its address, `#src=<address>` (below) |
+| `blocked_hosts` | list of host names, optional | hosts refused for `#src` besides the reader's own list (exact, or a parent domain) |
 | `embed_allow` | list of site origins, optional | sites that may embed the viewer (`https://host[:port]`, no path) |
-| `sclab_site_url` | http(s) address | where "Made with sclab · v<version>" links to |
+| `sclab_site_url` | http(s) address, optional | where "Made with sclab · v<version>" links to (left out: plain text) |
 
 `file` or `url`, exactly one. A figure's `view` is made in the viewer itself: set the plot up, Copy link, paste.
 
@@ -152,6 +154,118 @@ COOP/COEP don't prevent framing: COOP applies to top-level windows only, and the
 the app loads, not who embeds it (only a parent that is itself cross-origin isolated would need the app to opt in). A
 framed full app would run without cross-origin isolation, so the guard is needed.
 
+## The viewer tier (`by_address`)
+
+sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build as the viewer; `viewer.json` with
+`"by_address": true` turns it on (the viewer host ships `{"datasets": [], "by_address": true, "sclab_site_url": …}`).
+
+- `#src=<address>` (the query as a fallback, bounded as the embed reads it): checked before any request with the
+  app's `?open` rules (https only) and the embed's address guard (public hosts, the blocked lists). No `src`: the
+  listed datasets as above. The view link rides beside it: `#src=<address>&v=1&view=…`; `?dataset` is dropped.
+- A Zarr store opens at once in JavaScript (the embed's reader, `packages/anndata-zarr`, its limits and validation):
+  no Boot screen; the layout is the final one from the first paint (top bar with `Data from <host>`, About with the
+  name and address, plot tabs, the inspector with Plot, Select, Views, Results, Analyze); the plot area shows
+  `Loading · <host>` until the first plot draws. The reader answers the summary, plots and colors (obs columns, genes
+  under the gene cap from X or a gene-major layer), columns, categories, value counts, the Genes tab (all cells, no
+  strips sample, LOESS or none), the gene table's names and symbols and the gene labels until Python is ready
+  (`src/lib/viewer/jsReader.ts`). What it can't answer (another layer, a gene over the cap, a limit, a selection's
+  Genes tab, a spline) goes to Python, which starts for it.
+- Python (the app's Pyodide worker) is created only when it starts (`src/lib/viewer/lazyBackend.ts`,
+  `python.svelte.ts`): in the background once the first plot has drawn (after the paint, in idle time;
+  `START_AFTER_FIRST_PLOT`, the default), or earlier on a need (Run, a call the reader passes) or a hint (Analyze or
+  the + menu opened, cells selected, the pointer resting 300 ms on or the focus reaching a control that needs Python).
+  It opens the same store as the app opens a Zarr (`dataset.stage` with `format: "zarr"`, `dataset.inspect`,
+  `dataset.view`). Its summary is merged in (History, layers, var columns, labels) keeping the reader's columns and
+  embeddings and the same data id: nothing drawn is read again, nothing moves. Calls only Python answers (results,
+  Code, citations, dataset info) wait for it without starting it.
+- Status in the top bar: `Starting Python · 40%` with a ring while it starts; `Python didn't start` and `Retry` (the
+  error's first line as the tooltip) when it failed. Until ready: About, Code and Results show `Waiting for Python`;
+  after a failure `Python didn't start`. Run is then off (`Needs Python · it didn't start`) and the estimate drops
+  `· Python starts first`.
+- Analyze (`src/lib/viewer/analyze.svelte.ts`, `AnalyzePanel.svelte`): DE (selection vs rest, or a group or all
+  groups vs rest or a group; wilcoxon or t-test; a layer) and Gene list score. Python's `viewer.temp_de`,
+  `viewer.temp_score`, `viewer.temp_discard` (`src/py/sclab_web/viewer_temp.py`) compute on a light copy and keep
+  the result in memory only; a lazily opened store is loaded first. A DE is listed first by `results.list`
+  (`temporary: true`); a score's values come back to the page and color plots as a temporary column. Run before
+  Python is ready queues (`Starting Python…`); a second click cancels; Python failing drops it (`Needs Python · it
+  didn't start`, Retry).
+- One analysis at a time. While it runs: its strip in Analyze (`Running · 1:23`, `Close`) and the job chip in the top
+  bar. `Close` asks `Close this analysis?` (focus moves into it and back to the button that opened it); `Close and restart` discards Python and starts it again (the store reopens
+  in the background, the plots stay), toast `Stopped · <name>`. Finished DE tables are held by Python, so a restart
+  loses them (the dialog's muted line says so).
+- A store over the reader's cell cap opens in Python first, staged as what it is: `format: "zarr"` and its `.zarr`
+  name, read in place (never downloaded, whatever its address ends in), then `dataset.view`.
+- An `.h5ad` by address: its size from one HEAD request (no cookies, no referrer); over 1 GB `Too large for the viewer
+  · <size> · limit 1 GB`; else `Open this dataset?` (name, size, `From <host>`), then today's flow (Boot screen,
+  Python reads it). The cap holds on the bytes the download receives, whatever the HEAD said or if it said nothing:
+  past 1 GB the worker stops it (`Too large for the viewer · over 1 GB · limit 1 GB`).
+- Refusals and failures by address (blocked, unsupported, not AnnData, can't reach, `Not opened`) show on a plain
+  page: what happened, then muted why, and `Retry` when it can help. No Boot screen (Python's own failure to start
+  keeps it). If the first plot's read fails, the loading line gives way to the plot's error.
+- The fetch guard (`src/lib/viewer/fetchGuard.ts`, under the worker's fetch, installed before Pyodide loads), keyed
+  on the dataset's host, not its path: every request to that host (sclab's FetchStore through pyfetch, the `.h5ad`
+  download) follows no redirect (a redirect to a private host would get past the address check), sends no cookies
+  and no referrer, and is capped per response: 256 MB for a Zarr (the reader's 64 MB per request × 4: Python reads
+  whole chunks), 1 GB for the `.h5ad`. Only the dataset's own requests go out: a Zarr's keys under its address (no
+  query of their own, no encoded dot segment or backslash, and its parsed path still under the address) and an
+  `.h5ad`'s one address; anything else on that host is refused before it is asked (a
+  bucket listing, `?list-type=2`, which FetchStore makes for a store without consolidated metadata; another path).
+  The worker's own hosts (the page's, Pyodide's: the dev server's fixtures) are guarded on the address's path only,
+  and no listing there. A Zarr's metadata is the reader's: the root document the JavaScript reader fetched and
+  validated (`zarr.json`, or `.zmetadata` for v2, consolidated; kept as the reader reads it, `captureMeta`) is sent
+  with the stage, and Python's metadata requests (the root document, an array's `zarr.json`, `.zarray`, `.zattrs`,
+  `.zgroup`) are answered from it (a key it doesn't list: 404), never from the host again. A store without it is
+  refused at the stage (`No consolidated metadata · the viewer reads consolidated stores only`), as is one with an
+  array whose decoded chunk (a shard's inner chunk; shape × item size: variable-length strings 8 bytes an element,
+  fixed-width unicode 4 per character, a v3 type's `length_bytes`, a v2 structured dtype its fields' sum; a data type
+  it doesn't size is refused too) is over the reader's 64 MB (`Can't read in the browser · X: chunks of 400 MB decoded ·
+  limit 64 MB`). Registered by `dataset.stage` for a source sent with `viewer`; other hosts pass as they are. What
+  remains: the reader refuses one array and keeps the rest, the stage refuses the whole store; a codec's own output
+  (a compressed frame that claims more than its chunk) is the codec's to refuse in Python, as in the app; Python's
+  memory over a whole read is bounded by Analyze's cap and the wasm heap, not per request.
+- Analyze's memory cap: an analysis is off (`Too large to analyze in the browser`; SPEC §3.3 adds `· Open in sclab`,
+  which waits for that button) and the estimate line says the same, when Python's
+  memory for it would pass 1.5 GB: the matrices it loads (sclab's `bytes_to_load`, the summary's `load_bytes`: X and
+  the layers of a lazily opened store) plus the working copy (DE: 1,000 genes dense at float64 per block; score: at
+  float32). Before Python has opened the store a dense X counts at float32 and a sparse one isn't known: the queued
+  run checks again once it is. The wasm heap is 4 GB; replies above the 2 GB mark go to JavaScript through MEMFS
+  files (`worker.ts`, the Pyodide Py→JS issue), so a score's values cross safely.
+- No cross-origin isolation (SPEC §3.1): `npm run build:viewer` (`SCLAB_VIEWER_TIER=1`), `deploy-pages.mjs --viewer`
+  for a `viewer.json` with `by_address`, and `npm run dev:viewer` leave out `coi-serviceworker` (it would install
+  and reload) and the isolation headers; the deploy refuses a build that still has it. Python runs without
+  SharedArrayBuffer (`canInterrupt` false): no Cancel, only Close and restart. Nothing else in the tier needs it. The
+  Boot screen (an `.h5ad`) lists no service worker phase: three phases, `of 3`.
+- The tier page sends no Referer (`<meta name="referrer" content="no-referrer">`, added by the tier build; the deploy
+  refuses a build without it). `npm run build:viewer` is runnable as it is: `dist/` gets a `viewer.json` with
+  `by_address` (`SCLAB_VIEWER_JSON`, else `scripts/dev-viewer.json`: no listed datasets, no embedding sites, no
+  `sclab_site_url`) and a `_headers` with `frame-ancestors 'self'` plus its `embed_allow`. The deploy
+  (`deploy-pages.mjs --viewer <dir>`) puts its own over these: its checked `viewer.json`, the data files it lists
+  (sha256-checked), `_headers` from its `embed_allow`, the live URL (`VITE_SCLAB_LIVE_URL`), and its own branch.
+- Signed addresses (SPEC §3.12, `src/lib/viewer/signed.ts`): a query with `X-Amz-Signature`, `X-Amz-Credential`,
+  `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, `GoogleAccessId`, `sig`, `se`, `sp`, `Signature`,
+  `Expires`, `Key-Pair-Id`, `Policy`, `token` or `access_token` (case ignored) is signed. It opens normally; other
+  parameters (`?download=1`) pass through. A Zarr's query is kept apart: the reader and the fetch guard add it to each
+  request, and Python is only given the store's address without it, so History, the Code script and Python's errors
+  never carry it; an `.h5ad` is downloaded at its address in the worker and Python reads the staged file, its load
+  line from the address without its query. Copy link (`Can't link · signed address`) is off (`aria-disabled`, still
+  focusable) and no link is built; About shows the address without its query and the muted tag `signed`; the bug
+  report cuts any signed address's query and the signature values. The page's own address bar keeps it as pasted
+  (`#src=<address>` written as is: the `&`-parts after it that aren't the viewer's own names belong to it). Given in
+  the query (`?src=`), it is moved into the fragment (`history.replaceState`) before anything is read, so it is never
+  sent again (the first request for the page did carry it: the host's access log); the full-view link drops the
+  query of a signed page. A Zarr with a query is staged at the address registered for it (the store's address, on
+  the dev server its fixture), its query added by the guard.
+- Results: `No stored results in this dataset` and `Analyze runs a temporary DE or gene list score` when there are
+  none; temporary results first in their own group, `Temporary · <n>`: the DEs, then the gene list scores (a row
+  `Gene list score · 5 of 6 genes`; choosing it brings its plot tab to the front). Entry points: the plot tabs' + menu has `DE`
+  and `Gene list score` (with the tag), `DE vs rest` shows beside the selection chip once cells are selected; each
+  opens Analyze with its form. A score's plot tab comes to the front.
+- Dev: `npm run dev:viewer` serves `scripts/dev-viewer.json` as `/viewer.json` and the fixtures
+  (`scripts/gen-zarr-fixtures.py`, `SCLAB_FIXTURES`) at `/@fixtures/`, which `https://data.example.org/` stands for
+  (the reader's requests and Python's, the `.h5ad` download included).
+- Open: the HEAD with `redirect: "error"` refuses file hosts that redirect (signed CDN links, release downloads);
+  `Embed this view` and `Open in sclab ↗` aren't built yet (their signed-address states are worded).
+
 ## Words
 
 Verbatim from the spec: "About", "About this dataset", "Copy citation", "Citation copied", "Data", "Figures",
@@ -161,3 +275,6 @@ Invented (house style): "Code", "Theme", "Dataset" (the switcher), "Collapse pan
 "Reading dataset", "No dataset named <id>", "Can't open <title> · <detail>", "Can't copy · clipboard blocked",
 "Can't read viewer.json · <detail>", "Can't run inside another page", "Can't be embedded on this site", "2,700 × 1,000"
 (cells × genes). A figure opened from Figures toasts its label.
+
+The viewer tier, verbatim from SPEC §3.1, §3.3, §3.4, §3.10 (`VIEWER_TEXT` in `src/lib/viewer/text.ts`; the list is in
+wording.md, "The viewer tier"). Invented: "Not opened" (Open this dataset? canceled).

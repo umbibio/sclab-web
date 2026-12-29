@@ -6,7 +6,10 @@
 // reason). With URL=1 the stores are also served over HTTP from this process and opened by URL
 // (sclab's FetchStore: needs JSPI in this node), with the addresses `?open=` passes on (url-args.md): a .zarr/ with its
 // trailing slash, a Zarr v2 store with consolidated metadata (.zmetadata), and stores at addresses without .zarr
-// (datasets/atlas-v2, datasets/old-v2: read with sclab dev103's format="zarr", as the worker passes it).
+// (datasets/atlas-v2, datasets/old-v2: read with sclab dev103's format="zarr", as the worker passes it). With URL=1
+// the viewer tier's fetch guard (src/lib/viewer/fetchGuard.ts) is under this process's fetch, as the worker installs
+// it under its own before Pyodide loads: Python's reads of a guarded address follow no redirect (one to a private host
+// is refused), have a byte cap per response, and get a signed store's query added (Python never holds it).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
 //   URL=1 node scripts/smoke-zarr.mjs      # plus the same over http://127.0.0.1
@@ -26,6 +29,17 @@ const assert = (ok, what) => {
   if (!ok) throw new Error(`FAILED: ${what}`);
   console.log(`ok · ${what}`);
 };
+
+// the viewer tier's fetch guard, installed before Pyodide loads (pyodide.http keeps the fetch it finds), as worker.ts
+let guards = [];
+let G = null;
+if (process.env.URL === '1') {
+  const { build } = await import('vite');
+  const gout = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-guard-'));
+  await build({ configFile: false, root, logLevel: 'warn', publicDir: false, build: { outDir: gout, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/viewer/fetchGuard.ts'), formats: ['es'], fileName: 'guard' } } });
+  G = await import(pathToFileURL(join(gout, 'guard.js')).href);
+  G.installGuard(globalThis, () => guards);
+}
 
 const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
 const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
@@ -366,8 +380,34 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     mkdirSync(join(out, to), { recursive: true });
     copy(`/data/${from}`, join(out, to));
   }
+  // a store without consolidated metadata (FetchStore lists it): its zarr.json without consolidated_metadata
+  mkdirSync(join(out, 'uncons'));
+  copy('/data/synth.zarr', join(out, 'uncons'));
+  const rootDoc = JSON.parse(readFileSync(join(out, 'uncons', 'zarr.json'), 'utf8'));
+  delete rootDoc.consolidated_metadata;
+  writeFileSync(join(out, 'uncons', 'zarr.json'), JSON.stringify(rootDoc));
+  let listed = 0;
   const server = createServer((req, res) => {
-    const file = join(out, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    const u = new URL(req.url, 'http://x');
+    // a bucket listing (S3 ListObjectsV2) that redirects to a private host
+    if (u.searchParams.has('list-type')) {
+      listed++;
+      res.writeHead(302, { Location: `http://127.0.0.1:${server.address().port}/private` }).end();
+      return;
+    }
+    // a host that redirects to a private one (this machine); a store that needs a signature on every request
+    if (u.pathname.startsWith('/redir')) {
+      res.writeHead(302, { Location: `http://127.0.0.1:${server.address().port}/synth.zarr${u.pathname.slice('/redir'.length)}` }).end();
+      return;
+    }
+    if (u.pathname.startsWith('/signed')) {
+      if (u.searchParams.get('sig') !== 'abcd1234') {
+        res.writeHead(403).end('no signature');
+        return;
+      }
+      u.pathname = `/synth.zarr${u.pathname.slice('/signed'.length)}`;
+    }
+    const file = join(out, decodeURIComponent(u.pathname));
     let st;
     try {
       st = statSync(file);
@@ -447,6 +487,74 @@ zarr.consolidate_metadata("/data/v2.zarr", zarr_format=2)
     const am = await call('merge.add_input', { key: 'm1', path: `${host}/datasets/atlas-v2`, format: 'zarr' });
     assert(am.n_obs === 4000 && am.n_vars === 600, 'URL: no .zarr: a merge input from its source');
     await call('merge.release', {});
+    // the viewer tier (viewer_temp.py): a store by address, opened view only as the tier's Python opens it (stage with
+    // format "zarr", inspect, view), then a temporary DE (loads it first) and a gene list score (values as buffers)
+    const ts = await call('dataset.view', { path: `${host}/datasets/atlas-v2`, name: 'atlas-v2', workflow: 'standard', replace: true, format: 'zarr' });
+    assert(ts.lazy === true, 'tier: view only');
+    // opened without layer roles, X is the raw counts here: the default layer is X and wilcoxon refuses it
+    const raw = await call('viewer.temp_de', { name: 'x', indices: [0, 1, 2] }).catch((e) => e.message);
+    assert(/looks like raw counts/.test(raw), 'tier: raw counts refused by sclab, the reason passed on');
+    const td = await call('viewer.temp_de', { name: 'DE · selection vs rest', layer: 'lognorm', indices: Array.from({ length: 400 }, (_, i) => i) });
+    assert(td.key.startsWith('temporary:') && td.n_cells === 400, 'tier: temp DE on a lazily opened store');
+    assert((await call('dataset.summary')).lazy === false, 'tier: the store loaded first');
+    const tl = await call('results.list');
+    assert(tl[0].key === td.key && tl[0].temporary === true && tl[0].groups[0] === 'Selection_vs_rest', 'tier: listed first, temporary');
+    const tt = await call('result.table', { key: td.key, group: 'Selection_vs_rest', limit: 5 });
+    assert(tt.rows.length === 5, 'tier: its table');
+    await call('result.dotplot', { key: td.key, groupby: 'leiden' }).then(() => buffers()).catch(() => buffers());
+    const sc = await call('viewer.temp_score', { genes: [gene, 'ENSG00008', 'NOPE1'], name: 'Score 1', layer: 'lognorm' });
+    const sb = buffers();
+    assert(sb.values instanceof Float32Array && sb.values.length === 4000 && sc.n === 4000 && sc.missing[0] === 'NOPE1', 'tier: score values as a float32 buffer');
+    await call('viewer.temp_discard', { key: td.key });
+    assert(!(await call('results.list')).some((r) => r.key === td.key), 'tier: discarded');
+    lap('viewer tier: temp DE and score');
+    // the fetch guard on Python's reads (security review 2026-12-28)
+    const redirAddr = `${host}/redir`;
+    const followed = await call('dataset.inspect', { path: redirAddr, format: 'zarr' });
+    assert(followed.n_obs === 4000, 'guard: unguarded, Python follows a redirect to a private host (the premise)');
+    // the root metadata as the reader validated it (the worker is given it with the stage; fetchGuard.ts)
+    const META = { format: 3, root: readFileSync(join(out, 'synth.zarr', 'zarr.json'), 'utf8') };
+    // what Python reads of a store beyond its metadata (the metadata comes from the reader's copy)
+    const readAll = (path) =>
+      call('dataset.inspect', { path, format: 'zarr' })
+        .then(() => call('dataset.view', { path, name: 'g.zarr', workflow: 'standard', replace: true, format: 'zarr' }))
+        .then(() => call('plot.color', { gene, layer: 'lognorm' }))
+        .then(() => null, (e) => e.message);
+    guards = [G.guardOf(redirAddr, { meta: META })];
+    const refused = await readAll(redirAddr);
+    assert(refused !== null, `guard: guarded, the redirect is refused on the Python path (${refused?.split('\n')[0]})`);
+    guards = [G.guardOf(`${host}/synth.zarr`, { maxBytes: 100, meta: META })];
+    const capped = await readAll(`${host}/synth.zarr`);
+    assert(capped !== null, `guard: a response over the cap is refused (${capped?.split('\n')[0]})`);
+    // M1: a store without consolidated metadata, whose listing redirects to a private host
+    guards = [];
+    listed = 0;
+    await call('dataset.inspect', { path: `${host}/uncons`, format: 'zarr' }).catch(() => null);
+    assert(listed > 0, `guard: unguarded, Python lists a store without consolidated metadata (the premise: ${listed} listings)`);
+    listed = 0;
+    let unconsStage = '';
+    try {
+      G.stageGuard(`${host}/uncons`, true, { query: '', meta: { format: 3, root: JSON.stringify(rootDoc) } });
+    } catch (e) {
+      unconsStage = e.message;
+    }
+    assert(/No consolidated metadata/.test(unconsStage), `guard: the worker refuses to stage it (${unconsStage})`);
+    guards = [G.guardOf(`${host}/uncons`)];
+    const unconsPy = await call('dataset.inspect', { path: `${host}/uncons`, format: 'zarr' }).then(() => null, (e) => e.message);
+    assert(unconsPy !== null && listed === 0, `guard: guarded, its listing is refused before it is asked (${unconsPy?.split('\n')[0]})`);
+    guards = [];
+    const unsigned = await call('dataset.inspect', { path: `${host}/signed`, format: 'zarr' }).then(() => null, (e) => e.message);
+    assert(unsigned !== null, 'guard: the signed store refuses a request without its signature (the premise)');
+    guards = [G.stageGuard(`${host}/signed`, true, { query: 'sig=abcd1234', meta: META })];
+    const si = await call('dataset.inspect', { path: `${host}/signed`, format: 'zarr' });
+    assert(si.n_obs === 4000, 'guard: a signed store read by Python from the reader’s metadata, the signature added by the guard');
+    const sgv = await call('dataset.view', { path: `${host}/signed`, name: 'signed.zarr', workflow: 'standard', replace: true, format: 'zarr' });
+    assert(sgv.lazy === true && !JSON.stringify(sgv).includes('abcd1234'), 'guard: opened view only, no signature in the summary');
+    const sgc = await call('plot.color', { gene, layer: 'lognorm' }).then(() => true, (e) => e.message);
+    assert(sgc === true, `guard: its data read through the guard (${sgc})`);
+    assert(!(await call('session.code', {})).code.includes('abcd1234'), 'guard: the script (History’s load line) has no signature');
+    guards = [];
+    lap('viewer tier: the fetch guard on Python’s reads');
   } catch (e) {
     console.log(e.message, e.tb ?? '');
     throw e;

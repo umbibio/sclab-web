@@ -6,6 +6,22 @@
 // data's download address (code_url, else the address it was loaded from). View only throughout (ui.viewOnly).
 import { datasetFileName, datasetUrl, doiUrl, figureFragment, type ViewerDataset, type ViewerFigure } from './config';
 import { viewerMode } from './mode';
+import { chooseSrc, H5AD_MAX_BYTES, headSize, signedSearchSrc, srcOf, type SrcChoice } from './source';
+import { addQuery, redactSigned } from './signed';
+import { captureMeta, type ZarrMeta } from './fetchGuard';
+import type { DatasetSource } from '../backend/protocol';
+import { JsReader } from './jsReader';
+import { LazyBackend } from './lazyBackend';
+import { python } from './python.svelte';
+import { openDataset, type Failure } from '../../embed/session';
+import { EMBED_TEXT } from '../../embed/text';
+import { devFetch, DEV_FIXTURE_HOST } from '../../embed/devFixtures';
+import type { FetchLike } from '../../../packages/anndata-zarr/src/index';
+import { plotDrawn } from '../plot/firstDraw';
+import { URL_ARGS_TEXT } from '../urlArgs';
+import { fmtSize } from '../nb';
+import { geneLabels } from '../state/geneLabels.svelte';
+import type { DatasetSummary } from '../backend/protocol';
 import { baseName } from '../download';
 import { code } from '../state/code.svelte';
 import { dataset } from '../state/dataset.svelte';
@@ -37,7 +53,8 @@ export function appBase(): string {
 
 const firstLine = (e: unknown) => {
   const info = toErrorInfo(e);
-  return info.message.split('\n')[0] || info.type;
+  // a signed address never shows its query (SPEC §3.12)
+  return redactSigned(info.message.split('\n')[0] || info.type);
 };
 
 /** The name the app gives a dataset (the switcher's, a view link's `d.n`). */
@@ -57,6 +74,22 @@ class Viewer {
   controlsOpen = $state(false);
   /** the open dataset's fingerprint (view links), once known */
   fp = $state('');
+  /** the viewer tier: the dataset by address (`#src=`), once chosen */
+  src = $state.raw<Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }> | null>(null);
+  /** a Zarr by address: the root metadata the reader read and validated (Python is shown this, fetchGuard.ts) */
+  private meta: ZarrMeta | null = null;
+  /** a Zarr by address: the layout shows from the first paint (the plots read in JavaScript, Python later) */
+  firstPaint = $state(false);
+  /** the first plot has drawn (the plot area's loading line goes) */
+  drawn = $state(false);
+  /** the loading line has shown 5 s: "Still loading" */
+  slow = $state(false);
+  /** an .h5ad by address: "Open this dataset?" (its size, or the cap's refusal) */
+  ask = $state<{ name: string; host: string; url: string; size: string; refused: string } | null>(null);
+  /** a failure that Retry can't fix (blocked, unsupported, too large) */
+  final = $state(false);
+  /** an .h5ad by address: its size is being asked (before "Open this dataset?") */
+  checking = $state(false);
 
   get datasets(): ViewerDataset[] {
     return viewerMode.config?.datasets ?? [];
@@ -88,6 +121,19 @@ class Viewer {
   /** Startup: the dataset chosen, the view link read (it applies once the dataset is open), Python started, then the
    *  dataset opened. */
   async start(loc: Pick<Location, 'search' | 'hash'> = location): Promise<void> {
+    if (viewerMode.byAddress) {
+      // a signed address in the query: into the fragment before anything is read (SPEC §3.12)
+      const moved = signedSearchSrc(loc.hash, loc.search);
+      if (moved) {
+        if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(history.state, '', `${location.pathname}${moved.search}${moved.hash}`);
+        loc = moved;
+      }
+      const c = chooseSrc(srcOf(loc.hash, loc.search), viewerMode.config?.blocked_hosts ?? []);
+      if (c.kind !== 'none') return this.startSrc(c);
+      // no address: the configuration's datasets, Python as today
+      this.lazy()?.usePython();
+      if (!this.datasets.length) return this.fail(EMBED_TEXT.noSrc.join(' · '), true);
+    }
     this.select(this.pick(loc));
     viewLinks.start();
     tips.suppressed = true; // no first-visit tips in the viewer or embed
@@ -100,20 +146,23 @@ class Viewer {
     await this.open();
   }
 
-  /** Read the dataset (stage by its address, no size check), then show it. */
+  /** Read the dataset (stage by its address, no size check), then show it. The tier's address in Python (an .h5ad, a
+   *  store over the reader's cell cap): staged as what it is (a Zarr with format "zarr" and its name, never downloaded),
+   *  guarded in the worker (pySource), and written for the Code script without a signature. */
   async open(): Promise<boolean> {
     const d = this.ds;
     if (!d || this.phase === 'loading') return false;
     this.phase = 'loading';
     this.error = null;
-    const url = datasetUrl(d, appBase());
+    const c = this.src;
+    const url = c ? c.url : datasetUrl(d, appBase());
     try {
       await runtime.whenReady();
-      await dataset.prepare({ kind: 'url', url, name: datasetFileName(d) });
+      await dataset.prepare(c ? pySource(c, this.meta) : { kind: 'url', url, name: datasetFileName(d) });
       const p = dataset.pending;
       if (!p) throw new Error('nothing staged');
       if (p.info.format === 'zarr') await dataset.openView(workflows.ref);
-      else await dataset.openPending(null, workflows.ref, undefined, { source: d.code_url ?? url, max_barcodes: null });
+      else await dataset.openPending(null, workflows.ref, undefined, { source: c ? c.shown : (d.code_url ?? url), max_barcodes: null });
       code.reset();
       results.reset();
       tables.reset();
@@ -126,6 +175,9 @@ class Viewer {
       ui.setViewOnly(true);
       ui.section = 'analyze';
       ui.screen = 'workspace';
+      // the tier's address: About's cells × genes, now known
+      const sum = dataset.summary;
+      if (c && sum) this.select(srcDataset(c, sum.n_obs, sum.n_vars));
       this.phase = 'ready';
     } catch (e) {
       dataset.pending = null;
@@ -140,6 +192,159 @@ class Viewer {
     const rec = datasets.current;
     if (p && rec && !sameName(rec.name, p.name)) void viewLinks.applyPending(true);
     return true;
+  }
+
+  /** The tier's backend (backend/index.ts makes one when viewer.json says by_address). */
+  lazy(): LazyBackend | null {
+    return runtime.backend instanceof LazyBackend ? runtime.backend : null;
+  }
+
+  private fail(text: string, final: boolean) {
+    this.error = text;
+    this.final = final;
+    this.firstPaint = false;
+    this.phase = 'failed';
+  }
+
+  /** The tier's dataset by address (SPEC §3.1): checked (source.ts), then a Zarr opens in JavaScript at once, an
+   *  .h5ad is asked first. */
+  private async startSrc(c: SrcChoice): Promise<void> {
+    viewLinks.start();
+    tips.suppressed = true;
+    ui.setViewOnly(true);
+    if (c.kind === 'refused') return this.fail(c.text, true);
+    if (c.kind === 'none') return;
+    this.src = c;
+    // the address as given (Copy link's `src`, unless signed); Python may stage it at its address for Python
+    viewerMode.setSrc(c.kind === 'zarr' ? addQuery(c.url, c.query) : c.url, { signed: c.signed, stage: [pyAddress(c.url)] });
+    this.select(srcDataset(c, 0, 0));
+    if (c.kind === 'h5ad') return this.askH5ad(c);
+    return this.openZarr(c);
+  }
+
+  /** A Zarr by address: the embed's reader opens it (checks 2-5), the layout shows, the plots draw in JavaScript;
+   *  Python starts later (python.svelte.ts). A store over the reader's cell cap: Python reads it (today's flow). */
+  private async openZarr(c: Extract<SrcChoice, { kind: 'zarr' }>): Promise<void> {
+    const b = this.lazy();
+    if (!b) return this.fail(VIEWER_TEXT.unsupported, true);
+    this.phase = 'loading';
+    this.error = null;
+    this.final = false;
+    this.firstPaint = true;
+    this.drawn = false;
+    this.slow = false;
+    // the first plot drew, or its read failed (the plot shows its error): the loading line goes
+    const offs = [plotDrawn.on(() => settle()), plotDrawn.onFail(() => settle())];
+    const off = () => offs.forEach((f) => f());
+    const settle = () => {
+      this.drawn = true;
+      off();
+    };
+    const slowT = setTimeout(() => (this.slow = !this.drawn), 5000);
+    // the root metadata the reader validates is kept: Python is shown it, never the host's again (fetchGuard.ts)
+    const kept = captureMeta(queryFetch(c.query) ?? ((u, i) => fetch(u, i)), c.url);
+    this.meta = null;
+    const r = await openDataset(c.url, c.host, { blocked: viewerMode.config?.blocked_hosts ?? [], fetch: kept.fetch });
+    this.meta = kept.meta();
+    if (!r.ok) {
+      clearTimeout(slowT);
+      off();
+      if (r.fail.code === 'too-large') {
+        // any size: Python reads it lazily, as today's viewer opens a Zarr
+        this.firstPaint = false;
+        b.usePython();
+        this.phase = 'boot';
+        return this.bootAndOpen();
+      }
+      const t = failText(r.fail);
+      return this.fail(t.text, t.final);
+    }
+    const js = new JsReader(r.ds, c.url, c.name);
+    b.useZarr(js, pyAddress, { query: c.query, meta: this.meta });
+    if (python.lazy !== b) {
+      python.attach(b);
+      python.onReady(() => this.pythonArrived());
+    }
+    this.select(srcDataset(c, js.s.nObs, js.s.nVars));
+    try {
+      await runtime.boot(); // at once: nothing to start
+      await dataset.prepare(pySource(c, this.meta));
+      await dataset.openView(workflows.ref);
+      code.reset();
+      results.reset();
+      tables.reset();
+      plots.reset();
+      plotData.reset();
+      await datasets.opened(null);
+      await views.load();
+      dataset.pending = null;
+      ui.setViewOnly(true);
+      ui.section = 'analyze';
+      ui.screen = 'workspace';
+      this.phase = 'ready';
+    } catch (e) {
+      clearTimeout(slowT);
+      off();
+      dataset.pending = null;
+      dataset.error = null;
+      return this.fail(VIEWER_TEXT.cantOpen(c.name, firstLine(e)), false);
+    }
+    // stored results: Python's (listed when it is ready; nothing waits for them here)
+    void results.reload();
+    this.fp = await datasetFingerprint(datasets.current).catch(() => '');
+    const p = viewLinks.pending;
+    const rec = datasets.current;
+    if (p && rec && !sameName(rec.name, p.name)) void viewLinks.applyPending(true);
+  }
+
+  /** Python opened the store: what only it reads fills in (History, labels, layers, results, dataset info), the
+   *  reader's columns and embeddings stay, and nothing drawn is read again (plotData.carry). */
+  pythonArrived() {
+    const b = this.lazy();
+    const js = dataset.summary;
+    const py = b?.state.summary;
+    if (!b || !js || !py || !b.js) return;
+    dataset.summary = mergeSummary(js, py);
+    void results.reload();
+    void geneLabels.refresh(true);
+  }
+
+  /** An .h5ad by address: its size first (over the cap: refused), then "Open this dataset?". */
+  private async askH5ad(c: Extract<SrcChoice, { kind: 'h5ad' }>): Promise<void> {
+    this.phase = 'boot';
+    this.checking = true;
+    const h = await headSize(c.url, devFetch()).finally(() => (this.checking = false));
+    if (!h.ok) return this.fail(URL_ARGS_TEXT.cantReach(c.host, h.detail), false);
+    const refused = h.bytes > H5AD_MAX_BYTES ? VIEWER_TEXT.tooLargeFile(fmtSize(h.bytes), fmtSize(H5AD_MAX_BYTES)) : '';
+    this.ask = { name: `${c.name}.h5ad`, host: c.host, url: c.shown, size: h.bytes > 0 ? fmtSize(h.bytes) : URL_ARGS_TEXT.sizeUnknown, refused };
+  }
+
+  /** "Open this dataset?" answered: Open boots Python and reads it (today's flow); Cancel leaves the page empty. */
+  async answer(open: boolean): Promise<void> {
+    const a = this.ask;
+    this.ask = null;
+    if (!a) return;
+    if (!open || a.refused) return this.fail(a.refused || VIEWER_TEXT.notOpened, !!a.refused);
+    this.lazy()?.usePython();
+    return this.bootAndOpen();
+  }
+
+  private async bootAndOpen(): Promise<void> {
+    try {
+      await runtime.boot();
+    } catch {
+      await runtime.whenReady();
+    }
+    await this.open();
+  }
+
+  /** Retry on the failure screen: the address again (a Zarr's checks start over), else the dataset. */
+  retry(): Promise<unknown> {
+    const c = this.src;
+    const mode = this.lazy()?.mode;
+    if (c?.kind === 'zarr' && mode !== 'python') return this.openZarr(c);
+    if (c?.kind === 'h5ad' && mode !== 'python') return this.askH5ad(c);
+    return this.open();
   }
 
   /** The switcher: another dataset is its own page (`?dataset=<id>`). */
@@ -192,3 +397,80 @@ class Viewer {
 }
 
 export const viewer = new Viewer();
+
+/** The tier's dataset as the viewer shows one: its name and address (About shows these until Python fills in). */
+function srcDataset(c: Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }>, cells: number, genes: number): ViewerDataset {
+  return {
+    id: 'src',
+    title: c.name,
+    description_md: '',
+    cells,
+    genes,
+    url: c.shown,
+    citation: { short: '', full: '', doi: '' },
+    data_links: [],
+    figures: [],
+  };
+}
+
+/** What Python reads the store from: the address; on the dev server, the fixture the address stands for (the
+ *  worker's fetch too: an .h5ad's download). */
+export function pyAddress(url: string): string {
+  if (import.meta.env.DEV && url.startsWith(DEV_FIXTURE_HOST) && typeof location !== 'undefined') return `${location.origin}/@fixtures/${url.slice(DEV_FIXTURE_HOST.length)}`;
+  return url;
+}
+
+/** The tier's address as Python stages it: a Zarr with format "zarr" and its `.zarr` name, read in place (never a
+ *  download), its query added by the worker's guard to each request; an .h5ad downloaded under the viewer's cap. Both
+ *  guarded (viewer/fetchGuard.ts: no redirect, no cookies or referrer, bytes capped). */
+export function pySource(c: Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }>, meta: ZarrMeta | null = null): DatasetSource {
+  if (c.kind === 'zarr') return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.zarr`, format: 'zarr', viewer: { query: c.query, meta } };
+  return { kind: 'url', url: pyAddress(c.url), name: `${c.name}.h5ad`, viewer: { maxBytes: H5AD_MAX_BYTES } };
+}
+
+/** The reader's fetch: a store's query (a signature, `?download=1`) added to each request; the dev fixtures mapped. */
+function queryFetch(query: string): FetchLike | undefined {
+  const dev = devFetch();
+  if (!query) return dev;
+  const f: FetchLike = dev ?? ((u, i) => fetch(u, i));
+  return (u, i) => f(addQuery(u, query), i);
+}
+
+/** The reader's summary with what only Python knows (History, layers, var columns, labels, uns keys); the reader's
+ *  columns (Python's details on each) and embeddings stay. Keeps the reader's data id: nothing is read again. */
+export function mergeSummary(js: DatasetSummary, py: DatasetSummary): DatasetSummary {
+  const byName = new Map(py.obs.map((c) => [c.name, c]));
+  const next: DatasetSummary = {
+    ...py,
+    name: js.name,
+    n_obs: js.n_obs,
+    n_vars: js.n_vars,
+    obs: js.obs.map((c) => ({ ...c, ...(byName.get(c.name) ?? {}) })),
+    obsm: js.obsm,
+    lazy: true,
+  };
+  plotData.carry(js, next);
+  return next;
+}
+
+/** An embed failure (checks 2-4) in the viewer's words: whether Retry can help. */
+function failText(f: Failure): { text: string; final: boolean } {
+  const E = EMBED_TEXT;
+  switch (f.code) {
+    case 'unreachable':
+      return { text: URL_ARGS_TEXT.cantReach(f.host, E.unreachable), final: false };
+    case 'timeout':
+      return { text: URL_ARGS_TEXT.cantReach(f.host, E.timeout(8)), final: false };
+    case 'http':
+      return { text: URL_ARGS_TEXT.cantReach(f.host, E.http(f.status ?? 0)), final: false };
+    case 'blocked':
+      return { text: VIEWER_TEXT.blockedHost(f.host), final: true };
+    case 'not-anndata':
+      return { text: E.notAnnData.join(' · '), final: true };
+    case 'not-zarr':
+      // no Zarr at the address (a .csv, a page): neither Zarr nor .h5ad (SPEC §3.1)
+      return { text: f.consolidated === false ? URL_ARGS_TEXT.noConsolidated : VIEWER_TEXT.unsupported, final: true };
+    default:
+      return { text: VIEWER_TEXT.unsupported, final: true };
+  }
+}

@@ -8,6 +8,11 @@
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
      mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead). -->
 <script lang="ts">
+  import { needsPython, python } from '../../viewer/python.svelte';
+  import { analyze } from '../../viewer/analyze.svelte';
+  import { viewerMode } from '../../viewer/mode';
+  import { VIEWER_TEXT } from '../../viewer/text';
+  import { selection } from '../../state/selection.svelte';
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -193,7 +198,8 @@
   let addOpen = $state(false);
   let addBtn = $state<HTMLButtonElement>();
   let addPlace = $state('');
-  const ADD_W = 200;
+  /** the menu's width: the viewer tier's analyses with their tag need more */
+  const ADD_W = viewerMode.byAddress ? 240 : 200;
   /** Fixed position from the + button, kept 8 px inside the viewport (the strip scrolls sideways and the frame is
    *  overflow hidden, so a menu placed in the flow got cut off): right edge on the button's, below it, or above when
    *  there's no room below. */
@@ -207,6 +213,7 @@
   async function toggleAdd() {
     addOpen = !addOpen;
     if (!addOpen) return;
+    python.hint(); // the viewer tier: opening the + menu starts Python (SPEC §3.10); elsewhere nothing
     measureAdd();
     await tick();
     document.querySelector<HTMLButtonElement>('[data-ptab-menu] [role="menuitem"]')?.focus();
@@ -224,6 +231,13 @@
     closeAdd(false);
     plots.addGenePlot();
   }
+  /** the viewer tier's + menu: a temporary analysis (SPEC §3.3), Analyze opens with its form */
+  function addAnalysis(form: 'de' | 'score') {
+    closeAdd(false);
+    analyze.openFor(form);
+  }
+  const tier = viewerMode.byAddress;
+  const selCount = $derived(selection.current?.count ?? 0);
   function docDown(e: PointerEvent) {
     if (addOpen && !(e.target as Element | null)?.closest?.('[data-ptab-add],[data-ptab-menu]')) closeAdd(false);
   }
@@ -272,14 +286,25 @@
 <svelte:window onkeydowncapture={winKey} onresize={() => addOpen && closeAdd(false)} />
 
 {#if addOpen}
-  <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style={addPlace} use:portal>
+  <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style="{addPlace}width:{ADD_W}px;" use:portal>
     <button type="button" data-sc="row" role="menuitem" class="additem" onclick={addGenePlot}><Icon name="chart-column" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" />Gene plot</button>
+    {#if tier}
+      <button type="button" data-sc="row" role="menuitem" class="additem" data-add-analysis="de" title={VIEWER_TEXT.temporaryTip} onclick={() => addAnalysis('de')}
+        ><Icon name="play" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" /><span class="grow">{VIEWER_TEXT.de}</span><span class="ttag">{VIEWER_TEXT.temporary}</span></button
+      >
+      <button type="button" data-sc="row" role="menuitem" class="additem" data-add-analysis="score" title={VIEWER_TEXT.temporaryTip} onclick={() => addAnalysis('score')}
+        ><Icon name="play" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" /><span class="grow">{VIEWER_TEXT.score}</span><span class="ttag">{VIEWER_TEXT.temporary}</span></button
+      >
+    {/if}
   </div>
 {/if}
 
 <div class="area">
   <div class="selrow" class:short={shortOn} bind:this={selRow}>
     <SelectionChip compact={fit.chipCount} bind:fullW={chipFullW} bind:countW={chipCountW} />
+    {#if tier && selCount > 0}
+      <button type="button" class="btn btn-sm devsrest" data-sc="btn-secondary" data-de-vs-rest use:needsPython onclick={() => analyze.openFor('de', 'selection')}>{VIEWER_TEXT.deVsRest}</button>
+    {/if}
     <p class="pstate" aria-label="Plot state" title={stateText}>
       {#each stateParts as [l, v, mono] (l)}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/each}
     </p>
@@ -482,6 +507,24 @@
     flex-direction: column;
     gap: var(--sc-s-2);
     padding: var(--sc-s-3) var(--sc-s-4) var(--sc-s-4);
+  }
+  /* the viewer tier's DE vs rest beside the selection chip (SPEC §3.3) */
+  .devsrest {
+    flex: 0 0 auto;
+  }
+  .additem .grow {
+    flex: 1 1 auto;
+  }
+  /* Temporary (SPEC §3.2): the dashed tag */
+  .ttag {
+    flex: 0 0 auto;
+    padding: 0 var(--sc-s-1-5);
+    border: 1px dashed var(--sc-line-strong);
+    border-radius: var(--sc-r-sm);
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
   }
   .selrow {
     flex: 0 0 auto;

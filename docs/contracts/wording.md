@@ -98,6 +98,33 @@ The error's type (`FileIncomplete`) is not shown.
 No file type is refused from the address: any https address that isn't an `.h5ad` or `.h5` is checked as a Zarr store
 after Open.
 
+## The viewer tier
+
+sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.5, §3.10, §3.12, verbatim; the texts are `VIEWER_TEXT` in
+`src/lib/viewer/text.ts`.
+
+| When | Text |
+| --- | --- |
+| top bar | `Data from <host>` |
+| a blocked host | `Can't show data from <host> · this host is blocked` |
+| neither Zarr nor `.h5ad` | `Unsupported file type · use Zarr or .h5ad` |
+| an `.h5ad` over the cap | `Too large for the viewer · 2.3 GB · limit 1 GB` |
+| the plot area until the first plot draws | `Loading · <host>`, after 5 s `Still loading · <host> is slow` |
+| Python starting | `Starting Python…` (a queued Run), `Starting Python · 40%` (top bar) |
+| before Python is ready | `Waiting for Python` (About, Code, Results) · the estimate ends `· Python starts first, about 20 s` |
+| Python failed | `Python didn't start` + `Retry` · controls: `Needs Python · it didn't start` |
+| Analyze | `Default` (invented: the Layer field's default, the layer genes are colored from) · `Temporary` (tooltip `Temporary · not saved · gone when this page closes`) · `Results stay in this page · never saved` · `DE` · `Gene list score` · `Compare` · `Selection vs rest` · `Groups` · `Group by` · `Group` · `All groups` · `Reference` · `Rest` · `Method` · `Layer` · `Genes` · `Name` · `Run` |
+| Analyze lines | `Selection · 2,340 cells` · `Paste genes · one per line or comma-separated` · `5 of 6 genes found · not found: CD3X` · `Score 1` · `Under 5 s` · `About 40 s · in the browser` · `· can't be stopped, only closed` |
+| Run is off | `Select cells first` · `Choose a group` · `Paste genes first` · `No genes found in this dataset` · `Too large to analyze in the browser` (SPEC adds `· Open in sclab` once that button exists; the estimate line says it too) · `<name> is running` |
+| after a run | `<name> finished` + `View results` · `Score 1 added · temporary` · `Failed · <first line>` |
+| while it runs | `Running · 1:23` · `Close` · `Can't be stopped in the viewer · Close ends it and restarts Python` · `Plots that need new data wait until it ends` · job chip `DE · 1:23` |
+| Close | `Close this analysis?` · `<name> is still running · closing ends it and restarts Python` · `Open tabs and pins stay · other temporary results are lost` · `Keep running` · `Close and restart` · toast `Stopped · <name>` |
+| Results | `No stored results in this dataset` · `Analyze runs a temporary DE or gene list score` · group `Temporary · <n>` · a score's row `Gene list score · 5 of 6 genes` |
+| entry points | + menu `DE`, `Gene list score` (each with the tag) · `DE vs rest` beside the selection chip |
+| signed address (§3.12) | About: the address without its query, then `signed` · `Can't link · signed address` · `Can't embed · signed address` |
+| a download past the cap | `Too large for the viewer · over 1 GB · limit 1 GB` (invented: the size isn't known) |
+| a store Python can't be shown (invented) | `No consolidated metadata · the viewer reads consolidated stores only` · `Can't read in the browser · X: chunks of 400 MB decoded · limit 64 MB` · a request the guard refuses: `Not read in the viewer · <address>` |
+
 ## Embed: 3D embeddings
 
 Build spec: `sclab-web-mockups/embed-viewer/SPEC.md` §2.11 and §4; the texts are `EMBED_TEXT` in `src/embed/text.ts`

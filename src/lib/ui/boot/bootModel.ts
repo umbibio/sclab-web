@@ -6,6 +6,18 @@ import { BROWSERS, browser } from '../../state/browser';
 import { clock, fmtDuration, fmtMB, fmtSize } from '../../state/clock.svelte';
 import { PHASES, PHASE_TITLE, runtime, type PhaseState, type PhaseStatus } from '../../state/runtime.svelte';
 import type { Status } from '../common/StatusIcon.svelte';
+import { viewerMode } from '../../viewer/mode';
+
+/** The phases the boot screen lists: the viewer tier ships no service worker (vite.config.ts viewerTierPage), so it
+ *  has no isolation phase to show. */
+export function shownPhases(): BootPhase[] {
+  return viewerMode.byAddress ? PHASES.filter((p) => p !== 'isolation') : PHASES;
+}
+
+/** A phase's number as the boot screen counts it (1-based, of shownPhases). */
+export function phaseNum(p: BootPhase): number {
+  return Math.max(0, shownPhases().indexOf(p)) + 1;
+}
 
 export interface StripModel {
   tone: 'run' | 'ok' | 'fail' | 'skip';
@@ -170,7 +182,7 @@ function measureOf(p: BootPhase, st: PhaseStatus): string {
 }
 
 export function phaseRows(): PhaseRow[] {
-  return PHASES.map((p, i) => {
+  return shownPhases().map((p, i) => {
     const st = runtime.phases[p].status;
     const ph = runtime.phases[p];
     const det = p === 'download' && st === 'running' && !!ph.total && !!ph.done;
@@ -198,20 +210,21 @@ export function headline(): { title: string; subtitle: string; overall: string; 
     return { title: 'Starting sclab', subtitle: `Connecting to ${runtime.kernelHost}`, overall: `Phase ${runtime.currentIndex + 1} of 4`, kind: 'running' };
   }
   if (runtime.status === 'ready') return { title: 'sclab is ready', subtitle: `Python started in ${bootTotal()}`, overall: 'Ready', kind: 'ok' };
+  const n = shownPhases().length;
   if (runtime.status === 'failed') {
-    const i = Math.max(0, runtime.failedIndex);
+    const p = PHASES[Math.max(0, runtime.failedIndex)];
     return {
       title: "sclab can't start",
-      subtitle: `Phase ${i + 1} of 4 failed · ${phaseTitle(PHASES[i])}`,
-      overall: `Phase ${i + 1} of 4 failed`,
+      subtitle: `Phase ${phaseNum(p)} of ${n} failed · ${phaseTitle(p)}`,
+      overall: `Phase ${phaseNum(p)} of ${n} failed`,
       kind: 'failed',
     };
   }
   const i = runtime.currentIndex;
   if (PHASES[i] === 'isolation')
-    return { title: 'First-time setup', subtitle: 'Installs a service worker · later starts are faster', overall: 'Phase 1 of 4', kind: 'running' };
-  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: phaseTitle('download'), overall: `Phase ${i + 1} of 4`, kind: 'running' };
-  return { title: 'Starting sclab', subtitle: 'Loading Python in this browser', overall: `Phase ${i + 1} of 4`, kind: 'running' };
+    return { title: 'First-time setup', subtitle: 'Installs a service worker · later starts are faster', overall: `Phase 1 of ${n}`, kind: 'running' };
+  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: phaseTitle('download'), overall: `Phase ${phaseNum('download')} of ${n}`, kind: 'running' };
+  return { title: 'Starting sclab', subtitle: 'Loading Python in this browser', overall: `Phase ${phaseNum(PHASES[i])} of ${n}`, kind: 'running' };
 }
 
 export const CAUSES: { name: string; text: string; phase: BootPhase | '' }[] = [
@@ -243,5 +256,6 @@ export function kernelCauses(): { name: string; text: string; likely: boolean }[
 export function bootCauses(): { name: string; text: string; likely: boolean }[] {
   if (runtime.backend.kind === 'kernel') return kernelCauses();
   const ph = PHASES[Math.max(0, runtime.failedIndex)];
-  return CAUSES.map((c) => ({ name: c.name, text: c.text, likely: c.phase === ph }));
+  const shown = shownPhases();
+  return CAUSES.filter((c) => c.phase === '' || shown.includes(c.phase)).map((c) => ({ name: c.name, text: c.text, likely: c.phase === ph }));
 }
