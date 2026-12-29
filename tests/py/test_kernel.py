@@ -49,7 +49,7 @@ def test_reply_shape_and_errors(comm):
 
 
 def test_unsupported(comm):
-    for m in ("snapshot.read", "dataset.export_h5ad", "s3.list"):
+    for m in ("snapshot.read", "dataset.export_h5ad", "s3.list", "packages.offer"):
         r = comm.call(m)
         assert r["ok"] is False and r["error"]["type"] == "Unsupported", m
 

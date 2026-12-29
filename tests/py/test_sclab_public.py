@@ -23,7 +23,14 @@ import pytest
 SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 
 # "<file>: <what>" -> the use case (what a public API would have to give)
-ALLOWED: dict[str, str] = {}
+ALLOWED: dict[str, str] = {
+    "plugins.py: sclab.dataset.processor._codegen": "plugins.reload: a public list / unregister of step code generators",
+    "plugins.py: ._CODEGEN": "plugins.reload: the same",
+    "plugins.py: ._registered": "plugins.reload: public unregister for workflows and result viewers, a public list of "
+                                "registered citations",
+    "rpc.py: ._slot_values": "plugins.reload: a public way to rebuild a Session's steps (here: forget a removed step's "
+                             "values in further slots)",
+}
 
 # sclab-web's own objects: its modules, and two locals (live.py: ``mod``, its live module; files.py: ``lib``, a Library)
 _OWN_RECEIVERS = {"self", "cls", "mod", "lib"} | {p.stem for p in SRC.glob("*.py")}

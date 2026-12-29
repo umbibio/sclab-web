@@ -8,6 +8,11 @@
 // The browser then boots with loadPyodide({lockFileContents}) + loadPackage(): no PyPI at run time.
 //
 //   node scripts/build-pyodide.mjs [--sclab-repo PATH] [--ref develop] [--wheel FILE] [--out public/pyodide]
+//       [--extra-wheel FILE]...
+//
+// Extra wheels (a self-hosted build's plugins, docs/contracts/plugins.md §8): --extra-wheel, repeated, or
+// SCLAB_EXTRA_WHEELS=a.whl,b.whl. They go into the bundle and are loaded at boot; only pure-Python wheels
+// (py3-none-any) and wasm ones (a pyodide / emscripten tag).
 //
 // Needs network on first run: PyPI (pypi.org, files.pythonhosted.org) and cdn.jsdelivr.net.
 // Pyodide packages are cached in ~/.cache/sclab-web/pyodide-packages.
@@ -26,6 +31,7 @@ const { values: args } = parseArgs({
     // the pinned sclab commit (scripts/pins.mjs)
     ref: { type: 'string', default: SCLAB_REF },
     wheel: { type: 'string' },
+    'extra-wheel': { type: 'string', multiple: true },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },
 });
@@ -62,6 +68,21 @@ const OPTIONAL = {
   // Doublet Detection's scDblFinder without R (backend "python"): sclab dev41's default flavor in an empty browser
   'scDblFinder-py': { pyodide: ['pyscdblfinder', 'igraph'] },
 };
+
+// ---- 0. extra wheels: refused by their file name before anything is built
+const extraWheels = [...(args['extra-wheel'] ?? []), ...(process.env.SCLAB_EXTRA_WHEELS ?? '').split(',')]
+  .map((f) => f.trim())
+  .filter(Boolean)
+  .map((f) => resolve(f));
+for (const path of extraWheels) {
+  // name-version(-build)?-python-abi-platform.whl
+  const tags = /^[^-]+-[^-]+(?:-\d[^-]*)?-([^-]+)-([^-]+)-([^-]+)\.whl$/.exec(basename(path));
+  const [, python, abi, platform] = tags ?? [];
+  const pure = abi === 'none' && platform === 'any' && python?.split('.').some((t) => t.startsWith('py3'));
+  const wasm = /^(pyodide|emscripten|pyemscripten)_\w+_wasm32$/.test(platform ?? '');
+  if (!pure && !wasm) throw new Error(`${basename(path)}: not a py3-none-any or pyodide / emscripten wheel`);
+  if (!existsSync(path)) throw new Error(`No such wheel: ${path}`);
+}
 
 const pyoDir = join(root, 'node_modules/pyodide');
 const pyoVersion = JSON.parse(readFileSync(join(pyoDir, 'package.json'), 'utf8')).version;
@@ -100,6 +121,26 @@ await micropip.install(${JSON.stringify(SCLAB_CORE_DEPS)})
 await micropip.install([${extra}])
 await micropip.install(${JSON.stringify(Object.values(OPTIONAL).flatMap((o) => o.pyodide))})
 `);
+// the extra wheels' own dependencies (but sclab, added below), so that the lock has them
+const extras = [];
+for (const path of extraWheels) {
+  py.FS.writeFile(`/wheels/${basename(path)}`, readFileSync(path));
+  const [name, requires] = JSON.parse(py.runPython(`
+import email, json, zipfile
+from packaging.requirements import Requirement  # micropip depends on it
+with zipfile.ZipFile(${JSON.stringify(`/wheels/${basename(path)}`)}) as z:
+    path = next(n for n in z.namelist() if n.count("/") == 1 and n.endswith(".dist-info/METADATA"))
+    meta = email.message_from_bytes(z.read(path))
+reqs = [Requirement(r) for r in meta.get_all("Requires-Dist") or []]
+json.dumps([meta["Name"], [str(r) for r in reqs if r.marker is None or r.marker.evaluate({"extra": ""})]])
+`));
+  extras.push({ key: name.toLowerCase().replace(/[-_.]+/g, '-'), path, requires });
+}
+const ownKeys = new Set(['sclab', ...extras.map((e) => e.key)]);
+const extraDeps = extras.flatMap((e) => e.requires).filter((r) => !ownKeys.has(r.split(/[<>=!~;\[ @(]/)[0].toLowerCase().replace(/[-_.]+/g, '-')));
+if (extraDeps.length) {
+  await py.runPythonAsync(`import micropip; await micropip.install(${JSON.stringify(extraDeps)})`);
+}
 // freeze before sclab: freeze() resolves sclab's declared dependencies, which include the
 // dashboard packages we leave out; sclab's own lock entry is added below with the core deps.
 const lock = JSON.parse(py.runPython('import micropip; micropip.freeze()'));
@@ -112,7 +153,8 @@ const localWheels = {};
  *  deps aren't all installed). */
 async function addNoDeps(key, path, depends) {
   py.FS.writeFile(`/wheels/${basename(path)}`, readFileSync(path));
-  await py.runPythonAsync(`import micropip; await micropip.install("emfs:/wheels/${basename(path)}", deps=False)`);
+  // the file name as a Python string literal: it is not ours to splice into code
+  await py.runPythonAsync(`import micropip; await micropip.install(${JSON.stringify(`emfs:/wheels/${basename(path)}`)}, deps=False)`);
   const meta = py.runPython(`import importlib.metadata as m; d = m.distribution(${JSON.stringify(key)}); [d.version, (d.read_text("top_level.txt") or "").split()]`).toJs();
   lock.packages[key] = {
     name: key,
@@ -138,6 +180,11 @@ for (const opt of Object.values(OPTIONAL)) {
     console.log(`${name}: ${whl.filename} (deps=False)`);
     await addNoDeps(name, path, deps);
   }
+}
+for (const e of extras) {
+  if (lock.packages[e.key]) throw new Error(`${basename(e.path)}: ${e.key} is in the bundle already`);
+  console.log(`${e.key}: ${basename(e.path)} (extra wheel)`);
+  await addNoDeps(e.key, e.path, e.requires);
 }
 const installed = new Set(
   py.runPython("import importlib.metadata as m; [d.metadata['Name'] for d in m.distributions()]").toJs().map(canon),
@@ -181,7 +228,9 @@ const closure = (names) => {
   names.forEach(visit);
   return seen;
 };
-const needed = closure(PACKAGES);
+// loaded at boot: the app's packages and the extra wheels
+const bootPackages = [...PACKAGES, ...extras.map((e) => e.key)];
+const needed = closure(bootPackages);
 const fileBytes = (k) => statSync(join(out, packages[k].file_name)).size;
 // On-demand features: the packages to load and the bytes beyond what boot already loaded.
 const optional = {};
@@ -204,7 +253,8 @@ const manifest = {
   pyodide: pyoVersion,
   sclab: sclabVersion,
   sclab_commit: sclabCommit,
-  packages: PACKAGES,
+  packages: bootPackages,
+  extra_wheels: extras.map((e) => ({ name: e.key, version: packages[e.key].version, file_name: packages[e.key].file_name, sha256: packages[e.key].sha256 })),
   total_bytes: runtimeBytes + loadBytes,
   files,
   optional,
