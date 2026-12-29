@@ -14,6 +14,9 @@ import contextlib
 import hashlib
 import json
 import sys
+from dataclasses import replace
+
+from .expression import NEEDS_COUNTS, SCLAB_NEEDS_COUNTS
 
 STEP = "periodic_genes"
 ENTRY = "Periodic Genes"  # the step's description, sclab's: the History entry's "step"
@@ -25,7 +28,7 @@ KEY = "periodic_genes"  # the result's key: sclab's uns entry
 MIN_CELLS = 30  # sclab's MIN_CELLS_PER_BIN (tests/py/test_periodic.py checks they agree)
 PEAK_BINS = 50
 
-# the panel's reasons (under Run); the time ones are kept over "Needs raw counts" (rpc step_panel_state)
+# the panel's reasons (under Run), and NEEDS_COUNTS; the time ones are kept over that one (rpc step_panel_state)
 NEEDS_TIME = "Needs a pseudotime · see Guided Pseudotime"
 NEEDS_PERIODIC = "Needs a periodic pseudotime · fit a closed path in Guided Pseudotime"
 TIME_REASONS = (NEEDS_TIME, NEEDS_PERIODIC)
@@ -39,7 +42,7 @@ _NOT_TIMES = ("drawn_path",)
 _COLUMNS = ("cosinor_amplitude", "cosinor_peak_time", "cosinor_padj", "cosinor_r_squared", "cosinor_pvalue",
             "cosinor_intercept", "cosinor_phase")
 # the full curve's peak (sclab dev107): its time is the result's "Peak time", its value is in Profile's caption
-_CURVE_TIME, _CURVE_VALUE = _CURVE_COLUMNS = ("cosinor_curve_peak_time", "cosinor_curve_peak_value")
+_CURVE_TIME, _CURVE_VALUE = ("cosinor_curve_peak_time", "cosinor_curve_peak_value")
 
 
 def check(label: str) -> str:
@@ -187,7 +190,7 @@ def reason(adata, params: dict, history=()) -> str | None:
     if params.get("time_key") not in {t["column"] for t in times if t["periodic"]}:
         return NEEDS_PERIODIC
     if params.get("layer") is None:
-        return "Needs raw counts · see Layer roles"
+        return NEEDS_COUNTS
     n = _int(params.get("n"))
     if n is None or not 4 <= n <= 100:
         return check("Bins")
@@ -221,14 +224,20 @@ def replaying():
 
 
 def replay_reason(step, params: dict) -> str | None:
-    """sclab's step's own refusal of a replayed entry (a time that is not periodic, in the app's words)."""
+    """sclab's step's own refusal of a replayed entry, in the app's words; one without them here keeps sclab's."""
     from sclab.examples.processor_steps import PeriodicGenes
 
     refused = PeriodicGenes.validate(step, params)
     if refused is None:
         return None
-    stored = step.parent.dataset.adata.uns.get(params.get("time_key"), {})
-    return NEEDS_PERIODIC if "periodic" in stored and not stored["periodic"] else refused
+    key = params.get("time_key")
+    return {
+        SCLAB_NEEDS_COUNTS: NEEDS_COUNTS,
+        "Choose a 'Layer' with raw counts": NEEDS_COUNTS,  # the recorded layer is not in the data
+        "Choose a 'Time' column (a periodic pseudotime)": NEEDS_TIME,
+        f"No column {key!r} in the data": f"No column '{key}' in this dataset",
+        f"{key!r} is not periodic: choose a periodic time": NEEDS_PERIODIC,
+    }.get(refused, refused)
 
 
 def _filled_bins(adata, params: dict) -> int | None:
@@ -246,8 +255,11 @@ def _filled_bins(adata, params: dict) -> int | None:
 
 
 def error_reason(error: Exception, adata, params: dict) -> str | None:
-    """sclab's error of a run as the app's reason, by its ``code``; None for any other error."""
+    """sclab's error of a run as the app's reason, by its ``code`` (not raw counts, which has none: by its text); None
+    for any other error."""
     code = getattr(error, "code", None)
+    if code is None and "does not look like raw counts" in str(error):
+        return NEEDS_COUNTS
     if code == "not_periodic":
         return NEEDS_PERIODIC
     if code not in ("too_few_cells_per_bin", "too_few_bins"):
@@ -319,10 +331,10 @@ def _estimate_bytes(params: dict, n_obs: int, n_vars: int) -> int:
 
 
 def _step_classes():
-    """The step class (built lazily: sclab is imported on first use)."""
+    """The step class (built lazily: sclab is imported on first use): sclab's ``PeriodicGenes`` with the panel's checks
+    and the time digests. Its params, ``to_code``, ``inputs`` and ``outputs`` are sclab's, but for Time and a label."""
     from sclab.dataset.processor import schema
-    from sclab.dataset.processor.codegen import ADATA, call
-    from sclab.dataset.processor.step import Step
+    from sclab.examples.processor_steps import PeriodicGenes as SclabStep
 
     def history(step):
         return step.parent.step_history
@@ -334,36 +346,24 @@ def _step_classes():
         found = periodic_times(step.parent.dataset.adata, history(step))
         return found[-1]["column"] if found else None
 
-    class PeriodicGenes(Step):
-        """Genes whose expression follows a periodic (pseudo)time: a cosine fitted to each gene's binned profile."""
+    theirs = {p.name: p for p in SclabStep.params}
+    ours = {
+        # the periodic times only, the newest first chosen
+        "time_key": schema.Choice("time_key", "Time", schema.Source(times, "PeriodicTimes"),
+                                  schema.Source(newest, "NewestPeriodicTime")),
+        "alpha": replace(theirs["alpha"], label="Adjusted p below"),  # the app's words (wording.md)
+    }
 
-        name = STEP
-        description = ENTRY
-        title = TITLE
-        short_label = TITLE
-        category = "Analysis"
-        order = 1000
-        params = [
-            schema.Choice("time_key", "Time", schema.Source(times, "PeriodicTimes"),
-                          schema.Source(newest, "NewestPeriodicTime")),
-            schema.Choice("method", "Method", tuple(OPTIONS), "cosinor"),
-            schema.Int("n", "Bins", 10),
-            schema.Choice("layer", "Layer", schema.Layers(), schema.CountsLayer()),
-            schema.Int("n_harmonics", "Harmonics", 1,
-                       visible=lambda step, params: params.get("method") == "cosinor", omit_hidden=True),
-            schema.Float("alpha", "Adjusted p below", 0.05,
-                         visible=lambda step, params: params.get("method") == "cosinor", omit_hidden=True),
-            schema.Float("min_pct_power_below", "Min. fraction of power", 0.75,
-                         visible=lambda step, params: params.get("method") == "periodogram", omit_hidden=True),
-        ]
+    class PeriodicGenes(SclabStep):
+        """sclab's step, with the panel's checks for new runs and the time digests."""
+
+        title = short_label = TITLE
+        params = [ours.get(p.name, p) for p in SclabStep.params]
 
         def validate(self, params):
             if _replay:
                 return replay_reason(self, params)
             return reason(self.parent.dataset.adata, params, history(self))
-
-        def tool(self, params):
-            return "Python · sclab.tools.cellflow.periodic_genes"
 
         def resolved_params(self, params):
             resolved = super().resolved_params(params)
@@ -372,8 +372,6 @@ def _step_classes():
             for method, keys in OPTIONS.items():
                 if method != resolved.get("method"):
                     resolved.update(dict.fromkeys(keys))
-            if resolved.get("layer") is None:
-                resolved["layer"] = self.parent.dataset.counts_layer
             return resolved
 
         @classmethod
@@ -404,34 +402,6 @@ def _step_classes():
                 entry["time_values"] = values_digest(adata, time_key)
                 entry["time_cells"] = adata.n_obs
 
-        def to_code(self, params):
-            # as sclab's step (an entry from before it had no "method")
-            kwargs = {k: params[k] for k in ("method", "n", "layer") if k in params}
-            kwargs |= {k: params[k] for keys in OPTIONS.values() for k in keys if params.get(k) is not None}
-            return call("sclab.tools.cellflow.periodic_genes", ADATA, params["time_key"], **kwargs)
-
-        @staticmethod
-        def inputs(params, adata):
-            # sclab's location records: the time's column and record, the matrix
-            key, layer = params.get("time_key"), params.get("layer")
-            out = [{"location": {"obs": key, "uns": key}}] if key else []
-            if layer:
-                out.append({"location": {"X": "X"} if layer == "X" else {"layers": [layer]}})
-            return out
-
-        @staticmethod
-        def outputs(params, adata):
-            if params.get("method") == "periodogram":
-                var, varm = ["periodic", "pct_power_below"], ["profile", "periodogram"]
-            else:
-                var = ["periodic", *_COLUMNS, *_CURVE_COLUMNS]
-                varm = ["profile", "cosinor_fit", "harmonic_amplitudes"]
-            return [{
-                "kind": "var_columns",
-                "location": {"var": var, "varm": varm, "uns": KEY},
-                "title": TITLE,
-            }]
-
     return PeriodicGenes
 
 
@@ -446,11 +416,16 @@ def step_class():
 
 
 def add_steps(session) -> None:
-    """Periodic genes in a Session (under Analysis). It takes the place of sclab's own step (same name, description and
-    History params): this one has the panel's checks and the time digests."""
+    """Periodic genes in a Session (under Analysis). It takes the place of sclab's own step (its subclass: same name,
+    description and History params)."""
+    from sclab.dataset.processor.step import Step
+
     cls = step_class()
     steps = session.processor.steps
     if cls.description in steps:
+        # sclab's instance off the event broker first (that drops the step's events, which ours registers again)
+        if isinstance(old := steps[cls.description], Step):
+            session.broker.unregister_client(old)
         steps[cls.description] = cls(session.processor)  # in sclab's place in the order
     else:
         session.processor.add_steps({"Analysis": [cls]})

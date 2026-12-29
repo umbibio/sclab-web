@@ -176,6 +176,7 @@ periodic-genes.md.
 | catalog row greyed | `Needs a periodic pseudotime` |
 | Run off | `Needs a pseudotime · see Guided Pseudotime` · `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · `Needs raw counts · see Layer roles` · `No bin has 30 cells · use fewer bins` · `Too few bins for 2 harmonics · needs 6, has 5` · `Check Bins` · `Check Adjusted p below` · `Check Harmonics` |
 | a run that fails for bins only some of which are short (a replayed periodogram) | `Some bins have fewer than 30 cells · use fewer bins` (new) |
+| a replayed entry refused (sclab's reasons in these words; any other stays sclab's) | time column gone `No column 'pseudotime' in this dataset` (the gene shortcuts' words) · no time recorded `Needs a pseudotime · see Guided Pseudotime` · not periodic `Needs a periodic pseudotime · fit a closed path in Guided Pseudotime` · layer gone, or not raw counts `Needs raw counts · see Layer roles` · bins as under Run off |
 | settings | `Time` · `Bins` · `Adjusted p below` · `More options · 1 set` · `Harmonics` · `Layer` |
 | a Time option | `pseudotime · periodic` · `pseudotime_2` · `real_time · 24 h · periodic` |
 | Time with no column to choose (off) | `No periodic time yet` (new) · a field that takes any time: `No time yet` (new) |
@@ -190,7 +191,7 @@ periodic-genes.md.
 | table | `Search genes` · `Gene` · `Amplitude` · `Peak time` · `adj. p` (full `adj. p-value`) · `R²` · `p-value` · `Mean` · `No periodic genes at adj. p 0.05 · Show all` |
 | Export menu | `Copy genes` · `Download CSV · 412 rows` · toast `Copied 412 genes` |
 | stale | `pseudotime changed since this run · rerun to update` |
-| History parameters | `pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05` |
+| History parameters | `pseudotime · counts · 10 bins · 1 harmonic · adj. p 0.05` · a periodogram run `pseudotime · counts · 12 bins · periodogram` (new) |
 | Genes choice (also PCA's Genes; Integration's, in this order) | `All genes · 18,204` · `Highly variable genes · 2,000` · `Periodic genes · 412` · another tag `<column> · <n>` |
 | Enrichment › Lists | group `Tags` |
 | Columns panel (Genes) | `gene tag` · `Written by Periodic genes` |
@@ -223,6 +224,22 @@ pca-tools.md; `PCA_TEXT` in `src/lib/pcs.ts`. Texts of time-and-pca-steps.md §D
 | Results | `PCA · 30 components` · `PCA enrichment · GO BP` (new) |
 | Enrichment tab and view heading, 3 or more collections | `Enrichment · GO BP + 2 more` · tooltip: the result's name |
 | Terms | the §0 rows: glossary.md |
+
+## Workflow editor: settings without a control
+
+A File or Data param has a row only when the workflow sets it: its value as text (read only), with the reset. The text
+is `valueText` in `src/lib/ui/workflows/valueText.ts`.
+
+| Value | Text |
+| --- | --- |
+| a file | its name |
+| a selection | History's words: `total_counts ≥ 500 + lasso on UMAP` · `cell mask · 4,305 cells` |
+| Components | `UMAP 1, UMAP 3` · no embedding set `1, 3` |
+| Path | `Drawn · 24 points · UMAP 1 × UMAP 2` · `Auto` |
+| gene sets, lists, collections | their names: `Cell cycle (97 genes)` |
+| Roles | `X: Log-normalized, counts: Raw counts` |
+| a list past 5 names | `g1, g2, g3, g4, g5 and 2 more` |
+| a value that can't be listed | `3 items` · `2 keys` (new) · empty `none` |
 
 ## All · None
 

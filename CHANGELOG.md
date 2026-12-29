@@ -23,6 +23,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Changed
 - Uses sclab 0.5.0.dev108; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
+- The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.

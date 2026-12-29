@@ -7,7 +7,7 @@ import { checkAddress } from '../../packages/anndata-zarr/src/address';
 /** At most NOTE_NAMES names, each cut to NOTE_NAME_CHARS characters, then "and N more". */
 export const NOTE_NAMES = 5;
 export const NOTE_NAME_CHARS = 40;
-function listed(names: string[]): string {
+export function listed(names: string[]): string {
   const cut = (n: string) => ([...n].length > NOTE_NAME_CHARS ? `${[...n].slice(0, NOTE_NAME_CHARS - 1).join('')}…` : n);
   const shown = names.slice(0, NOTE_NAMES).map(cut).join(', ');
   return names.length > NOTE_NAMES ? `${shown} and ${names.length - NOTE_NAMES} more` : shown;

@@ -5,18 +5,19 @@ Texts: wording.md. Code: src/py/sclab_web/periodic.py, src/lib/periodic.ts, src/
 
 ## Step
 
-The app's step over `sclab.tools.cellflow.periodic_genes` takes the place of sclab's own (dev107, `PeriodicGenes`): same
-name `periodic_genes`, description `Periodic Genes` (the History entry's `step`; shown as "Periodic genes") and
-params, so History replays both ways. The app's adds the panel's checks and the time digests. The panel runs `cosinor`
-(`steps.list` leaves out `method` and `min_pct_power_below`); a replayed `periodogram` entry runs, and lists no
-result.
+The app's step subclasses sclab's `PeriodicGenes` (dev107) and takes its place (its instance leaves the event broker):
+same name `periodic_genes`, description `Periodic Genes` (the History entry's `step`; shown as "Periodic genes"), so
+History replays both ways. Params, `to_code`, `inputs` and `outputs` are sclab's, but for Time (periodic times only,
+the newest first) and `alpha`'s label (`Adjusted p below`). The app's adds the panel's checks and the time digests. The
+panel runs `cosinor` (`steps.list` leaves out `method` and `min_pct_power_below`); a replayed `periodogram` entry runs,
+and lists no result.
 
 | Param | Default | Range |
 | --- | --- | --- |
 | `time_key` | newest periodic time | periodic time records |
 | `method` (no field) | `cosinor` | `cosinor`, `periodogram` |
 | `n` (Bins) | 10 | 4–100, whole |
-| `layer` | the Raw counts layer (`CountsLayer`) | layers |
+| `layer` | the Raw counts layer (`CountsLayer`) | layers, not those ending `log1p` |
 | `n_harmonics` | 1 | cosinor: 1 to (n − 2) / 2 |
 | `alpha` | 0.05 | cosinor: above 0, up to 1 |
 | `min_pct_power_below` | 0.75 | periodogram |
@@ -26,9 +27,11 @@ The other method's options are recorded as None, as sclab's step records them.
 Run is off with, in order: no time record; no periodic one; no raw counts; a field out of range (`Check <field>`); no
 bin with 30 cells; fewer filled bins than 2 × harmonics + 2. These are the panel's, for new runs. A replay of History
 refuses only what sclab's step refuses (Bins above 100, `alpha` 0 and a time with no record all run), so every entry plain
-sclab writes replays. An error of the run itself reads as one of the app's reasons, by sclab's `code`: `not_periodic`,
+sclab writes replays (sclab's params declare Bins from 4 and `alpha` 0 to 1; a replay does not check them). sclab's
+refusals read in the app's words (wording.md), one without them in sclab's. An error of the run itself reads as one of the app's reasons, by sclab's `code`: `not_periodic`,
 `too_few_bins`, and `too_few_cells_per_bin` (`No bin has 30 cells · use fewer bins`, or, when only some are short, which
-a periodogram refuses, `Some bins have fewer than 30 cells · use fewer bins`). `step.panel_state` adds
+a periodogram refuses, `Some bins have fewer than 30 cells · use fewer bins`); not raw counts, which has no code, as
+`Needs raw counts · see Layer roles`. `step.panel_state` adds
 `periodic: {bins, smallest, under}` (cells per bin, counted as sclab bins them) for the line under Bins.
 
 ## Time records and gene tags
