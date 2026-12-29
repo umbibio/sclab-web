@@ -127,6 +127,7 @@
     max-width: calc(var(--vv-w, 100vw) - 2 * var(--sc-s-4));
     max-height: calc(var(--vv-h, 100dvh) - 96px - var(--sc-s-4));
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
