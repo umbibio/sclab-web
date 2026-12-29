@@ -179,6 +179,13 @@ class PlotData {
     return id;
   }
 
+  /** `next` is the same data as `old` with more said about it (the viewer tier: Python's summary of the store the
+   *  reader drew, a temporary column added): it keeps `old`'s id, so nothing read or drawn is read again. */
+  carry(old: object, next: object) {
+    const id = this.ids.get(old);
+    if (id !== undefined) this.ids.set(next, id);
+  }
+
   private fresh(id: number) {
     if (id === this.cachedFor) return;
     this.coords.clear();

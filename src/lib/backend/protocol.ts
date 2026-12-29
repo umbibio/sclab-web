@@ -542,6 +542,8 @@ export interface ResultInfo {
   identities: string[];
   n_rows: number;
   /** table columns (contrast and cell_identity left out) */
+  /** the viewer tier's temporary result (SPEC §3.2): kept in this page only */
+  temporary?: boolean;
   /** "category": a value of the result's label column (scType's cell types): a click selects its cells */
   columns: { name: string; kind: ColumnKind | 'category' }[];
   /** the dot plot's Rows choice by obs column, as saved in the dataset (`result.dot_rows`); no entry: all groups */
@@ -1748,9 +1750,11 @@ export interface PseudotimeStart {
  *  `url` is read in place, piece by piece, not downloaded; so is one with `format: 'zarr'`, a Zarr store whatever its
  *  name (a check found one at the address: the URL tab's, `?open`'s), read with sclab's `format="zarr"`. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
  *  (the table browser starts there); never sent to the backend. `linked`: the URL came in a link (`?open`), so a kernel reads
- *  it without `trusted` (public addresses only). */
+ *  it without `trusted` (public addresses only). `viewer`: the viewer tier's dataset by address (viewer/fetchGuard.ts):
+ *  the worker reads it with no redirect, no cookies or referrer and a cap on each response (`maxBytes`: an .h5ad's whole
+ *  download, at most H5AD_MAX_BYTES); a Zarr's `query` (a signature) is added to each request, never given to Python. */
 export type DatasetSource =
-  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr' }
+  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr'; viewer?: { query?: string; maxBytes?: number; meta?: { format: 2 | 3; root: string } | null } }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
   | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
@@ -2102,6 +2106,16 @@ export interface Methods {
   'packages.list': { params: Record<string, never>; result: PackageList };
   /** Results in the open dataset. */
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
+  /** The viewer tier's temporary DE (SPEC §3.3; src/py/sclab_web/viewer_temp.py): the selected cells (`indices`) vs the
+   *  rest, or a group of `group_key` (`condition_group`, null: every group) vs `reference_group` ("rest" or a group).
+   *  A lazily opened store is loaded first. Kept in this page only; listed first by results.list (`temporary`). */
+  'viewer.temp_de': {
+    params: { name: string; method?: string; layer?: string | null; indices?: number[]; group_key?: string; condition_group?: string | null; reference_group?: string };
+    result: { key: string; name: string; n_cells: number };
+  };
+  /** A temporary gene list score: buffer `values` (float32, one per cell), never added to the dataset. */
+  'viewer.temp_score': { params: { genes: string[]; name: string; layer?: string | null }; result: { name: string; found: string[]; missing: string[]; n: number; values: Float32Array } };
+  'viewer.temp_discard': { params: { key: string }; result: Record<string, never> };
   /** An Enrichment result's page (docs/contracts/enrichment.md): rows of `list` (EnrichmentInfo.lists id; null all) and
    *  `collection` (null all), `significant_only`, `leaf_only` (leaf true), `query` (set name or id, case-insensitive);
    *  sorted by `sort` ("term" set_name, "list", "genes" k or leading edge length, "effect" odds_ratio or NES, "q",

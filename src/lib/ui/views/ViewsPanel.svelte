@@ -169,8 +169,9 @@
                   data-sc="btn-icon"
                   data-copy-link="view"
                   aria-label="{VIEW_LINK_TEXT.copyRow} to {name}"
-                  title={VIEW_LINK_TEXT.copyRow}
-                  onclick={() => void viewLinks.copyView(v.id)}
+                  aria-disabled={viewLinks.off ? true : undefined}
+                  title={viewLinks.off || VIEW_LINK_TEXT.copyRow}
+                  onclick={() => !viewLinks.off && void viewLinks.copyView(v.id)}
                 >
                   <Icon name="link" size={16} />
                 </button>

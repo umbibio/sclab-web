@@ -95,8 +95,14 @@ if (git(['status', '--porcelain', '--untracked-files=no'])) console.warn('warnin
 
 // the live address, for the build's new-version notice and pinned label (never hard-coded in the app)
 const live = process.env.VITE_SCLAB_LIVE_URL || `${opt.host}${base}index.html`;
-execFileSync('npx', ['vite', 'build', '--base', './'], { cwd: root, stdio: 'inherit', env: { ...process.env, VITE_SCLAB_LIVE_URL: live } });
+// the viewer tier (viewer.json by_address: the viewer host): no coi-serviceworker, no cross-origin isolation (vite.config.ts)
+const tier = viewer?.config.by_address ? { SCLAB_VIEWER_TIER: '1' } : {};
+execFileSync('npx', ['vite', 'build', '--base', './'], { cwd: root, stdio: 'inherit', env: { ...process.env, VITE_SCLAB_LIVE_URL: live, ...tier } });
 const dist = join(root, 'dist');
+if (tier.SCLAB_VIEWER_TIER && (existsSync(join(dist, 'coi-serviceworker.min.js')) || readFileSync(join(dist, 'index.html'), 'utf8').includes('coi-serviceworker')))
+  throw new Error('viewer tier: the build still has coi-serviceworker');
+if (tier.SCLAB_VIEWER_TIER && !readFileSync(join(dist, 'index.html'), 'utf8').includes('<meta name="referrer" content="no-referrer"'))
+  throw new Error('viewer tier: the build has no referrer policy');
 // the deployed version, read by the live address and by pinned copies (src/lib/state/appVersion.svelte.ts)
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 writeFileSync(join(dist, 'version.json'), `${JSON.stringify({ version })}\n`);

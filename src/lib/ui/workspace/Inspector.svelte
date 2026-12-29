@@ -6,21 +6,27 @@
      here (docs/contracts/progress-strip.md). Not built: the Overlay laptop variant. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
+  import { ANALYZE_TAB, INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
+  import AnalyzePanel from '../viewer/AnalyzePanel.svelte';
+  import { python } from '../../viewer/python.svelte';
+  import { analyze } from '../../viewer/analyze.svelte';
+  import { VIEWER_TEXT } from '../../viewer/text';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import GenesOptions from '../plot/GenesOptions.svelte';
   import PlotControls from '../plot/PlotControls.svelte';
   import { plots } from '../../state/plots.svelte';
   import ResultsPanel from '../results/ResultsPanel.svelte';
+  import { results } from '../../state/results.svelte';
+  import { viewerMode } from '../../viewer/mode';
   import ViewsPanel from '../views/ViewsPanel.svelte';
   import StepPanel from './StepPanel.svelte';
   import SelectPanel from '../select/SelectPanel.svelte';
 
   const PEEK_OPEN_MS = 150;
   const PEEK_CLOSE_MS = 300;
-  const STRIP_ICON: Record<ITab, IconName> = { step: 'sliders-horizontal', plot: 'palette', select: 'lasso', views: 'layout-grid', results: 'chart-column' };
-  const TITLE = Object.fromEntries([...ITABS, RESULTS_TAB]) as Record<ITab, string>;
+  const STRIP_ICON: Record<ITab, IconName> = { step: 'sliders-horizontal', plot: 'palette', select: 'lasso', views: 'layout-grid', results: 'chart-column', analyze: 'play' };
+  const TITLE = Object.fromEntries([...ITABS, RESULTS_TAB, ANALYZE_TAB]) as Record<ITab, string>;
 
   let dragging = $state(false);
   let drag = { x: 0, w: 0 };
@@ -119,7 +125,16 @@
     {#if tab === 'step'}
       <StepPanel />
     {:else if tab === 'results'}
-      <ResultsPanel />
+      {#if python.lazyOn && !python.ready}
+        <p class="pywait" data-py-wait>{python.failed ? VIEWER_TEXT.pyFailed : VIEWER_TEXT.waitingPy}</p>
+      {:else if viewerMode.byAddress && !results.list.length && !analyze.scores.length}
+        <div class="noresults" data-results-empty>
+          <p>{VIEWER_TEXT.noStoredResults}</p>
+          <p class="muted">{VIEWER_TEXT.analyzeRuns}</p>
+        </div>
+      {:else}
+        <ResultsPanel />
+      {/if}
     {:else if tab === 'plot'}
       {#if plots.active?.kind === 'genes'}
         <GenesOptions tab={plots.active} />
@@ -130,6 +145,8 @@
       <ViewsPanel />
     {:else if tab === 'select'}
       <SelectPanel />
+    {:else if tab === 'analyze'}
+      <AnalyzePanel />
     {/if}
   </div>
 {/snippet}
@@ -359,5 +376,22 @@
   }
   .strip .open {
     background: var(--sc-surface-sunk);
+  }
+  .pywait {
+    margin: 0;
+    padding: var(--sc-s-4);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-md);
+  }
+  .noresults {
+    padding: var(--sc-s-4);
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+  }
+  .noresults p {
+    margin: 0 0 var(--sc-s-1);
+  }
+  .noresults .muted {
+    color: var(--sc-muted);
   }
 </style>

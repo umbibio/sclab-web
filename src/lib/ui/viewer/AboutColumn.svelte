@@ -4,7 +4,8 @@
      "Figures" (curated views; a click opens one in a new plot tab); the footer "Made with sclab · v<version>". About this
      dataset also shows the dataset's own info (docs/contracts/dataset-info.md, read from the data once open): its title
      and description where the configuration has none, the organism and genome, the DOI (unless the citation has one),
-     the accessions and the license. -->
+     the accessions and the license. The viewer tier's dataset by address (SPEC §3.10): its name and address, the rest
+     "Waiting for Python" until Python has opened it (then the dataset's own info fills in). -->
 <script lang="ts">
   import { appVersion } from '../../state/appVersion.svelte';
   import { viewLinks } from '../../state/viewLinks.svelte';
@@ -16,6 +17,7 @@
   import { aboutLines } from '../../datasetInfo';
   import { dataset } from '../../state/dataset.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
+  import { needsPython, python } from '../../viewer/python.svelte';
 
   // the dataset's own info, once it is open
   $effect(() => {
@@ -25,6 +27,8 @@
   const info = $derived(dsInfo.data ? dsInfo.info : {});
   const about = $derived(aboutLines(info));
   const ds = $derived(viewer.ds);
+  /** the tier's address: About waits for Python for all but the name and address */
+  const waiting = $derived(!!viewer.src && python.lazyOn && !python.ready);
   const title = $derived(ds?.title || (typeof info.title === 'string' ? info.title : ''));
   const desc = $derived(renderMarkdown(ds?.description_md || (typeof info.description === 'string' ? info.description : '')));
 </script>
@@ -40,7 +44,12 @@
     <div class="scroll">
       <section class="about">
         <h3 class="title">{title}</h3>
-        <p class="muted shape">{T.shape(ds)}</p>
+        {#if viewer.src}
+          <!-- a signed address: without its query, and the tag (SPEC §3.12) -->
+          <p class="muted addr" data-about-address>{viewer.src.shown}{#if viewer.src.signed}<span class="signed" data-signed>{T.signed}</span>{/if}</p>
+        {/if}
+        {#if ds.cells}<p class="muted shape">{T.shape(ds)}</p>{/if}
+        {#if waiting}<p class="muted" data-py-wait>{python.failed ? T.pyFailed : T.waitingPy}</p>{/if}
         {#if desc}<div class="md" data-md>{@html desc}</div>{/if}
         {#if about.organism || about.genome || (about.doi && !ds.citation.doi) || about.accessions.length || about.license}
           <ul class="facts" data-about-info>
@@ -50,17 +59,19 @@
             {#if about.license}<li data-about-license>{about.license}</li>{/if}
           </ul>
         {/if}
-        <p class="cite" data-full-cite>
-          {ds.citation.full}
-          {#if ds.citation.doi}
-            <a href={doiUrl(ds.citation.doi)} target="_blank" rel="noopener noreferrer">{ds.citation.doi}</a>
-          {/if}
-        </p>
-        <div>
-          <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-copy-cite onclick={() => void viewer.copyCitation()}>
-            <Icon name="copy" size={14} />{T.copyCitation}
-          </button>
-        </div>
+        {#if ds.citation.full}
+          <p class="cite" data-full-cite>
+            {ds.citation.full}
+            {#if ds.citation.doi}
+              <a href={doiUrl(ds.citation.doi)} target="_blank" rel="noopener noreferrer">{ds.citation.doi}</a>
+            {/if}
+          </p>
+          <div>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-copy-cite onclick={() => void viewer.copyCitation()}>
+              <Icon name="copy" size={14} />{T.copyCitation}
+            </button>
+          </div>
+        {/if}
       </section>
 
       <section aria-labelledby="vw-data">
@@ -70,7 +81,7 @@
             <li><a href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a></li>
           {/each}
           <li>
-            <button type="button" class="lnk" data-sc="link" data-code onclick={() => (viewer.codeOpen = true)}>{T.code}</button>
+            <button type="button" class="lnk" data-sc="link" data-code use:needsPython onclick={() => (viewer.codeOpen = true)}>{T.code}</button>
           </li>
         </ul>
       </section>
@@ -92,12 +103,22 @@
       {/if}
     </div>
     <footer class="foot">
-      <a href={viewerMode.config?.sclab_site_url} target="_blank" rel="noopener noreferrer" data-made-with>{T.madeWith(appVersion.current)}</a>
+      {#if viewerMode.config?.sclab_site_url}
+        <a href={viewerMode.config.sclab_site_url} target="_blank" rel="noopener noreferrer" data-made-with>{T.madeWith(appVersion.current)}</a>
+      {:else}
+        <span data-made-with>{T.madeWith(appVersion.current)}</span>
+      {/if}
     </footer>
   </aside>
 {/if}
 
 <style>
+  .signed {
+    margin-left: var(--sc-s-1-5);
+    font-family: var(--sc-font-ui);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
   .facts {
     margin: 0;
     padding: 0;
@@ -227,5 +248,11 @@
   }
   .foot a {
     color: var(--sc-muted);
+  }
+  .addr {
+    margin: 0;
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    overflow-wrap: anywhere;
   }
 </style>

@@ -177,7 +177,10 @@ const CONFIG = {
   bad((c) => (c.datasets[0].figures[0].view = 'not a link'), 'datasets[0].figures[0]');
   bad((c) => (c.datasets[0].data_links[0].url = 'javascript:alert(1)'), 'datasets[0].data_links[0]');
   bad((c) => (c.embed_allow = ['https://journal.example.com/path']), 'embed_allow[0]');
-  bad((c) => delete c.sclab_site_url, 'sclab_site_url');
+  bad((c) => (c.sclab_site_url = 'javascript:alert(1)'), 'sclab_site_url');
+  const noSite = JSON.parse(JSON.stringify(CONFIG));
+  delete noSite.sclab_site_url;
+  ok(parseViewerConfig(noSite).ok && !('sclab_site_url' in parseViewerConfig(noSite).config), 'no sclab_site_url: allowed (Made with sclab as plain text)');
   eq(originOf('https://lab.example.org:8443'), 'https://lab.example.org:8443', 'an origin with its port');
   eq(figureFragment(`https://x.example/?a=1#${FIG}`), FIG, 'a whole link: its fragment');
   eq(datasetUrl(CONFIG.datasets[0], BASE), `${BASE}atlas.h5ad`, 'a file: next to viewer.json');

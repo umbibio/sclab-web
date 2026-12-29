@@ -29,6 +29,9 @@ import { folderError, StorageRoot, type Place } from '../../storage/place';
 import { annotateFolderCopy, blobSource, deleteFolderCopy, folderCopyFile, isRestoreName, isStartOverName, scanFolder, touchFolderRecord, writeFolderCopy, writeStream } from '../../storage/folderCopies';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
+import { installGuard, RefusedError, stageGuard, TooLargeError, type Guard, type ViewerStage } from '../../viewer/fetchGuard';
+import { H5AD_MAX_BYTES } from '../../viewer/limits';
+import { shownAddress } from '../../viewer/signed';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -38,6 +41,10 @@ declare const self: DedicatedWorkerGlobalScope;
 // it asks for plain object URLs.
 let s3Auths: S3Auth[] = [];
 installSigner(self, () => s3Auths);
+// The viewer tier's datasets by address: no redirect, no cookies or referrer, a cap per response (viewer/fetchGuard.ts).
+// Registered by dataset.stage (a source sent with `viewer`); empty in the app.
+let guards: Guard[] = [];
+installGuard(self, () => guards);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Pyodide = any;
@@ -173,6 +180,8 @@ type Lock = BundleLock & { packages: Record<string, { version: string; depends?:
 let manifest: Manifest | null = null;
 /** Where the package files come from (bases.ts). */
 let packagesUrl = '';
+/** Where Pyodide comes from (bases.ts). */
+let engineUrl = '';
 
 async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> {
   // the engine and the package files may come from another address (bases.ts): default fetches and imports, so CORS
@@ -182,6 +191,7 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
     packages: import.meta.env.VITE_SCLAB_PACKAGES_URL,
   });
   packagesUrl = packages;
+  engineUrl = engine;
   const rc = useRuntimeCache([local, engine, packages]);
   manifest = (await (await fetch(local + 'manifest.json', { cache: 'no-cache' })).json()) as Manifest;
   rc.setManifest(manifest);
@@ -347,16 +357,27 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
 
 /** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent.
  *  No URL check here (kernel.py _open has one): the browser follows redirects under its own rules (mixed content, CORS,
- *  local network access) and what arrives stays in this tab. */
+ *  local network access) and what arrives stays in this tab. The viewer tier's address is guarded (fetchGuard.ts: no
+ *  redirect, its byte cap on what is received, whatever a HEAD said). Messages carry the address without a signature. */
 async function download(url: string, progress: (done: number, total: number | undefined) => void): Promise<Uint8Array> {
-  const res = await fetch(url);
-  if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${url}: HTTP ${res.status}` } satisfies BackendErrorInfo;
+  const shown = shownAddress(url);
+  const tooLarge = (e: TooLargeError) =>
+    ({ type: 'TooLarge', message: `Too large for the viewer · ${e.whole ? fmtBytes(e.bytes) : `over ${fmtBytes(e.max)}`} · limit ${fmtBytes(e.max)}` }) satisfies BackendErrorInfo;
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch (e) {
+    if (e instanceof TooLargeError) throw tooLarge(e);
+    throw { type: 'HTTPError', message: `Could not download ${shown}: ${e instanceof Error ? e.message : String(e)}` } satisfies BackendErrorInfo;
+  }
+  if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${shown}: HTTP ${res.status}` } satisfies BackendErrorInfo;
   const total = Number(res.headers.get('Content-Length')) || undefined;
   const chunks: Uint8Array[] = [];
   let done = 0;
   const reader = res.body!.getReader();
   for (;;) {
     const { done: end, value } = await reader.read().catch((e) => {
+      if (e instanceof TooLargeError) throw tooLarge(e);
       // a connection cut short: for an HDF5 file say how much arrived, else the browser's own error
       checkComplete(concat(chunks, done));
       throw e;
@@ -368,6 +389,9 @@ async function download(url: string, progress: (done: number, total: number | un
   }
   return concat(chunks, done);
 }
+
+/** "1 GB" (decimal, as the viewer's cap is said). */
+const fmtBytes = (n: number) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)} MB` : `${n} bytes`);
 
 /** Empty `dir` (files and folders): one staged dataset at a time, so MEMFS doesn't keep old ones in the JS heap. */
 function clearDir(dir: string) {
@@ -428,6 +452,7 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
   if (src.kind === 'mtx') return stageMtx(id, src);
   // the backend switch downloads it first and stages the download (a 'file')
   if (src.kind === 'server') throw new Error(`${src.name} is on the Jupyter server · the kernel reads it`);
+  if (src.kind === 'url' && src.viewer) guardStaged(src.url, src.format === 'zarr' || isZarr(src.url), src.viewer);
   if (src.kind === 'url' && (src.format === 'zarr' || isZarr(src.url))) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0, format: 'zarr' };
   let name: string;
   let bytes: Uint8Array;
@@ -444,6 +469,19 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
   const path = `/data/${name.replace(/[/\\]/g, '_')}`;
   py.FS.writeFile(path, bytes);
   return { path, name, bytes: bytes.byteLength };
+}
+
+/** The viewer tier's dataset (a source with `viewer`): its host guarded from now on (fetchGuard.ts stageGuard). A
+ *  Zarr: Python is shown the metadata the reader validated (none: refused), every array's decoded chunk within the
+ *  reader's cap, each response capped as the reader's are (×4 for whole chunks), its `query` added to each request,
+ *  nothing else on its host read (a listing); an .h5ad: its one download capped at H5AD_MAX_BYTES (or less). The page's
+ *  and Pyodide's own hosts are guarded on the address's path only. One dataset at a time: an earlier guard goes. */
+function guardStaged(url: string, zarr: boolean, v: ViewerStage) {
+  // fails closed: the earlier guard goes first, the new one is assigned only once built
+  guards = [];
+  const own = [self.location.origin, ...[engineUrl, packagesUrl].filter(Boolean).map((u) => new URL(u, self.location.href).origin)];
+  const next = stageGuard(url, zarr, v, own);
+  guards = [next];
 }
 
 /** The running table.upload download: Cancel (the client's cancel, message 'cancel-table') aborts it. */
@@ -1320,7 +1358,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (LOCALIZE.has(method)) params = await localize(params);
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
-  if (method === 'plot.coords' || method === 'plot.color' || method === 'plot.keep_mask' || method === 'result.dotplot' || method === 'pseudotime.fit_dots' || method === 'genes.by_group' || method === 'genes.trend' || method === 'debug.umap_grid') return withBuffers(method, params);
+  if (method === 'plot.coords' || method === 'plot.color' || method === 'plot.keep_mask' || method === 'result.dotplot' || method === 'pseudotime.fit_dots' || method === 'genes.by_group' || method === 'genes.trend' || method === 'debug.umap_grid' || method === 'viewer.temp_score') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir, params.meta));

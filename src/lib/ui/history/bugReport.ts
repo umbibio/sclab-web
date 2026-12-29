@@ -9,6 +9,8 @@ import { fmtClock, log } from '../../state/log.svelte';
 import { runtime, toErrorInfo } from '../../state/runtime.svelte';
 import { s3conn } from '../../state/s3conn.svelte';
 import { steps } from '../../state/steps.svelte';
+import { viewerMode } from '../../viewer/mode';
+import { redactSigned, signedSecrets } from '../../viewer/signed';
 
 /** a report must not wait on a Python that doesn't answer */
 const STATUS_WAIT_MS = 3000;
@@ -31,7 +33,7 @@ async function storage(): Promise<string> {
 }
 
 /** What to redact from anything that leaves the app as text. */
-export const reportSecrets = (): string[] => [...s3conn.secretValues, ...runtime.secrets()];
+export const reportSecrets = (): string[] => [...s3conn.secretValues, ...runtime.secrets(), ...(viewerMode.signed ? signedSecrets(viewerMode.src) : [])];
 
 /** The report's lines, each redacted (before any size cut, so no secret is left in part). */
 export async function logParts(): Promise<LogParts> {
@@ -50,7 +52,8 @@ export async function logParts(): Promise<LogParts> {
   const events = log.events.map((e) => `[${fmtClock(e.at)}] ${e.src === 'toast' ? `(${e.level}) ` : ''}${e.text}`);
   const output = log.output.map((o) => `[${fmtClock(o.at)}] ${o.stream === 'stderr' ? '(stderr) ' : ''}${o.call ? `${o.call} · ` : ''}${o.text}`);
   const secrets = reportSecrets();
-  const clean = (s: string) => redactReport(s, secrets);
+  // a signed address (any, not only the viewer's): its query cut (SPEC §3.12)
+  const clean = (s: string) => redactReport(redactSigned(s), secrets);
   return { head: head.map(clean), dataset: clean(datasetLine), errors: errors.map(clean), events: events.map(clean), output: output.map(clean) };
 }
 
