@@ -23,6 +23,7 @@ import {
   type EntryTable,
   type HistoryBrief,
   type PendingColumns,
+  type SourceRead,
 } from '../storage/records';
 import type { StoredCopy } from '../storage/copies';
 import { baseName } from '../download';
@@ -47,6 +48,8 @@ type OpenHooks = { rename: (name: string) => void; restoreInfo: Restore };
 const INFO_STEP = 'dataset_info';
 const INFO_LABEL = 'Edit Dataset Info';
 const done = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success');
+/** How the read of a session dataset's source went (its History length, cap and shape at open). */
+const readOf = (r: DsRecord): SourceRead => ({ hist: r.openHistLen, cap: r.maxBarcodes, shape: r.openShape ? [r.openShape[0], r.openShape[1]] : null });
 
 /** A History entry's details: a few of its params ("resolution 1.0 · n_neighbors 15"). */
 export function historyDetails(e: HistoryEntry): string {
@@ -157,6 +160,7 @@ class Records {
       name: r.name,
       raw,
       source: entrySource(r.source),
+      ...(r.source ? { sourceRead: readOf(r) } : {}),
       shape: r.shape,
       bytes: r.bytes || null,
       copy: null,
@@ -229,6 +233,21 @@ class Records {
     if (rec && rec.id === id) this.update(id, (x) => {
       x.lineage = rec;
     });
+  }
+
+  /** A session dataset with no entry, adopted from a kernel (after a reload or a reattach), now the open one: the entry
+   *  whose record the data carries (its id), unless another session dataset has it. Returns it, linked. */
+  claim(r: DsRecord): Promise<DatasetEntry | undefined> {
+    if (r.entry) return Promise.resolve(this.of(r));
+    return this.track(
+      (async () => {
+        const rec = await this.read();
+        const e = rec ? this.get(rec.id) : undefined;
+        if (!e || r.entry || this.linkedElsewhere(e.id, r)) return this.of(r);
+        r.entry = e.id;
+        return e;
+      })(),
+    );
   }
 
   /** Loaded from its browser copy or source, or made current again: the data carries the entry's record. */
@@ -316,7 +335,7 @@ class Records {
       // a re-saved file joins the entry's sources (sclab's source of it: its hash and name)
       const joins = recognized && sha && !fileHashes(e.lineage).includes(sha) ? rec!.sources.filter((x) => x.file_sha256 === sha) : [];
       this.update(e.id, (x) => {
-        x.source = entrySource(src) ?? x.source;
+        if (src) Object.assign(x, { source: entrySource(src), sourceRead: readOf(r) });
         x.openedAt = Date.now();
         x.shape = summary ? [summary.n_obs, summary.n_vars] : x.shape;
         x.copyLost = undefined;
@@ -438,7 +457,7 @@ class Records {
         const got = await runtime.backend.call('lineage.save_as', { name: e.name }).then((x) => parseLineage(x.record), () => null);
         const total = done(dataset.summary?.history).length;
         const lin = got ?? duplicateOf(e.lineage, e.name);
-        const made = this.add({ ...this.blank(r, lin), name, source: null, events: [], info: e.info, loadSteps: total, tables: e.tables.map((t) => ({ ...t })) });
+        const made = this.add({ ...this.blank(r, lin), name, source: null, sourceRead: undefined, events: [], info: e.info, loadSteps: total, tables: e.tables.map((t) => ({ ...t })) });
         // the old entry keeps its record; the data (and browser copy) go with the session dataset
         this.update(e.id, { copy: null });
         r.entry = made.id;

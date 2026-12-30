@@ -18,6 +18,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - The workflow picker shows a plugin's workflow as "Droplet QC · scbamqc" again (the space before the dot was missing).
 - Viewer: a 3D first plot no longer leaves Python waiting under "Still loading". The same when the first plot is a Genes plot, or shows a message instead of a plot.
 - A wrapped line above a 3D plot (the cell count) is no longer cut off.
+- Start over works after a reload · a dataset keeps its original file
 
 ## 0.1.0-dev.65 · 2026-12-30
 
