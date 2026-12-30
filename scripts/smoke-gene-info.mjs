@@ -163,4 +163,31 @@ const scan3 = await call('gene_table.scan', { path: nf });
 eq(scan3.description.gene, { filled: 1, sample: 'own text', source: 'product (mRNA)', keys: ['description'] }, "NCBI GFF3: every gene a Description, from product (mRNA)");
 const pv3 = await call('gene_table.preview', { path: nf, feature: 'gene', id_from: 'Name', columns: ['ID', 'description'], location: false });
 eq(pv3.rows.slice(0, 2), [['gene-n0', `gene-${genes[0]}`, 'own text'], ['gene-n1', `gene-${genes[1]}`, 'protein 1']], 'NCBI GFF3: ID from Name kept whole, the own description first, else the product');
+// ---------------------------------------------------------------- gene aliases (specs gene-aliases.md; sclab dev113)
+// the file's genes 0..9 are current ids; 10..14 were renamed (made-up new ids); the rest are unknown to these tables
+{
+  await open();
+  const cur = genes.slice(0, 10);
+  const renamed = genes.slice(10, 15);
+  const newIds = renamed.map((_, k) => `SYNNEW_${k}`);
+  const g3 = ['##gff-version 3', ...[...cur, ...newIds].map((g, i) => `c1\tSynDB\tprotein_coding_gene\t${i * 10 + 1}\t${i * 10 + 8}\t.\t+\t.\tID=${g};Name=N${i};description=thing%20${i}`)];
+  const gffA = libFile('SynDB-9_Xsyn.gff', new TextEncoder().encode(g3.join('\n') + '\n'));
+  const veu = newIds.map((id, k) => `${id}\t${renamed[k]}`).join('\n') + '\n';
+  const aliA = libFile('SynDB-9_Xsyn_GeneAliases.txt', new TextEncoder().encode(veu));
+  const sg = await call('gene_info.sniff', { path: gffA, name: 'SynDB-9_Xsyn.gff' });
+  eq([sg.role, sg.format, sg.n, sg.source, sg.release, sg.genome], ['gene_info', 'gff', 15, 'SynDB', '9', 'Xsyn'], 'sniff: a GFF, its genes and stem');
+  const sa = await call('gene_info.sniff', { path: aliA, name: 'SynDB-9_Xsyn_GeneAliases.txt' });
+  eq([sa.role, sa.format, sa.n], ['aliases', 'veupathdb', 5], 'sniff: VEuPathDB aliases, the old ids');
+  const sb = await call('gene_info.sniff', { path: libFile('notes.txt', new TextEncoder().encode('hello\n')), name: 'notes.txt' });
+  eq([sb.role, sb.error], [null, 'not gene info'], 'sniff: not gene info');
+  const g0 = await call('gene_info.genomes', { doc: null, reference: null });
+  eq(g0.components, [{ component: null, n_genes: s.n_vars, mask_column: null }], 'genomes: no reference, all genes');
+  const ck = await call('gene_info.check', { path: gffA, aliases: aliA });
+  eq([ck.matched, ck.total, ck.status_counts], [15, s.n_vars, { same: 10, renamed: 5, ambiguous: 0, unknown: s.n_vars - 15 }], 'check: the dry run counts');
+  const r = await call('step.run', { step: STEP, params: { path: gffA, aliases: aliA, alignment_release: 'SynDB 8', columns: ['symbol', 'description'], on_conflict: 'replace' } });
+  eq([r.entry.params.provenance.genome, r.entry.params.provenance.status_counts.renamed], ['Xsyn', 5], 'run with aliases: provenance');
+  const v = await call('var.table', { offset: 10, limit: 1, columns: ['gene_id_status', 'gene_id_current'] });
+  eq(v.rows[0].slice(1).sort(), ['SYNNEW_0', 'renamed'], 'run: gene_id_status, gene_id_current');
+}
+
 console.log(`\n${n} checks passed\nSMOKE OK`);

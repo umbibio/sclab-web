@@ -134,3 +134,24 @@ As built (`gene_info.py` `_descriptions` / `_scan_attributes` / `table`, `mockGe
   - Attach gene info's Preview: a Description column (description, gene_description, product; not the ID column) gets the same treatment, in place among the chosen columns; names sans, IDs mono as before.
 - Invented strings: none. "Description" and "from <source>" are the spec's; the source text is the attribute name or sclab's.
 
+
+## Gene aliases: the panel per genome (sclab 0.5.0.dev113; spec: sclab-web-mockups layouts/specs/gene-aliases.md)
+
+Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the step panel). State:
+`state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
+
+- **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
+  else `All genes` (hosted releases ranked by ID overlap, ≥ 50%). `gene_info.genomes` gives each component's genes and
+  the boolean var column holding exactly them (sclab's `genes`); with two or more blocks a block without one blocks
+  Run with `Needs a gene tag for <genome>` (invented: dev113 can only limit a run by such a column).
+- **Hosted index:** `<base>/index.json` and `<base>/<Stem>/<Stem>.genes.tsv.gz` / `.aliases.tsv.gz`; the base comes
+  from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `geneIndex.ts` reads the index's
+  likely shapes (its keys are not settled). Tables download on Run, inside the job (`steps.prepares`), sha256 checked,
+  saved to Files with `meta.gene_info` {role, genome, release, stem} and `meta.hosted` (Citations).
+- **File…:** a dropped / chosen / server file goes to Files; `gene_info.sniff` reads its role (gene info: GFF / GTF,
+  gene table, any table with an ID column picked in the panel; aliases: VEuPathDB `_GeneAliases.txt`, long table);
+  `gene_info.check` is the match line (sclab's dry run, `inplace=False`).
+- **Run:** one sclab run per block with a source (`steps.plans`): `path`, `aliases`, `alignment_release` (the
+  reference's annotation release), `genes`, `columns`, `id_column`; runs after the first use `on_conflict: replace`.
+  One toast for the job (`steps.doneToasts`), with `Show genes` → `showGenesWithStatus`.
+- **Replay:** a hosted table missing from Files is offered for Download (`replayDownloaders[attach_gene_info]`).

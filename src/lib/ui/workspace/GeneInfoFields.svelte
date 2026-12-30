@@ -382,7 +382,7 @@
   .links {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--sc-s-half);
   }
   .lk {
     font-size: var(--sc-fs-sm);
@@ -429,7 +429,7 @@
     padding: var(--sc-s-2) var(--sc-s-3);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--sc-s-half);
   }
   .acts {
     display: flex;
@@ -524,7 +524,7 @@
   }
   .ids th,
   .ids td {
-    padding: 2px var(--sc-s-2);
+    padding: var(--sc-s-half) var(--sc-s-2);
     text-align: right;
     font-variant-numeric: tabular-nums;
   }

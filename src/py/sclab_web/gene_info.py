@@ -687,13 +687,15 @@ def _alias_format(name: str, head: str) -> str | None:
     return None
 
 
-def _stem(name: str) -> dict:
-    try:
-        from sclab.genomes import _stem_parts
+_STEM_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-([0-9][^_/\\]*)_([^/\\]+)$")
+_STEM_END = re.compile(r"(?:_GeneAliases\.txt|\.(?:genes|aliases)\.tsv|\.meta\.json|\.gff3?|\.gtf)(?:\.gz)?$", re.IGNORECASE)
 
-        return _stem_parts(name) or {}
-    except ImportError:  # sclab before dev113
-        return {}
+
+def _stem(name: str) -> dict:
+    """{source, release, genome} of a hosted / VEuPathDB file name ("PlasmoDB-72_Pfalciparum3D7_GeneAliases.txt"), as
+    sclab reads its stems (its own parser is private; mirrored as geneInfoRecords.ts stemParts); {} if not one."""
+    m = _STEM_RE.match(_STEM_END.sub("", os.path.basename(name or "")))
+    return {"source": m.group(1), "release": m.group(2), "genome": m.group(3)} if m else {}
 
 
 def read_aliases(path: str):
