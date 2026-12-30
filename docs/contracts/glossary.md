@@ -93,8 +93,17 @@ headers and controls show the tooltip on hover without an underline.
 | Onset / Offset | onset / offset | Where the trend crosses half its peak height, before and after the peak | final | Gene trends (time-and-pca-steps §0) |
 | PC subset | PC subset | The principal components later steps use | final | PCA (time-and-pca-steps §0) |
 | loading | loading | A gene's weight in a principal component | final | PCA (time-and-pca-steps §0) |
+| Same | same ID | The ID is the same in the gene info release | final | Attach gene info "Gene IDs" headers, Info (gene-aliases.md §8; explicit only) |
+| Renamed | renamed ID | The gene has another ID in the gene info release · the dataset keeps its own | final | the same; Genes filter (gene-aliases.md §8; explicit only) |
+| Ambiguous | ambiguous ID | The old ID maps to several current genes · left without a name | final | the same (gene-aliases.md §8; explicit only) |
+| Unknown | unknown ID | The ID is not in the gene info release or its alias table | final | the same (gene-aliases.md §8; explicit only) |
+| alias table | gene alias table | Old gene IDs and the current ID of each | final | Attach gene info "No alias table · renamed IDs count as unknown" (gene-aliases.md §8) |
+| Aligned to | alignment release | The annotation release the reads were aligned to · its IDs are the dataset's | final | Attach gene info panel, Info › Alignment › Gene info (gene-aliases.md §8; explicit only) |
 
 Notes:
+- "Explicit only" (`explicit: true` in GLOSSARY): plain words ("Same", "Unknown", "Aligned to") that are never found in
+  running text by `splitTerms` / `firstTerm`; a component names the entry (`glossaryEntry('Renamed')`) on the header
+  or label it belongs to.
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).
 - Not in the list on purpose: words the wording glossary already defines in plain terms (dataset, layer, kernel, browser
   storage).

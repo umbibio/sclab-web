@@ -49,6 +49,12 @@ History are not affected.
 | Log | the app's messages (Log tab) | console |
 | check | looking at a URL or a file before opening it | probe |
 | file type | `.h5ad`, `.h5`, `.zarr`, mtx | suffix, extension |
+| gene info | names, descriptions and other gene columns attached from a release or a file | gene annotation (as UI text), gene metadata |
+| Aligned to | the annotation release whose gene IDs the dataset has | original release, source release |
+| alias table | a table from old gene IDs to current ones | mapping file, ID history, synonyms |
+| current ID | a gene's ID in the attached gene info release | new ID, updated ID |
+| hosted | gene info this site serves | remote, online, cloud |
+| latest | the newest hosted release | current (kept for IDs), newest |
 
 ## Incomplete files
 
