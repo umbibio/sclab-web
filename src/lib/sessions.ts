@@ -81,7 +81,7 @@ export const SESSION_TEXT = {
   actionsFor: (name: string) => `Actions for ${name}`,
   // delete
   deleteTitle: (name: string) => `Delete ${name}?`,
-  deleteLine: 'Its plot tabs, filters and panel values are deleted',
+  deleteLine: 'Its plot tabs and panel values are deleted',
   deleteCopies: (n: number, size: string) => `Delete its stored copies too · ${fmtCount(n, 'dataset')} · ${size}`,
   sharedCopy: (name: string) => `${name} is in another session · its copy stays`,
   unsavedLost: (name: string) => `${name} has unsaved changes · they're lost`,

@@ -560,7 +560,7 @@ let firstId = '';
   eq(sessions.deleting.copies, false, 'the checkbox off by default');
   let dh = text(html(U.SessionDeleteDialog));
   has(dh, `Delete ${target.name}?`, 'the title');
-  has(dh, 'Its plot tabs, filters and panel values are deleted', 'the line');
+  has(dh, 'Its plot tabs and panel values are deleted', 'the line');
   ok(/Delete its stored copies too · 1 dataset · [\d.]+ GB/.test(dh), `the checkbox's text (${dh})`);
   await sessions.doDelete();
   eq(await store.get(firstId), null, 'the record deleted');
