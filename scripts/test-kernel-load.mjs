@@ -6,9 +6,9 @@
 //      its origin (name, what the generated code reads), the temp file deleted; then it is the current dataset;
 //   2. a picked file (no copy): uploaded the same way, opened under its own name, the temp file deleted;
 //   3. a picked file whose size isn't known: the size check stages it on the kernel (uploaded) and inspects it;
-//   4. a stored copy that isn't in storage any more: "Can't load … · its stored copy is gone" with its way out, which
+//   4. a stored copy that isn't in storage any more: "Can't load … · no stored copy" with its way out, which
 //      reads the picked file instead;
-//   5. a local folder (no copy): it can't open on a kernel, said so with the way that works (the browser), nothing
+//   5. a local folder (no copy): it can't open on a kernel, said so with the way that works (Python in this browser), nothing
 //      uploaded;
 //   6. the Datasets page: a row whose data isn't here (a picked file after a reload) offers Locate file… (the file
 //      chosen is uploaded for the size check), a local folder the browser; never the Open page alone;
@@ -205,6 +205,7 @@ try {
   eq(fake.chunks.map((c) => c.chunk), [1, 2, -1], 'uploaded in three chunks (contents API)');
   eq([K.dropped, temps()], [[o1.path], []], 'the temp file is deleted once open');
   ok(lines.some((l) => /^Uploading to the kernel · \d/.test(l)), `the job card says "Uploading to the kernel" (${JSON.stringify(lines)})`);
+  ok(lines.includes('Reading pbmc on the kernel'), `then "Reading pbmc on the kernel" (${JSON.stringify(lines)})`);
   eq([r1.live, datasets.isLive(r1)], ['k1', true], 'live in the kernel now');
 
   // ---- 2. a picked file, no copy
@@ -240,7 +241,7 @@ try {
   const opens = K.opened.length;
   await datasets.pick(r4.id, 'datasets');
   await until(() => lastToast()?.text?.startsWith("Can't load skin"), 'copy gone said');
-  eq([lastToast().text, lastToast().act?.label, K.opened.length], ["Can't load skin · its stored copy is gone", 'Open source again', opens], 'a lost copy: said so, its way out offered, nothing opened');
+  eq([lastToast().text, lastToast().act?.label, K.opened.length], ["Can't load skin · no stored copy", 'Open source again', opens], 'a lost copy: said so, its way out offered, nothing opened');
   lastToast().act.run();
   await until(() => datasets.currentId === r4.id && !steps.job.dataset, 'source read instead');
   ok(K.openBytes.at(-1) && Buffer.compare(K.openBytes.at(-1), Buffer.from(FILE4)) === 0, 'Open source again: the picked file uploaded and opened');
@@ -252,15 +253,22 @@ try {
   const chunks5 = fake.chunks.length;
   await datasets.pick(r5.id, 'datasets');
   await until(() => lastToast()?.text?.startsWith("Can't load heart"), 'folder refused');
-  eq([lastToast().text, lastToast().act?.label], ["Can't load heart · a folder from this computer can't open on a kernel", 'Use the browser'], 'a local folder: why, and the way that works');
+  eq([lastToast().text, lastToast().act?.label], ["Can't load heart · folders from this computer don't open on a kernel", 'Use Python in this browser'], 'a local folder: why, and the way that works');
   eq([K.opened.length, fake.chunks.length, datasets.currentId], [opens5, chunks5, r4.id], 'nothing uploaded or opened, the current dataset stays');
 
   // ---- 6. the Datasets page: a row with no data here (no copy, its picked file not in this page after a reload)
   const entry = (source) => ({ id: 'e9', name: 'colon', source, copy: null, pending: [] });
   const act = (source) => dp.action({ id: 'e9', e: entry(source), r: undefined, status: 'record', name: 'colon' });
   eq(act({ kind: 'file', label: 'colon.h5ad', bytes: 300 }).label, 'Locate file…', 'a picked file: Locate file… (chosen again, uploaded to the kernel), not the Open page');
-  eq(act({ kind: 'dir', label: 'colon.zarr' }).short, 'Use the browser', 'a local folder: the browser, the way that works');
+  eq(act({ kind: 'dir', label: 'colon.zarr' }).short, 'Use Python in this browser', 'a local folder: Python in this browser, the way that works');
   eq(act(null).label, 'Open…', 'nothing known of its source: Open… as before');
+  // a page the Jupyter server serves (no Python in the browser): no such way; the folder's toast has no action
+  const toBrowser = datasets.toBrowser;
+  datasets.toBrowser = () => null;
+  eq(act({ kind: 'dir', label: 'colon.zarr' }).label, 'Open…', 'served by Jupyter: no Use Python in this browser on the row');
+  await datasets.pick(r5.id, 'datasets');
+  await until(() => lastToast()?.text?.startsWith("Can't load heart") && !lastToast().act, 'folder refused without action');
+  datasets.toBrowser = toBrowser;
   eq(dp.action({ id: 'e9', e: { ...entry({ kind: 'file', label: 'colon.h5ad' }), copy: { id: 'cx' }, copyLost: true }, r: undefined, status: 'copy-lost', name: 'colon' }).label, 'Locate file…', 'a lost copy of a picked file: Locate file…');
   // Locate file…: the file chosen goes up to the kernel for the size check
   const chosen = new File([bytesOf(400, 2)], 'colon.h5ad');

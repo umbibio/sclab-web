@@ -50,7 +50,7 @@ import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 import { START_TEXT } from '../startPage';
-import { newCopyId, UNSAVED_BESIDE_SAVED } from '../sessions';
+import { newCopyId, SESSION_TEXT, UNSAVED_BESIDE_SAVED } from '../sessions';
 
 /** '' clean · Modified: changed since opened or last exported · Saved: exported (HANDOFF "Saved means exported"). */
 export type EditState = '' | 'Modified' | 'Saved';
@@ -273,16 +273,19 @@ const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt
 /** A load's progress: bytes read (or sent), and the job card's line when it isn't "Loading <name> · 12 of 40 MB". */
 type OnLoad = (done: number, total: number, line?: string) => void;
 
-/** A load on a Jupyter kernel (invented words, as the backend switch's). */
+/** The browser backend by name, as the app says it elsewhere ("use Python in this browser"). */
+export const PY_IN_BROWSER = 'Python in this browser';
+
+/** A load on a Jupyter kernel (Mockups, 2026-12-30). */
 export const LOAD_KERNEL_TEXT = {
   uploading: (done: number, total: number) => `Uploading to the kernel · ${sizePair(done, total)}`,
-  reading: (name: string) => `Reading on the kernel · ${name}`,
-  folder: "a folder from this computer can't open on a kernel",
-  useBrowser: 'Use the browser',
+  reading: (name: string) => `Reading ${name} on the kernel`,
+  folder: "folders from this computer don't open on a kernel",
+  useBrowser: `Use ${PY_IN_BROWSER}`,
 };
 
 /** dataset.stage's progress as a load's: an upload to a kernel says so ("Uploading to the kernel · 12 of 40 MB", then
- *  "Reading on the kernel · pbmc"). */
+ *  "Reading pbmc on the kernel"). */
 const uploading =
   (name: string, onLoad?: OnLoad) =>
   (e: BackendEvent): void => {
@@ -573,9 +576,10 @@ class Datasets {
     return state === 'ok' ? null : { status: backingStatus(state), dis: this.block, ...this.wayOut(r, state) };
   }
 
-  /** "Can't load pbmc · its stored copy is gone" · "… · source file not found", with the way out. */
+  /** "Can't load pbmc · its stored copy is gone" (a kernel: "… · no stored copy") · "… · source file not found", with the way out. */
   private loadError(r: DsRecord, state: Backing) {
-    const text = state === 'copy-lost' ? BACKING_TEXT.loadCopy(r.name) : BACKING_TEXT.loadSource(r.name);
+    // a kernel: "Can't load pbmc · no stored copy" (the sessions' words)
+    const text = state === 'copy-lost' ? (this.noStore ? START_TEXT.cantLoad(r.name, SESSION_TEXT.noCopy) : BACKING_TEXT.loadCopy(r.name)) : BACKING_TEXT.loadSource(r.name);
     toasts.push('error', text, this.wayOut(r, state, () => void this.loadNotLoaded(r.id)));
   }
 
@@ -1206,7 +1210,7 @@ class Datasets {
     go();
   }
 
-  /** "Can't load heart · a folder from this computer can't open on a kernel", with the way that works: the browser
+  /** "Can't load heart · folders from this computer don't open on a kernel", with the way that works: the browser
    *  (the row too, with nothing open). */
   private kernelRefused(r: DsRecord, row: boolean) {
     const text = START_TEXT.cantLoad(r.name, LOAD_KERNEL_TEXT.folder);

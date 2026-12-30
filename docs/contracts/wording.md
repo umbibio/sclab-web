@@ -358,3 +358,21 @@ A click selects the cells without a value, with the modifiers, in every plot.
 | Workflows editor's tests | `is NA` · `is not NA` |
 | the one case no filter says (categories and NA both removed) | `Recorded as a cell mask · missing values` · `as mask` |
 
+
+## Loading on a Jupyter kernel
+
+Mockups, 2026-12-30. A dataset this browser holds (its stored copy, a picked file) is uploaded to the kernel to load. The
+texts are `LOAD_KERNEL_TEXT` in `src/lib/state/datasets.svelte.ts`; `no stored copy` is the sessions' `SESSION_TEXT.noCopy`.
+
+| When | Text |
+| --- | --- |
+| the job card's second line, uploading | `Uploading to the kernel · 12 of 40 MB` |
+| the job card's second line, once uploaded | `Reading <name> on the kernel` |
+| its stored copy is gone (toast, with `Open source again`; no source here: `Open…`) | `Can't load <name> · no stored copy` |
+| a folder from this computer (toast; the start page's row too) | `Can't load <name> · folders from this computer don't open on a kernel` with `Use Python in this browser` |
+| a Datasets row with a local folder and no data here | `Use Python in this browser` (its click says the line above, then switches) |
+| a Datasets row with a picked file this page no longer has | `Locate file…` (the file chosen is uploaded) |
+| the Open page's tab | `This computer`: `Drop a file here` · `Files: .h5ad, 10x .h5` · `Uploaded to the kernel · size check first, against kernel memory`; a folder: `Folders from this computer don't open on a kernel · use Server files` |
+
+A page the Jupyter server serves has no Python in the browser: no `Use Python in this browser` (the folder's toast has no
+action, its row keeps `Open…`).
