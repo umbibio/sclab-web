@@ -68,6 +68,7 @@
     "test:gene-shortcuts": "node scripts/test-gene-shortcuts.mjs",
     "test:gene-labels": "node scripts/test-gene-labels.mjs",
     "test:gene-labels-ui": "node scripts/test-gene-labels-ui.mjs",
+    "test:gene-ids": "node scripts/test-gene-ids.mjs",
     "test:gene-table": "node scripts/test-gene-table-ui.mjs",
     "test:gene-info": "node scripts/test-gene-info-ui.mjs",
     "test:gene-find": "node scripts/test-gene-find.mjs",

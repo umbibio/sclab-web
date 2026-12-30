@@ -27,6 +27,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - All · None buttons and an "n of m" count on longer checkbox groups.
 - Integration's Genes offers periodic genes and other gene tags.
 - With a Jupyter kernel, the Open page has a This computer tab: a file from this computer is uploaded to the kernel, then size-checked.
+- Gene IDs renamed or ambiguous in the attached gene info are marked in gene search rows and tables; gene tooltips say why (renamed, maps to several genes, not in the release).
+- Gene search finds a gene by its current ID too.
+- History & tables › Genes: the Genes filter offers Renamed IDs, Ambiguous IDs and Unknown IDs, with live counts.
+- Result tables: a Current ID column in the Columns menu.
 
 ### Changed
 - Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
@@ -38,6 +42,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Uses sclab 0.5.0.dev113; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.
+- Gene CSV exports add gene_id_current and gene_id_status after symbol, when the dataset has them.
+- Columns panel (Genes): columns added by Attach gene info read Written by Attach gene info.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.

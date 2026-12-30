@@ -243,11 +243,12 @@ function mockAnnotation(names: readonly string[], gtf: boolean): string {
   return `${gtf ? '#!genome-build mock' : '##gff-version 3'}\n${rows.join('\n')}\n`;
 }
 /** The id layout with an alias table (`aliases`, specs gene-aliases.md §4): every 10th gene from 3 renamed (current id
- *  TGME49_9xxxxx), every 20th from 7 ambiguous (no name; "now one of A, B"), every 20th from 17 unknown, the rest same. */
+ *  TGME49_9xxxxx), every 20th from 7 ambiguous (no name; "now one of A, B"), every 20th from 17 unknown (no name, no
+ *  description), the rest same. */
 const mockStatusOf = (i: number): 'same' | 'renamed' | 'ambiguous' | 'unknown' => (i % 10 === 3 ? 'renamed' : i % 20 === 7 ? 'ambiguous' : i % 20 === 17 ? 'unknown' : 'same');
 const mockCurrentOf = (i: number) => `TGME49_${900000 + i * 7}`;
 const mockTargetsOf = (i: number) => [`TGME49_${800000 + i * 7}`, `TGME49_${800001 + i * 7}`];
-const mockSymbolOf = (i: number) => (mockGeneLayout.aliases && mockStatusOf(i) === 'ambiguous' ? null : i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
+const mockSymbolOf = (i: number) => (mockGeneLayout.aliases && (mockStatusOf(i) === 'ambiguous' || mockStatusOf(i) === 'unknown') ? null : i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
 const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
 const mockPlainDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
 /** sclab's notes with an alias table: " · now <id>" on a renamed gene's description, "now one of A, B" for an ambiguous one */
@@ -257,7 +258,7 @@ const mockDescOf = (i: number) => {
   const st = mockStatusOf(i);
   if (st === 'renamed') return d ? `${d} · now ${mockCurrentOf(i)}` : `now ${mockCurrentOf(i)}`;
   if (st === 'ambiguous') return `now one of ${mockTargetsOf(i).join(', ')}`;
-  return d;
+  return st === 'unknown' ? null : d;
 };
 const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
