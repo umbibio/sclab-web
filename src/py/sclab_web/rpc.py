@@ -153,8 +153,9 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     plugins.load()  # before sclab builds the steps (once per process)
     periodic.register()  # likewise
     expression.check_x(adata, lazy)
+    missing = None
     if isinstance(workflow, str):
-        workflow = _parse_workflow(workflow)
+        workflow, missing = _host_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
     if S.source_format:  # sclab dev104: the load line says format= when the name doesn't
         kw["source_format"] = S.source_format
@@ -165,6 +166,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     with _sclab_counts_warnings() as no_raw:
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
     S.session._web_no_raw = bool(no_raw)
+    S.session._web_wf_missing = missing
     expression.add_steps(S.session)
     pcs.add_steps(S.session)
 
@@ -353,9 +355,7 @@ def dataset_activate(id: str, workflow: str | None = None):
         _set_active(id)
     s = S.session
     if workflow is not None and s is not None:
-        wf = _parse_workflow(workflow)
-        if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
-            s.set_workflow(wf)
+        _use_host_workflow(s, workflow)
     return summary()
 
 
@@ -1367,9 +1367,7 @@ def dataset_load(workflow: str | None = None, roles: dict | None = None, analyze
         _loaded(s, plan)  # as load_x ends (idempotent)
     S.store = None
     if workflow is not None:
-        wf = _parse_workflow(workflow)
-        if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
-            s.set_workflow(wf)
+        _use_host_workflow(s, workflow)
     a = s.adata
     print(f"Loaded {S.name}: {a.n_obs} x {a.n_vars}, {total / 1e6:.0f} MB in {time.perf_counter() - t0:.1f} s")
     return summary()
@@ -1728,6 +1726,9 @@ def _missing_steps(session, listed: set) -> list[dict]:
 # on a reopen.
 
 
+WF_FALLBACK = "standard"  # in place of a workflow not installed here (_host_workflow)
+
+
 def _parse_workflow(source: str):
     """A built-in's key or name, else a workflow file's TOML text. Never a path or URL: the host
     sends the file's text."""
@@ -1742,6 +1743,31 @@ def _parse_workflow(source: str):
     except tomllib.TOMLDecodeError as e:
         raise ValueError(f"Not a valid TOML file: {e}") from None
     return Workflow.from_dict(data)
+
+
+def _host_workflow(source: str):
+    """The workflow the host sent on an open, restore or activation (_parse_workflow), and None; a key that names no
+    workflow here (a plugin's workflow chosen where the plugin is installed: another kernel, or a kernel before the
+    browser) is sclab's Standard instead, and that key second (workflow.list's ``missing``: the app says so). Never
+    fails for want of the plugin: the data and its History open as they are."""
+    try:
+        return _parse_workflow(source), None
+    except KeyError:
+        if "\n" in source or "=" in source:  # a workflow file's text: its own error
+            raise
+        print(f"Workflow {source!r} not installed here: opened with {WF_FALLBACK!r}", file=sys.stderr)
+        return _parse_workflow(WF_FALLBACK), source
+
+
+def _use_host_workflow(s, workflow: str) -> None:
+    """Set the host's ``workflow`` on session ``s`` (dataset.activate, dataset.load) if it differs from the session's; a
+    key not installed here leaves the session's own one (Standard when it has none) and is noted as missing."""
+    wf, missing = _host_workflow(workflow)
+    s._web_wf_missing = missing
+    if missing is not None and s.workflow is not None:
+        return
+    if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
+        s.set_workflow(wf)
 
 
 def _builtin_key(wf) -> str | None:
@@ -1791,11 +1817,14 @@ def _active_info() -> dict | None:
 @method("workflow.list")
 def workflow_list():
     """The built-in workflows (sclab's, then those plugins registered: ``plugin`` names the plugin), the custom ones
-    the app sent this session, and the active one (None: none). Workflows live in the app, never in the dataset."""
+    the app sent this session, and the active one (None: none). Workflows live in the app, never in the dataset.
+    ``missing``: the key the host sent for this dataset that names no workflow here (a plugin not installed), the
+    active one standing in for it (_host_workflow); None otherwise."""
     return {
         "active": _active_info(),
         "builtin": [_listed_info(d) for d in _listed()],
         "custom": [_wf_info(_parse_workflow(t)) for t in S.custom.values()],
+        "missing": getattr(_session(), "_web_wf_missing", None),
     }
 
 
@@ -1810,6 +1839,7 @@ def workflow_set(key: str | None = None, toml: str | None = None, keep: bool = T
     session = _session()
     wf = _parse_workflow(toml) if toml is not None else _parse_workflow(key) if key else None
     session.set_workflow(wf)
+    session._web_wf_missing = None
     warnings = []
     if wf is not None:
         schemas = session.steps()

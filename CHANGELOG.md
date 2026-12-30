@@ -8,6 +8,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Fixed
+- A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so, its History stays as it was, and Standard becomes the chosen workflow.
+
 ## 0.1.0-dev.65 · 2026-12-30
 
 ### Added

@@ -3,7 +3,8 @@
 // components use. No DOM, no Python. Checks: a merge's parents are the app's own record (dataset ids and names, not
 // the label values), Remove of a merge's parent says so, loading a not-loaded dataset (a click: the size check
 // passes) is the "Loading dataset" job (chip "Loading pbmc-12k") with Cancel and Stop back to the dataset left, Export… of a dataset in browser storage is the .h5ad export job on its copy (snapshot.export), Stop is off for a
-// merged dataset only without a restore point.
+// merged dataset only without a restore point. A workflow chosen that isn't installed here (a plugin's) opens the
+// dataset with Standard and says so once, on a switch and on a removed dataset's file opened again.
 //
 //   node scripts/test-datasets-state.mjs
 import { mkdtempSync } from 'node:fs';
@@ -33,7 +34,7 @@ globalThis.document = {
   createElement: () => ({ click() {}, remove() {}, set download(v) { saved.push(v); } }),
   body: { appendChild() {} },
 };
-const { datasets, dataset, runtime, steps, toasts, openPending, records } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { datasets, dataset, runtime, steps, toasts, openPending, records, workflows } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -162,6 +163,39 @@ const exp2 = datasets.exportRow(m.id);
 await until(() => !!steps.job.export, 'export job on the second merge');
 eq(steps.stopBlock, 'No source · export to keep it', 'Stop off: no source, no restore point');
 await exp2;
+
+// ---------- a workflow not installed here: Standard instead, said once; a removed dataset's open doesn't bring it back ----------
+// a plugin's workflow picked where the plugin is installed (a kernel), then the plugin missing (the browser's Python)
+const REF = 'sclab-web.workflows.ref';
+const MISSING = 'Workflow droplet_qc not installed here · opened with Standard';
+let nSaid = 0;
+const push = toasts.push.bind(toasts);
+toasts.push = (kind, text, ...rest) => (kind === 'warning' && text === MISSING && nSaid++, push(kind, text, ...rest));
+const said = () => nSaid;
+const mock = runtime.backend;
+const pickPlugin = async () => {
+  mock.wfGone = null;
+  await steps.load();
+  await workflows.pick(workflows.builtin.find((w) => w.key === 'droplet_qc'));
+  eq([workflows.ref, store.get(REF)], ['droplet_qc', 'droplet_qc'], "the plugin's workflow chosen, and remembered");
+  mock.wfGone = 'droplet_qc';
+};
+await pickPlugin();
+await datasets.switchTo(b.id, false);
+eq([datasets.current?.name, said()], ['bladder', 1], 'a switch opens it: no failure, the toast says Standard');
+eq([workflows.ref, store.get(REF), workflows.active?.key], ['standard', 'standard', 'standard'], 'the choice follows: Standard, stored');
+await datasets.switchTo(a.id, false);
+eq([datasets.current?.name, said()], ['pbmc-12k', 1], 'the next switch: nothing missing, nothing said');
+
+// the dataset removed, its file opened again
+await pickPlugin();
+await datasets.doRemove([b.id]);
+eq(datasets.list.some((d) => d.name === 'bladder'), false, 'bladder removed');
+await open('http://example.test/bladder.h5ad');
+eq([datasets.current?.name, dataset.pending, said()], ['bladder', null, 2], 'its file opens again: Standard, said');
+await open('http://example.test/bladder.h5ad');
+eq([workflows.ref, said()], ['standard', 2], 'opened once more: the missing workflow is not asked for again');
+mock.wfGone = null;
 
 console.log(`ok · ${n} checks on the dataset switcher state (mock backend)`);
 process.exit(0);
