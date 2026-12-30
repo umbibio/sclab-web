@@ -14,6 +14,7 @@
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import type { Encoded } from '../../plot/encode';
   import { Scatter3D, styleOf, webgl2Available, type CameraState, type Gestures } from '../../plot/gl3d';
+  import { plotDrawn } from '../../plot/firstDraw';
   import { autoMarkerSize } from '../../plot/render';
   import { ZOOM_PENDING } from '../../plot/zoomPending';
 
@@ -105,6 +106,7 @@
   const supported = typeof document === 'undefined' ? true : webgl2Available();
   // no WebGL2 at this mount (contexts used up since the page's first check): `onfail` (the embed's 2D fallback)
   if (!supported) {
+    queueMicrotask(() => plotDrawn.fail());
     const f = untrack(() => onfail);
     if (f) queueMicrotask(f);
   }
@@ -196,7 +198,10 @@
       });
     } catch {
       failed = true;
-      untrack(() => onfail)?.();
+      untrack(() => {
+        plotDrawn.fail();
+        onfail?.();
+      });
       return;
     }
     r = g;

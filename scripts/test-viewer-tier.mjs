@@ -111,7 +111,7 @@ globalThis.fetch = async (input, init = {}) => {
 globalThis.__SCLAB_TIER__ = { datasets: [], by_address: true, blocked_hosts: ['blocked.example.org'], embed_allow: [], sclab_site_url: 'https://sclab.example.org' };
 const U = await import(pathToFileURL(join(out, 'tier.js')).href);
 const { render, dataset, runtime, ui, toasts, results, plotData, backendFactories, createBackend, viewerMode, viewer, VIEWER_TEXT: T } = U;
-const { python, needsPython, START_AFTER_FIRST_PLOT, HINT_REST_MS, analyze, parseGenes, LazyBackend, JsReader, chooseSrc, plotDrawn, ViewerApp, openDataset } = U;
+const { python, needsPython, START_AFTER_FIRST_PLOT, HINT_REST_MS, analyze, parseGenes, LazyBackend, JsReader, chooseSrc, plotDrawn, ViewerApp, openDataset, Renderer3D, Scatter3D } = U;
 const { signedAddr, fetchGuard, memoryNeed, ANALYZE_MAX_BYTES, pySource, headSize, logParts, log, AboutColumn, AnalyzePanel, Inspector, viewLinks, srcOf, signedSearchSrc, phaseRows, bootCauses, headline } = U;
 
 let n = 0;
@@ -492,6 +492,44 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   plotDrawn.mark();
   await until(() => lb.created === 1, 'after the first plot');
   section('hints and the start after the first plot');
+
+  // a first plot in 3D: the renderer reports its first frame with points (a stand-in WebGL2 context, no DOM)
+  globalThis.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 0);
+  globalThis.cancelAnimationFrame = (t) => clearTimeout(t);
+  let points = 0;
+  const context = (fixed) => new Proxy(fixed, { get: (o, k) => (k in o ? o[k] : /^[A-Z0-9_]+$/.test(k) ? k : () => ({})) });
+  const gl = context({ drawingBufferWidth: 400, drawingBufferHeight: 300, getExtension: () => null, getShaderParameter: () => true, getProgramParameter: () => true, getParameter: (k) => (k === 'ALIASED_POINT_SIZE_RANGE' ? [1, 64] : 4), drawArrays: (_mode, _first, count) => (points += count) });
+  const canvas = (ctx) => ({ width: 0, height: 0, getContext: () => ctx, addEventListener() {}, removeEventListener() {} });
+  lb = fresh();
+  let marks = 0;
+  const offMark = plotDrawn.on(() => marks++);
+  const g = new Renderer3D({ canvas: canvas(gl), overlay: canvas(context({})) });
+  g.resize(400, 300, 1);
+  await sleep(100);
+  eq([marks, lb.created], [0, 0], '3D: a frame without points is no plot');
+  g.setPoints(Float32Array.of(0, 1, 2), Float32Array.of(0, 1, 0), Float32Array.of(2, 0, 1));
+  await until(() => marks > 0, '3D: the first frame with points');
+  eq(points, 3, 'the points drawn');
+  await until(() => lb.created === 1, '3D: Python starts after the first plot');
+  eq(python.why, ['background'], '3D: the background start');
+  g.destroy();
+  offMark();
+  delete globalThis.requestAnimationFrame;
+  delete globalThis.cancelAnimationFrame;
+
+  // no WebGL2: the 3D plot says so, the loading line goes and Python starts all the same
+  lb = fresh();
+  let fails = 0;
+  const offFail = plotDrawn.onFail(() => fails++);
+  const createElement = document.createElement;
+  document.createElement = () => ({ getContext: () => null });
+  const none = html(Scatter3D, { x: new Float32Array(1), y: new Float32Array(1), z: new Float32Array(1), enc: { n: 1 }, viewKey: 'k', label: 'PCA 3D' });
+  document.createElement = createElement;
+  has(none, '3D needs WebGL2', 'no WebGL2: the line');
+  await until(() => fails === 1, 'no WebGL2: the plot reports it can’t draw');
+  await until(() => lb.created === 1, 'no WebGL2: Python starts');
+  offFail();
+  section('a 3D first plot');
 }
 
 // ---------------------------------------------------------------- .h5ad: today's flow

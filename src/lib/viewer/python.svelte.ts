@@ -109,17 +109,19 @@ class Python {
     return this.go('retry');
   }
 
-  /** The background start: once the first plot has drawn, after the paint, in idle time. */
+  /** The background start: once the first plot has drawn (or shows why it can't), after the paint, in idle time. */
   private arm() {
     if (this.armed) return;
     this.armed = true;
-    this.offDrawn = plotDrawn.on(() => {
+    const start = () => {
       this.offDrawn?.();
       this.offDrawn = null;
       afterPaint(() => {
         if (this.phase === 'idle') void this.go('background').catch(() => {});
       });
-    });
+    };
+    const offs = [plotDrawn.on(start), plotDrawn.onFail(start)];
+    this.offDrawn = () => offs.forEach((f) => f());
   }
 
   /** Tests: forget the backend and the starts. */
