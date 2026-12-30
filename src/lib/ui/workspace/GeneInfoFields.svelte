@@ -17,7 +17,6 @@
   import { GI_TEXT as T } from '../../state/geneInfoStep';
   import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
-  import { ui } from '../../state/ui.svelte';
   import { GENE_OFFER_TEXT } from '../../geneCatalog';
   import ParamField from './ParamField.svelte';
   import TableDialog from './TableDialog.svelte';
@@ -98,6 +97,8 @@
         {@const lines = gp.lines(b)}
         {@const links = v === 'file' ? gp.links(b) : null}
         {@const match = gp.matchLine(b)}
+        {@const genesLine = gp.genesLine(b)}
+        {@const noGenes = gp.noGenes(b)}
         <section
           class="blk"
           class:over={over === b.key}
@@ -114,11 +115,9 @@
         >
           <div class="bt">
             <span class="title">{b.title}</span>
-            {#if b.nGenes != null}<span class="muted num" data-gi="genes">{gp.genesLine(b)}</span>{/if}
+            {#if genesLine}<span class="muted num" data-gi="genes">{genesLine}</span>{/if}
           </div>
-          {#if gp.noGenes(b)}
-            <p class="sub warn" data-gi="no-genes">{gp.noGenes(b)} <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{T.openGenomes}</button></p>
-          {/if}
+          {#if noGenes}<p class="sub warn" data-gi="no-genes">{noGenes}</p>{/if}
           {#if b.aligned !== null}
             <div class="row">
               <span class="rl">{T.alignedTo}</span>
@@ -221,9 +220,9 @@
           {/if}
         </section>
       {/each}
-      {#if gp.noGenome > 0 || gp.multi}
+      {#if gp.noGenome || gp.multi}
         <section class="blk">
-          {#if gp.noGenome > 0}<p class="sub" data-gi="no-genome">{T.noGenome(gp.noGenome)} <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{T.checkPatterns}</button></p>{/if}
+          {#if gp.noGenome}<p class="sub" data-gi="no-genome" title={gp.noGenome.ids}>{gp.noGenome.text}</p>{/if}
           {#if gp.multi}<p class="sub" data-gi="multi" title={gp.multi.ids}>{gp.multi.text}</p>{/if}
         </section>
       {/if}

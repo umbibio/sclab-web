@@ -26,9 +26,6 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 ALLOWED: dict[str, str] = {
     "plugins.py: ._registered": "plugins.reload: a public list of the registered result viewers (to know which to "
                                 "unregister_viewer)",
-    "gene_info.py: ._sync_step_history": "gene_info.record_rule: a public way to add an app field to a recorded "
-                                         "History entry (Attach gene info's genome_rule, until sclab writes a "
-                                         "genome column itself)",
 }
 
 # sclab-web's own objects: its modules, and two locals (live.py: ``mod``, its live module; files.py: ``lib``, a Library)

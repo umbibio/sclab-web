@@ -2927,7 +2927,6 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
-    genome_rule = (params or {}).get("genome_rule") if step == gene_info.STEP else None
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)
     if step == periodic.STEP:  # the panel runs cosinor; a periodogram runs only from a replayed entry
@@ -2958,9 +2957,6 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
-    if genome_rule and entry and len(history) > n:  # the genome's genes by their rule, for a replay
-        gene_info.record_rule(session.processor, n, genome_rule)
-        entry = {**entry, "params": {**(entry.get("params") or {}), "genome_rule": genome_rule}}
     if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
         raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     if step == "qc" and qc_filters:
@@ -3323,7 +3319,6 @@ def session_replay(entries: list):
         _replay_start_over(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
-    rules = gene_info.replay_columns(S.adata, entries[len(done):])  # Attach gene info's genes by genome
     with citations.replaying(session) as on_step, periodic.replaying():
         try:
             session.replay(entries, on_step=on_step)
@@ -3331,8 +3326,6 @@ def session_replay(entries: list):
             if SCLAB_R_OFF in str(e):
                 raise UsesR(_r_text(str(e))) from e
             raise
-        finally:
-            gene_info.replay_rules(session.processor, len(done), rules)
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
@@ -3357,8 +3350,6 @@ def _replay_start_over(session, todo: list) -> None:
             start_over.replay(session.adata.obs, e.get("params") or {})
             session.processor.append_to_step_history(_START_OVER, dict(e.get("params") or {}), "success", None, shape)
             continue
-        start = len(session.processor.step_history)
-        rules = gene_info.replay_columns(session.adata, [e])
         with citations.replaying(session) as on_step, periodic.replaying():
             try:
                 session.replay(list(read_step_history(session.adata)) + [e], on_step=on_step)
@@ -3366,8 +3357,6 @@ def _replay_start_over(session, todo: list) -> None:
                 if SCLAB_R_OFF in str(err):
                     raise UsesR(_r_text(str(err))) from err
                 raise
-            finally:
-                gene_info.replay_rules(session.processor, start, rules)
     _loaded_by_step()
 
 
@@ -5043,11 +5032,12 @@ def var_labels(names: str | None = None, descs: str | None = None, alt: str | No
     return out
 
 
-# Attach gene info with an alias table (sclab 0.5.0.dev113; specs gene-aliases.md §4): var["gene_id_status"] (same,
-# renamed, ambiguous, unknown; missing outside a run's genes) and var["gene_id_current"]; an ambiguous gene's
-# candidates are only in its description ("now one of A, B"). The release each gene's info came from is in History.
+# Attach gene info with an alias table (sclab 0.5.0.dev114; specs gene-aliases.md §4): var["gene_id_status"] (same,
+# renamed, ambiguous, unknown; missing outside a run's genes), var["gene_id_current"] and var["gene_id_targets"] (an
+# ambiguous gene's ";"-joined candidates). The release each gene's info came from is in History; a genome= run's genes
+# are those var["gene_genome"] tags with its genome.
 _ID_STATUSES = ("same", "renamed", "ambiguous", "unknown")
-_ID_TARGETS = re.compile(r"^now one of (.+)$")
+_GENE_GENOME = "gene_genome"
 # a hosted stem ("PlasmoDB-72_Pfalciparum3D7") or a file named as one plus a known ending, as sclab.genomes reads them
 # (and geneInfoRecords.ts' stemParts)
 _STEM = re.compile(r"([A-Za-z][A-Za-z0-9]*)-([0-9][^_/\\]*)_([^/\\]+)")
@@ -5055,20 +5045,15 @@ _STEM_ENDINGS = re.compile(r"(?:_GeneAliases\.txt|\.(?:genes|aliases)\.tsv|\.met
 
 
 def _id_targets(var, have, at) -> list:
-    """Per gene, the candidate ids its description records ("now one of A, B"), from ``description``, then the other
-    description columns (geneLabels.ts DESC_COLS), each with its Keep both ``_2`` variant; None when not recorded.
-    Only the genes at positions ``at`` (the ambiguous ones) are read."""
-    import numpy as np
-
-    out = np.full(len(var), None, dtype=object)
-    for c in ("description", "description_2", "gene_description", "gene_description_2", "product", "product_2"):
-        if c not in have or not len(at):
-            continue
-        text = _label_text(have[c].iloc[at])
-        for i, t in zip(at, text):
-            if out[i] is None and t is not None and (m := _ID_TARGETS.match(t)):
-                out[i] = [x.strip() for x in m.group(1).split(",") if x.strip()] or None
-    return out.tolist()
+    """Per gene, the candidate ids ``var["gene_id_targets"]`` records (";"-joined); None when not recorded or without
+    the column. Only the genes at positions ``at`` (the ambiguous ones) are read."""
+    out: list = [None] * len(var)
+    if "gene_id_targets" not in have or not len(at):
+        return out
+    for i, t in zip(at, _label_text(have["gene_id_targets"].iloc[at])):
+        if t is not None:
+            out[i] = [x.strip() for x in t.split(";") if x.strip()] or None
+    return out
 
 
 def _run_release(params: dict) -> str:
@@ -5094,8 +5079,9 @@ def _run_release(params: dict) -> str:
 
 
 def _id_release(var) -> dict | None:
-    """Per gene, the release of the Attach gene info run its id status came from: the successful runs with a
-    provenance record, in History order, each over its ``genes`` (a true/false var column; absent: all genes).
+    """Per gene, the release of the Attach gene info run its id status came from: the successful runs with status
+    counts (an alias table), in History order, each over its genes: a ``genome`` run's (sclab dev114) those
+    ``var["gene_genome"]`` tags with it, an earlier run's its ``genes`` (a true/false var column; absent: all genes).
     Factorized: ``codes`` (-1: none) and ``values``."""
     import numpy as np
     import pandas as pd
@@ -5106,14 +5092,18 @@ def _id_release(var) -> dict | None:
         if (e.get("status") or "success") != "success" or str(e.get("step") or "").strip().lower().replace(" ", "_") != gene_info.STEP:
             continue
         p = e.get("params") or {}
-        if not isinstance(p.get("provenance"), dict):
-            continue  # a plain table: no id statuses
+        prov = p.get("provenance")
+        if not isinstance(prov, dict) or not isinstance(prov.get("status_counts"), dict):
+            continue  # a plain table, or a genome run without aliases: no id statuses
         label = _run_release(p)
         g = p.get("genes")
         if isinstance(g, str) and g in var.columns:
             mask = pd.Series(var[g]).fillna(False).to_numpy(dtype=bool)
         else:
             mask = np.ones(len(var), dtype=bool)
+        genome = p.get("genome")
+        if isinstance(genome, str) and genome and _GENE_GENOME in var.columns:
+            mask &= (var[_GENE_GENOME].astype(object) == genome).to_numpy(dtype=bool)
         if label and label not in values:
             values.append(label)
         codes[mask] = values.index(label) if label else -1
@@ -6115,30 +6105,28 @@ def gene_info_sniff(path: str, name: str | None = None):
     return gene_info.sniff_file(files.localize(path), name)
 
 
-@method("gene_info.genomes")
-def gene_info_genomes(doc: dict | None = None, reference: str | None = None, gene_tables: dict | None = None,
-                      genome: str | None = None):
-    """The open dataset's genes per genome block (gene_info.assign): per component of the user's reference (else the
-    one ``genome``) its genes, the rule they come by and the run's ``genome_rule``; genes of no genome, of two."""
+@method("gene_info.members")
+def gene_info_members(blocks: list, key: str | None = None):
+    """Genes per genome block by table membership (gene_info.members): each block's genes and conflicts, the genes
+    of no genome and of two."""
     if S.adata is None:
-        return {"components": [], "none": 0, "multi": {"n": 0, "ids": []}}
-    try:
-        return gene_info.assign(S.adata, doc, reference, gene_tables, genome)
-    except ValueError as e:
-        return {"components": [], "none": 0, "multi": {"n": 0, "ids": []}, "error": str(e).split("\n")[0]}
+        return {"blocks": [], "none": {"n": 0, "ids": []}, "multi": {"n": 0, "ids": []}}
+    from . import files
+
+    local = [{**b, **{k: files.localize(b[k]) for k in ("path", "aliases") if b.get(k)}} for b in blocks or []]
+    return gene_info.members(S.adata, local, key)
 
 
 @method("gene_info.check")
-def gene_info_check(path: str, aliases: str | None = None, rule: dict | None = None, key: str | None = None,
-                    id_column: str | None = None):
-    """A genome block's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table, on
-    the genes of the genome's ``rule`` (gene_info.genomes; None: all)."""
+def gene_info_check(path: str, aliases: str | None = None, key: str | None = None, id_column: str | None = None,
+                    genome: str | None = None):
+    """A dropped file's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table."""
     from . import files
 
     if S.adata is None:
         return {"matched": 0, "total": 0, "status_counts": None, "error": "No dataset"}
-    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, rule, key,
-                           id_column)
+    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, key, id_column,
+                           genome)
 
 
 def _adapt_panel(step: str, state: dict) -> dict:

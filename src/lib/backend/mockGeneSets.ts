@@ -407,9 +407,3 @@ export function goCollections(ann: Map<string, Set<string>>, o: Ontology, compon
 }
 
 export type { GeneSetItem };
-
-/** Whether a gene table has a gene (its id or name; versions and id prefixes stripped, as sclab's assign_components). */
-export function tableHas(t: GeneTableWire): (name: string) => boolean {
-  const { keys } = tableKeys(t);
-  return (n) => keys.has(unversioned(stripIdPrefix(n))) || keys.has(unversioned(n));
-}

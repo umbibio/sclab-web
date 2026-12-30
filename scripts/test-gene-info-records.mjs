@@ -3,7 +3,8 @@
 //   - History: one line per genome ("GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns · 201 renamed ·
 //     4 ambiguous · 41 unknown"; a file: its name and fingerprint, then " · PlasmoDB 72"); "(aligned to …)" left out
 //     when unset; " · aliases <file>" when they differ, " · no aliases" without; zero counts left out, all Same " · all
-//     5,720 IDs same"; an earlier plain-table entry unchanged;
+//     5,720 IDs same"; an earlier plain-table entry unchanged; a dev114 genome run's " · 5,720 tagged · 4 conflicts"
+//     (conflicts only when any); genome runs don't replace each other in the latest per genome;
 //   - the runs of one job as pair rows with the group label "Attach gene info · GRCh38, 3D7";
 //   - Info › Alignment › Gene info: two genomes, the folded counts, "Attached Dec 30", the link on the open dataset
 //     only, "Not attached";
@@ -57,8 +58,14 @@ const {
   render, runtime, dataset, steps, openPending, toasts, genomeStore, genomeShort, rowParams, rowParamSegments, segmentsText,
   replayRefusal, aliasRefusal, writesOf, REPLAY_DL_TEXT, replayDownloaders, replayDownloadFor, replayGoOn, GeneInfoRow,
   geneInfoRuns, latestByGenome, runFromParams, geneInfoRunSegments, geneInfoInfoRows, attachedLine, aboutGeneInfo,
-  isGeneInfoPair, geneInfoGroupLabel, missingRelease, GI_RECORD_TEXT,
+  isGeneInfoPair, geneInfoGroupLabel, missingRelease, GI_RECORD_TEXT, taggedText, stemParts, releaseLabel,
 } = U;
+
+// a second copy's name (Files' "… (2).txt"): the stem as sclab 0.5.0.dev114 reads it
+for (const name of ['ToxoDB-68_TgondiiME49_GeneAliases (2).txt', 'files/ToxoDB-68_TgondiiME49.genes(2).tsv.gz']) {
+  if (JSON.stringify(stemParts(name)) !== JSON.stringify({ source: 'ToxoDB', release: '68', genome: 'TgondiiME49' })) throw new Error(`FAILED: stemParts(${name}): ${JSON.stringify(stemParts(name))}`);
+}
+if (releaseLabel('PlasmoDB-72_Pfalciparum3D7 (3).gff') !== 'PlasmoDB 72') throw new Error('FAILED: releaseLabel of a copy');
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -152,6 +159,17 @@ eq([GR, P3], ['GRCh38', '3D7'], 'the genomes\' short labels');
   eq(rowParams(step, all.params), `${pfFile} · cccccccc · PlasmoDB 72 · 3 columns · 1 renamed`, 'All genes: no genome part');
   eq(rowParams(step, legacy.params), 'TGME49_genes.tsv · eeeeeeee · 3 columns · 18,204 of 20,113 matched', 'an earlier plain-table entry: unchanged');
   eq(rowParams('Attach gene info', { ...grch.params, provenance: undefined, path_sha256: OLD, path_file: 'x.tsv', path: lib(OLD, 'x.tsv') }), 'x.tsv · eeeeeeee · 5 columns · 59,841 of 59,886 matched', 'a run without provenance (no alias table): the plain-table line');
+  // sclab dev114: genome= runs record n_tagged / n_conflict; gene_id_targets and gene_genome are no chosen columns
+  const tag = (e, nTagged, nConflict) => ({ ...e, params: { ...e.params, genes: null, genome: e.params.provenance.genome, added: [...e.params.added, 'gene_id_targets', 'gene_genome'], provenance: { ...e.params.provenance, n_tagged: nTagged, n_conflict: nConflict } } });
+  eq(rowParams(step, tag(pf, 5720, 4).params), `3D7 · ${pfFile} · cccccccc · PlasmoDB 72 (aligned to PlasmoDB 68) · 3 columns · 5,720 tagged · 4 conflicts · 212 renamed · 9 ambiguous · 20 unknown`, 'a genome run: "5,720 tagged · 4 conflicts" (Genes per genome)');
+  eq(rowParams(step, tag(pf, 5720, 0).params), `3D7 · ${pfFile} · cccccccc · PlasmoDB 72 (aligned to PlasmoDB 68) · 3 columns · 5,720 tagged · 212 renamed · 9 ambiguous · 20 unknown`, 'no conflicts: left out');
+  eq(rowParams(step, tag(none, 5720, 1).params), `3D7 · ${pfFile} · cccccccc · PlasmoDB 72 · 3 columns · no aliases · 5,720 tagged · 1 conflict · 20 unknown`, 'one conflict; no aliases');
+  const noCounts = tag(none, 5700, 0);
+  delete noCounts.params.provenance.status_counts;
+  eq(rowParams(step, noCounts.params), `3D7 · ${pfFile} · cccccccc · PlasmoDB 72 · 3 columns · no aliases · 5,700 tagged`, 'a genome run without aliases: no status counts');
+  eq([taggedText({ tagged: null, conflicts: null }), taggedText({ tagged: 0, conflicts: 2 }), taggedText({ tagged: 1234, conflicts: 5678 })], ['', '0 tagged · 2 conflicts', '1,234 tagged · 5,678 conflicts'], 'taggedText: none recorded; en-US grouping');
+  eq([runFromParams(tag(pf, 9, 1).params)].map((r) => [r.only, r.tagged, r.conflicts]), [['Pfalciparum3D7', 9, 1]], 'a run\'s genome param and tagged counts');
+  eq([runFromParams(pf.params)].map((r) => [r.only, r.tagged, r.conflicts]), [[null, null, null]], 'dev113 runs: none');
   section('History lines');
 }
 
@@ -182,6 +200,16 @@ eq([GR, P3], ['GRCh38', '3D7'], 'the genomes\' short labels');
   const h = [legacy, grch, pf];
   eq(geneInfoRuns(h).length, 3, 'every successful run');
   eq(latestByGenome(h).map((r) => r.genome), ['Homo_sapiens.GRCh38', 'Pfalciparum3D7'], 'the latest per genome (a plain table left out)');
+  {
+    // sclab dev114: genome= runs (genes null) don't replace the other genomes; a genome run without aliases (no status
+    // counts) is left out, as before
+    const byGenome = (e, extra = {}) => ({ ...e, params: { ...e.params, genes: null, genome: e.params.provenance.genome, ...extra } });
+    const pfNoAli = byGenome(pf, { aliases: null, provenance: { ...pf.params.provenance, aliases: null, status_counts: undefined, n_tagged: 5700, n_conflict: 0 } });
+    eq(latestByGenome([byGenome(grch), byGenome(pf)]).map((r) => r.genome), ['Homo_sapiens.GRCh38', 'Pfalciparum3D7'], 'genome runs: one per genome, none replaces another');
+    eq(latestByGenome([byGenome(grch), pfNoAli]).map((r) => r.genome), ['Homo_sapiens.GRCh38'], 'a genome run without aliases: left out');
+    const all = { ...grch, params: { ...grch.params, genes: null, provenance: { ...grch.params.provenance, genome: 'default' } } };
+    eq(latestByGenome([byGenome(grch), byGenome(pf), all]).map((r) => r.genome), ['default'], 'a run on all genes (no genes, no genome) replaces every earlier one');
+  }
   const rows = geneInfoInfoRows(latestByGenome(h), short);
   eq(rows.map((r) => [r.genome, r.aligned, r.geneInfo.text, r.aliases?.text, r.counts?.renamed, r.fold]), [
     ['GRCh38', 'Ensembl 110', 'Ensembl 116', 'Ensembl 116', 201, '201 renamed · 4 ambiguous · 41 unknown'],

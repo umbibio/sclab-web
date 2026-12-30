@@ -170,8 +170,9 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(pcHistory(step, p, widthOf(dataset.summary, 'X_pca'))) ??
   restSegments(step, pcRowParams(p) ?? p, root);
 
-/** Attach gene info's params (specs gene-aliases.md §7): a run with provenance (sclab dev113, an alias table) as one line
- *  for its genome ("GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns · 201 renamed · …"; a hosted
+/** Attach gene info's params (specs gene-aliases.md §7): a run with provenance (sclab dev113+, an alias table or a
+ *  genome) as one line for its genome ("GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns · 5,720
+ *  tagged · 201 renamed · …"; a hosted
  *  table is one whose file in Files carries the hosted meta); an earlier entry (a plain table) as before. */
 function geneInfoRowSegments(p: Record<string, unknown>): Segment[] {
   const file = historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 });

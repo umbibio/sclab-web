@@ -163,7 +163,7 @@ const scan3 = await call('gene_table.scan', { path: nf });
 eq(scan3.description.gene, { filled: 1, sample: 'own text', source: 'product (mRNA)', keys: ['description'] }, "NCBI GFF3: every gene a Description, from product (mRNA)");
 const pv3 = await call('gene_table.preview', { path: nf, feature: 'gene', id_from: 'Name', columns: ['ID', 'description'], location: false });
 eq(pv3.rows.slice(0, 2), [['gene-n0', `gene-${genes[0]}`, 'own text'], ['gene-n1', `gene-${genes[1]}`, 'protein 1']], 'NCBI GFF3: ID from Name kept whole, the own description first, else the product');
-// ---------------------------------------------------------------- gene aliases (specs gene-aliases.md; sclab dev113)
+// ---------------------------------------------------------------- gene aliases (specs gene-aliases.md; sclab dev114)
 // the file's genes 0..9 are current ids; 10..14 were renamed (made-up new ids); the rest are unknown to these tables
 {
   await open();
@@ -180,22 +180,28 @@ eq(pv3.rows.slice(0, 2), [['gene-n0', `gene-${genes[0]}`, 'own text'], ['gene-n1
   eq([sa.role, sa.format, sa.n], ['aliases', 'veupathdb', 5], 'sniff: VEuPathDB aliases, the old ids');
   const sb = await call('gene_info.sniff', { path: libFile('notes.txt', new TextEncoder().encode('hello\n')), name: 'notes.txt' });
   eq([sb.role, sb.error], [null, 'not gene info'], 'sniff: not gene info');
-  const g0 = await call('gene_info.genomes', { doc: null, reference: null });
-  eq([g0.components, g0.none, g0.multi], [[{ component: null, n_genes: s.n_vars, by: null, mask_column: null, rule: null }], 0, { n: 0, ids: [] }], 'genomes: no reference, all genes');
+  // genes per genome by table membership (sclab dev114's genome=): files, and a hosted release's ids read in the browser
+  const m0 = await call('gene_info.members', { blocks: [{ genome: 'Xsyn', path: gffA, aliases: aliA }] });
+  eq([m0.blocks[0].n_genes, m0.blocks[0].n_conflict, m0.none.n, m0.none.ids.length, m0.multi.n], [15, 0, s.n_vars - 15, Math.min(10, s.n_vars - 15), 0], 'members: a GFF and its aliases');
+  const m1 = await call('gene_info.members', { blocks: [{ genome: 'Xsyn', gene_ids: [...cur, ...newIds], alias_rows: { alias: renamed, gene_id: newIds } }, { genome: 'Ysyn', gene_ids: genes.slice(14, 20) }] });
+  eq(m1.blocks.map((x) => [x.n_genes, x.n_conflict]), [[15, 0], [5, 1]], 'members: ids and alias rows from the browser; a gene in both counted as a conflict');
+  eq(m1.multi, { n: 1, ids: [genes[14]] }, 'members: the gene in 2 genomes');
   const ck = await call('gene_info.check', { path: gffA, aliases: aliA });
   eq([ck.matched, ck.total, ck.status_counts], [15, s.n_vars, { same: 10, renamed: 5, ambiguous: 0, unknown: s.n_vars - 15 }], 'check: the dry run counts');
-  const r = await call('step.run', { step: STEP, params: { path: gffA, aliases: aliA, alignment_release: 'SynDB 8', columns: ['symbol', 'description'], on_conflict: 'replace' } });
-  eq([r.entry.params.provenance.genome, r.entry.params.provenance.status_counts.renamed], ['Xsyn', 5], 'run with aliases: provenance');
-  const v = await call('var.table', { offset: 10, limit: 1, columns: ['gene_id_status', 'gene_id_current'] });
-  eq(v.rows[0].slice(1).sort(), ['SYNNEW_0', 'renamed'], 'run: gene_id_status, gene_id_current');
-  // a run by a genome rule (Genes per genome): its column written, `genes` that column, the rule in History
-  const rule = { genome: 'genome:Xsyn', by: 'table', genes: genes.slice(0, 15), skip: [genes[0]], column: 'genome_Xsyn' };
-  const ck2 = await call('gene_info.check', { path: gffA, aliases: aliA, rule });
-  eq([ck2.total, ck2.status_counts], [14, { same: 9, renamed: 5, ambiguous: 0, unknown: 0 }], 'check: on the rule\'s genes');
-  const r2 = await call('step.run', { step: STEP, params: { path: gffA, aliases: aliA, genome_rule: rule, columns: ['symbol'], on_conflict: 'replace' } });
-  eq([r2.entry.params.genes, r2.entry.params.genome_rule?.column, r2.entry.params.provenance.status_counts], ['genome_Xsyn', 'genome_Xsyn', { same: 9, renamed: 5, ambiguous: 0, unknown: 0 }], 'run by a genome rule: its column, the rule recorded');
-  const h = (await call('dataset.summary', {})).history.at(-1);
-  eq(h.params.genome_rule?.genes?.length, 15, 'the rule in the saved History (uns)');
+  const all = { alignment_release: '', genes: null, id_column: null, on_conflict: 'replace' };
+  const r = await call('step.run', { step: STEP, params: { ...all, path: gffA, aliases: aliA, alignment_release: 'SynDB 8', genome: 'Xsyn', columns: ['symbol', 'description'] } });
+  const px = r.entry.params.provenance;
+  eq([px.genome, px.status_counts, px.n_tagged, px.n_conflict], ['Xsyn', { same: 10, renamed: 5, ambiguous: 0, unknown: 0 }, 15, 0], 'run with genome=: provenance, n_tagged');
+  const v = await call('var.table', { offset: 10, limit: 1, columns: ['gene_id_status', 'gene_id_current', 'gene_id_targets', 'gene_genome'] });
+  eq(v.rows[0].slice(1).sort(), ['SYNNEW_0', 'SYNNEW_0', 'Xsyn', 'renamed'].sort(), 'run: gene_id_status, gene_id_current, gene_id_targets, gene_genome');
+  // a second genome without aliases: aliases '' given (the session keeps the last run's values); a conflict
+  const yt = libFile('SynDB-9_Ysyn.genes.tsv', new TextEncoder().encode(['gene_id\tname', ...genes.slice(14, 20).map((g, k) => `${g}\ty${k}`)].join('\n') + '\n'));
+  const r2 = await call('step.run', { step: STEP, params: { ...all, path: yt, aliases: '', genome: 'Ysyn', id_column: 'gene_id', columns: ['name'] } });
+  const py = r2.entry.params.provenance;
+  eq([py.genome, py.aliases, py.status_counts ?? null, py.n_tagged, py.n_conflict], ['Ysyn', null, null, 5, 1], 'second genome: no aliases, no status counts, its genes tagged, 1 conflict');
+  eq(['symbol', 'gene_genome'].every((c) => r2.entry.params.added.includes(c)), true, `name written as symbol, gene_genome (${r2.entry.params.added})`);
+  const tags = await call('var.table', { offset: 14, limit: 2, columns: ['gene_genome'] });
+  eq(tags.rows.map((x) => x[1]), ['Xsyn', 'Ysyn'], 'gene_genome: the first genome keeps the shared gene');
 }
 
 console.log(`\n${n} checks passed\nSMOKE OK`);

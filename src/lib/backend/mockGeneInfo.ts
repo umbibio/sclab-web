@@ -369,12 +369,12 @@ export function legacyGeneInfo(p: Record<string, unknown>): Record<string, unkno
 // ---------------------------------------------------------------- gene id statuses (var.labels)
 
 const ID_STATUS = new Set(['same', 'renamed', 'ambiguous', 'unknown']);
-const TARGETS = /^now one of (.+)$/;
-const TARGET_COLS = ['description', 'description_2', 'gene_description', 'gene_description_2', 'product', 'product_2'];
 
 /** var.labels' id fields as sclab_web.rpc._id_labels gives them (specs gene-aliases.md §4): all null without a
- *  gene_id_status column; else per gene the status, a renamed gene's current id, an ambiguous gene's candidates (its
- *  "now one of A, B" description) and the release of the Attach gene info run (with provenance) that covered it. */
+ *  gene_id_status column; else per gene the status, a renamed gene's current id (gene_id_current), an ambiguous gene's
+ *  candidates (gene_id_targets, ";"-joined; null without the column) and the release of the Attach gene info run (with
+ *  status counts) that covered it: a genome run (params.genome) its genes in var gene_genome, an earlier run its
+ *  `genes` (a true/false column; none: all genes). */
 export function geneIdLabels(v: GeneInfoVar, history: readonly HistoryEntry[]): Pick<VarLabels, 'id_status' | 'id_current' | 'id_targets' | 'id_release'> {
   const st = v.cols.find((c) => c.name === 'gene_id_status');
   if (!st) return { id_status: null, id_current: null, id_targets: null, id_release: null };
@@ -383,15 +383,12 @@ export function geneIdLabels(v: GeneInfoVar, history: readonly HistoryEntry[]): 
   type Status = NonNullable<NonNullable<VarLabels['id_status']>[number]>;
   const status = st.values.map((x): Status | null => (ID_STATUS.has(String(x)) ? (String(x) as Status) : null));
   const cur = v.cols.find((c) => c.name === 'gene_id_current');
-  const targets: (string[] | null)[] = new Array(n).fill(null);
-  for (const name of TARGET_COLS) {
-    const c = v.cols.find((x) => x.name === name);
-    if (!c) continue;
-    c.values.forEach((x, i) => {
-      const m = targets[i] === null ? TARGETS.exec(text(x) ?? '') : null;
-      if (m) targets[i] = m[1].split(',').map((t) => t.trim()).filter(Boolean);
-    });
-  }
+  const tg = v.cols.find((c) => c.name === 'gene_id_targets');
+  const targets = (i: number): string[] | null => {
+    const t = (text(tg?.values[i]) ?? '').split(';').map((x) => x.trim()).filter(Boolean);
+    return t.length ? t : null;
+  };
+  const tags = v.cols.find((c) => c.name === 'gene_genome');
   const values: string[] = [];
   const codes: number[] = new Array(n).fill(-1);
   history.forEach((e, k) => {
@@ -400,12 +397,17 @@ export function geneIdLabels(v: GeneInfoVar, history: readonly HistoryEntry[]): 
     const label = runRelease(r);
     if (label && !values.includes(label)) values.push(label);
     const g = r.genes ? v.cols.find((c) => c.name === r.genes) : undefined;
-    for (let i = 0; i < n; i++) if (!g || g.values[i] === 'True') codes[i] = label ? values.indexOf(label) : -1;
+    const byGenome = r.only && tags ? r.only : null;
+    for (let i = 0; i < n; i++) {
+      if (g && g.values[i] !== 'True') continue;
+      if (byGenome && tags!.values[i] !== byGenome) continue;
+      codes[i] = label ? values.indexOf(label) : -1;
+    }
   });
   return {
     id_status: status,
     id_current: status.map((s, i) => (s === 'renamed' ? text(cur?.values[i]) : null)),
-    id_targets: status.map((s, i) => (s === 'ambiguous' ? targets[i] : null)),
+    id_targets: status.map((s, i) => (s === 'ambiguous' ? targets(i) : null)),
     id_release: values.length ? { codes, values } : null,
   };
 }

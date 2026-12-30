@@ -40,17 +40,20 @@ export const GI_TEXT = {
   setInInfo: 'Set in Info',
   allGenes: 'All genes',
   noGenome: (k: number) => `${n(k)} ${k === 1 ? 'gene' : 'genes'} in no genome · skipped`,
-  /** a genome block's heading: its genes and the rule they come by */
-  byPattern: 'by ID pattern',
+  /** a genome block's heading: its genes (by table membership), "· within <column>" with a `genes` mask */
   byTable: 'by gene table',
-  fromColumn: (col: string) => `from column ${col}`,
-  checkPatterns: 'Check ID patterns',
-  multi: (k: number) => `${n(k)} ${k === 1 ? 'gene matches' : 'genes match'} 2 genomes · skipped`,
-  /** the multi line's tooltip: the IDs, at most 10, then "+ 6 more" */
+  within: (col: string) => `within ${col}`,
+  /** a hosted release's tables being fetched to count (heading) */
+  counting: 'Counting…',
+  /** not counted before Run: the host can't be reached, or the tables are big */
+  countedAtRun: 'Counted at Run',
+  toDownload: (size: string) => `${size} to download`,
+  cantReachHost: (host: string) => `can't reach ${host}`,
+  multi: (k: number) => `${n(k)} ${k === 1 ? 'gene' : 'genes'} in 2 genomes · skipped`,
+  /** the IDs tooltip: at most 10, then "+ 6 more" */
   more: (k: number) => `+ ${n(k)} more`,
-  noGenes: (short: string) => `No genes match ${short} · add its gene ID pattern`,
-  noRule: (short: string) => `No ID pattern or gene table for ${short}`,
-  openGenomes: 'Open Genomes',
+  noGenes: (short: string) => `No genes match ${short}`,
+  checkFile: 'check the file',
   geneInfo: 'Gene info',
   hosted: 'Hosted',
   /** the Workflows editor's value text of a hosted table */

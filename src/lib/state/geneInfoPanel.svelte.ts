@@ -1,11 +1,12 @@
 // Attach gene info's per-genome sources (specs gene-aliases.md §1, §2, §5, §6): one block per genome of the dataset's
 // reference (else the gene-ID guess, else "All genes"), each with its `Gene info` select (the hosted releases, the
 // tables in Files, File…, None), the drop zone of File…, its match line; Run's reasons and estimate; the job's
-// downloads (inside the job, before the runs) and its runs, one sclab run per genome (sclab 0.5.0.dev113: `genes`, a
-// boolean var column, limits a run to one genome; the second and later runs replace); the toast; the Gene IDs block.
-// Nothing is read before Run but the index (hosted tables download on Run) and a dropped file (read for its role).
+// downloads (inside the job, before the runs) and its runs, one sclab run per genome (sclab 0.5.0.dev114: `genome=`
+// handles the genes its tables have and tags them in var gene_genome; the second and later runs replace); the toast;
+// the Gene IDs block. Each block's genes are counted before Run by table membership (gene_info.members): a hosted
+// release's two tables are fetched on select into memory (not over 20 MB together; saved to Files at Run).
 // Strings: GI_TEXT (geneInfoStep.ts). The panel: ui/workspace/GeneInfoFields.svelte.
-import { BackendError, type GeneInfoSniff, type GenomeBlockGenes, type GenomeRule } from '../backend';
+import { BackendError, type GeneInfoMembers, type GeneInfoSniff } from '../backend';
 import { FILES_TEXT, resourceSize, type LibraryFile } from '../files';
 import { GENE_OFFER_TEXT } from '../geneCatalog';
 import { genomeCodes, genomeForCode, genomeShort, genomeTag, veupathDownloads, veupathLinks, veupathOf } from '../geneInfoGenomes';
@@ -19,7 +20,7 @@ import { dsInfo } from './datasetInfo.svelte';
 import { LOAD_KERNEL_TEXT } from './datasets.svelte';
 import { files } from './files.svelte';
 import { geneInfoUi } from './geneInfo.svelte';
-import { GENE_INFO_STEP, GI_TEXT as T } from './geneInfoStep';
+import { GENE_INFO_STEP, GI_TEXT as T, isGeneInfo } from './geneInfoStep';
 import { replayDownloaders, type ReplayMissing } from './replayDownload';
 import { latestByGenome, releaseLabel, runRelease, stemParts, type GeneInfoRun, type IdStatus, ID_CHANGED } from './geneInfoRecords';
 import { genomeStore } from './genomes.svelte';
@@ -31,7 +32,8 @@ import { showGenesWithStatus } from './tables.svelte';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
-const STATUS_COLS = ['gene_id_current', 'gene_id_status'];
+/** the run's bookkeeping columns (not counted as attached) */
+const STATUS_COLS = ['gene_id_current', 'gene_id_status', 'gene_id_targets', 'gene_genome'];
 /** what a hosted genes table holds besides its id (gene_id, name, description, biotype) */
 const HOSTED_COLS = ['name', 'description', 'biotype'];
 /** what sclab's step attaches from a GFF / GTF by default */
@@ -49,12 +51,10 @@ export interface Block {
   nGenes: number | null;
   /** the annotation release of the reference's component ("Ensembl 110"; '' not set; null: no reference row) */
   aligned: string | null;
-  /** an existing boolean var column holding exactly its genes (sclab's `genes`), null: none */
+  /** the step's `genes` (a boolean var column narrowing the table match), null: none */
   mask: string | null;
-  /** how its genes are told (gene_info.genomes; null: not known yet, or All genes) */
-  by: GenomeBlockGenes['by'] | undefined;
-  /** the run's genome_rule (null: all genes, no mask) */
-  rule: GenomeRule | null;
+  /** the run's `genome=` and var gene_genome's value: the genome's code ("Pfalciparum3D7"; '' All genes) */
+  tag: string;
   hosted: HostedGenome | null;
   /** VEuPathDB's site and organism code (null: not a VEuPathDB genome) */
   veupath: { site: string; code: string } | null;
@@ -99,6 +99,46 @@ export interface OptionGroup {
   options: Option[];
 }
 
+/** a hosted release fetched before Run, by stem: its bytes (sha256 checked) and their ids */
+interface Fetched {
+  genes: Uint8Array<ArrayBuffer>;
+  aliases: Uint8Array<ArrayBuffer> | null;
+  geneIds: string[];
+  aliasRows: { alias: string[]; gene_id: string[] };
+}
+/** over this, a hosted release's two tables together are counted at Run, not fetched on select */
+export const FETCH_MAX = 20 * 1024 * 1024;
+
+/** a block's membership source for gene_info.members (null: nothing to count) */
+type CountSource = { genome: string; path?: string; aliases?: string | null; id_column?: string | null; stem?: string; genes: string | null };
+
+/** The text of a (gzipped) TSV. */
+async function tsvText(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+  return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+
+/** a hosted genes table's ids and aliases table's rows (alias, gene_id) */
+export async function hostedIds(genes: Uint8Array<ArrayBuffer>, aliases: Uint8Array<ArrayBuffer> | null): Promise<Pick<Fetched, 'geneIds' | 'aliasRows'>> {
+  const rows = (t: string) => t.replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#')).map((l) => l.split('\t'));
+  const g = rows(await tsvText(genes));
+  const gi = Math.max(0, ['gene_id', 'id', 'ID'].map((c) => g[0]?.indexOf(c) ?? -1).find((i) => i >= 0) ?? 0);
+  const geneIds = g.slice(1).map((r) => (r[gi] ?? '').trim()).filter(Boolean);
+  const aliasRows = { alias: [] as string[], gene_id: [] as string[] };
+  if (aliases) {
+    const a = rows(await tsvText(aliases));
+    const ai = a[0]?.indexOf('alias') ?? -1;
+    const ii = a[0]?.indexOf('gene_id') ?? -1;
+    if (ai >= 0 && ii >= 0) {
+      for (const r of a.slice(1)) if (r[ai]?.trim() && r[ii]?.trim()) aliasRows.alias.push(r[ai].trim()), aliasRows.gene_id.push(r[ii].trim());
+    } else {
+      // VEuPathDB's form: a current id, then its past ids
+      for (const [id, ...rest] of a) for (const x of rest) if (id?.trim() && x.trim()) aliasRows.alias.push(x.trim()), aliasRows.gene_id.push(id.trim());
+    }
+  }
+  return { geneIds, aliasRows };
+}
+
 /** The files a run reads: gene info and the alias table (null: none). */
 interface Resolved {
   gene: string;
@@ -110,8 +150,11 @@ interface Resolved {
 
 class GeneInfoPanel {
   index = $state.raw<IndexState>({ st: 'loading', data: null, line: '' });
-  /** gene_info.genomes of the open dataset (per component: its genes and var column) */
-  comps = $state.raw<{ key: string; rows: GenomeBlockGenes[]; none: number; multi: { n: number; ids: string[] } } | null>(null);
+  /** gene_info.members of the blocks' sources (per block: its genes and conflicts; the genes of no genome, of two) */
+  counts = $state.raw<{ key: string; members: GeneInfoMembers | null; blocks: string[]; all: boolean } | null>(null);
+  /** hosted releases fetched on select (by stem): 'loading', 'failed' (can't reach), 'big' (over FETCH_MAX), 'ok' */
+  fetches = $state<Record<string, 'loading' | 'failed' | 'big' | 'ok'>>({});
+  private fetched = new Map<string, Fetched>();
   /** the user's choice per block (by `${dataset}|${block}`) */
   choice = $state<Record<string, string>>({});
   drops = $state<Record<string, DropState>>({});
@@ -121,6 +164,7 @@ class GeneInfoPanel {
   metas = $state<Record<string, HostedRelease | 'loading' | 'failed'>>({});
   private asked = '';
   private indexAsked = false;
+  private seq = 0;
   /** the files the job's runs read, by block (filled by prepare) */
   private resolved: Record<string, Resolved> = {};
   /** opens the Genes table on a status (History & tables › Genes' Genes filter; per genome: not yet, sclab dev113
@@ -136,7 +180,8 @@ class GeneInfoPanel {
 
   // ---------------------------------------------------------------- loading
 
-  /** The index (once per page; Retry asks again) and the genes per genome (once per dataset and reference). */
+  /** The index (once per page; Retry asks again), the hosted releases chosen (fetched on select), the genes per
+   *  genome block (gene_info.members, again when a source or the dataset changes). */
   ensure() {
     if (!this.indexAsked) {
       this.indexAsked = true;
@@ -145,19 +190,79 @@ class GeneInfoPanel {
     const s = dataset.summary;
     if (!s) return;
     void datasetOrg.refresh();
-    const ref = this.reference;
-    const guess = ref ? null : (this.guessedGenome?.id ?? null);
-    const key = `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${s.var_columns.join(',')}|${ref?.id ?? ''}|${guess ?? ''}|${genomeStore.reg.genomes.length}|${genomeStore.reg.genomes.reduce((a, g) => a + (g.id_patterns?.length ?? 0), 0)}`;
+    const blocks = this.blocks.filter((b) => b.genome && this.value(b) !== 'none');
+    const srcs = blocks.map((b) => this.countSource(b));
+    const key = JSON.stringify([s.name, s.n_vars, s.live_id ?? '', s.var_columns, (steps.values[this.stepKey]?.key as string | null) ?? null, srcs]);
     if (key === this.asked) return;
     this.asked = key;
+    const ready = srcs.filter((x): x is CountSource => !!x);
+    if (!ready.length) {
+      this.counts = { key, members: null, blocks: [], all: false };
+      return;
+    }
+    const seq = ++this.seq;
     void (async () => {
+      let members: GeneInfoMembers | null = null;
       try {
-        const r = await runtime.backend.call('gene_info.genomes', { doc: genomeStore.forBackend, reference: ref?.id ?? null, gene_tables: ref ? library.loadedTables(ref) : null, genome: guess });
-        if (this.asked === key) this.comps = { key, rows: r.components, none: r.none, multi: r.multi ?? { n: 0, ids: [] } };
+        members = await runtime.backend.call('gene_info.members', {
+          blocks: ready.map((x) => {
+            const f = x.stem ? this.fetched.get(x.stem) : null;
+            return { genome: x.genome, path: x.path ?? null, aliases: x.aliases ?? null, id_column: x.id_column ?? null, genes: x.genes, gene_ids: f ? f.geneIds : null, alias_rows: f ? f.aliasRows : null };
+          }),
+          key: (steps.values[this.stepKey]?.key as string | null) ?? null,
+        });
       } catch {
-        if (this.asked === key) this.comps = { key, rows: [], none: 0, multi: { n: 0, ids: [] } };
+        members = null;
       }
+      if (seq === this.seq) this.counts = { key, members, blocks: ready.map((x) => x.genome), all: ready.length === srcs.length };
     })();
+  }
+
+  /** a block's tables to count by (null: none yet, or a hosted release not fetched: counting, failed, over 20 MB) */
+  private countSource(b: Block): CountSource | null {
+    const v = this.value(b);
+    const base = { genome: b.tag, genes: b.mask };
+    const r = this.release(b, v);
+    if (r) {
+      const have = this.inFiles(r.stem);
+      if (have.gene) return { ...base, path: have.gene.path, aliases: have.aliases?.path ?? null, id_column: 'gene_id' };
+      const st = this.fetches[r.stem];
+      if (st === undefined) queueMicrotask(() => void this.prefetch(r));
+      return st === 'ok' ? { ...base, stem: r.stem } : null;
+    }
+    if (v.startsWith('files:')) {
+      const path = v.slice(6);
+      const f = files.list.find((x) => x.path === path);
+      const gff = !!f && /\.(gff3?|gtf)(\.gz)?$/i.test(f.name);
+      return { ...base, path, aliases: this.aliasesFor(b, path)?.path ?? null, id_column: gff ? null : f?.meta?.gene_info?.stem ? 'gene_id' : this.idColumn(path) };
+    }
+    if (v === 'file') {
+      const d = this.drop(b);
+      if (!d.gene) return null;
+      return { ...base, path: d.gene.path, aliases: d.aliases?.path ?? null, id_column: d.gene.format === 'gff' ? null : this.idColumn(d.gene.path) };
+    }
+    return null;
+  }
+
+  /** A hosted release's genes and aliases tables, fetched on select (sha256 checked) and kept here until Run saves
+   *  them to Files; not over FETCH_MAX together (by their HEAD sizes). */
+  async prefetch(r0: HostedRelease) {
+    if (this.fetches[r0.stem] !== undefined) return;
+    this.fetches[r0.stem] = 'loading';
+    const r = await this.withMeta(r0);
+    const size = (r.genes.size ?? 0) + (r.aliases?.size ?? 0);
+    if (size > FETCH_MAX) {
+      this.fetches[r.stem] = 'big';
+      return;
+    }
+    try {
+      const genes = await downloadHosted(r.genes, GENE_OFFER_TEXT.mismatch);
+      const aliases = r.aliases ? await downloadHosted(r.aliases, GENE_OFFER_TEXT.mismatch) : null;
+      this.fetched.set(r.stem, { genes, aliases, ...(await hostedIds(genes, aliases)) });
+      this.fetches[r.stem] = 'ok';
+    } catch {
+      this.fetches[r.stem] = 'failed';
+    }
   }
 
   async loadIndex() {
@@ -206,8 +311,8 @@ class GeneInfoPanel {
     const reg = genomeStore.reg;
     const ref = this.reference;
     const idx = this.index.data;
-    const rows = this.comps?.rows ?? [];
-    const row = (id: string | null) => rows.find((r) => r.component === id);
+    const genes = steps.values[this.stepKey]?.genes;
+    const mask = typeof genes === 'string' && genes ? genes : null;
     const make = (g: ResolvedGenome, aligned: string | null): Block => {
       const hosted = hostedFor(idx, reg, g.id);
       return {
@@ -215,11 +320,10 @@ class GeneInfoPanel {
         genome: g,
         title: groupTitle(componentView(reg, { genome: g.id, annotation: null })),
         short: genomeTag(reg, g),
-        nGenes: row(g.id)?.n_genes ?? null,
+        nGenes: null,
         aligned,
-        mask: row(g.id)?.mask_column ?? null,
-        by: row(g.id)?.by,
-        rule: row(g.id)?.rule ?? null,
+        mask,
+        tag: genomeCodes(g)[0] || g.id,
         hosted,
         veupath: veupathOf(reg, g, hosted?.site ? { site: hosted.site, code: hosted.code } : undefined),
       };
@@ -234,35 +338,71 @@ class GeneInfoPanel {
     }
     const g = this.guessedGenome;
     if (g) return [make(g, null)];
-    return [{ key: '', genome: null, title: T.allGenes, short: T.allGenes, nGenes: dataset.summary?.n_vars ?? null, aligned: null, mask: null, by: null, rule: null, hosted: null, veupath: null }];
+    return [{ key: '', genome: null, title: T.allGenes, short: T.allGenes, nGenes: dataset.summary?.n_vars ?? null, aligned: null, mask, tag: '', hosted: null, veupath: null }];
   }
 
-  /** a block heading's muted line: "5,720 genes · by ID pattern" | "… · by gene table" | "… · from column <name>"
-   *  (one genome, all genes or but another genome's: the count alone) */
+  /** a genome block's genes by table membership (null: not counted) */
+  private counted(b: Block): { n: number; conflicts: number } | null {
+    const c = this.counts;
+    if (!b.genome || !c?.members || c.key !== this.asked) return null;
+    const i = c.blocks.indexOf(b.tag);
+    const r = i < 0 ? null : c.members.blocks[i];
+    return r && r.n_genes != null ? { n: r.n_genes, conflicts: r.n_conflict } : null;
+  }
+
+  /** a block's genes (null: not known yet) */
+  genes(b: Block): number | null {
+    return b.genome ? (this.counted(b)?.n ?? null) : b.nGenes;
+  }
+
+  /** a block heading's muted line: "5,720 genes · by gene table" (" · within <column>" with a `genes` mask);
+   *  a hosted release not fetched: "Counting…", "Counted at Run · can't reach <host>", "… · 24 MB to download" */
   genesLine(b: Block): string {
-    if (b.nGenes == null) return '';
-    const count = `${n(b.nGenes)} ${b.nGenes === 1 ? 'gene' : 'genes'}`;
-    const how = b.by === 'pattern' ? T.byPattern : b.by === 'table' ? T.byTable : b.by === 'column' && b.mask ? T.fromColumn(b.mask) : '';
-    return how ? `${count} · ${how}` : count;
+    const v = this.value(b);
+    if (v === 'none') return '';
+    const r = this.release(b, v);
+    if (r && !this.inFiles(r.stem).gene) {
+      const st = this.fetches[r.stem];
+      if (st === 'loading' || st === undefined) return T.counting;
+      if (st === 'failed') return `${T.countedAtRun} · ${T.cantReachHost(geneInfoHost())}`;
+      if (st === 'big') {
+        const m = this.metas[r.stem];
+        const full = typeof m === 'object' ? m : r;
+        return `${T.countedAtRun} · ${T.toDownload(resourceSize((full.genes.size ?? 0) + (full.aliases?.size ?? 0)))}`;
+      }
+    }
+    const k = this.genes(b);
+    if (k == null) return '';
+    const count = `${n(k)} ${k === 1 ? 'gene' : 'genes'}`;
+    if (!b.genome) return count;
+    return [count, T.byTable, b.mask ? T.within(b.mask) : ''].filter(Boolean).join(' · ');
   }
 
-  /** genes of no genome (extras, unmatched): "312 genes in no genome · skipped" */
-  get noGenome(): number {
-    if (!this.comps || !this.blocks.some((b) => b.genome)) return 0;
-    return this.comps.none;
+  /** the IDs tooltip: at most 10, then "+ 302 more" */
+  private idsTip(m: { n: number; ids: string[] }): string {
+    return [...m.ids, ...(m.n > m.ids.length ? [T.more(m.n - m.ids.length)] : [])].join('\n');
   }
 
-  /** genes two genomes match: "4 genes match 2 genomes · skipped", the IDs (at most 10, "+ 6 more") as its tooltip */
+  /** genes in no genome's table: "312 genes in no genome · skipped", the IDs as its tooltip (every block counted) */
+  get noGenome(): { text: string; ids: string } | null {
+    const c = this.counts;
+    if (!c?.members || !c.all || c.key !== this.asked || !c.members.none.n) return null;
+    return { text: T.noGenome(c.members.none.n), ids: this.idsTip(c.members.none) };
+  }
+
+  /** genes two genomes have (sclab's conflicts): "4 genes in 2 genomes · skipped", the IDs as its tooltip */
   get multi(): { text: string; ids: string } | null {
-    const m = this.comps?.multi;
+    const c = this.counts;
+    const m = c?.key === this.asked ? c.members?.multi : null;
     if (!m?.n) return null;
-    return { text: T.multi(m.n), ids: [...m.ids, ...(m.n > m.ids.length ? [T.more(m.n - m.ids.length)] : [])].join('\n') };
+    return { text: T.multi(m.n), ids: this.idsTip(m) };
   }
 
-  /** a genome given 0 genes: the block's blocker ("No genes match 3D7 · …" | "No ID pattern or gene table for 3D7") */
+  /** a genome given 0 genes: the block's blocker ("No genes match 3D7", "… · check the file" under a file) */
   noGenes(b: Block): string | null {
-    if (!b.genome || b.nGenes !== 0 || b.by === undefined) return null;
-    return b.by === null ? T.noRule(b.short) : T.noGenes(b.short);
+    if (!b.genome || this.counted(b)?.n !== 0) return null;
+    const v = this.value(b);
+    return v === 'file' || v.startsWith('files:') ? `${T.noGenes(b.short)} · ${T.checkFile}` : T.noGenes(b.short);
   }
 
   // ---------------------------------------------------------------- the select
@@ -378,7 +518,7 @@ class GeneInfoPanel {
     const runs = latestByGenome(dataset.summary?.history);
     if (!b.genome) return runs.find((r) => !r.genes) ?? null;
     const codes = genomeCodes(b.genome).map((c) => c.toLowerCase());
-    return runs.find((r) => codes.includes(r.genome.toLowerCase()) || (b.mask && r.genes === b.mask)) ?? null;
+    return runs.find((r) => codes.includes(r.genome.toLowerCase())) ?? null;
   }
 
   /** an In Files table's alias table: one of the same genome and release */
@@ -526,7 +666,7 @@ class GeneInfoPanel {
     void this.recheck(b);
   }
 
-  /** the match line: sclab's dry run of the block's files on its genome's genes */
+  /** the match line (one genome): sclab's dry run of the block's files on the dataset's genes */
   async recheck(b: Block) {
     const d = this.drop(b);
     if (!d.gene) {
@@ -541,8 +681,13 @@ class GeneInfoPanel {
   }
 
   private async checkPaths(b: Block, gene: string, aliases: string | null, table: boolean) {
+    // several genomes: each block's heading counts its genes (gene_info.members); the match line is one genome's
+    if (this.blocks.length > 1) {
+      this.patch(b, { match: null });
+      return;
+    }
     try {
-      const r = await runtime.backend.call('gene_info.check', { path: gene, aliases, rule: b.rule, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: table ? this.idColumn(gene) : null });
+      const r = await runtime.backend.call('gene_info.check', { path: gene, aliases, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: table ? this.idColumn(gene) : null });
       if (r.error) {
         this.patch(b, { match: null, error: { text: T.cantRead(gene.split('/').pop() ?? gene, r.error), useFor: null, file: null } });
         return;
@@ -644,6 +789,7 @@ class GeneInfoPanel {
       const r = this.release(b);
       if (!r) continue;
       const have = this.inFiles(r.stem);
+      if (this.fetched.has(r.stem)) continue;
       const todo = [have.gene ? null : r.genes, r.aliases && !have.aliases ? r.aliases : null].filter((f) => !!f);
       for (const f of todo) {
         if (f.size == null) return null;
@@ -713,12 +859,17 @@ class GeneInfoPanel {
   private async download(b: Block, r: HostedRelease, role: 'gene_info' | 'aliases', job: { line: (t: string) => void; signal: AbortSignal }): Promise<LibraryFile> {
     const f = role === 'gene_info' ? r.genes : r.aliases!;
     const name = `${r.stem}.${role === 'gene_info' ? 'genes' : 'aliases'}.tsv.gz`;
+    // fetched on select (sha256 checked then): no second download
+    const got = this.fetched.get(r.stem);
     let bytes: Uint8Array<ArrayBuffer>;
-    try {
-      bytes = await downloadHosted(f, GENE_OFFER_TEXT.mismatch, (done, total) => job.line(FILES_TEXT.downloading(r.label, done, total)), job.signal);
-    } catch (e) {
-      if (job.signal.aborted) throw e;
-      throw new BackendError({ type: 'DownloadError', message: FILES_TEXT.cantDownload(r.label, firstLine(e)) });
+    if (got && (role === 'gene_info' ? got.genes : got.aliases)) bytes = (role === 'gene_info' ? got.genes : got.aliases)!;
+    else {
+      try {
+        bytes = await downloadHosted(f, GENE_OFFER_TEXT.mismatch, (done, total) => job.line(FILES_TEXT.downloading(r.label, done, total)), job.signal);
+      } catch (e) {
+        if (job.signal.aborted) throw e;
+        throw new BackendError({ type: 'DownloadError', message: FILES_TEXT.cantDownload(r.label, firstLine(e)) });
+      }
     }
     const added = await files.call('files.add', { file: new Blob([bytes]), name, kind: 'gene_table' }, {
       onEvent: (e) => {
@@ -747,12 +898,13 @@ class GeneInfoPanel {
         path: r.gene,
         columns: ticked.filter((c) => r.columns.includes(c)),
         on_conflict: i ? 'replace' : conflict,
+        // every param given: a session keeps the last run's values (a second genome's aliases: '', not the first's)
         aliases: r.aliases ?? '',
         alignment_release: b.aligned ?? '',
         genes: b.mask,
+        genome: b.tag,
+        id_column: r.idColumn,
       };
-      if (!b.mask && b.rule) over.genome_rule = b.rule;
-      if (r.idColumn) over.id_column = r.idColumn;
       parts.push({ tag: b.short, over, line: T.attaching(b.short), chip: '', independent: false });
       i++;
     }
@@ -762,7 +914,8 @@ class GeneInfoPanel {
   /** The toast: "Attached 3 columns to 65,532 genes · 413 renamed · 13 ambiguous · 61 unknown" with Show genes. */
   doneToast(landed: number): { text: string; act: { label: string; run: () => void } | null } | null {
     const h = dataset.summary?.history ?? [];
-    const runs = latestByGenome(h.slice(h.length - landed)).length ? h.slice(h.length - landed) : [];
+    // the job's runs (with or without an alias table; the bookkeeping columns not counted)
+    const runs = h.slice(h.length - landed).filter((e) => isGeneInfo(e.step) && e.status !== 'failed');
     if (!runs.length) return null;
     const cols = new Set<string>();
     let genes = 0;
@@ -804,7 +957,10 @@ class GeneInfoPanel {
   reset() {
     this.index = { st: 'loading', data: null, line: '' };
     this.indexAsked = false;
-    this.comps = null;
+    this.counts = null;
+    this.fetches = {};
+    this.fetched.clear();
+    this.seq++;
     this.asked = '';
     this.choice = {};
     this.drops = {};

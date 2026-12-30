@@ -1,10 +1,8 @@
-// The mock's gene aliases (specs gene-aliases.md; sclab 0.5.0.dev113's attach_gene_info with `aliases` and `genes`,
-// sclab_web.gene_info's sniff / genomes / check): a file's role from its content, an alias table read (VEuPathDB's
-// _GeneAliases.txt: a current id, then its past ids; the long form: alias, gene_id, kind, source), the ids resolved
-// (same, renamed, ambiguous, unknown), the run limited to a boolean var column, its provenance. Small and synthetic.
-import type { GeneInfoSniff, GenomeRule } from './protocol';
-import { compilePattern, type IdPattern, type Registry } from '../genomes';
-import { tableHas, type GeneTableWire } from './mockGeneSets';
+// The mock's gene aliases (specs gene-aliases.md; sclab 0.5.0.dev114's attach_gene_info with `aliases`, `genes` and
+// `genome`, sclab_web.gene_info's sniff / members / check): a file's role from its content, an alias table read
+// (VEuPathDB's _GeneAliases.txt: a current id, then its past ids; the long form: alias, gene_id, kind, source), the ids
+// resolved (same, renamed, ambiguous, unknown), a run limited to a genome's genes (var gene_genome), its provenance.
+import type { GeneInfoSniff } from './protocol';
 import { stemParts } from '../state/geneInfoRecords';
 import { parseAttributes } from './mockGeneInfo';
 
@@ -133,17 +131,31 @@ export function sniff(name: string, text: string): GeneInfoSniff {
   }
 }
 
-/** Each id's current id and status (no aliases: none). Statuses as sclab's resolve_gene_ids. */
+/** Each id's current id and status, as sclab 0.5.0.dev114's resolve_gene_ids: the current ids are `current` (a gene
+ *  table's) and the aliases' gene ids; an id is current as written, or across a version (`.1`) only one side has and
+ *  only one current id has that base; then an alias of one current gene (renamed) or several (ambiguous). */
 export function resolve(ids: readonly string[], current: Set<string>, a: Aliases): { current: (string | null)[]; status: IdStatus[]; targets: string[] } {
+  const strip = (s: string) => s.replace(/\.\d+$/, '');
+  const all = new Set(current);
+  for (const to of a.map.values()) for (const x of to) all.add(x);
+  const byBase = new Map<string, string[]>();
+  for (const c of all) if (strip(c) !== c) byBase.set(strip(c), [...(byBase.get(strip(c)) ?? []), c]);
+  const find = (id: string): string | null => {
+    if (all.has(id)) return id;
+    if (strip(id) !== id) return all.has(strip(id)) ? strip(id) : null;
+    const v = byBase.get(id);
+    return v?.length === 1 && !a.map.has(id) ? v[0] : null;
+  };
   const cur: (string | null)[] = [];
   const st: IdStatus[] = [];
   const targets: string[] = [];
   for (const id of ids) {
-    if (current.has(id)) {
-      cur.push(id), st.push('same'), targets.push(id);
+    const same = find(id);
+    if (same) {
+      cur.push(same), st.push('same'), targets.push(same);
       continue;
     }
-    const to = (a.map.get(id) ?? []).filter((x) => current.has(x));
+    const to = [...new Set((a.map.get(id) ?? []).filter((x) => all.has(x)))].sort();
     if (to.length === 1) cur.push(to[0]), st.push('renamed'), targets.push(to[0]);
     else if (to.length > 1) cur.push(null), st.push('ambiguous'), targets.push(to.join(';'));
     else cur.push(null), st.push('unknown'), targets.push('');
@@ -159,68 +171,95 @@ export interface VarFrame {
 /** the genes of `genes` (a boolean var column; null: all) */
 export function maskOf(v: VarFrame, genes: unknown): boolean[] {
   if (genes == null || genes === '') return v.index.map(() => true);
-  if (Array.isArray(genes)) return genes.map((x) => x === true);
   const c = v.cols.find((x) => x.name === genes);
   if (!c) throw new Error(`genes: adata.var has no column '${String(genes)}'`);
   return c.values.map((x) => x === true || x === 'True' || x === 1);
 }
 
-/** attach_gene_info with aliases (inplace false: nothing written): matched, total, status_counts, the columns. */
+/** a gene info table as sclab dev114 reads it: a `name` column (and no `symbol`) becomes `symbol` */
+function nameAsSymbol(t: ReturnType<typeof readGeneInfo>): ReturnType<typeof readGeneInfo> {
+  if (!t.columns.includes('name') || t.columns.includes('symbol')) return t;
+  const rows = new Map([...t.rows].map(([k, r]) => [k, Object.fromEntries(Object.entries(r).map(([c, x]) => [c === 'name' ? 'symbol' : c, x]))]));
+  return { ...t, columns: t.columns.map((c) => (c === 'name' ? 'symbol' : c)), rows };
+}
+
+const NO_ALIASES: Aliases = { map: new Map(), old: new Set(), genome: '', release: '', n: 0 } as unknown as Aliases;
+
+/** attach_gene_info (sclab 0.5.0.dev114) with aliases and / or `genome` (inplace false: nothing written): matched,
+ *  total, status_counts, the columns; with `genome` only the genes its table or aliases have (var gene_genome; a gene
+ *  another genome has is a conflict), n_tagged and n_conflict. */
 export function attach(
   v: VarFrame,
   gene: { name: string; text: string },
   aliases: { name: string; text: string } | null,
-  o: { genes?: unknown; columns?: string[]; id_column?: string | null; on_conflict?: string; alignment_release?: string | null; inplace: boolean },
+  o: { genes?: unknown; genome?: string | null; columns?: string[]; id_column?: string | null; on_conflict?: string; alignment_release?: string | null; inplace: boolean },
 ) {
-  const mask = maskOf(v, o.genes);
-  const t = readGeneInfo(gene.name, gene.text, o.id_column ?? null);
+  let mask = maskOf(v, o.genes);
+  const t = nameAsSymbol(readGeneInfo(gene.name, gene.text, o.id_column ?? null));
   const a = aliases ? readAliases(aliases.name, aliases.text) : null;
-  const ids = v.index.filter((_, i) => mask[i]);
-  const strip = (s: string) => s.replace(/\.\d+$/, '');
+  const genome = o.genome || null;
   const has = new Set(t.rows.keys());
+  const strip = (s: string) => s.replace(/\.\d+$/, '');
+  let nConflict = 0;
+  if (genome) {
+    if (!a && t.idc !== 'gene_id' && !['ID', 'id', 'Gene stable ID'].includes(t.idc)) throw new Error('genome= needs a gene table with a gene_id column');
+    const member = resolve(v.index, has, a ?? NO_ALIASES).status.map((x) => x !== 'unknown');
+    const tags = v.cols.find((c) => c.name === 'gene_genome')?.values;
+    const other = v.index.map((_, i) => tags?.[i] != null && tags[i] !== genome);
+    nConflict = v.index.filter((_, i) => mask[i] && member[i] && other[i]).length;
+    mask = mask.map((x, i) => x && member[i] && !other[i]);
+  }
+  const ids = v.index.filter((_, i) => mask[i]);
   const res = a ? resolve(ids, has, a) : null;
   const keyOf = (id: string, k: number) => (res ? res.current[k] : has.has(id) ? id : has.has(strip(id)) ? strip(id) : null);
   const keys = ids.map((id, k) => keyOf(id, k));
-  const matched = keys.filter((x) => x != null).length;
+  const matched = keys.filter((x) => x != null && has.has(x)).length;
   const counts = res ? (Object.fromEntries(STATUSES.map((s) => [s, res.status.filter((x) => x === s).length])) as Record<IdStatus, number>) : null;
-  const columns = (o.columns ?? t.columns).filter((c) => t.columns.includes(c));
+  const want = (o.columns ?? t.columns).map((c) => (c === 'name' && t.columns.includes('symbol') && !t.columns.includes('name') ? 'symbol' : c));
+  const columns = [...new Set(want)].filter((c) => t.columns.includes(c));
   const summary: Record<string, unknown> = { matched, total: ids.length, columns, added: [] as string[] };
-  if (counts && a) {
+  const tagged = genome ? { n_tagged: matched ? ids.length : 0, n_conflict: nConflict } : {};
+  Object.assign(summary, tagged);
+  if (a || genome) {
     const gs = stemParts(gene.name);
-    summary.status_counts = counts;
+    if (counts) summary.status_counts = counts;
     summary.provenance = {
-      genome: a.genome || gs?.genome || 'default',
+      genome: genome ?? (a?.genome || gs?.genome || 'default'),
       alignment_release: o.alignment_release || null,
       gene_info: { source: gene.name, release: gs?.release ?? null, n: t.rows.size, sha: 'mock' },
-      aliases: { source: aliases!.name, release: a.release || null, n: a.n, sha: 'mock' },
-      status_counts: counts,
+      aliases: a ? { source: aliases!.name, release: a.release || null, n: a.n, sha: 'mock' } : null,
+      ...(counts ? { status_counts: counts } : {}),
+      ...tagged,
     };
   }
   if (!o.inplace || !matched) return summary;
-  const write = [...columns, ...(res ? ['gene_id_current', 'gene_id_status'] : [])];
-  const taken = new Set(v.cols.map((c) => c.name));
+  const write = [...columns, ...(res ? ['gene_id_current', 'gene_id_status', 'gene_id_targets'] : [])];
+  // with genome: a column empty for this run's genes is no conflict
+  const taken = new Set(v.cols.filter((c) => !genome || c.values.some((x, i) => mask[i] && x != null)).map((c) => c.name));
   const added: string[] = [];
+  const partial = o.genes != null || !!genome;
   for (const c of write) {
     let target = c;
     if (taken.has(c) && o.on_conflict === 'skip') continue;
     if (taken.has(c) && o.on_conflict === 'keep_both') {
       let n = 2;
-      while (taken.has(`${c}_${n}`)) n++;
+      while (taken.has(`${c}_${n}`) || v.cols.some((x) => x.name === `${c}_${n}`)) n++;
       target = `${c}_${n}`;
     }
     taken.add(target);
     const prev = v.cols.find((x) => x.name === target)?.values;
     let k = 0;
     const values = v.index.map((_, i) => {
-      if (!mask[i]) return o.genes != null && prev ? (prev[i] ?? null) : null;
+      if (!mask[i]) return partial && prev ? (prev[i] ?? null) : null;
       const j = k++;
       if (c === 'gene_id_current') return res!.current[j];
       if (c === 'gene_id_status') return res!.status[j];
+      if (c === 'gene_id_targets') return res!.status[j] === 'renamed' || res!.status[j] === 'ambiguous' ? res!.targets[j] : '';
       const key = keys[j];
       const val = key ? (t.rows.get(key)?.[c] ?? null) || null : null;
       if (c === 'description' && res) {
         const s = res.status[j];
-        if (s === 'renamed') return val ? `${val} · now ${res.current[j]}` : `now ${res.current[j]}`;
+        if (s === 'renamed') return val && val.trim() ? `${val} · now ${res.current[j]}` : `now ${res.current[j]}`;
         if (s === 'ambiguous') return `now one of ${res.targets[j].replace(/;/g, ', ')}`;
       }
       return val;
@@ -228,96 +267,54 @@ export function attach(
     v.cols = [...v.cols.filter((x) => x.name !== target), { name: target, kind: 'text', dtype: 'object', values }];
     added.push(target);
   }
+  if (genome) {
+    const prev = v.cols.find((x) => x.name === 'gene_genome')?.values;
+    const values = v.index.map((_, i) => (mask[i] ? genome : (prev?.[i] ?? null)));
+    v.cols = [...v.cols.filter((x) => x.name !== 'gene_genome'), { name: 'gene_genome', kind: 'categorical', dtype: 'category', values }];
+    (summary.columns as string[]).push('gene_genome');
+    added.push('gene_genome');
+  }
   summary.added = added;
   return summary;
 }
 
-type Pat = { prefix?: string; regex?: string };
-const plainPatterns = (ps: readonly IdPattern[] | undefined): Pat[] => (ps ?? []).flatMap((p): Pat[] => (p.prefix ? [{ prefix: p.prefix }] : p.regex ? [{ regex: p.regex }] : []));
-const samePattern = (a: { prefix?: string; regex?: string }, b: { prefix?: string; regex?: string }) => a.prefix === b.prefix && a.regex === b.regex;
-
-function matcher(ps: readonly { prefix?: string; regex?: string }[] | undefined): (n: string) => boolean {
-  const res = (ps ?? []).map((p) => compilePattern(p as IdPattern)).filter((r): r is RegExp => !!r);
-  return (n) => res.some((r) => r.test(n));
-}
-
-/** sclab_web.gene_info.rule_mask: a genome's genes by its recorded rule. */
-export function ruleMask(names: readonly string[], rule: GenomeRule): boolean[] {
-  const skip = new Set(rule.skip ?? []);
-  let m: boolean[];
-  if (rule.by === 'pattern') m = names.map(matcher(rule.patterns));
-  else if (rule.by === 'table') {
-    const have = new Set(rule.genes ?? []);
-    m = names.map((n) => have.has(n));
-  } else if (rule.by === 'all') {
-    const other = matcher(rule.others);
-    const own = matcher(rule.patterns);
-    m = names.map((n) => !(other(n) && !own(n)));
-  } else m = names.map(() => false);
-  return m.map((x, i) => x && !skip.has(names[i]));
-}
-
-export const ruleColumn = (rule: GenomeRule) => rule.column || `genome_${(rule.genome.split(':').pop() ?? '').replace(/[^A-Za-z0-9_.-]+/g, '_')}`;
-
-/** gene_info.genomes on the mock (sclab_web.gene_info.assign): the genes of each genome block by ID patterns, else
- *  the gene table; one genome: all but another library genome's; extras and genes of two genomes skipped. */
-export function genomesOf(v: VarFrame, reg: Registry, reference: string | null, geneTables: Record<string, GeneTableWire | null> | null, genome: string | null) {
-  const names = v.index;
-  const n = names.length;
-  const everything = { components: [{ component: null, n_genes: n, by: null, mask_column: null, rule: null }], none: 0, multi: { n: 0, ids: [] as string[] } };
-  const ref = reference ? reg.references.find((r) => r.id === reference) : null;
-  const comps = ref ? ref.components.map((c) => c.genome) : genome ? [genome] : [];
-  if (!comps.length) return everything;
-  const extras = new Set((ref?.extras ?? []).flatMap((x) => x.genes ?? []));
-  const isExtra = names.map((g) => extras.has(g));
-  const patternsOf = (id: string) => {
-    const g = reg.genomes.find((x) => x.id === id);
-    if (!g) return [];
-    if (g.id_patterns?.length) return plainPatterns(g.id_patterns);
-    return plainPatterns(reg.genomes.filter((x) => x.organism_level && x.organism === g.organism).flatMap((x) => x.id_patterns ?? []));
-  };
-  const rules: Record<string, GenomeRule> = {};
-  const hits: Record<string, boolean[]> = {};
-  if (comps.length === 1) {
-    const g = comps[0];
-    const own = patternsOf(g);
-    const org = reg.genomes.find((x) => x.id === g)?.organism;
-    const others: { prefix?: string; regex?: string }[] = [];
-    for (const x of reg.genomes) if (x.id !== g && x.organism !== org) for (const p of plainPatterns(x.id_patterns)) if (!own.some((o) => samePattern(o, p)) && !others.some((o) => samePattern(o, p))) others.push(p);
-    rules[g] = { genome: g, by: 'all', patterns: own, others, skip: [], column: '' };
-    hits[g] = ruleMask(names, rules[g]);
-  } else {
-    const tables = geneTables ?? {};
-    for (const g of comps) {
-      const pats = patternsOf(g);
-      if (pats.length) {
-        rules[g] = { genome: g, by: 'pattern', patterns: pats, skip: [], column: '' };
-        hits[g] = names.map(matcher(pats));
-      } else if (tables[g]) {
-        const has = tableHas(tables[g]!);
-        hits[g] = names.map(has);
-        rules[g] = { genome: g, by: 'table', genes: names.filter((_, i) => hits[g][i]), skip: [], column: '' };
-      } else {
-        rules[g] = { genome: g, by: null, skip: [], column: '' };
-        hits[g] = names.map(() => false);
-      }
+/** gene_info.members on the mock (sclab_web.gene_info.members): each block's genes by table membership (its gene ids
+ *  or aliases), within `genes`; the first block keeps a gene, a later one or another genome's tag makes it a conflict. */
+export function membersOf(v: VarFrame, blocks: { genome: string | null; gene?: { name: string; text: string } | null; aliases?: { name: string; text: string } | null; gene_ids?: string[] | null; alias_rows?: { alias: string[]; gene_id: string[] } | null; genes?: string | null; id_column?: string | null }[]) {
+  const n = v.index.length;
+  const tags = v.cols.find((c) => c.name === 'gene_genome')?.values ?? new Array(n).fill(null);
+  const claimed = new Array(n).fill(false);
+  const conflict = new Array(n).fill(false);
+  const out = blocks.map((b) => {
+    try {
+      const current = new Set(b.gene ? readGeneInfo(b.gene.name, b.gene.text, b.id_column ?? null).rows.keys() : (b.gene_ids ?? []));
+      let al: Aliases = NO_ALIASES;
+      if (b.aliases) al = readAliases(b.aliases.name, b.aliases.text);
+      else if (b.alias_rows?.alias.length) al = readAliases('rows.tsv', ['alias\tgene_id', ...b.alias_rows.alias.map((x, i) => `${x}\t${b.alias_rows!.gene_id[i]}`)].join('\n') + '\n');
+      const mask = maskOf(v, b.genes ?? null);
+      const st = resolve(v.index, current as Set<string>, al).status;
+      let mine = 0;
+      let other = 0;
+      st.forEach((s, i) => {
+        if (s === 'unknown' || !mask[i]) return;
+        if (claimed[i] || (tags[i] != null && tags[i] !== b.genome)) {
+          conflict[i] = true;
+          other++;
+        } else {
+          claimed[i] = true;
+          mine++;
+        }
+      });
+      return { genome: b.genome, n_genes: mine, n_conflict: other, error: null as string | null };
+    } catch (e) {
+      return { genome: b.genome, n_genes: null, n_conflict: 0, error: e instanceof Error ? e.message : String(e) };
     }
-  }
-  const multi = names.map((_, i) => !isExtra[i] && comps.filter((g) => hits[g][i]).length > 1);
-  const bools = v.cols.filter((c) => c.dtype === 'bool');
-  const covered = names.map(() => false);
-  const components = comps.map((g) => {
-    const r = rules[g];
-    r.skip = names.filter((_, i) => hits[g][i] && (multi[i] || isExtra[i]));
-    r.column = ruleColumn(r);
-    const m = hits[g].map((x, i) => x && !multi[i] && !isExtra[i]);
-    m.forEach((x, i) => x && (covered[i] = true));
-    const col = bools.find((c) => c.name !== r.column && c.values.every((x, i) => (x === true) === m[i]));
-    const whole = comps.length === 1 && m.every(Boolean);
-    return { component: g, n_genes: m.filter(Boolean).length, by: col && !whole ? ('column' as const) : r.by, mask_column: col?.name ?? null, rule: whole ? null : r };
   });
-  const ids = names.filter((_, i) => multi[i]);
-  return { components, none: names.filter((_, i) => !covered[i] && !multi[i]).length, multi: { n: ids.length, ids: ids.slice(0, 10) } };
+  const list = (f: (i: number) => boolean) => {
+    const ids = v.index.filter((_, i) => f(i));
+    return { n: ids.length, ids: ids.slice(0, 10) };
+  };
+  return { blocks: out, none: list((i) => !claimed[i] && !conflict[i] && tags[i] == null), multi: list((i) => conflict[i]) };
 }
 
 export const fileName = base;

@@ -57,7 +57,7 @@ import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, re
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
-import { attach as attachAliases, blobText, fileName as fileNameOf, genomesOf, readGeneInfo as readGeneInfoMock, ruleColumn, ruleMask, sniff as sniffGeneInfo } from './mockGeneAliases';
+import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneIdLabels, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
@@ -75,7 +75,7 @@ import {
   SOURCE_NOT_COUNTS,
   TRANSFORM_STEP,
 } from '../state/expression';
-import type { ExampleMark, GenomeRule, LayerKind, LayerRole, LayerRoles } from './protocol';
+import type { ExampleMark, GeneInfoMemberSource, LayerKind, LayerRole, LayerRoles } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -263,14 +263,14 @@ const mockDescOf = (i: number) => {
 };
 const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
-/** Switch the layout (and the summary's var columns). `aliases` (ids with names): gene_id_current and gene_id_status
- *  too, as Attach gene info with an alias table leaves them. */
+/** Switch the layout (and the summary's var columns). `aliases` (ids with names): gene_id_current, gene_id_status and
+ *  gene_id_targets too, as Attach gene info with an alias table leaves them (sclab 0.5.0.dev114). */
 export function setMockGeneLayout(ids: boolean, names = true, aliases = false) {
   mockGeneLayout.ids = ids;
   mockGeneLayout.names = names;
   mockGeneLayout.aliases = ids && names && aliases;
   MOCK_SUMMARY.var_columns = ids && !names ? MOCK_ID_COLS.filter((c) => c !== 'symbol' && c !== 'description') : [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
-  if (mockGeneLayout.aliases) MOCK_SUMMARY.var_columns.push('gene_id_current', 'gene_id_status');
+  if (mockGeneLayout.aliases) MOCK_SUMMARY.var_columns.push('gene_id_current', 'gene_id_status', 'gene_id_targets');
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
 }
 
@@ -288,6 +288,7 @@ function mockVar(): MockFrame {
     if (name === 'symbol') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockSymbolOf(i)) };
     if (name === 'description') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockDescOf(i)) };
     if (name === 'gene_id_status') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockStatusOf(i)) };
+    if (name === 'gene_id_targets') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => (mockStatusOf(i) === 'renamed' ? mockCurrentOf(i) : mockStatusOf(i) === 'ambiguous' ? mockTargetsOf(i).join(';') : '')) };
     if (name === 'gene_id_current') return { name, kind: 'text', dtype: 'object', values: index.map((id, i) => (mockStatusOf(i) === 'same' ? id : mockStatusOf(i) === 'renamed' ? mockCurrentOf(i) : null)) };
     return { name, kind: 'number', dtype: 'float32', values: Array.from({ length: n }, () => +rnd().toFixed(3)) };
   });
@@ -619,9 +620,11 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'key', label: 'Match on', options: { source: 'dynamic' }, default: null }),
       P({ type: 'Choice', name: 'id_column', label: 'ID column', options: { source: 'dynamic' }, default: null }),
       P({ type: 'Choice', name: 'on_conflict', label: 'If a column exists', options: ['error', 'replace', 'keep_both', 'skip'], default: 'error' }),
-      // sclab dev113: an alias table, the release the data was aligned to, a boolean var column limiting the run
+      // sclab dev113: an alias table, the release the data was aligned to; dev114: the genome (its genes tagged in
+      // var gene_genome), before a boolean var column limiting the run
       P({ type: 'Text', name: 'aliases', label: 'Gene aliases', default: '' }),
       P({ type: 'Text', name: 'alignment_release', label: 'Aligned to release', default: '' }),
+      P({ type: 'Text', name: 'genome', label: 'Genome', default: '' }),
       P({ type: 'Choice', name: 'genes', label: 'Genes', options: { source: 'dynamic' }, default: null }),
     ] }),
   STEP({ name: 'gene_expression', description: 'Gene Expression', label: 'Gene expression', short_label: 'Expression', order: 1000, run_label: 'Plot expression',
@@ -1671,8 +1674,8 @@ export class MockBackend implements Backend {
     if (text === undefined) throw valueError('No such file or directory');
     const v = this.vf();
     const path = String(values.path);
-    if (values.aliases || values.genes || /\.(gff3?|gtf)(\.gz)?$|\.genes\.tsv(\.gz)?$/i.test(path)) {
-      // sclab dev113's attach_gene_info with aliases / genes (mockGeneAliases)
+    if (values.aliases || values.genes || values.genome || /\.(gff3?|gtf)(\.gz)?$|\.genes\.tsv(\.gz)?$/i.test(path)) {
+      // sclab dev114's attach_gene_info with aliases / genes / genome (mockGeneAliases)
       const prov = (values.provenance as { aliases?: { source?: string; n?: number } } | undefined)?.aliases;
       const at = values.aliases ? this.tables.get(String(values.aliases)) : null;
       if (values.aliases && at === undefined) {
@@ -1681,7 +1684,8 @@ export class MockBackend implements Backend {
       let sum: Record<string, unknown>;
       try {
         sum = attachAliases(v as never, { name: fileNameOf(path), text }, at != null ? { name: fileNameOf(String(values.aliases)), text: at } : null, {
-          genes: values.genes ?? null,
+          genes: values.genes || null,
+          genome: (values.genome as string | null | undefined) || null,
           columns: values.columns as string[] | undefined,
           id_column: (values.id_column as string | null | undefined) ?? null,
           on_conflict: String(values.on_conflict ?? 'replace'),
@@ -1691,24 +1695,20 @@ export class MockBackend implements Backend {
       } catch (e) {
         throw valueError(e instanceof Error ? e.message : String(e));
       }
-      if (!sum.matched) throw valueError(NO_MATCH);
+      if (!sum.matched) {
+        if (!values.genome) throw valueError(NO_MATCH);
+        const skipped = Number(sum.n_conflict ?? 0);
+        throw valueError(`No genes match the ids of ${fileNameOf(path)}: check 'Match on' and 'ID column'${skipped ? ` (${skipped.toLocaleString('en-US')} of its genes are tagged with another genome)` : ''}`);
+      }
       MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
       this.geneInfoDirty = true;
-      return { ...values, ...sum, strip_version: false };
+      const { n_tagged: _t, n_conflict: _c, ...rest } = sum; // sclab records them in the provenance only
+      return { ...values, ...rest, strip_version: false };
     }
     const out = geneInfoRun(values, text, v as never);
     MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
     this.geneInfoDirty = true;
     return out;
-  }
-  /** a genome rule's boolean var column (sclab_web.gene_info.write_rule_column): its name */
-  private writeRuleColumn(rule: GenomeRule): string {
-    const v = this.vf();
-    const name = ruleColumn(rule);
-    v.cols = [...v.cols.filter((c) => c.name !== name), { name, kind: 'text', dtype: 'bool', values: ruleMask(v.index, rule) } as never];
-    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
-    this.geneInfoDirty = true;
-    return name;
   }
   /** var columns Attach gene info added (dropped on open) */
   private geneInfoDirty = false;
@@ -3447,12 +3447,6 @@ export class MockBackend implements Backend {
           else MOCK_SUMMARY.obsm.push({ key: 'X_pca', width });
         }
         const first = this.slotsOf(p.step)[0]?.id;
-        // Attach gene info by a genome rule: its column written, `genes` that column; the rule recorded (gene_info.prepare)
-        const genomeRule = p.step === GENE_INFO_STEP ? ((p.params?.genome_rule as GenomeRule | null | undefined) ?? null) : null;
-        if (genomeRule) {
-          const { genome_rule: _, ...rest } = p.params as Record<string, unknown>;
-          p.params = { ...rest, genes: this.writeRuleColumn(genomeRule) };
-        }
         let params = p.params;
         let attachedLooks: string[] = [];
         if (quick || p.step === 'celltypist') {
@@ -3462,7 +3456,6 @@ export class MockBackend implements Backend {
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') attachedLooks = this.attach(params);
           if (p.step === GENE_INFO_STEP) params = this.attachGeneInfo(params);
-          if (genomeRule) params = { ...params, genome_rule: genomeRule };
           if (p.step === ROLES_STEP) params = this.rolesRun(params);
           if (p.step === TRANSFORM_STEP) params = this.transformRun(params);
           // the plugin records its resolved params and whether it normalized the counts
@@ -3733,9 +3726,25 @@ export class MockBackend implements Backend {
         result = text === undefined ? { role: null, format: null, n: null, source: '', release: '', genome: '', error: 'No such file or directory' } : sniffGeneInfo(name, text);
         break;
       }
-      case 'gene_info.genomes':
-        result = genomesOf(this.vf() as never, mergeGenomes(readGenomesDoc(p.doc)), p.reference ?? null, (p.gene_tables as never) ?? null, p.genome ?? null);
+      case 'gene_info.members': {
+        await sleep(10);
+        const read = (path: string | null | undefined) => {
+          if (!path) return null;
+          const text = this.tables.get(String(path));
+          if (text === undefined) throw new Error('No such file or directory');
+          return { name: fileNameOf(String(path)), text };
+        };
+        const v = this.vf();
+        const blocks = (p.blocks as GeneInfoMemberSource[]).map((b) => {
+          try {
+            return { genome: b.genome, gene: read(b.path), aliases: read(b.aliases), gene_ids: b.gene_ids ?? null, alias_rows: b.alias_rows ?? null, genes: b.genes ?? null, id_column: b.id_column ?? null };
+          } catch {
+            return { genome: b.genome, gene: { name: 'missing.tsv', text: '' } };
+          }
+        });
+        result = membersOf(v as never, blocks);
         break;
+      }
       case 'gene_info.check': {
         const text = this.tables.get(String(p.path));
         const at = p.aliases ? this.tables.get(String(p.aliases)) : null;
@@ -3744,9 +3753,8 @@ export class MockBackend implements Backend {
           break;
         }
         const v = this.vf();
-        const genes = p.rule ? ruleMask(v.index, p.rule) : null;
         try {
-          const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genes, id_column: p.id_column ?? null, inplace: false });
+          const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genome: p.genome ?? null, id_column: p.id_column ?? null, inplace: false });
           result = { matched: s.matched as number, total: s.total as number, status_counts: (s.status_counts as never) ?? null, error: null };
         } catch (e) {
           result = { matched: 0, total: 0, status_counts: null, error: e instanceof Error ? e.message : String(e) };
@@ -4156,7 +4164,6 @@ export class MockBackend implements Backend {
         for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {
           await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
           // Attach gene info writes its columns again (its recorded params)
-          if (e.step === GENE_INFO_TITLE && e.params?.genome_rule) this.writeRuleColumn(e.params.genome_rule as GenomeRule);
           if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
           // Edit Dataset Info writes its fields again
           if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);

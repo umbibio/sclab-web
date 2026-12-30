@@ -1,6 +1,7 @@
 """var.labels' gene ID fields (specs gene-aliases.md §4): after sclab's Attach gene info with an alias table, per gene
 the status (same, renamed, ambiguous, unknown; none outside a run's genes), a renamed gene's current id, an ambiguous
-gene's candidates (read from its "now one of A, B" description) and the release its gene info came from (History);
+gene's candidates (var gene_id_targets) and the release its gene info came from (History; a genome run's genes by var
+gene_genome);
 and the Genes table's status filter (var.table, Export table). Synthetic data, made-up IDs (SYN_0001...)."""
 
 from __future__ import annotations
@@ -88,12 +89,38 @@ def test_status_current_targets_release(opened):
     assert r["names"][3] is None  # an ambiguous gene gets no name
 
 
-def test_targets_from_a_keep_both_column(opened):
+def test_targets_from_gene_id_targets(opened):
+    """The candidates come from var["gene_id_targets"], not from a description (here a Keep both description_2)."""
     rpc.S.adata.var["description"] = ["mine"] * len(GENES)  # exists: Keep both writes description_2
     run(opened, on_conflict="keep_both")
-    assert "description_2" in rpc.S.adata.var.columns
+    var = rpc.S.adata.var
+    assert "description_2" in var.columns and var["gene_id_targets"].iloc[3] == "SYN_0104;SYN_0105"
     r = call("var.labels", names=None, descs="description", alt=None)
     assert r["id_targets"][3] == ["SYN_0104", "SYN_0105"]
+    # no description note at all: still the column's candidates
+    del rpc.S.adata.var["description_2"]
+    assert labels()["id_targets"][3] == ["SYN_0104", "SYN_0105"]
+    # no gene_id_targets column: none recorded
+    del rpc.S.adata.var["gene_id_targets"]
+    assert labels()["id_targets"] == [None] * len(GENES)
+
+
+def test_release_per_genome(opened):
+    """A genome run (sclab dev114) sets the release of the genes var["gene_genome"] tags with its genome; an earlier
+    run on all genes keeps the others."""
+    run(opened)  # all genes, PlasmoDB 72
+    (opened / "ToxoDB-68_Psynthetic.genes.tsv").write_bytes((opened / "PlasmoDB-72_Psynthetic.genes.tsv").read_bytes())
+    var = rpc.S.adata.var
+    # another genome already holds SYN_0001 and SYN_0002: this genome's run skips them as conflicts
+    var["gene_genome"] = pd.Categorical(["Other", "Other"] + [None] * (len(GENES) - 2))
+    run(opened, path=str(opened / "ToxoDB-68_Psynthetic.genes.tsv"), genome="Psynthetic")
+    var = rpc.S.adata.var
+    tags = var["gene_genome"].astype(object).tolist()
+    assert tags[:2] == ["Other", "Other"] and tags[2] == "Psynthetic"
+    rel = labels()["id_release"]
+    got = [rel["values"][k] if k >= 0 else None for k in rel["codes"]]
+    want = ["ToxoDB 68" if t == "Psynthetic" else "PlasmoDB 72" for t in tags]
+    assert got == want and "ToxoDB 68" in got and got[:2] == ["PlasmoDB 72", "PlasmoDB 72"]
 
 
 def test_release_per_run_genes(opened):

@@ -156,7 +156,7 @@ async function pickTable(f) {
 steps.pick(key);
 await until(() => panel(), 'panel');
 gp.ensure();
-await until(() => gp.index.st === 'none' && gp.comps && B()?.key === 'builtin:ME49', 'blocks: the guessed genome');
+await until(() => gp.index.st === 'none' && B()?.key === 'builtin:ME49', 'blocks: the guessed genome');
 {
   eq(gp.value(B()), 'file', 'no hosted index: File…');
   const h = fields();
@@ -232,7 +232,7 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   eq(geneLabels.cols.names, 'Name', 'the genes show their new names');
   const e = dataset.summary.history.at(-1);
   ok(isGeneInfo(e.step), `History: the step (${e.step})`);
-  eq(rowParams(e.step, e.params), `genes.tsv · ${fBig.sha256.slice(0, 8)} · 3 columns · ${fmt(M)} of ${fmt(N)} matched`, 'History row');
+  eq(rowParams(e.step, e.params), `ME49 · genes.tsv · ${fBig.sha256.slice(0, 8)} · 3 columns · no aliases · ${fmt(M)} tagged`, 'History row: a genome run (genome=), its genes tagged');
   section('Run: Replace, toast, names picked up, History');
 }
 
@@ -248,7 +248,7 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   ok(['Name_2', 'product_2', 'symbol_2'].every((c) => MOCK_SUMMARY.var_columns.includes(c)), 'Keep both adds "_2"');
   eq((await varVals('Name_2'))[2], 'gn2', 'Name_2 filled');
   eq(geneLabels.saved?.names, 'Name', 'a names column already chosen stays');
-  eq(rowParams('Attach gene info', dataset.summary.history.at(-1).params).split(' · ').slice(2).join(' · '), `3 columns · ${fmt(M)} of ${fmt(N)} matched`, 'History: Keep both');
+  eq(rowParams('Attach gene info', dataset.summary.history.at(-1).params).split(' · ').slice(3).join(' · '), `3 columns · no aliases · ${fmt(M)} tagged`, 'History: Keep both');
 
   const cols = MOCK_SUMMARY.var_columns.length;
   steps.setValue(key, 'on_conflict', 'skip');

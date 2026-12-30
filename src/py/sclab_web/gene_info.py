@@ -451,15 +451,11 @@ def best_column(counts: list[tuple[str, int]]) -> str | None:
 
 
 def prepare(adata, params: dict | None) -> dict:
-    """The params for sclab's step from the panel's: ``genome_rule`` (the genome's genes, :func:`assign`) written as
-    its boolean var column, ``genes`` that column (the rule is recorded after the run: :func:`record_rule`); "If a
-    column exists" Replace unless set; ``key`` only a var column
+    """The params for sclab's step from the panel's: "If a column exists" Replace unless set; ``key`` only a var column
     the dataset has; for a table, the ID column explicit (the one matching most genes: what History records) when none
     is chosen or the chosen one is not in the table."""
     p = dict(params or {})
     p.setdefault("on_conflict", "replace")
-    if rule := p.pop("genome_rule", None):  # the genome's genes by its rule: written as the column sclab reads
-        p["genes"] = write_rule_column(adata, rule)
     if p.get("key") and p["key"] not in adata.var.columns:
         p["key"] = None
     path = p.get("path")
@@ -651,9 +647,8 @@ def _ref(key: str, src: dict, i: int, e: dict) -> dict:
 # specs gene-aliases.md §1, §2: the panel's blocks, one per genome of the dataset's reference. A dropped file's role is
 # read from its content (:func:`sniff_file`: a GFF / GTF or a gene table is gene info; VEuPathDB's _GeneAliases.txt or a
 # long alias table is aliases); the match line is a dry run of sclab's attach_gene_info with the alias table, limited to
-# the genome's genes (:func:`check`). sclab's step limits a run to a genome by a boolean var column (``genes``):
-# :func:`assign` gives each genome's genes and the rule they come by (id patterns, gene table, one genome); a run
-# writes the rule's column (:func:`prepare`) and records the rule (``genome_rule``) so a replay writes it again.
+# the whole dataset (:func:`check`). A gene is a genome's when its table has it (sclab dev114's ``genome=``, the
+# categorical var ``gene_genome``); :func:`members` counts each block's genes before a run.
 
 _ALIASES: dict = {}  # the last alias table read: {"key": file version, "table"}
 _SNIFF_BYTES = 64 * 1024
@@ -692,13 +687,15 @@ def _alias_format(name: str, head: str) -> str | None:
 
 
 _STEM_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-([0-9][^_/\\]*)_([^/\\]+)$")
+_COPY = re.compile(r" ?\(\d+\)(?=(?:\.[A-Za-z0-9]+)+$)")
 _STEM_END = re.compile(r"(?:_GeneAliases\.txt|\.(?:genes|aliases)\.tsv|\.meta\.json|\.gff3?|\.gtf)(?:\.gz)?$", re.IGNORECASE)
 
 
 def _stem(name: str) -> dict:
     """{source, release, genome} of a hosted / VEuPathDB file name ("PlasmoDB-72_Pfalciparum3D7_GeneAliases.txt"), as
     sclab reads its stems (its own parser is private; mirrored as geneInfoRecords.ts stemParts); {} if not one."""
-    m = _STEM_RE.match(_STEM_END.sub("", os.path.basename(name or "")))
+    base = _COPY.sub("", os.path.basename(name or ""))  # "… (2).txt": a second copy's name (sclab dev114 alike)
+    m = _STEM_RE.match(_STEM_END.sub("", base))
     return {"source": m.group(1), "release": m.group(2), "genome": m.group(3)} if m else {}
 
 
@@ -772,176 +769,88 @@ def _data_names(adata, key: str | None):
     return pd.Index((adata.var_names if key is None else adata.var[key]).astype(str))
 
 
-_GUARD = "(?<![A-Za-z0-9])"  # sclab.genomes' id pattern guard (count_matches: searched, no version stripping)
-MULTI_IDS = 10  # "4 genes match 2 genomes · skipped": the IDs in the tooltip, at most
+MAX_IDS = 10  # "312 genes in no genome · skipped": the IDs in the tooltip, at most
+_MEMBERS: dict = {}  # the last table read for membership: {(path version, id_column): current ids}
 
 
-def _pattern_re(patterns) -> re.Pattern | None:
-    """One regex for id patterns ({"prefix"} or {"regex"}) as sclab matches them (a prefix then a digit; searched,
-    guarded by no letter or digit before); None without patterns."""
-    bodies = [re.escape(p["prefix"]) + r"\d" if p.get("prefix") else p["regex"] for p in patterns or [] if p.get("prefix") or p.get("regex")]
-    return re.compile(_GUARD + "(?:" + "|".join(f"(?:{b})" for b in bodies) + ")") if bodies else None
+def _current_ids(path: str, id_column: str | None = None) -> list:
+    """A gene info file's gene ids (sclab dev114 counts them current): a GFF / GTF's genes, a gene table's gene_id
+    (``id_column`` if given); kept for the same file version."""
+    ck = (_version(path), id_column)
+    if _MEMBERS.get("key") != ck:
+        if is_table(path):
+            from sclab.io import read_table
+
+            t = read_table(path)
+            col = id_column if id_column in t.columns else next(
+                (c for c in ("gene_id", "id", "ID", "Gene stable ID") if c in t.columns), None)
+            ids = [] if col is None else [str(x) for x in t[col].dropna()]
+        else:
+            ids = [str(x) for x in _read(path, None, "gene", location=False).index]
+        _MEMBERS.clear()
+        _MEMBERS.update(key=ck, ids=ids)
+    return _MEMBERS["ids"]
 
 
-def _matches(names, patterns):
-    import numpy as np
-
-    rx = _pattern_re(patterns)
-    return np.zeros(len(names), dtype=bool) if rx is None else np.fromiter((bool(rx.search(n)) for n in names), bool, len(names))
+def _ids_list(ids: list[str]) -> dict:
+    return {"n": len(ids), "ids": ids[:MAX_IDS]}
 
 
-def _plain(patterns) -> list[dict]:
-    return [{k: p[k]} for p in patterns or [] for k in ("prefix", "regex") if p.get(k)]
-
-
-def _patterns_of(reg, genome_id: str) -> list[dict]:
-    """A genome's id patterns; a genome without its own (a named assembly) has its organism's organism-level ones."""
-    g = next((x for x in reg.genomes if x["id"] == genome_id), None)
-    if g is None:
-        return []
-    if g.get("id_patterns"):
-        return _plain(g["id_patterns"])
-    return _plain([p for x in reg.genomes if x.get("organism_level") and x.get("organism") == g.get("organism") for p in x.get("id_patterns") or []])
-
-
-def rule_mask(names, rule: dict):
-    """The genes (a boolean array over ``names``) of a genome by its recorded rule (``genome_rule``): by "pattern" its
-    id patterns; by "table" the genes its gene table had (``genes``); "all" (one genome) every gene but those another
-    library genome's patterns match (``others``) and not its own; less ``skip`` (extras, genes in two genomes)."""
-    import numpy as np
-
-    names = [str(n) for n in names]
-    by = rule.get("by")
-    if by == "pattern":
-        m = _matches(names, rule.get("patterns"))
-    elif by == "table":
-        have = set(map(str, rule.get("genes") or []))
-        m = np.fromiter((n in have for n in names), bool, len(names))
-    elif by == "all":
-        m = ~(_matches(names, rule.get("others")) & ~_matches(names, rule.get("patterns")))
-    else:
-        m = np.zeros(len(names), dtype=bool)
-    skip = set(map(str, rule.get("skip") or []))
-    if skip:
-        m &= np.fromiter((n not in skip for n in names), bool, len(names))
-    return m
-
-
-def _column_name(rule: dict) -> str:
-    return str(rule.get("column") or "genome_" + re.sub(r"[^A-Za-z0-9_.-]+", "_", str(rule.get("genome", "")).split(":")[-1]))
-
-
-def write_rule_column(adata, rule: dict) -> str:
-    """The rule's genes as a boolean var column (sclab's ``genes``; replaced if there): its name."""
-    col = _column_name(rule)
-    adata.var[col] = rule_mask(adata.var_names, rule)
-    return col
-
-
-def record_rule(processor, index: int, rule: dict) -> None:
-    """History entry ``index`` (an Attach gene info run) with its ``genome_rule``: sclab records only its step's
-    params, and a replay drops others (so it is set again after one: :func:`replay_rules`)."""
-    entry = processor.step_history[index]
-    entry["params"] = {**entry["params"], "genome_rule": rule}
-    processor._sync_step_history()
-
-
-def replay_columns(adata, entries) -> list:
-    """Before a replay: the columns of the entries' genome rules written (a replay runs sclab's step, which reads the
-    column; the entry keeps the rule). The rules in the order of the successful entries (None for others)."""
-    out = []
-    for e in entries:
-        if (e.get("status") or "success") != "success":
-            continue
-        rule = (e.get("params") or {}).get("genome_rule") if e.get("step") == TITLE else None
-        if rule:
-            write_rule_column(adata, rule)
-        out.append(rule)
-    return out
-
-
-def replay_rules(processor, start: int, rules: list) -> None:
-    """After a replay: the replayed entries from ``start`` (in the order of ``rules``) with their genome rules again."""
-    history = processor.step_history
-    for i, rule in enumerate(rules):
-        if rule and start + i < len(history) and history[start + i].get("step") == TITLE:
-            record_rule(processor, start + i, rule)
-
-
-def assign(adata, doc, reference: str | None, gene_tables: dict | None = None, genome: str | None = None) -> dict:
-    """The genes of each genome block (specs gene-aliases.md, "Genes per genome"): two or more components of the
-    user's reference: each by its id patterns (its own, else its organism's), else by its gene table
-    (``gene_tables``, sclab's assign_components on that component alone); extras and genes of two genomes skipped.
-    One genome (a one-component reference, else ``genome``): every gene but those another library genome's patterns
-    match, and the extras. ``{"components": [{"component", "n_genes", "by" ("pattern" | "table" | "all" | "column" |
-    None), "mask_column" (a boolean var column holding exactly its genes, else None), "rule" (the run's
-    ``genome_rule``; None: all genes)}], "none" (genes of no genome), "multi": {"n", "ids" (at most MULTI_IDS)}}``.
-    Without either: one entry, component None, every gene."""
+def members(adata, blocks: list, key: str | None = None) -> dict:
+    """Genes per genome by table membership (specs gene-aliases.md "Genes per genome"; sclab dev114's ``genome=``):
+    a gene is a block's when its id (var_names, or ``key``) is a current id of its gene info (a file ``path``, or
+    ``gene_ids``) or one of its aliases (a file ``aliases``, or ``alias_rows`` {alias, gene_id}), as sclab's
+    resolve_gene_ids finds it, within ``genes`` (a boolean var column) when given. As the runs do: the first block
+    keeps a gene, a later one counts it as a conflict, so does a gene ``var["gene_genome"]`` gives another genome.
+    ``{"blocks": [{"genome", "n_genes", "n_conflict", "error"}], "none": {"n", "ids"} (genes no block has, not
+    tagged yet), "multi": {"n", "ids"} (the conflicts: genes a later block, or another genome's tag, also has)}``;
+    IDs at most MAX_IDS."""
     import numpy as np
     import pandas as pd
+    from sclab.genomes import resolve_gene_ids
 
-    from . import genomes as gw
-
-    n = int(adata.n_vars)
-    names = [str(x) for x in adata.var_names]
-    everything = {"components": [{"component": None, "n_genes": n, "by": None, "mask_column": None, "rule": None}], "none": 0, "multi": {"n": 0, "ids": []}}
-    reg = gw.registry(doc if isinstance(doc, dict) else {}) or gw._g().presets()
-    ref = next((r for r in reg.references if r["id"] == reference), None) if reference else None
-    comps = [c["genome"] for c in ref["components"]] if ref else ([genome] if genome else [])
-    if not comps:
-        return everything
-    extras = {str(g) for x in (ref.get("extras") or []) for g in x.get("genes") or []} if ref else set()
-    is_extra = np.fromiter((x in extras for x in names), bool, n)
-    rules: dict[str, dict] = {}
-    hits: dict[str, np.ndarray] = {}
-    if len(comps) == 1:
-        g = comps[0]
-        own = _patterns_of(reg, g)
-        org = next((x.get("organism") for x in reg.genomes if x["id"] == g), None)
-        others = []
-        for x in reg.genomes:
-            if x["id"] != g and x.get("organism") != org:
-                others += [p for p in _plain(x.get("id_patterns")) if p not in own and p not in others]
-        rules[g] = {"genome": g, "by": "all", "patterns": own, "others": others, "skip": []}
-        hits[g] = rule_mask(names, rules[g])
-    else:
-        tables = {k: v for k, v in (gene_tables or {}).items() if v is not None}
-        for g in comps:
-            pats = _patterns_of(reg, g)
-            if pats:
-                rules[g] = {"genome": g, "by": "pattern", "patterns": pats, "skip": []}
-                hits[g] = _matches(names, pats)
-            elif g in tables:
-                s = gw._g().assign_components(adata.var_names, {"id": ref["id"], "components": [{"genome": g, "annotation": None}], "extras": []}, reg, gene_tables={g: tables[g]})
-                hits[g] = (s == g).to_numpy(dtype=bool)
-                rules[g] = {"genome": g, "by": "table", "genes": [names[i] for i in np.flatnonzero(hits[g])], "skip": []}
-            else:
-                rules[g] = {"genome": g, "by": None, "skip": []}
-                hits[g] = np.zeros(n, dtype=bool)
-    count = sum(h.astype(int) for h in hits.values())
-    multi = (count > 1) & ~is_extra
-    bools = [c for c in adata.var.columns if pd.api.types.is_bool_dtype(adata.var[c])]
+    names = _data_names(adata, _key(adata, key))
+    n = len(names)
+    tags = adata.var["gene_genome"].astype(object).to_numpy() if "gene_genome" in adata.var.columns else np.full(n, None)
+    tagged = pd.notna(tags)
+    claimed = np.zeros(n, dtype=bool)
+    conflict = np.zeros(n, dtype=bool)
     out = []
-    covered = np.zeros(n, dtype=bool)
-    for g in comps:
-        skip = hits[g] & (multi | is_extra)
-        rules[g]["skip"] = [names[i] for i in np.flatnonzero(skip)]
-        m = hits[g] & ~skip
-        covered |= m
-        rules[g]["column"] = _column_name(rules[g])
-        col = next((c for c in bools if c != rules[g]["column"] and np.array_equal(adata.var[c].to_numpy(dtype=bool), m)), None)
-        whole = len(comps) == 1 and bool(m.all())
-        out.append({"component": g, "n_genes": int(m.sum()), "by": "column" if col and not whole else rules[g]["by"],
-                    "mask_column": col, "rule": None if whole else rules[g]})
-    ids = [names[i] for i in np.flatnonzero(multi)]
-    return {"components": out, "none": int((~covered & ~multi).sum()), "multi": {"n": len(ids), "ids": ids[:MULTI_IDS]}}
+    for b in blocks:
+        genome = b.get("genome")
+        try:
+            current = list(b.get("gene_ids") or [])
+            if b.get("path"):
+                current = _current_ids(b["path"], b.get("id_column"))
+            if b.get("aliases"):
+                known = read_aliases(b["aliases"])
+            else:
+                rows = b.get("alias_rows") or {}
+                known = pd.DataFrame({"alias": list(rows.get("alias") or []), "gene_id": list(rows.get("gene_id") or [])},
+                                     dtype=object)
+            status = resolve_gene_ids(names, known, genes=current)["status"].to_numpy(dtype=object)
+            m = status != "unknown"
+            if b.get("genes") and b["genes"] in adata.var.columns:
+                m &= adata.var[b["genes"]].fillna(False).to_numpy(dtype=bool)
+        except (OSError, ImportError, ValueError, KeyError) as e:
+            out.append({"genome": genome, "n_genes": None, "n_conflict": 0, "error": _error_text(e)})
+            continue
+        other = m & (claimed | (tagged & (tags != genome)))
+        conflict |= other
+        mine = m & ~other
+        claimed |= mine
+        out.append({"genome": genome, "n_genes": int(mine.sum()), "n_conflict": int(other.sum()), "error": None})
+    none = ~claimed & ~conflict & ~tagged
+    return {"blocks": out, "none": _ids_list([names[i] for i in np.flatnonzero(none)]),
+            "multi": _ids_list([names[i] for i in np.flatnonzero(conflict)])}
 
 
-def check(adata, path: str, aliases: str | None = None, rule: dict | None = None, key: str | None = None,
-          id_column: str | None = None) -> dict:
-    """The match line of a genome block: a dry run of sclab's attach_gene_info (``inplace=False``) of gene info
-    ``path`` with the alias table ``aliases`` on the genes of ``component``: ``{"matched" (same + renamed with gene
-    info), "total" (the genome's genes), "status_counts" (None without aliases), "error"}``."""
+def check(adata, path: str, aliases: str | None = None, key: str | None = None, id_column: str | None = None,
+          genome: str | None = None) -> dict:
+    """The match line of a dropped file: a dry run of sclab's attach_gene_info (``inplace=False``) of gene info
+    ``path`` with the alias table ``aliases`` on ``genome``'s genes (its tables', as the run; None: all):
+    ``{"matched" (same + renamed with gene info), "total" (the genes), "status_counts" (None without aliases),
+    "error"}``."""
     from sclab.tools.annotate import attach_gene_info
 
     key = _key(adata, key)
@@ -950,7 +859,7 @@ def check(adata, path: str, aliases: str | None = None, rule: dict | None = None
             from sclab.genomes import read_gene_table
 
             try:
-                table = read_gene_table(path).rename(columns={"gene_name": "symbol"})
+                table = read_gene_table(path)
             except (ValueError, KeyError):  # a table of other columns: as the step reads it
                 from sclab.io import read_table
 
@@ -961,8 +870,7 @@ def check(adata, path: str, aliases: str | None = None, rule: dict | None = None
             table = _read(path, None, "gene", location=False)
         ali = read_aliases(aliases) if aliases else None
         s = attach_gene_info(adata, table, key=key, id_column=id_column or None, columns=[], on_conflict="replace",
-                             inplace=False, aliases=ali,
-                             genes=None if not rule else rule_mask(adata.var_names, rule))
+                             inplace=False, aliases=ali, genome=genome or None)
     except (OSError, ImportError, ValueError, KeyError) as e:
         return {"matched": 0, "total": 0, "status_counts": None, "error": _error_text(e)}
     return {"matched": int(s["matched"]), "total": int(s["total"]), "status_counts": s.get("status_counts"), "error": None}

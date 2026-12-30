@@ -1,7 +1,9 @@
 // Attach gene info's runs as History records them (docs/contracts/gene-info.md; specs gene-aliases.md §3, §7): sclab
-// 0.5.0.dev113 runs the step once per genome (`genes`: a boolean var column, null for all genes) and records, with an
-// alias table, `provenance` = {genome, alignment_release, gene_info: {source, release, n, sha}, aliases: {source,
-// release, n, sha}, status_counts: {same, renamed, ambiguous, unknown}}. The panel's Gene IDs block, the History rows,
+// 0.5.0.dev114 runs the step once per genome (`genome`: only the genes in that genome's tables, tagged in the var
+// column gene_genome; dev113 and before: `genes`, a boolean var column, null for all genes) and records, with an alias
+// table or a genome, `provenance` = {genome, alignment_release, gene_info: {source, release, n, sha}, aliases: {source,
+// release, n, sha} (null: none), status_counts: {same, renamed, ambiguous, unknown} (with aliases), n_tagged,
+// n_conflict (with a genome)}. The panel's Gene IDs block, the History rows,
 // Info › Alignment's Gene info row, About and the tooltips' release all read these records: the dataset stores History
 // only. Pure (node tests).
 import type { HistoryEntry } from '../backend';
@@ -37,6 +39,12 @@ export interface GeneInfoRun {
   genome: string;
   /** the boolean var column the run was limited to (null: all genes) */
   genes: string | null;
+  /** params.genome (sclab dev114): the run handled only this genome's genes, var["gene_genome"] == it (null: none) */
+  only: string | null;
+  /** provenance.n_tagged / n_conflict (with params.genome): the genes tagged with the genome, those skipped as another
+   *  genome's (null: not recorded) */
+  tagged: number | null;
+  conflicts: number | null;
   /** the release the data was aligned to, as recorded ('' none) */
   aligned: string;
   geneInfo: SourceRecord;
@@ -74,7 +82,8 @@ export function baseName(src: string | null | undefined): string {
 /** {source, release, genome} of a stem ("PlasmoDB-72_Pfalciparum3D7") or of a file named as one plus a known ending
  *  ("PlasmoDB-72_Pfalciparum3D7_GeneAliases.txt", "Ensembl-116_Homo_sapiens.GRCh38.genes.tsv.gz"); null if not one. */
 export function stemParts(src: string | null | undefined): { source: string; release: string; genome: string } | null {
-  const name = baseName(src).replace(STEM_ENDINGS, '');
+  // a second copy's " (2)" before the extension is not part of the stem (sclab 0.5.0.dev114 alike)
+  const name = baseName(src).replace(/ ?\(\d+\)(?=(?:\.[A-Za-z0-9]+)+$)/, '').replace(STEM_ENDINGS, '');
   const m = STEM.exec(name);
   return m ? { source: m[1], release: m[2], genome: m[3] } : null;
 }
@@ -126,6 +135,9 @@ export function runFromParams(p: Record<string, unknown>, index = 0, time: strin
     time,
     genome: prov ? str(prov.genome) || 'default' : '',
     genes: str(p.genes) || null,
+    only: str(p.genome) || null,
+    tagged: num(prov?.n_tagged),
+    conflicts: num(prov?.n_conflict),
     aligned: str(prov?.alignment_release) || str(p.alignment_release),
     geneInfo: sourceRecord(obj(prov?.gene_info), path, str(p.path_file)),
     aliases: prov && obj(prov.aliases) ? sourceRecord(obj(prov.aliases), str(p.aliases) || null) : null,
@@ -147,13 +159,14 @@ export function geneInfoRuns(history: readonly HistoryEntry[] | null | undefined
   return out;
 }
 
-/** The latest run per genome (by provenance genome; a run on all genes replaces every earlier one; runs without
- *  provenance are left out), in the order the genomes were first attached. */
+/** The latest run per genome (by provenance genome; a run on all genes, with neither `genes` nor `genome`, replaces
+ *  every earlier one; runs without status counts (no alias table) are left out), in the order the genomes were first
+ *  attached. */
 export function latestByGenome(history: readonly HistoryEntry[] | null | undefined): GeneInfoRun[] {
   const at = new Map<string, GeneInfoRun>();
   for (const r of geneInfoRuns(history)) {
     if (!r.counts) continue;
-    if (!r.genes) at.clear(); // all genes: replaces what earlier runs wrote
+    if (!r.genes && !r.only) at.clear(); // all genes: replaces what earlier runs wrote
     at.set(r.genome, r);
   }
   return [...at.values()];
@@ -177,6 +190,9 @@ export const GI_RECORD_TEXT = {
   renamed: (k: number) => `${fmtN(k)} renamed`,
   ambiguous: (k: number) => `${fmtN(k)} ambiguous`,
   unknown: (k: number) => `${fmtN(k)} unknown`,
+  /** a genome run's genes ("Genes per genome": "5,720 tagged · 4 conflicts"; "1 conflict" invented) */
+  tagged: (k: number) => `${fmtN(k)} tagged`,
+  conflicts: (k: number) => `${fmtN(k)} ${k === 1 ? 'conflict' : 'conflicts'}`,
   /** History's group label of one job's runs: "Attach gene info · GRCh38, 3D7" */
   group: (label: string, genomes: string[]) => `${label} · ${genomes.join(', ')}`,
   // Info › Alignment
@@ -190,10 +206,11 @@ export const GI_RECORD_TEXT = {
   about: (releases: string[]) => `Gene info · ${releases.join(' · ')}`,
 } as const;
 
-/** The var columns the step writes beside the chosen ones (spec §1: "Also adds gene_id_current, gene_id_status"). */
-const STATUS_COLUMN = /^gene_id_(?:current|status)(?:_\d+)?$/;
+/** The var columns the step writes beside the chosen ones (spec §1: "Also adds gene_id_current, gene_id_status"; sclab
+ *  dev114 also gene_id_targets and, with a genome, gene_genome). */
+const STATUS_COLUMN = /^(?:gene_id_(?:current|status|targets)|gene_genome)(?:_\d+)?$/;
 
-/** The chosen columns a run wrote (`added` without gene_id_current and gene_id_status). */
+/** The chosen columns a run wrote (`added` without the id status columns and gene_genome). */
 export const chosenColumns = (r: GeneInfoRun): string[] => r.added.filter((c) => !STATUS_COLUMN.test(c));
 
 /** The release the data was aligned to, as shown ("PlasmoDB 68"): a bare number takes the gene info's source; '' none. */
@@ -221,6 +238,13 @@ export function countsText(c: StatusCounts, keepZeros = false): string {
     .join(' · ');
 }
 
+/** A genome run's genes ("Genes per genome"): "5,720 tagged · 4 conflicts", the conflicts only when there are any; ''
+ *  when not recorded (runs without a genome, before sclab dev114). */
+export function taggedText(r: Pick<GeneInfoRun, 'tagged' | 'conflicts'>): string {
+  if (r.tagged == null) return '';
+  return r.conflicts ? `${GI_RECORD_TEXT.tagged(r.tagged)} · ${GI_RECORD_TEXT.conflicts(r.conflicts)}` : GI_RECORD_TEXT.tagged(r.tagged);
+}
+
 const sha8 = (sha: string): Segment => ({ text: sha.slice(0, 8), mono: true, muted: true, title: FILES_TEXT.historyShaTip(sha) });
 
 /** History's line of a run with provenance (spec §7): "GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns
@@ -228,7 +252,8 @@ const sha8 = (sha: string): Segment => ({ text: sha.slice(0, 8), mono: true, mut
  *  info file as History names it (its name and fingerprint); `hosted`: it is a hosted table (its release, then its
  *  fingerprint) rather than a file of the user's (its name and fingerprint, then " · PlasmoDB 72" when a release is
  *  recorded). Aliases show only when their release differs from the gene info's: " · aliases <file>"; none: " · no
- *  aliases". Zero counts are left out; all Same: " · all 5,720 IDs same". */
+ *  aliases". A genome run then " · 5,720 tagged · 4 conflicts" (taggedText). Zero counts are left out; all Same: " ·
+ *  all 5,720 IDs same". */
 export function geneInfoRunSegments(r: GeneInfoRun, o: { genome: string; file: HistoryFile | null; hosted: boolean }): Segment[] {
   const out: Segment[] = [];
   if (o.genome) out.push({ text: `${o.genome} · ` });
@@ -253,6 +278,8 @@ export function geneInfoRunSegments(r: GeneInfoRun, o: { genome: string; file: H
     const name = r.aliases.file || r.aliases.source || '';
     if (name) out.push({ text: GI_RECORD_TEXT.aliases }, { text: name, mono: true });
   }
+  const tagged = taggedText(r);
+  if (tagged) out.push({ text: ` · ${tagged}` });
   if (r.counts) {
     const c = countsText(r.counts);
     out.push({ text: c ? ` · ${c}` : GI_RECORD_TEXT.allSame(r.counts.same) });

@@ -164,16 +164,24 @@ const V = {
       { name: 'gene_id_status', kind: 'text', dtype: 'object', values: ['same', 'renamed', 'ambiguous', null] },
       { name: 'gene_id_current', kind: 'text', dtype: 'object', values: ['G1', 'G2b', null, null] },
       { name: 'description', kind: 'text', dtype: 'object', values: ['x', 'y · now G2b', 'mine', null] },
-      { name: 'description_2', kind: 'text', dtype: 'object', values: [null, null, 'now one of G3a, G3b', null] },
+      { name: 'description_2', kind: 'text', dtype: 'object', values: [null, null, 'now one of G9a, G9b', null] },
+      { name: 'gene_id_targets', kind: 'text', dtype: 'object', values: ['', 'G2b', 'G3a;G3b', null] },
       { name: 'half', kind: 'text', dtype: 'bool', values: ['True', 'True', 'False', 'False'] },
+      { name: 'gene_genome', kind: 'text', dtype: 'category', values: ['Pa', null, 'Pb', 'Pb'] },
     ],
   };
   const run = (path, extra = {}) => ({ step: 'Attach Gene Info', status: 'success', params: { path, provenance: { genome: 'g', gene_info: { source: path }, status_counts: { same: 1, renamed: 1, ambiguous: 1, unknown: 0 } }, ...extra } });
   const r = U.geneIdLabels(v, [run('/x/PlasmoDB-72_Psyn.genes.tsv'), { step: 'attach_gene_info', params: { path: '/x/plain.tsv' } }, run('/x/mine.tsv', { genes: 'half' })]);
   eq(r.id_status, ['same', 'renamed', 'ambiguous', null], 'mock: statuses');
   eq(r.id_current, [null, 'G2b', null, null], 'mock: the current id of renamed genes only');
-  eq(r.id_targets, [null, null, ['G3a', 'G3b'], null], 'mock: candidates from a Keep both description_2');
+  eq(r.id_targets, [null, null, ['G3a', 'G3b'], null], 'mock: candidates from gene_id_targets (";"-joined), not a description note');
+  eq(U.geneIdLabels({ ...v, cols: v.cols.filter((c) => c.name !== 'gene_id_targets') }, []).id_targets, [null, null, null, null], 'mock: no gene_id_targets, no candidates');
   eq(r.id_release, { codes: [1, 1, 0, 0], values: ['PlasmoDB 72', 'mine.tsv'] }, 'mock: each run sets its genes\' release (a file without a release: its name; runs without provenance skipped)');
+  // sclab dev114: a genome run's genes are those gene_genome tags with it (with `genes` too: both)
+  const g = U.geneIdLabels(v, [run('/x/PlasmoDB-72_Psyn.genes.tsv'), run('/x/ToxoDB-68_Pb.genes.tsv', { genome: 'Pb' }), run('/x/mine.tsv', { genome: 'Pa', genes: 'half' })]);
+  eq(g.id_release, { codes: [2, 0, 1, 1], values: ['PlasmoDB 72', 'ToxoDB 68', 'mine.tsv'] }, 'mock: a genome run sets the release of its gene_genome genes only');
+  const noTags = { ...v, cols: v.cols.filter((c) => c.name !== 'gene_genome') };
+  eq(U.geneIdLabels(noTags, [run('/x/PlasmoDB-72_Psyn.genes.tsv'), run('/x/ToxoDB-68_Pb.genes.tsv', { genome: 'Pb' })]).id_release, { codes: [1, 1, 1, 1], values: ['PlasmoDB 72', 'ToxoDB 68'] }, 'mock: no gene_genome column: the run\'s genes as before');
   eq(U.geneIdLabels({ index: ['G1'], cols: [] }, []), { id_status: null, id_current: null, id_targets: null, id_release: null }, 'mock: no gene_id_status, all null');
   section('the mock\'s var.labels fields');
 }
