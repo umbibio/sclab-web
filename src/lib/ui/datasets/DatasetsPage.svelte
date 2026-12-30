@@ -3,7 +3,7 @@
      counts), newest Last opened first. Header: Open data… + ⋯ (Merge…, Export list…, Export records…, Import
      records…). Toolbar: Filter datasets, the segments All · Open · Stored · Not stored, the storage line (Keep them).
      A row opens the dataset view (DatasetView); on hover or focus it shows one action for its status and ⋯ (Download
-     .h5ad, Duplicate, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
+     .h5ad, Duplicate, Start over…, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
      the column picker sit over the page. With nothing open (docs/contracts/start-page.md): the Open section reads "No
      datasets open" + Open…, and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, a failure "Can't load
      <name> · <detail>" under its name with Retry as its action. State: state/datasetsPage.svelte.ts. Sessions
@@ -116,7 +116,7 @@
       {#if m === 'sep'}
         <span role="separator" class="msep"></span>
       {:else}
-        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} onclick={(e) => (e.stopPropagation(), dp.run(m))}>{m.label}</button>
+        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} disabled={!!m.off} title={m.off || undefined} onclick={(e) => (e.stopPropagation(), dp.run(m))}>{m.label}</button>
       {/if}
     {/each}
   </div>
@@ -405,8 +405,12 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .mitem:hover {
+  .mitem:hover:not(:disabled) {
     background: var(--sc-surface-2);
+  }
+  .mitem:disabled {
+    color: var(--sc-muted);
+    cursor: default;
   }
   .mitem.danger {
     color: var(--sc-danger-ink);

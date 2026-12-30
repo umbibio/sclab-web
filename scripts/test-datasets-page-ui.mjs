@@ -15,7 +15,10 @@
 //      dataset's picker starts with nothing ticked; Source file not found kept; S3 sources ("Source in S3", Open
 //      source again: the S3 dialog on the bucket); Samples species and strain; Duplicate of stored data asks nothing;
 //  11. sclab dev97: a large store opened in view only is not signed (no hash, no signature); loaded, it is signed
-//      (lineage.read refresh) and then matched by its content to its raw entry.
+//      (lineage.read refresh) and then matched by its content to its raw entry;
+//  12. Start over… in the row ⋯ and the dataset view ⋯ (after Duplicate, above the divider): on for the current dataset
+//      (opens the dialog), off with History's reason when that is off, "Load it first" on one not loaded, "Open it
+//      first" on one open beside the current (a kernel).
 //
 //   node scripts/test-datasets-page-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -47,7 +50,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => true, persist: async () => true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, openView, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, openView, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId, startOver, SO_TEXT, StartOverDialog } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -630,6 +633,77 @@ records.load();
   ok(toasts.msgs.some((t) => /^Recognized pbmc_store\.zarr · opened .+ as pbmc_raw/.test(t.text.replace(/\u00a0/g, ' '))), 'the Recognized toast');
   ok(/^cs1:/.test(records.get(raw.id).lineage.content_signature), "the data carries the raw entry's signed record");
   section('11. a large store: signed once loaded, then matched');
+}
+
+// ================================================================ 12. Start over… in the dataset's ⋯
+{
+  dp.back();
+  dp.query = '';
+  dp.seg = 'all';
+  const a = await openFile(file('zeta.h5ad', 'zeta'));
+  const b = await openFile(file('theta.h5ad', 'theta'));
+  eq([datasets.currentId, datasets.isOpen(a)], [b.id, false], 'theta current, zeta not loaded');
+  /** the items of the menu on screen, in order: [label, off, tooltip]; '—' the divider */
+  const menu = () => {
+    const h = html(DatasetsPage);
+    const from = h.indexOf('role="menu"');
+    ok(from >= 0 && h.indexOf('role="menu"', from + 1) < 0, 'one menu on screen');
+    const body = h.slice(from, h.indexOf('</div>', from));
+    return [...body.matchAll(/<span role="separator"[^>]*><\/span>|<button type="button" role="menuitem"([^>]*)>([^<]*)<\/button>/g)].map((m) =>
+      m[2] === undefined ? '—' : [m[2], /\sdisabled(=""|\s|$)/.test(m[1]), /title="([^"]*)"/.exec(m[1])?.[1] ?? ''],
+    );
+  };
+  const rowMenu = (r) => {
+    dp.back();
+    dp.menu = r.entry;
+    return menu();
+  };
+  const viewMenu = (r) => {
+    dp.show(r.entry);
+    dp.menu = 'ds';
+    return menu();
+  };
+  const SO = SO_TEXT.menu;
+  eq(SO, 'Start over…', 'verbatim');
+  const current = (off) => [['Download .h5ad', false, ''], ['Duplicate', false, ''], [SO, !!off, off], '—', ['Unload', false, ''], ['Remove from list…', false, '']];
+  await until(() => idle() && !datasets.block && !startOver.block, 'Start over on');
+  await dp.refresh();
+  for (const [where, open] of [['the row ⋯', rowMenu], ["the dataset view's ⋯", viewMenu]]) {
+    eq(open(b), current(''), `${where}: after Duplicate, above the divider, on`);
+    eq(open(a), [[SO, true, 'Load it first'], '—', ['Remove from list…', false, '']], `${where}: a dataset not loaded`);
+    const stored = dp.rows.find((r) => r.status === 'stored');
+    ok(stored, 'a stored dataset in the list');
+    eq(open({ entry: stored.id }), [['Download .h5ad', false, ''], ['Duplicate', false, ''], [SO, true, 'Load it first'], '—', ['Remove from list…', false, '']], `${where}: a stored dataset`);
+    // off as History's button is, with the same reason
+    const src = dataset.source;
+    dataset.source = null;
+    eq(open(b)[2], [SO, true, SO_TEXT.noSource], `${where}: no source`);
+    dataset.source = src;
+    dataset.lazy = { bytes: 1, tooLarge: false, seconds: 1 };
+    eq(open(b)[2], [SO, true, 'Load into memory first'], `${where}: view only`);
+    dataset.lazy = null;
+  }
+  // open beside the current one (a kernel keeps both in memory)
+  const kind = Object.getOwnPropertyDescriptor(runtime.backend, 'kind');
+  Object.defineProperty(runtime.backend, 'kind', { value: 'kernel', configurable: true });
+  a.live = 'k-zeta';
+  const off = dp.menuItems(dp.rowOf(records.get(a.entry))).find((m) => m !== 'sep' && m.label === SO);
+  eq([dp.rowOf(records.get(a.entry)).status, off?.off], ['open', 'Open it first'], 'open, not current: "Open it first"');
+  a.live = null;
+  if (kind) Object.defineProperty(runtime.backend, 'kind', kind);
+  else delete runtime.backend.kind;
+  eq(datasets.noStore, false, 'the browser backend again');
+  // the click opens the dialog, from either menu
+  for (const [where, open] of [['the row ⋯', () => (dp.back(), b.entry)], ["the dataset view's ⋯", () => (dp.show(b.entry), 'ds')]]) {
+    dp.menu = open();
+    dp.run(dp.menuItems(dp.rowOf(records.get(b.entry))).find((m) => m !== 'sep' && m.label === SO));
+    await until(() => startOver.form, `${where}: the Start over dialog`);
+    has(text(html(StartOverDialog, { form: startOver.form })), SO_TEXT.title, `${where}: its title`);
+    eq([dp.menu, startOver.form.name], [null, 'theta'], `${where}: the menu closed, the current dataset's dialog`);
+    startOver.close();
+  }
+  dp.back();
+  section("12. Start over… in the dataset's ⋯");
 }
 
 console.log(`test-datasets-page-ui: ${n} checks passed`);

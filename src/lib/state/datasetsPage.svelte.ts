@@ -52,6 +52,7 @@ import { s3 } from './s3.svelte';
 import { s3conn } from './s3conn.svelte';
 import { s3connect } from './s3connect.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
+import { startOver } from './startOver.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -102,6 +103,8 @@ export interface MenuItem {
   label: string;
   run: () => void;
   danger?: boolean;
+  /** why it is off (its tooltip); '' or none: on */
+  off?: string;
 }
 
 export type Confirm =
@@ -491,14 +494,18 @@ class DatasetsPage {
     return row.status === 'record' || row.status === 'copy-lost' || row.status === 'source-missing';
   }
 
-  /** The ⋯ menu: Download .h5ad (open or stored), Duplicate (the data is there), Unload (open), Remove from list…. */
+  /** The ⋯ menu: Download .h5ad (open or stored), Duplicate (the data is there), Start over…, divider, Unload (open),
+   *  Remove from list…. Start over works on the current dataset only (off as History's button is, `startOver.block`):
+   *  another open one "Open it first", one not loaded "Load it first". */
   menuItems(row: DsRow): (MenuItem | 'sep')[] {
     const hasData = row.status === 'open' || row.status === 'stored';
     const out: (MenuItem | 'sep')[] = [];
     if (hasData) out.push({ label: T.download, run: () => void this.download(row) });
     if (hasData) out.push({ label: T.duplicate, run: () => void this.duplicate(row) });
+    const off = row.status !== 'open' ? DS_TEXT.loadFirst : row.current ? startOver.block : DS_TEXT.openFirst;
+    out.push({ label: DS_TEXT.actStartOver, run: () => void startOver.open(), off }, 'sep');
     if (row.status === 'open') out.push({ label: T.unload, run: () => void this.unload(row) });
-    out.push('sep', { label: T.removeFromList, run: () => this.askRemove(row), danger: true });
+    out.push({ label: T.removeFromList, run: () => this.askRemove(row), danger: true });
     return out;
   }
 
