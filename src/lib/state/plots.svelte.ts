@@ -1221,11 +1221,26 @@ class Plots {
   }
 
   /** A resumed session's plot tabs (state/sessions.svelte.ts), after the ones open, each with a new id; `current`: the
-   *  position of the tab in view among them ('main': the main plot). */
-  restoreTabs(tabs: NewTab[], current: number | 'main') {
-    const made = tabs.map((t) => ({ ...t, id: `p${++this.seq}` }) as PlotTab);
-    this.tabs = [...this.tabs, ...made];
-    if (current !== 'main' && made[current]) this.current = made[current].id;
+   *  position of the tab in view among them ('main': the main plot). `replace`: the tabs an earlier restore of the same
+   *  UI made (applied again after a Replay or Discard), taken out and these put in their place. A tab already open, or
+   *  twice in `tabs`, is not opened again (as `open`). Returns the ids of the tabs made. */
+  restoreTabs(tabs: NewTab[], current: number | 'main', replace: string[] = []): string[] {
+    const first = this.tabs.findIndex((t) => replace.includes(t.id));
+    const keep = this.tabs.filter((t) => !replace.includes(t.id));
+    const at = first < 0 ? keep.length : this.tabs.slice(0, first).filter((t) => !replace.includes(t.id)).length;
+    const made: PlotTab[] = [];
+    let shown: string | null = null;
+    tabs.forEach((t, i) => {
+      const k = tabKey(t);
+      const hit = keep.find((x) => tabKey(x) === k) ?? made.find((x) => tabKey(x) === k);
+      const tab = hit ?? ({ ...t, id: `p${++this.seq}` } as PlotTab);
+      if (!hit) made.push(tab);
+      if (current === i) shown = tab.id;
+    });
+    this.tabs = [...keep.slice(0, at), ...made, ...keep.slice(at)];
+    if (shown) this.current = shown;
+    else if (replace.includes(this.current)) this.current = MAIN;
+    return made.map((t) => t.id);
   }
 
   /** A colored tab with `controls`, in view (a preset opened with Cmd/Ctrl, as the gene shortcuts open theirs). */

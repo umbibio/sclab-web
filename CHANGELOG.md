@@ -46,6 +46,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - With a Jupyter kernel, Load of a dataset stored in this browser now works: its stored copy is uploaded to the kernel ("Uploading to the kernel · …") and opens there with its History. A picked file uploads the same way; when this page no longer has it, the row offers Locate file…. A folder from this computer, which a kernel can't open, says so and offers Use Python in this browser.
 - The link dialog no longer shifts when its scrollbar appears.
 - The code of Keep, Drop, Label and the Guided Pseudotime cell subset no longer fails on a range filter over a whole-number or decimal column with missing values; those cells count as not selected, as in the app.
+- Sessions: Replay or Discard of the steps since the last save no longer adds a second copy of each saved plot tab. A session saved with duplicate tabs opens each tab once.
+- Sessions: the Recent sessions row shows the shape of the dataset as last saved, where it could show the shape it had when opened.
 
 ### Security
 - Spreadsheet-facing exports and copies (CSV, TSV, Excel, Copy genes) put an apostrophe before text cells that could run as formulas. A cell gets one when it is longer than 12 characters, starts with = + - @, a tab or a carriage return, and is not a number. Short labels such as `+/+` or `-/-` are unchanged.

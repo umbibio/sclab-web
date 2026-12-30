@@ -184,7 +184,7 @@ class Sessions {
   /** UI state to apply when its dataset is next current (a Resume), by entry */
   private pendingUi = new Map<string, SessionUi>();
   /** held while steps wait for a replay: applied after Replay, dropped on Discard */
-  private heldUi: { entry: string; ui: SessionUi } | null = null;
+  private heldUi: { entry: string; ui: SessionUi; tabs: string[] } | null = null;
   /** History length seen per session dataset (a step succeeding is one more) */
   private seen = new Map<string, number>();
   /** the last copy per session dataset (ms), the datasets whose copy is due at once */
@@ -721,8 +721,11 @@ class Sessions {
     if (!u || datasets.current?.entry !== entry) return;
     this.pendingUi.delete(entry);
     const offer = this.offer?.entry === entry;
-    if (offer) this.heldUi = { entry, ui: u };
-    await this.applyUi(u, !offer);
+    const held = offer ? { entry, ui: u, tabs: [] as string[] } : null;
+    if (held) this.heldUi = held;
+    // the tabs made now: replaced when the held UI applies again (else each Replay added them once more)
+    const made = await this.applyUi(u, !offer);
+    if (held) held.tabs = made;
   }
 
   /** The steps of `r`'s data that its stored copy lacks. */
@@ -1064,10 +1067,11 @@ class Sessions {
   }
 
   /** A resumed dataset's UI state on the open data: what it names that the data lacks falls back as a view link does
-   *  and is named once ("Not in this dataset: …", not while steps wait for a replay). */
-  private async applyUi(u: SessionUi, note: boolean) {
+   *  and is named once ("Not in this dataset: …", not while steps wait for a replay). `replace`: the tabs its first
+   *  application made (the held UI applied again after Replay or Discard). Returns the ids of the tabs made. */
+  private async applyUi(u: SessionUi, note: boolean, replace: string[] = []): Promise<string[]> {
     const s = dataset.summary;
-    if (!s) return;
+    if (!s) return [];
     const miss: string[] = [];
     const missing = (n: string) => {
       if (n && !miss.includes(n)) miss.push(n);
@@ -1094,9 +1098,10 @@ class Sessions {
       if (u.tab === i) current = tabs.length;
       tabs.push(t);
     }
-    if (tabs.length) plots.restoreTabs(tabs, current);
+    const made = tabs.length || replace.length ? plots.restoreTabs(tabs, current, replace) : [];
     // a restore: what the data lacks falls back to the defaults quietly (the log says what)
     if (note && miss.length) log.event(T.notInDataset(miss));
+    return made;
   }
 
   /** A kept tab on the open data; null when it can't show here (its result or step is gone: named). */
@@ -1187,7 +1192,7 @@ class Sessions {
     log.event(`Replayed ${n} steps`);
     const held = this.heldUi;
     this.heldUi = null;
-    if (held && held.entry === o.entry) await this.applyUi(held.ui, true);
+    if (held && held.entry === o.entry) await this.applyUi(held.ui, true, held.tabs);
   }
 
   /** Discard: the data stays as saved; Undo brings the offer back. */
@@ -1197,7 +1202,7 @@ class Sessions {
     this.offer = null;
     const held = this.heldUi;
     this.heldUi = null;
-    if (held) void this.applyUi(held.ui, true);
+    if (held) void this.applyUi(held.ui, true, held.tabs);
     // from the source: the data is the source now, its recipe is gone too
     const recipe = records.get(o.entry)?.sourceSteps;
     if (o.from === 'source') records.update(o.entry, { pendingSteps: undefined, sourceSteps: undefined });
