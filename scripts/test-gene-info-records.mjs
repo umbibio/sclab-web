@@ -163,6 +163,8 @@ eq([GR, P3], ['GRCh38', '3D7'], 'the genomes\' short labels');
   eq(geneInfoGroupLabel(h, 1, marked, 'Attach gene info', short), 'Attach gene info · GRCh38, 3D7', 'group label on the first');
   eq(geneInfoGroupLabel(h, 2, marked, 'Attach gene info', short), 'Attach gene info · GRCh38, 3D7', 'and on the second');
   eq(geneInfoGroupLabel(h, 0, marked, 'Attach gene info', short), '', 'an entry of another job: none');
+  const bare = (e) => ({ ...e, params: { ...e.params, provenance: undefined, aliases: null } });
+  eq(geneInfoGroupLabel([bare(grch), bare(pf)], 1, (i) => i === 1, 'Attach gene info', short), 'Attach gene info · Ensembl 116, PlasmoDB 72', 'runs without an alias table: their releases');
   eq(isGeneInfoPair(h, 2, () => false), false, 'two runs not of one job (not marked): no pair');
   eq(isGeneInfoPair([grch, { ...pf, status: 'failed' }], 1, () => true), false, 'a failed run is no pair');
   // through steps (History & tables reads steps.paired / steps.groupOf)

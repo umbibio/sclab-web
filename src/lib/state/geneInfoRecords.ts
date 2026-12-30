@@ -284,10 +284,11 @@ export function geneInfoGroup(h: readonly Entry[], i: number, marked: (i: number
   return out;
 }
 
-/** History's group label of entry `i`'s job: "Attach gene info · GRCh38, 3D7"; '' for an entry of no group. */
+/** History's group label of entry `i`'s job: "Attach gene info · GRCh38, 3D7" (a run without provenance, no alias
+ *  table: its release or file name); '' for an entry of no group. */
 export function geneInfoGroupLabel(h: readonly Entry[], i: number, marked: (i: number) => boolean, label: string, short: (code: string) => string): string {
   const g = geneInfoGroup(h, i, marked);
-  return g.length ? GI_RECORD_TEXT.group(label, g.map((r) => runGenome(r, short))) : '';
+  return g.length ? GI_RECORD_TEXT.group(label, g.map((r) => (r.genome ? runGenome(r, short) : runRelease(r) || r.genes || GI_RECORD_TEXT.allGenes))) : '';
 }
 
 // ---------------------------------------------------------------- Info › Alignment › Gene info (spec §7)
