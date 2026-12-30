@@ -12,6 +12,7 @@
 // `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
 import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
 import { pickColumn, stripIdPrefix, TABLE_DESCRIPTION_COLUMNS, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from './geneIds.ts';
+import { fmtCount } from './nb.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
@@ -778,6 +779,53 @@ export const REF_TEXT = {
   searchStopped: 'Search stopped after 2 s · simplify the pattern',
   savedSet: (name: string, n: number) => `Saved ${name} · ${plural(n, 'gene')}`,
   addedSet: (name: string, n: number) => `Added ${name} · ${plural(n, 'gene')}`,
+  // the genes view (specs genomes-gene-table.md; counts joined by a no-break space)
+  backTo: (name: string) => `← ${name}`,
+  editView: 'Edit',
+  showGenes: (n: number, component: string) => `Show ${fmtCount(n, 'gene')} of ${component}`,
+  searchGenes: 'Search genes',
+  filterTerms: 'Filter terms',
+  genesCount: (n: number) => fmtCount(n, 'gene'),
+  termsCount: (n: number) => fmtCount(n, 'term'),
+  /** "38 of 120 genes" while a search narrows the rows */
+  ofGenes: (k: number, n: number) => `${fmt(k)} of ${fmtCount(n, 'gene')}`,
+  ofTerms: (k: number, n: number) => `${fmt(k)} of ${fmtCount(n, 'term')}`,
+  /** the count line's tail parts (zero parts left out): " · 4 renamed · 1 ambiguous · 3 unknown" */
+  statusCount: { renamed: (n: number) => `${fmt(n)} renamed`, ambiguous: (n: number) => `${fmt(n)} ambiguous`, unknown: (n: number) => `${fmt(n)} unknown` },
+  selected: (n: number) => `${fmt(n)} selected`,
+  colId: 'ID',
+  colDescription: 'Description',
+  colStatus: 'Status',
+  colCurrent: 'Current ID',
+  colTerm: 'Term',
+  statusWord: { unknown: 'Unknown', renamed: 'Renamed', ambiguous: 'Ambiguous' } as const,
+  markName: { renamed: 'Renamed ID', ambiguous: 'Ambiguous ID' } as const,
+  /** the ID cell's tooltip status line (gene-aliases.md §4) */
+  tipUnknown: (release: string) => `Unknown ID · not in ${release}`,
+  tipRenamed: (release: string) => `Renamed ID · gene info from ${release}`,
+  tipAmbiguous: (ids: string[]) => `Ambiguous ID · maps to ${ids.length > 3 ? `${ids.slice(0, 3).join(', ')} and ${fmt(ids.length - 3)} more` : ids.join(', ')}`,
+  tipSeveral: (release: string) => `Ambiguous ID · maps to several genes${release ? ` in ${release}` : ''}`,
+  copyIds: (n: number) => (n ? `Copy ${fmtCount(n, 'gene ID')}` : 'Copy gene IDs'),
+  copyTermIds: (n: number) => (n ? `Copy ${fmtCount(n, 'term ID')}` : 'Copy term IDs'),
+  copyActions: 'Copy actions',
+  scopeAll: (n: number) => `All ${fmtCount(n, 'row')}`,
+  scopeShown: (n: number) => `Shown · ${fmt(n)}`,
+  scopeSelected: (n: number) => `Selected · ${fmt(n)}`,
+  copyNames: 'Copy names',
+  copyCurrent: 'Copy current IDs',
+  copyTable: 'Copy table',
+  downloadRows: (n: number) => `Download CSV · ${fmtCount(n, 'row')}`,
+  downloadTerms: (n: number) => `Download CSV · ${fmtCount(n, 'term')}`,
+  downloadPairs: (n: number) => `Download term × gene · ${fmtCount(n, 'term')}`,
+  copiedIds: (n: number) => `Copied ${fmtCount(n, 'gene ID')}`,
+  copiedTermIds: (n: number) => `Copied ${fmtCount(n, 'term ID')}`,
+  copiedNames: (n: number, none = 0) => `Copied ${fmtCount(n, 'name')}${none ? ` · ${fmtCount(none, 'gene')} ${none === 1 ? 'has' : 'have'} no name` : ''}`,
+  copiedCurrent: (n: number, none = 0) => `Copied ${fmtCount(n, 'current ID')}${none ? ` · ${fmtCount(none, 'gene')} ${none === 1 ? 'has' : 'have'} none` : ''}`,
+  copiedRows: (n: number) => `Copied ${fmtCount(n, 'row')}`,
+  copyBlocked: "Can't copy · clipboard blocked",
+  downloaded: (file: string) => `Downloaded ${file}`,
+  cantDownload: (file: string, detail: string) => `Can't download ${file} · ${detail}`,
+  noGenes: 'No genes',
   // extra sequences
   extraTitle: 'Add extra sequences',
   fasta: 'FASTA file',

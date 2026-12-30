@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Genomes: a gene set's genes as a table. Click a set to see its genes (ID, name, description), search, sort and tick rows, then copy the gene IDs, names or the table, or download it as CSV. GO collections list their terms first; a term opens its genes. A genome's Genes count opens its whole gene table. Edit is now the set's pen, or Edit in its table.
 - Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
 
 ### Fixed

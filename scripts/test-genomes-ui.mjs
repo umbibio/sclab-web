@@ -716,7 +716,7 @@ let hs;
   ok(inHuman.length > 0, `some of the mock's gene names are in the human table (${inHuman})`);
   const sumRows = lib.summary(lib.get(row.id)).rows;
   eq(sumRows.map((x) => [x.component, x.n_genes, x.method]), [['builtin:GRCh38', inHuman.length, 'table'], ['genome:RHasm', 0, 'pattern'], ['extra:tdTomato', 0, 'list'], [null, varNames.length - inHuman.length, null]], 'GRCh38 by its gene table (by name), RHasm (no table) by ID patterns');
-  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
+  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">(?:<button[^>]*>)?6</s.test(h);
   await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
   // every component's gene table read: each by table membership (IDs and names)
   const dsName = dataset.summary.name.replace(/\.h5ad$/, '');
