@@ -57,6 +57,9 @@ import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 import { QUEUE_TEXT, widthParam } from './queueModel';
 import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
+import { geneInfoGroupLabel, isGeneInfoPair } from './geneInfoRecords';
+import { genomeShort } from '../geneInfoGenomes';
+import { genomeStore } from './genomes.svelte';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 import { MAKE_LABEL, STEP_MAKE } from './columns';
@@ -855,20 +858,26 @@ class Steps {
     if (this.runs[key]?.st === 'failed') delete this.runs[key];
   }
 
-  /** History entry `i` is a later run of a job of several runs (UMAP 2D, then 3D; Doublet detection's methods): drawn as a
-   *  pair under the one before. */
+  /** History entry `i` is a later run of a job of several runs (UMAP 2D, then 3D; Doublet detection's methods; Attach
+   *  gene info's genomes): drawn as a pair under the one before. */
   paired(i: number): boolean {
     const h = dataset.summary?.history;
-    return !!this.pairs[i] && (isUmapPair(h?.[i - 1], h?.[i]) || isDetPair(h ?? [], i, (j) => !!this.pairs[j]));
+    const marked = (j: number) => !!this.pairs[j];
+    return !!this.pairs[i] && (isUmapPair(h?.[i - 1], h?.[i]) || isDetPair(h ?? [], i, marked) || isGeneInfoPair(h ?? [], i, marked));
   }
 
   /** The group label of History entry `i`: "Doublet detection · scrublet, doubletdetection" for the entries of a job of
-   *  several methods, '' for any other. */
+   *  several methods, "Attach gene info · GRCh38, 3D7" for a job of several genomes, '' for any other. */
   groupOf(i: number): string {
     const h = dataset.summary?.history ?? [];
-    const g = detGroup(h, i, (j) => !!this.pairs[j]);
-    return g.length ? DET_TEXT.group(this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), g) : '';
+    const marked = (j: number) => !!this.pairs[j];
+    const g = detGroup(h, i, marked);
+    if (g.length) return DET_TEXT.group(this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), g);
+    return h[i] ? geneInfoGroupLabel(h, i, marked, this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), this.genomeShort) : '';
   }
+
+  /** A recorded genome's short label ("GRCh38"; History's gene info group label) */
+  private genomeShort = (code: string) => genomeShort(genomeStore.reg, code);
 
   // ---------------------------------------------------------------- Doublet detection: Methods (doubletMulti.ts)
 

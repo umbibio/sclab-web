@@ -13,10 +13,13 @@ import { dataset } from '../../state/dataset.svelte';
 import { fmtSec, steps, type RunAttempt } from '../../state/steps.svelte';
 import { rowStep } from '../../state/doubletMulti';
 import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsText, type Segment } from '../../files';
-import { historyFile, historyFiles } from '../../state/files.svelte';
+import { files, historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeSegments } from '../../state/sctype';
 import { geneInfoSegments, isGeneInfo } from '../../state/geneInfoStep';
+import { geneInfoRunSegments, runFromParams } from '../../state/geneInfoRecords';
+import { genomeShort } from '../../geneInfoGenomes';
+import { genomeStore } from '../../state/genomes.svelte';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
@@ -162,10 +165,21 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain((step === PERIODIC_ENTRY || step === PERIODIC_STEP) && p ? historyParams(p) : null) ??
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
-  (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
+  (isGeneInfo(step) && p ? geneInfoRowSegments(p) : null) ??
   gsSegments(step, p) ??
   plain(pcHistory(step, p, widthOf(dataset.summary, 'X_pca'))) ??
   restSegments(step, pcRowParams(p) ?? p, root);
+
+/** Attach gene info's params (specs gene-aliases.md §7): a run with provenance (sclab dev113, an alias table) as one line
+ *  for its genome ("GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns · 201 renamed · …"; a hosted
+ *  table is one whose file in Files carries the hosted meta); an earlier entry (a plain table) as before. */
+function geneInfoRowSegments(p: Record<string, unknown>): Segment[] {
+  const file = historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 });
+  if (!p.provenance || typeof p.provenance !== 'object') return geneInfoSegments(p, file);
+  const r = runFromParams(p);
+  const sha = file?.sha256 ?? r.pathSha ?? '';
+  return geneInfoRunSegments(r, { genome: genomeShort(genomeStore.reg, r.genome), file, hosted: !!(sha && files.bySha.get(sha)?.meta?.hosted) });
+}
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
