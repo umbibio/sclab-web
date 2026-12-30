@@ -49,6 +49,7 @@ opens the next step.
 | Add to the selection | Shift+drag · Shift+click |
 | Remove from the selection | Alt+drag · Alt+click |
 | Keep only the overlap | Mod+drag · Mod+click |
+| Invert selection | I |
 | Discard the shape being drawn, or clear the selection | Esc |
 
 Note: the modifier can change during a drag.

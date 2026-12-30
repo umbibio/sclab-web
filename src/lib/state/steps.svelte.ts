@@ -1796,7 +1796,12 @@ class Steps {
   /** One of sclab's selection steps can run (Keep / Drop, Label): nothing running, Python ready, data trustworthy, not
    *  view only. */
   get canRunBasic(): boolean {
-    return !this.busy && !this.queueHold && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready';
+    return !this.queueHold && this.canFollow;
+  }
+
+  /** The second basic step of one action (Label's new column, then its cells) can start: queued steps wait for it. */
+  private get canFollow(): boolean {
+    return !this.busy && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready';
   }
 
   /**
@@ -1805,8 +1810,8 @@ class Steps {
    * follow as after any step. They change nothing when refused or cancelled (sclab checks before it changes the data).
    * The caller toasts on success. Resolves true when it ran and succeeded.
    */
-  async runBasic(step: string, params: Record<string, unknown>, label: string): Promise<boolean> {
-    if (!this.canRunBasic) return false;
+  async runBasic(step: string, params: Record<string, unknown>, label: string, o: { follows?: boolean; left?: string } = {}): Promise<boolean> {
+    if (!(o.follows ? this.canFollow : this.canRunBasic)) return false;
     this.basicPlot = null;
     const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
     const ctx: RunCtx = { name: label, label, before, snapId: this.snapId, started: true };
@@ -1856,8 +1861,10 @@ class Steps {
         time: new Date().toISOString(),
       });
       this.endJob();
-      if (cancelled) toasts.push('info', `${label} canceled · data unchanged`);
-      else toasts.push('error', `${label} failed · data unchanged · ${errText}`, null, failKey(step));
+      // `left`: what stays changed, when an earlier step of the same action ran
+      const left = o.left ?? 'data unchanged';
+      if (cancelled) toasts.push('info', `${label} canceled · ${left}`);
+      else toasts.push('error', `${label} failed · ${left} · ${errText}`, null, failKey(step));
       return false;
     }
   }

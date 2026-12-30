@@ -13,6 +13,9 @@
   import { viewerMode } from '../../viewer/mode';
   import { VIEWER_TEXT } from '../../viewer/text';
   import { selection } from '../../state/selection.svelte';
+  import { selectRun } from '../../state/selectRun.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { isInvertKey } from '../../util/keys';
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -251,6 +254,14 @@
       closeAdd(true);
     }
   }
+  // "I" inverts the selection, from the plot or the Select tab; not while a shape or a path is drawn, nor with a menu or
+  // dialog open (bubbling: a handler that took the key comes first)
+  function invertKey(e: KeyboardEvent) {
+    if (!isInvertKey(e) || selection.dragging || pseudotime.drawing || ui.catOpen || selectRun.invertReason()) return;
+    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], dialog[open]')) return;
+    e.preventDefault();
+    selectRun.invert();
+  }
   // a fixed menu would detach from its button when the strip or something behind it scrolls: close instead
   $effect(() => {
     if (!addOpen) return;
@@ -287,7 +298,7 @@
 </script>
 
 <svelte:document onpointerdown={docDown} />
-<svelte:window onkeydowncapture={winKey} onresize={() => addOpen && closeAdd(false)} />
+<svelte:window onkeydowncapture={winKey} onkeydown={invertKey} onresize={() => addOpen && closeAdd(false)} />
 
 {#if addOpen}
   <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style="{addPlace}width:{ADD_W}px;" use:portal>

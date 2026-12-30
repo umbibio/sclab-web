@@ -136,7 +136,7 @@ const nAdd = hist().length;
 await columns.applyAdd('obs');
 const ea = last();
 eq([hist().length, ea.step, ea.params], [nAdd + 1, 'add_column', { axis: 'obs', column: 'celltype', dtype: 'category', value: 'NK', categories: ['Monocytes', 'T cells', 'B cells', 'NK'], ordered: true }], 'add_column: one entry with categories and ordered');
-eq(lastRow().params, 'obs · celltype · categorical · 4 categories · ordered · value=NK', 'History row text');
+eq(lastRow().params, 'obs · celltype · categorical · Monocytes, T cells, B cells, NK · ordered · value=NK', 'History row text');
 eq(lastToast(), 'Added celltype', 'toast');
 eq(columns.panel('obs').mode, 'list', 'back to the list');
 await refresh('obs');

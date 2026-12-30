@@ -412,9 +412,21 @@ export function catPick(column: string, c: Extract<PlotColor, { kind: 'categoric
  *  "Select condition is NA". */
 export const pickTip = (column: string, value: string | null) => `Select ${value === null ? valsText(column, [], true) : valsText(column, [value])}`;
 
+/** Invert's fold: the cells left that were not in the parts and filters it replaced. */
+export interface NotShape {
+  type: 'not';
+  /** the parts and active filters inverted */
+  parts: SelShape[];
+  filters: ActiveFilter[];
+  /** the complement as sclab's filters; null: a cell mask (the part's `why`) */
+  form: FilterForm | null;
+  /** what it replaced in the selection: a second Invert puts it back */
+  was: { shapes: SelShape[]; shapeMask: Uint8Array | null; cards: FilterCard[] };
+}
+
 export interface SelShape {
   op: SelOp;
-  shape: SclabShape | RangeShape | CatsShape;
+  shape: SclabShape | RangeShape | CatsShape | NotShape;
   /** the plot it was drawn on, as its caption names it ("UMAP", "total_counts × n_genes", "total_counts") */
   on: string;
   /** the shape is the cells as sclab would compute them: linear axes of an embedding or obs columns (not log, not a
@@ -566,11 +578,13 @@ export const WHY = {
   gap: 'range with a gap',
   missing: 'range leaves out missing values',
   missingValues: 'missing values',
+  inverted: 'inverted',
 } as const;
 
 /** one part alone as a form */
 function partForm(p: SelShape): Formed {
   const s = p.shape;
+  if (s.type === 'not') return s.form ? { form: s.form } : { why: p.why || WHY.inverted };
   if (s.type === 'range') {
     if (!p.exact || !s.column) return { why: p.why || 'PC range' };
     return { form: { filters: { [s.column]: { between: [s.lo, s.hi] } }, shape: null, on: null } };
@@ -686,6 +700,70 @@ export function modeOf(sel: Selection): 'code' | 'mask' {
   return maskReason(sel) ? 'mask' : 'code';
 }
 
+// ---------------------------------------------------------------- Invert
+
+/** A numeric column's finite ends and whether it has missing values (null: not known). */
+export type ColumnEnds = (column: string) => { ext: [number, number] | null; nan: boolean } | null;
+
+/** The cells not in `sel` as sclab's filters, or why they are a cell mask: the selection's own reason when it wasn't
+ *  reproducible before, else "inverted". The one place where an inversion becomes a mask. */
+export function notForm(sel: Selection, ends: ColumnEnds): Formed {
+  const f = formOf(sel);
+  if ('why' in f) return f;
+  // TODO(sclab dev112): its selection key "not" writes any reproducible selection, shapes and multi-column filters
+  // too. With that pin, return the "not" form of `f.form` here instead of WHY.inverted.
+  return oneColumnNot(f.form, ends) ?? { why: WHY.inverted };
+}
+
+/** sclab has no "not" over a selection (dev111): only one filter on one column has a complement in its ops, as
+ *  subtracting it from every cell writes it. null: a shape, two columns, or a complement no one op says. */
+function oneColumnNot(form: FilterForm, ends: ColumnEnds): Formed | null {
+  const cols = Object.keys(form.filters);
+  if (form.shape || cols.length !== 1) return null;
+  const column = cols[0];
+  const numeric = !valsOf(form.filters[column]);
+  const e = numeric ? ends(column) : null;
+  // the complement of a bound holds the missing values, which no bound takes
+  if (numeric && (!e || e.nan)) return null;
+  const range: RangeShape = { type: 'range', column, lo: 0, hi: 0, text: '', ext: e?.ext ?? null, nan: false };
+  const not = less(ALL, form, { op: 'sub', shape: range, on: column, exact: true });
+  return 'form' in not ? not : null;
+}
+
+/** Drawn shapes (lasso, box) and filters (cards, ranges, categories) in a selection's parts, through earlier "Not"s. */
+function partCounts(parts: readonly SelShape[], filters: readonly ActiveFilter[]): { shapes: number; filters: number } {
+  const out = { shapes: 0, filters: filters.length };
+  for (const p of parts) {
+    if (p.shape.type === 'not') {
+      const inner = partCounts(p.shape.parts, p.shape.filters);
+      out.shapes += inner.shapes;
+      out.filters += inner.filters;
+    } else if (is2D(p)) out.shapes++;
+    else out.filters++;
+  }
+  return out;
+}
+
+/** "Not leiden = 1" (one part, by its own text), "Not (2 shapes · 1 filter)" (more) */
+export function notText(s: Pick<NotShape, 'parts' | 'filters'>): string {
+  const n = partCounts(s.parts, s.filters);
+  if (n.shapes + n.filters === 1) return `Not ${s.filters.length ? s.filters[0].text : partWord(s.parts[0], true)}`;
+  const bits: string[] = [];
+  if (n.shapes) bits.push(fmtCount(n.shapes, 'shape'));
+  if (n.filters) bits.push(fmtCount(n.filters, 'filter'));
+  return `Not (${bits.join(' · ')})`;
+}
+
+/** The one part that replaces `sel` when it is inverted: its cells are the caller's (the mask's complement). `was`:
+ *  the model's pieces it replaces. */
+export function notPart(sel: Selection, ends: ColumnEnds, was: NotShape['was']): SelShape {
+  const f = notForm(sel, ends);
+  const parts = partsOf(sel);
+  const on = [...new Set(parts.map((p) => p.on).filter(Boolean))].join(', ');
+  const shape: NotShape = { type: 'not', parts, filters: sel.filters, form: 'form' in f ? f.form : null, was };
+  return { op: 'set', shape, on, exact: 'form' in f, ...('why' in f && { why: f.why }) };
+}
+
 // ---------------------------------------------------------------- the parts as words
 
 /** the operators between parts */
@@ -695,6 +773,7 @@ export const OP_SIGN: Record<SelOp, string> = { set: '', add: '+', sub: '−', a
  *  "leiden = 3" */
 function partWord(p: SelShape, alone: boolean): string {
   const s = p.shape;
+  if (s.type === 'not') return notText(s);
   if (s.type === 'range') return alone ? s.text : `range on ${p.on}`;
   if (s.type === 'cats') return s.text;
   return `${s.type} on ${p.on}`;
@@ -722,7 +801,7 @@ function partTokens(parts: readonly SelShape[]): { text: string; on: string }[] 
 export function shapeWord(shapes: readonly SelShape[], max = Infinity): string {
   const t = partTokens(shapes);
   if (!t.length) return '';
-  if (t.length > max) return `${t.length} parts · ${[...new Set(t.map((x) => x.on))].join(', ')}`;
+  if (t.length > max) return `${t.length} parts · ${[...new Set(t.map((x) => x.on).filter(Boolean))].join(', ')}`;
   return t.map((x) => x.text).join(' ');
 }
 
