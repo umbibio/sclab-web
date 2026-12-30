@@ -1933,11 +1933,38 @@ def _keep_drop_schema() -> dict | None:
     return {**step_schema(FilterRows), "available": True, "unavailable": None, "needs": [], "install": None, "slots": []}
 
 
+def _registry_steps() -> list[dict]:
+    """The installed steps without a dataset (sclab's step registry, the plugins imported first), listed as steps.list
+    lists them: each its class's step_schema, available, no slots. A step whose class won't import is left out (not
+    installed here). [] for an sclab without ``registered_steps``."""
+    try:
+        from sclab.dataset.processor.schema import step_schema
+        from sclab.methods import LazyStep, registered_steps
+    except ImportError:
+        return []
+    from . import plugins
+
+    plugins.load()  # plugins register their steps on import (once per process)
+    periodic.register()  # as _new_session
+    out = []
+    for methods in registered_steps().values():
+        for m in methods:
+            try:
+                schema = step_schema(m.load() if isinstance(m, LazyStep) else m)
+            except Exception:  # its module won't import here: not installed
+                continue
+            if schema.get("hidden") or schema.get("name") == dataset_info.STEP:
+                continue
+            schema["label"] = _STEP_LABELS.get(schema.get("name"), schema.get("label"))
+            out.append({**schema, "available": True, "unavailable": None, "needs": [], "install": None, "slots": []})
+    return out
+
+
 def _editor_steps() -> list:
-    """The steps a draft is checked against: the session's, and Keep / Drop (sclab dev70's built-in filter_rows, which
-    Session.steps() lists only while the active workflow has a slot of it) so a draft's Keep / Drop slot is no
-    "not installed" step."""
-    schemas = _session().steps()
+    """The steps a draft is checked against: the session's (no dataset open: the registry's), and Keep / Drop (sclab
+    dev70's built-in filter_rows, which Session.steps() lists only while the active workflow has a slot of it) so a
+    draft's Keep / Drop slot is no "not installed" step."""
+    schemas = S.session.steps() if S.session is not None else _registry_steps()
     if not any(st["name"] == "filter_rows" for st in schemas):
         if (kd := _keep_drop_schema()) is not None:
             schemas = [*schemas, kd]
@@ -1945,10 +1972,13 @@ def _editor_steps() -> list:
 
 
 @method("workflow.extra")
-def workflow_extra():
+def workflow_extra(all: bool = False):
     """The steps the editor offers that steps.list leaves out (it lists Keep / Drop only while the active workflow has
     a slot of it): their schemas, from sclab's step_schema, independent of the session's steps. A step steps.list has
-    is not repeated."""
+    is not repeated. No dataset open (or ``all``, the app has none open): every installed step, from the registry, so
+    the Workflows page has labels and parameters before any data."""
+    if S.session is None or all:
+        return _editor_steps() if S.session is None else _registry_steps()
     listed = {st["name"] for st in _session().steps()}
     kd = _keep_drop_schema()
     return [kd] if kd is not None and kd["name"] not in listed else []

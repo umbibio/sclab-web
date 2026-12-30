@@ -3,8 +3,9 @@
      Standard), a dot for unsaved changes; the Custom group always shown, even empty, with a quiet "+ New"
      right of its header (user, 2026-12-17; was a primary "New workflow" right of the title); Import… below; none at all: "No workflows yet" with the same button
      centred), and the open workflow: name and
-     description, "Use this workflow" first (off with its reason as the tooltip; the one in use: a muted "In use" with
-     a check), Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
+     description (min 420 px; the actions wrap under them), an "In use" tag with a check beside the name (the one in
+     use), "Use this workflow" first in the actions (off with its reason as the tooltip; none for the one in use),
+     Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
      count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). The slot strip reorders from the
      keyboard (a chip focused: Space, ← →, Space). Python runs one call at a time, so the page is locked while a step
      runs. -->
@@ -191,6 +192,7 @@
             {/key}
             {#if editor.dirty && !ro}<span class="dot" role="img" aria-label="Unsaved changes" title="Unsaved changes"></span>{/if}
             {#if ro}<span class="rotag"><Icon name="lock" size={12} />Built-in · read-only</span>{/if}
+            {#if editor.row?.inUse}<span class="rotag inuse"><Icon name="check" size={12} />{WF_USE_TEXT.inUse}</span>{/if}
           </div>
           {#if nameErr}<span class="errtext" role="alert">{nameErr}</span>{/if}
           {#key editor.editId}
@@ -207,9 +209,7 @@
           {/key}
         </div>
         <div class="acts">
-          {#if editor.row?.inUse}
-            <span class="inuse" role="status"><Icon name="check" size={16} />{WF_USE_TEXT.inUse}</span>
-          {:else}
+          {#if !editor.row?.inUse}
             <button type="button" class="btn" data-sc="btn-secondary" disabled={!!useTip} title={useTip || undefined} onclick={() => editor.use()}>{WF_USE_TEXT.use}</button>
           {/if}
           {#if editable}
@@ -431,12 +431,18 @@
     flex: 0 0 auto;
     margin-left: auto;
     padding: 0 6px;
+    border: 1px solid transparent;
     border-radius: var(--sc-r-sm);
     background: var(--sc-surface-sunk);
     color: var(--sc-ink-2);
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
-    line-height: 18px;
+    line-height: 16px;
+  }
+  /* on the selected (lavender) row: a surface fill with a border, so the tag holds */
+  .wrow.on .tag {
+    background: var(--sc-surface);
+    border-color: var(--sc-line);
   }
   .tag ~ .wplug {
     margin-left: 0;
@@ -480,13 +486,14 @@
   .head {
     flex: 0 0 auto;
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--sc-s-4);
     padding: var(--sc-s-4) var(--sc-s-6) var(--sc-s-3);
   }
   .hleft {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 1 420px;
+    min-width: 420px;
     max-width: 560px;
     display: flex;
     flex-direction: column;
@@ -544,14 +551,6 @@
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
-  }
-  .inuse {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sc-s-1);
-    color: var(--sc-muted);
-    font-weight: var(--sc-fw-medium);
-    white-space: nowrap;
   }
   .del:not(:disabled) {
     color: var(--sc-danger-ink);

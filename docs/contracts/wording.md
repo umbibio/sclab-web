@@ -395,9 +395,12 @@ net. Said once per backend switch or page load, as a warning: `wfMissingText` in
 ## Workflows page: Use this workflow
 
 HANDOFF "Workflows page: use a workflow without data". `WF_USE_TEXT` in `src/lib/state/workflows.svelte.ts`. The open
-workflow's header: `Use this workflow` (btn-secondary) first; the one in use: muted `In use` with a check, no button. The
-list: `In use` on the workflow in use (one row), no `Default` tag, no button per row. With no data open, "in use" is the
-workflow the next dataset opens with on this backend.
+workflow's header: `Use this workflow` (btn-secondary) first among the actions; the one in use has no Use button, and an
+`In use` tag with a check beside the name field (the style of `Built-in · read-only`, after it). The list: `In use` on
+the workflow in use (one row; on the selected row a surface fill with a line border), no `Default` tag, no button per
+row. With no data open, "in use" is the workflow the next dataset opens with on this backend. The dataset in the toast is
+named as the top bar names it (no file extension). The fallback toast keeps `using Standard`, and a workflow name of up
+to 20 characters, on one line (no-break spaces).
 
 | When | Text |
 | --- | --- |
@@ -405,5 +408,5 @@ workflow the next dataset opens with on this backend.
 | off: errors (before unsaved changes: it can't be saved) | `Fix 3 errors first` · `Fix 1 error first` |
 | off: unsaved changes | `Save changes first` |
 | off: a step runs, a switch | the page's lock text (`editor.lockText`) |
-| used, a dataset open (a switch, changed values kept) | `Using Droplet QC · pbmc-12k` |
+| used, a dataset open (a switch, changed values kept) | `Using Strict QC · synthetic_a` |
 | used, no dataset open | `Using Droplet QC · for the next dataset` |

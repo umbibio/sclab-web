@@ -42,6 +42,13 @@ console.log('debug.sleep', await call('debug.sleep', { seconds: 0.2 }));
   const wl = await call('workflow.list');
   if (wl.active !== null || !wl.builtin.some((w) => w.key === 'standard')) throw new Error(`workflow.list without a dataset: ${JSON.stringify({ active: wl.active, keys: wl.builtin.map((w) => w.key) })}`);
   console.log('workflow.list without a dataset:', wl.builtin.map((w) => w.key).join(', '));
+  // the Workflows page with no data: the installed steps (labels, params) from the registry; a built-in reads
+  const ex = await call('workflow.extra', { all: true });
+  const qc = ex.find((st) => st.name === 'qc');
+  if (!qc || qc.label === 'qc' || !qc.params.length) throw new Error(`workflow.extra without a dataset: ${ex.map((st) => st.name).join(', ')}`);
+  const dr = await call('workflow.draft', { key: 'standard' });
+  if (dr.issues.some((q) => /not installed/.test(q.message))) throw new Error(`workflow.draft without a dataset: ${JSON.stringify(dr.issues)}`);
+  console.log('workflow.extra without a dataset:', ex.length, 'steps');
 }
 
 const data = process.argv[2];

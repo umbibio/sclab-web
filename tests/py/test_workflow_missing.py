@@ -132,3 +132,13 @@ def test_list_without_a_dataset():
     assert "standard" in keys and FAKE not in keys
     assert (wl["active"], wl["missing"]) == (None, None)
     assert all(w["toml"] and w["name"] for w in wl["builtin"])
+
+
+def test_editor_without_a_dataset():
+    """No dataset open: the Workflows page's steps come from the registry (labels, params), and a draft is checked
+    against them, so a built-in reads without "not installed" warnings."""
+    steps = {st["name"]: st for st in call("workflow.extra")}
+    assert {"qc", "pca", "umap"} <= set(steps)
+    assert steps["qc"]["label"] != "qc" and steps["qc"]["params"]
+    c = call("workflow.draft", key="standard")
+    assert not [q for q in c["issues"] if "not installed" in q["message"]]

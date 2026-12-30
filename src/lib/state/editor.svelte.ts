@@ -6,6 +6,8 @@
 // untouched.
 import type { CheckedDraft, DraftOp, FormParam, StepSchema, WorkflowDraft, WorkflowInfo, WorkflowIssue } from '../backend';
 import { saveText } from '../download';
+import { dataset } from './dataset.svelte';
+import { datasets } from './datasets.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { exportLockText, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -55,6 +57,8 @@ class Editor {
   forms = $state.raw<Record<string, FormParam[]>>({});
   /** steps the page offers that steps.list leaves out (Keep / Drop outside a workflow with such a slot; rpc workflow.extra) */
   extra = $state.raw<StepSchema[]>([]);
+  /** `extra` was read with no dataset open (every installed step) */
+  private extraAll = false;
   /** reading the open workflow failed */
   failed = $state('');
   private chain: Promise<unknown> = Promise.resolve();
@@ -125,11 +129,14 @@ class Editor {
     return [...steps.list, ...this.extra.filter((s) => !have.has(s.name))];
   }
 
-  /** Read the extras once (again after a failure). */
+  /** Read the extras once (again after a failure, and when a dataset opens or closes). No dataset open: every
+   *  installed step (steps.list has none), so the strip and panel show labels and parameters. */
   async loadExtra() {
-    if (this.extra.length) return;
+    const all = !dataset.summary;
+    if (this.extra.length && this.extraAll === all) return;
     try {
-      this.extra = await runtime.backend.call('workflow.extra', {});
+      this.extra = await runtime.backend.call('workflow.extra', all ? { all } : {});
+      this.extraAll = all;
     } catch {
       // the page offers steps.list's
     }
@@ -461,7 +468,7 @@ class Editor {
   async use() {
     const r = this.row;
     if (!r || r.inUse || this.useTip) return;
-    await workflows.use(r.info);
+    await workflows.use(r.info, datasets.current?.name); // as the top bar names it
   }
 
   get deleteTip(): string {

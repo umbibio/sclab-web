@@ -169,7 +169,7 @@ await exp2;
 // a plugin's workflow picked where the plugin is installed (a kernel), then a backend without it (the browser's Python).
 // A backend switch, as the mock plays it: `wfGone` (its list lacks the key) and runtime.gen (the list is read again).
 const REF = 'sclab-web.workflows.ref';
-const MISSING = 'Droplet QC needs scbamqc · using Standard';
+const MISSING = 'Droplet\u00a0QC needs scbamqc · using\u00a0Standard'; // no-break spaces: kept on one line
 let nSaid = 0;
 const push = toasts.push.bind(toasts);
 toasts.push = (kind, text, ...rest) => (kind === 'warning' && /needs|isn't installed here/.test(text) && (eq(text, MISSING, 'the toast names the workflow and its plugin'), nSaid++), push(kind, text, ...rest));

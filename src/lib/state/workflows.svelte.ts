@@ -27,11 +27,19 @@ const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 
 /** The workflow lists' words (designer's spec 2026-12-16: plugin workflows in the picker). */
 export const WF_TEXT = { builtin: 'Built-in', plugins: 'From plugins', custom: 'Custom' } as const;
+const NBSP = '\u00a0';
+/** a workflow name up to this long keeps together (no-break spaces) */
+const NBSP_MAX = 20;
+const nbsp = (s: string) => s.replace(/ /g, NBSP);
 /** The workflow chosen isn't in this backend (a plugin's, picked where the plugin is installed): `fallback` (Standard) is
  *  used in its place, the choice kept. `name` and `plugin` as stored with the choice; only a key stored (a choice of an
  *  earlier build): the key, and no plugin. */
-export const wfMissingText = (name: string, plugin: string | null | undefined, fallback = 'Standard') =>
-  plugin ? `${name} needs ${plugin} · using ${fallback}` : `${name} isn't installed here · using ${fallback}`;
+export const wfMissingText = (name: string, plugin: string | null | undefined, fallback = 'Standard') => {
+  // no line break inside "using Standard", nor inside a short workflow name (Mockups 2026-12-30)
+  const w = name.length <= NBSP_MAX ? nbsp(name) : name;
+  const tail = `using${NBSP}${nbsp(fallback)}`;
+  return plugin ? `${w} needs ${plugin} · ${tail}` : `${w} isn't installed here · ${tail}`;
+};
 /** The Workflows page's "Use this workflow" (HANDOFF 2026-12-30): the button, the in-use text, the off states' tooltips,
  *  the toasts. */
 export const WF_USE_TEXT = {
@@ -422,8 +430,8 @@ class Workflows {
   }
 
   /** Workflows page "Use this workflow": with a dataset open, a switch as the picker's (changed values kept); with none,
-   *  the choice for the next dataset. */
-  async use(w: WorkflowInfo) {
+   *  the choice for the next dataset. `shown`: the dataset's name as the top bar shows it (no file extension). */
+  async use(w: WorkflowInfo, shown?: string) {
     if (this.isActive(w)) return;
     const s = dataset.summary;
     if (!s || !this.#active) {
@@ -434,7 +442,7 @@ class Workflows {
     }
     await this.busyWith(`Can't switch to ${w.name}`, async () => {
       await this.switchTo(w);
-      toasts.push('success', WF_USE_TEXT.using(w.name, s.name));
+      toasts.push('success', WF_USE_TEXT.using(w.name, shown || s.name.replace(/\.h5ad$/i, '')));
     });
   }
 
