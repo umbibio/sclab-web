@@ -8,6 +8,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+## 0.1.0-dev.65 · 2026-12-30
+
 ### Added
 - Label… with a new key: list its categories, choose the value of the other cells (missing or a category) and the category the selected cells get. Every category is kept in the column, also ones no cell holds yet.
 - Label… with an existing categorical key: its list ends in New category….
