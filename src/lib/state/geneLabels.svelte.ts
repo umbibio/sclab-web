@@ -11,6 +11,7 @@ import {
   geneIdKind,
   geneMark,
   geneMono,
+  idStatusLine,
   geneShort,
   geneTip,
   pickLabelCols,
@@ -100,6 +101,12 @@ class GeneLabels {
   /** genes per status other than Same, live (null: the dataset has no statuses) */
   statusCounts(): Record<IdChange, number> | null {
     return this.index?.hasStatus ? this.index.statusCounts() : null;
+  }
+
+  /** a tooltip with the gene's id status line after it (chips whose tooltip isn't geneTip: Enrichment, PCA loadings) */
+  withIdLine(id: string, tip: string): string {
+    const line = id ? idStatusLine(this.label(id)) : '';
+    return line ? `${tip}\n${line}` : tip;
   }
 
   /** the mark a gene's text carries (null: none) */

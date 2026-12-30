@@ -209,6 +209,8 @@ await geneLabels.refresh(true);
   eq(geneLabels.tip(REN), `LYZ · ${REN}\nlysozyme · now ${CUR}\nRenamed ID · gene info from PlasmoDB 72`, 'its tooltip (chips, titles: geneLabels.tip)');
   eq(geneLabels.tip(UNK), `${UNK}\nUnknown ID · not in PlasmoDB 72`, 'an unknown gene\'s tooltip (no mark)');
   eq([geneLabels.short(AMB), geneLabels.mono(AMB)], [AMB, true], 'an ambiguous gene: its id in mono');
+  eq(geneLabels.withIdLine(REN, 'Open LYZ in the gene plot'), 'Open LYZ in the gene plot\nRenamed ID · gene info from PlasmoDB 72', 'Enrichment chips, PCA loadings: the tooltip line only');
+  eq(geneLabels.withIdLine(idOf(0), idOf(0)), idOf(0), 'a Same gene: the tooltip as before');
   section('the labels over the mock');
 }
 

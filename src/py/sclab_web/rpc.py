@@ -5009,16 +5009,18 @@ _ID_STATUSES = ("same", "renamed", "ambiguous", "unknown")
 _ID_TARGETS = re.compile(r"^now one of (.+)$")
 
 
-def _id_targets(var, have) -> list:
+def _id_targets(var, have, at) -> list:
     """Per gene, the candidate ids its description records ("now one of A, B"), from ``description``, then the other
-    description columns (geneLabels.ts DESC_COLS), each with its Keep both ``_2`` variant; None when not recorded."""
+    description columns (geneLabels.ts DESC_COLS), each with its Keep both ``_2`` variant; None when not recorded.
+    Only the genes at positions ``at`` (the ambiguous ones) are read."""
     import numpy as np
 
     out = np.full(len(var), None, dtype=object)
     for c in ("description", "description_2", "gene_description", "gene_description_2", "product", "product_2"):
-        if c not in have:
+        if c not in have or not len(at):
             continue
-        for i, t in enumerate(_label_text(have[c])):
+        text = _label_text(have[c].iloc[at])
+        for i, t in zip(at, text):
             if out[i] is None and t is not None and (m := _ID_TARGETS.match(t)):
                 out[i] = [x.strip() for x in m.group(1).split(",") if x.strip()] or None
     return out.tolist()
@@ -5090,7 +5092,7 @@ def _id_labels(var, have) -> dict:
         return none
     status = [s if s in _ID_STATUSES else None for s in _label_text(have["gene_id_status"]).tolist()]
     cur = _label_text(have["gene_id_current"]).tolist() if "gene_id_current" in have else [None] * len(status)
-    targets = _id_targets(var, have)
+    targets = _id_targets(var, have, [i for i, s in enumerate(status) if s == "ambiguous"])
     return {
         "id_status": status,
         "id_current": [c if s == "renamed" else None for s, c in zip(status, cur)],

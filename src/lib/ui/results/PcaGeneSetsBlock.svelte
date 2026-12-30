@@ -59,7 +59,7 @@
           {#if pcaViews.open === id}
             <div class="genes">
               {#if compact}<span class="muted">{PCA_TEXT.termGenes(t.genes.length)}</span>{/if}
-              {#each t.genes as g (g)}<span class="chip" title={g}>{geneLabels.short(g)}</span>{/each}
+              {#each t.genes as g (g)}<span class="chip" title={geneLabels.withIdLine(g, g)}>{geneLabels.short(g)}</span>{/each}
               <button type="button" class="link" data-sc="link" onclick={() => void enrichmentViews.copyGenes(t.genes)}>{PCA_TEXT.copy}</button>
             </div>
           {/if}
