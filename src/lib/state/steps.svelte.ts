@@ -47,7 +47,7 @@ import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { hostLock } from './kernelLock.svelte';
 import { sizeCheck } from './sizecheck.svelte';
 import { tables } from './tables.svelte';
-import { toasts } from './toasts.svelte';
+import { toasts, type ToastAction } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
 import { detMethods } from './detMethods.svelte';
@@ -374,7 +374,7 @@ interface RunCtx {
 }
 
 /** One sclab run of a job of several (UMAP 2D, then 3D; Doublet detection's methods, each independent of the others). */
-interface RunPart {
+export interface RunPart {
   /** "2D", "scrublet" */
   tag: string;
   /** the params this run adds to the step's: n_components, or flavor and the options set for that method */
@@ -430,6 +430,17 @@ class Steps {
   /** By step name: called before step.run with the item key; its answer adds step.run arguments beside `params`
    *  (QC's `qc_filters`); it may stage data first (Enrichment's collections, gene_sets.stage). */
   runExtras: Record<string, (key: string) => Promise<Record<string, unknown>>> = {};
+  /** By step name: the app's runs of a job (one sclab run each; Attach gene info: one per genome), as runPlan's. */
+  plans: Record<string, (key: string, label: string) => RunPart[]> = {};
+  /** By step name: work inside the job before its runs (Attach gene info's downloads): `line` sets the job card's line
+   *  2, `signal` aborts on Cancel. Its failure fails the run, nothing written. */
+  prepares: Record<string, (key: string, job: { line: (text: string) => void; signal: AbortSignal }) => Promise<void>> = {};
+  /** Steps whose app-side blocker (`blockers`) is the whole Run reason: the panel's own reason is not used. */
+  ownReasons = new Set<string>();
+  /** By step name: the toast after a job (Attach gene info: its runs' counts, with Show genes); null: the usual one.
+   *  `landed`: the History entries this job wrote. */
+  doneToasts: Record<string, (key: string, landed: number) => { text: string; act: ToastAction | null } | null> = {};
+  private prepAbort: AbortController | null = null;
   /** The step queue (state/queue.svelte.ts): steps waiting or starting. The selection's Keep / Drop and Label, the column
    *  edits, step actions and exports wait for the queue (canRunBasic). */
   queueHold = $state(0);
@@ -799,6 +810,7 @@ class Steps {
     // a Keep / Drop slot that would change nothing ("Nothing to keep · all 71 cells match")
     const nothing = s?.name === KEEP_DROP_STEP ? keepDropBlock(p) : null;
     const mine = s ? (this.blockers[s.name]?.(key) ?? null) : null;
+    if (s && this.ownReasons.has(s.name)) return { unavailable, blocked: p?.unavailable ?? mine };
     if (mine) return { unavailable, blocked: p?.unavailable ?? mine };
     // a Keep / Drop slot filtering an embedding that isn't there: "Needs UMAP · run it first", not sclab's "Embedding … not found"
     const needs = s?.name === KEEP_DROP_STEP ? embeddingReason(p) : null;
@@ -875,6 +887,8 @@ class Steps {
   /** The sclab runs of a step's job: one per checked UMAP dimension (n_components 2, then 3), one per checked Doublet
    *  detection method (flavor, with the options set for it); [] for any other step: one ordinary run. */
   private runPlan(name: string, label: string): RunPart[] {
+    const own = this.schema(name)?.name;
+    if (own && this.plans[own]) return this.plans[own](name, label);
     if (this.isUmap(name)) {
       const dims = this.dims(name);
       return dims.map((d, i) => ({ tag: d, over: { n_components: dimN(d) }, line: umapPart(label, d, i, dims.length), chip: '', independent: false }));
@@ -1563,8 +1577,8 @@ class Steps {
     this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
     // UMAP: one sclab run per checked dimension (n_components 2, then 3), in this job; Doublet detection: one per checked
     // method, the others going on when one fails
-    const plan = !action ? this.runPlan(name, label) : [];
-    const det = plan[0]?.independent === true;
+    let plan: RunPart[] = [];
+    let det = false;
     let landed = 0; // runs of this job that wrote their History entry
     let part: RunPart | null = null; // the run in progress
     // Doublet detection: the methods that failed while others went on (their attempts are written once the job ends)
@@ -1610,6 +1624,21 @@ class Steps {
         // Cancel pressed while the restore point was being written
         if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
       }
+      const prep = !action && schema ? this.prepares[schema.name] : undefined;
+      if (prep) {
+        const ac = (this.prepAbort = new AbortController());
+        try {
+          await prep(name, { line: (t) => (this.job.lastLine = t), signal: ac.signal });
+        } catch (e) {
+          if (ac.signal.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+          throw e;
+        } finally {
+          this.prepAbort = null;
+        }
+        if (ac.signal.aborted || this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+      }
+      plan = !action ? this.runPlan(name, label) : [];
+      det = plan[0]?.independent === true;
       ctx.snapId = this.snapId; // the latest restore point, from before this step or earlier
       Object.assign(this.job, { phase: 'running', progress: null, lastLine: '', stage: '' });
       ctx.started = true;
@@ -1704,6 +1733,9 @@ class Steps {
       const ranTags = plan.map((q) => q.tag);
       if (partial) {
         toasts.push('error', DET_TEXT.partial(label, failedTags, ranTags.filter((t) => !failedTags.includes(t))), null, failKey(name));
+      } else if (!quiet && !action && schema && this.doneToasts[schema.name]?.(name, landed)) {
+        const t = this.doneToasts[schema.name](name, landed)!;
+        toasts.push('success', t.text, t.act);
       } else if (!quiet) toasts.push('success', kept || (!action && res.done) || `${label} done${det ? DET_TEXT.done(ranTags) : doneTag(plan.map((q) => q.tag as UmapDim))} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
@@ -2485,6 +2517,10 @@ class Steps {
     }
     this.job.phase = 'cancelling';
     log.event(`${this.ctx?.label || this.job.step} · cancel requested`);
+    if (this.prepAbort) {
+      this.prepAbort.abort();
+      return;
+    }
     runtime.backend.cancel();
     this.cancelTimer = setTimeout(() => {
       if (this.job.phase === 'cancelling') this.job.phase = 'native';

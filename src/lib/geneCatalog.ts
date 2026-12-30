@@ -64,17 +64,9 @@ export const GENE_OFFER_TEXT = {
   add: 'Add gene info…',
   footer: 'Showing IDs',
   hide: "Don't show for this dataset",
-  title: 'Add gene info',
-  use: 'Use',
-  own: 'Use my own table…',
-  make: 'From a GFF/GTF…',
   none: 'No hosted gene info matches these IDs',
-  // invented (not in the spec)
   loading: 'Looking for hosted gene info',
-  cantLoad: (detail: string) => `Can't load hosted gene info · ${detail}`,
   mismatch: 'checksum mismatch',
-  noStep: 'Saved to Files · Attach gene info needs a newer sclab',
-  close: 'Close',
 };
 
 // ---------------------------------------------------------------- config

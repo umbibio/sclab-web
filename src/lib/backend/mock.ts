@@ -57,7 +57,8 @@ import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, re
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
-import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
+import { attach as attachAliases, blobText, fileName as fileNameOf, genomesOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
+import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
   exactNote,
@@ -591,6 +592,10 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'key', label: 'Match on', options: { source: 'dynamic' }, default: null }),
       P({ type: 'Choice', name: 'id_column', label: 'ID column', options: { source: 'dynamic' }, default: null }),
       P({ type: 'Choice', name: 'on_conflict', label: 'If a column exists', options: ['error', 'replace', 'keep_both', 'skip'], default: 'error' }),
+      // sclab dev113: an alias table, the release the data was aligned to, a boolean var column limiting the run
+      P({ type: 'Text', name: 'aliases', label: 'Gene aliases', default: '' }),
+      P({ type: 'Text', name: 'alignment_release', label: 'Aligned to release', default: '' }),
+      P({ type: 'Choice', name: 'genes', label: 'Genes', options: { source: 'dynamic' }, default: null }),
     ] }),
   STEP({ name: 'gene_expression', description: 'Gene Expression', label: 'Gene expression', short_label: 'Expression', order: 1000, run_label: 'Plot expression',
     params: [
@@ -1450,7 +1455,21 @@ export class MockBackend implements Backend {
     }
     // the steps that need counts while there is no Raw counts layer (rpc's reason, after sclab's own)
     if (NEEDS_COUNTS_STEPS.has(step) && this.noCounts()) return { ...panel, reason: NEEDS_COUNTS };
-    if (step === GENE_INFO_STEP) return geneInfoPanel(panel, values, this.tables.get(String(values.path ?? '')), this.vf());
+    if (step === GENE_INFO_STEP) {
+      // a GFF / GTF (sclab reads it with read_gene_annotation): its genes as a table (mockGeneAliases)
+      const path = String(values.path ?? '');
+      let text = this.tables.get(path);
+      if (text !== undefined && /\.(gff3?|gtf)(\.gz)?$/i.test(path)) {
+        try {
+          const g = readGeneInfoMock(fileNameOf(path), text);
+          text = [['gene_id', ...g.columns].join('\t'), ...[...g.rows.values()].map((r) => ['gene_id', ...g.columns].map((c) => r[c] ?? '').join('\t'))].join('\n');
+          return geneInfoPanel(panel, { ...values, path: `${path}.tsv` }, text, this.vf());
+        } catch {
+          // as a table: its error
+        }
+      }
+      return geneInfoPanel(panel, values, text, this.vf());
+    }
     if (step !== 'attach_metadata') return panel;
     const path = String(values.path ?? '');
     const target = values.target === 'var' ? 'var' : 'obs';
@@ -1612,6 +1631,32 @@ export class MockBackend implements Backend {
     const text = this.tables.get(String(values.path));
     if (text === undefined) throw valueError('No such file or directory');
     const v = this.vf();
+    const path = String(values.path);
+    if (values.aliases || values.genes || /\.(gff3?|gtf)(\.gz)?$|\.genes\.tsv(\.gz)?$/i.test(path)) {
+      // sclab dev113's attach_gene_info with aliases / genes (mockGeneAliases)
+      const prov = (values.provenance as { aliases?: { source?: string; n?: number } } | undefined)?.aliases;
+      const at = values.aliases ? this.tables.get(String(values.aliases)) : null;
+      if (values.aliases && at === undefined) {
+        throw valueError(`The gene alias table '${prov?.source ?? String(values.aliases)}' (${prov?.n ?? 0} rows) cannot be read: FileNotFoundError: No such file or directory`);
+      }
+      let sum: Record<string, unknown>;
+      try {
+        sum = attachAliases(v as never, { name: fileNameOf(path), text }, at != null ? { name: fileNameOf(String(values.aliases)), text: at } : null, {
+          genes: values.genes ?? null,
+          columns: values.columns as string[] | undefined,
+          id_column: (values.id_column as string | null | undefined) ?? null,
+          on_conflict: String(values.on_conflict ?? 'replace'),
+          alignment_release: (values.alignment_release as string | null | undefined) ?? null,
+          inplace: true,
+        });
+      } catch (e) {
+        throw valueError(e instanceof Error ? e.message : String(e));
+      }
+      if (!sum.matched) throw valueError(NO_MATCH);
+      MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
+      this.geneInfoDirty = true;
+      return { ...values, ...sum, strip_version: false };
+    }
     const out = geneInfoRun(values, text, v as never);
     MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
     this.geneInfoDirty = true;
@@ -1619,6 +1664,9 @@ export class MockBackend implements Backend {
   }
   /** var columns Attach gene info added (dropped on open) */
   private geneInfoDirty = false;
+  /** the last gene_info.genomes' registry and reference (gene_info.check's component) */
+  private lastGenomesDoc: unknown = null;
+  private lastGenomesRef: string | null = null;
 
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
@@ -2943,8 +2991,16 @@ export class MockBackend implements Backend {
   private async libTables(params: unknown) {
     for (const r of refsIn(params)) {
       const got = await this.library.resolve(r.name, r.sha256);
-      if (got.status !== 'ok') continue;
-      const text = await (await this.library.blob(r.sha256)).blob.text();
+      if (got.status !== 'ok') {
+        // gone from Files: what the mock read of it goes too (a replay then can't read it, as a kernel's)
+        const drop = (v: unknown) => {
+          if (typeof v === 'string' && libRef(v)?.sha256 === r.sha256) this.tables.delete(v);
+          else if (v && typeof v === 'object') for (const x of Object.values(v)) drop(x);
+        };
+        drop(params);
+        continue;
+      }
+      const text = await blobText((await this.library.blob(r.sha256)).blob);
       const walk = (v: unknown) => {
         if (typeof v === 'string' && libRef(v)?.sha256 === r.sha256) this.tables.set(v, text);
         else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
@@ -2957,7 +3013,7 @@ export class MockBackend implements Backend {
     const p = params as Record<string, any>;
     let result: unknown;
     if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
-    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.') || method === 'gene_sets.go' || method === 'genomes.gene_ids') await this.libTables(params);
+    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.') || method.startsWith('gene_info.') || method === 'gene_sets.go' || method === 'genomes.gene_ids') await this.libTables(params);
     if (method === 'resources.get') this.cancelled = false;
     const d76 = await this.dev76.call(method, p, opts);
     if (d76) return d76.result as ResultOf<M>;
@@ -3610,6 +3666,39 @@ export class MockBackend implements Backend {
         await sleep(40);
         result = frameTable(this.vf(), 'gene', 'gene', p);
         break;
+      // gene aliases (mockGeneAliases; sclab_web.gene_info sniff / genomes / check)
+      case 'gene_info.sniff': {
+        const text = this.tables.get(String(p.path));
+        const name = p.name ?? fileNameOf(String(p.path));
+        result = text === undefined ? { role: null, format: null, n: null, source: '', release: '', genome: '', error: 'No such file or directory' } : sniffGeneInfo(name, text);
+        break;
+      }
+      case 'gene_info.genomes':
+        [this.lastGenomesDoc, this.lastGenomesRef] = [p.doc, p.reference ?? null];
+        result = genomesOf(this.vf() as never, p.doc, p.reference ?? null);
+        break;
+      case 'gene_info.check': {
+        const text = this.tables.get(String(p.path));
+        const at = p.aliases ? this.tables.get(String(p.aliases)) : null;
+        if (text === undefined || at === undefined) {
+          result = { matched: 0, total: 0, status_counts: null, error: 'No such file or directory' };
+          break;
+        }
+        const v = this.vf();
+        let genes: string | null = null;
+        if (p.component) {
+          // the component's genes as a mask (the mock's own, not written)
+          const g = genomesOf(v as never, this.lastGenomesDoc, this.lastGenomesRef);
+          genes = g.components.find((c) => c.component === p.component)?.mask_column ?? null;
+        }
+        try {
+          const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genes, id_column: p.id_column ?? null, inplace: false });
+          result = { matched: s.matched as number, total: s.total as number, status_counts: (s.status_counts as never) ?? null, error: null };
+        } catch (e) {
+          result = { matched: 0, total: 0, status_counts: null, error: e instanceof Error ? e.message : String(e) };
+        }
+        break;
+      }
       // Make gene table (mockGeneInfo: plain-text GFF3 / GTF of the library)
       case 'gene_table.scan':
       case 'gene_table.preview':

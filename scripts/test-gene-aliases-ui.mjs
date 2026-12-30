@@ -1,0 +1,420 @@
+// Attach gene info with gene aliases (specs gene-aliases.md; sclab 0.5.0.dev113) over the mock backend, in node (SSR
+// build). Synthetic data only: the mock's locus-tag-like ids and made-up tables, served from a local fake host
+// (127.0.0.1) as the hosted index and its files. Checks:
+//   - the hosted index: the genome block (guessed from gene IDs), the select (Hosted with "latest", File…, None), the
+//     lines (genes · size · license; a release without an alias table), "Downloads …", Run: the downloads inside the
+//     job saved to Files (gene info tags, hosted meta), the toast with Show genes, gene_id_current / gene_id_status,
+//     the Gene IDs block, "… attached · Run replaces it", "Under 5 s" once in Files;
+//   - the index down (Can't reach … · Retry), not configured;
+//   - File… drop-in: a VEuPathDB GFF alone (no alias table line, the match line, Release from the file name, the two
+//     links), then with its _GeneAliases.txt (status counts); wrong kind; wrong genome; aliases only;
+//   - two genomes: Needs a gene tag, two runs (the second replaces), provenance per genome, two Gene IDs rows;
+//   - a replay refused when the alias table is gone; Add gene info… opens the panel; Workflows "Hosted · latest".
+//
+//   node scripts/test-gene-aliases-ui.mjs
+import { createHash } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'gene-aliases-ui-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  publicDir: false,
+  plugins: [svelte()],
+  define: { __APP_VERSION__: JSON.stringify('0.1.0-dev.0') },
+  ssr: { noExternal: true },
+  build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/gene-aliases-ui.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'ui.js' } } },
+});
+
+const ORIGIN = 'http://localhost:5173';
+globalThis.location = { protocol: 'http:', origin: ORIGIN, pathname: '/', search: '?backend=mock', hash: '', href: `${ORIGIN}/?backend=mock` };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+URL.createObjectURL = () => 'blob:x';
+URL.revokeObjectURL = () => {};
+globalThis.document = {
+  baseURI: `${ORIGIN}/`,
+  getElementById: () => null,
+  querySelector: () => null,
+  createElement: () => ({ click() {}, remove() {} }),
+  body: { appendChild() {} },
+  documentElement: {},
+  addEventListener() {},
+  removeEventListener() {},
+};
+
+const U = await import(pathToFileURL(join(out, 'ui.js')).href);
+const { render, runtime, dataset, dsInfo, steps, openPending, toasts, files, library, datasetOrg, geneLabels, geneInfoUi, geneOffer, geneInfoPanel: gp, GI_TEXT: T, GENE_INFO_STEP, latestByGenome, setGeneInfoUrl, setMockGeneLayout, MOCK_SUMMARY, valueText } = U;
+const { GeneInfoFields, StepPanel } = U;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (c, what) => eq(!!c, true, what);
+const has = (html, s, what) => {
+  n++;
+  if (!html.includes(s)) throw new Error(`FAILED: ${what}: no ${JSON.stringify(s)} in\n${html.slice(0, 8000)}`);
+};
+const hasnt = (html, s, what) => {
+  n++;
+  if (html.includes(s)) throw new Error(`FAILED: ${what}: ${JSON.stringify(s)} found`);
+};
+const section = (s) => console.log(`ok ${s}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (cond, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (cond()) return;
+    await sleep(20);
+  }
+  throw new Error(`timeout: ${what}`);
+};
+const clean = (h) => h.replace(/<!--[^]*?-->/g, '').replace(/ class="svelte-[a-z0-9]+"/g, '').replace(/ svelte-[a-z0-9]+/g, '').replace(/class="svelte-[a-z0-9]+ /g, 'class="');
+const fmt = (x) => x.toLocaleString('en-US');
+const idOf = (i) => `TGME49_${200000 + i * 7}`;
+
+async function open(name) {
+  await dataset.prepare({ kind: 'url', url: `http://example.test/${name}` });
+  await openPending(null);
+  await until(() => dataset.summary && !dataset.pending && !steps.busy, 'open');
+  await geneLabels.refresh();
+  await datasetOrg.refresh();
+}
+
+setMockGeneLayout(true);
+await runtime.boot();
+await open('toxo.h5ad');
+const N = dataset.summary.n_vars;
+const key = geneInfoUi.key;
+ok(key, 'the mock lists Attach gene info');
+steps.pick(key);
+await until(() => steps.panels[key], 'panel');
+const fields = () => clean(render(GeneInfoFields, { props: { key, panel: steps.panels[key], values: steps.values[key] ?? {}, locked: false } }).body);
+const blocks = () => gp.blocks;
+const B = () => blocks()[0];
+
+// ================================================================ synthetic hosted tables (made-up ids and names)
+// genome ME49 in the mock: the dataset's ids idOf(0..N-1). Release 68: idOf(i) for i < SAME are current; i in
+// [SAME, SAME+REN) were renamed to made-up new ids; i in [SAME+REN, SAME+REN+AMB) split in two; the rest unknown.
+const SAME = 6000;
+const REN = 100;
+const AMB = 5;
+const newId = (i, k = 0) => `TGME49_9${String(i).padStart(5, '0')}${k}`;
+const genesRows = [['gene_id', 'name', 'description', 'biotype']];
+for (let i = 0; i < SAME; i++) genesRows.push([idOf(i), `syn${i}`, `made-up protein ${i}`, 'protein_coding']);
+for (let i = SAME; i < SAME + REN; i++) genesRows.push([newId(i), `ren${i}`, `renamed protein ${i}`, 'protein_coding']);
+for (let i = SAME + REN; i < SAME + REN + AMB; i++) genesRows.push([newId(i, 1), `a${i}`, 'split a', 'protein_coding'], [newId(i, 2), `b${i}`, 'split b', 'protein_coding']);
+const aliasRows = [['alias', 'gene_id', 'kind', 'source']];
+for (let i = SAME; i < SAME + REN; i++) aliasRows.push([idOf(i), newId(i), 'old_id', 'ToxoDB']);
+for (let i = SAME + REN; i < SAME + REN + AMB; i++) aliasRows.push([idOf(i), newId(i, 1), 'old_id', 'ToxoDB'], [idOf(i), newId(i, 2), 'old_id', 'ToxoDB']);
+const tsv = (rows) => rows.map((r) => r.join('\t')).join('\n') + '\n';
+const genesGz = gzipSync(Buffer.from(tsv(genesRows)));
+const aliasesGz = gzipSync(Buffer.from(tsv(aliasRows)));
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+const S68 = 'ToxoDB-68_TgondiiME49';
+const S67 = 'ToxoDB-67_TgondiiME49';
+const index = {
+  genomes: { TgondiiME49: { organism: 'Toxoplasma gondii', site: 'ToxoDB' } },
+  releases: [
+    { stem: S68, genes: { size: genesGz.length, sha256: sha(genesGz), n: genesRows.length - 1 }, aliases: { size: aliasesGz.length, sha256: sha(aliasesGz) }, license: 'CC BY 4.0', citation: 'Synthetic (made up)' },
+    { stem: S67, genes: { size: genesGz.length, sha256: sha(genesGz), n: genesRows.length - 1 }, aliases: false, license: 'CC BY 4.0' },
+  ],
+  latest: { TgondiiME49: S68 },
+};
+const hits = { genes: 0, aliases: 0, index: 0 };
+let indexDown = false;
+const srv = createServer((req, res) => {
+  const u = req.url ?? '';
+  if (u === '/v1/index.json') {
+    hits.index++;
+    if (indexDown) {
+      res.writeHead(404, 'Not Found');
+      return void res.end();
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return void res.end(JSON.stringify(index));
+  }
+  const m = /^\/v1\/([^/]+)\/\1\.(genes|aliases)\.tsv\.gz$/.exec(u);
+  if (m) {
+    hits[m[2]]++;
+    const body = m[2] === 'genes' ? genesGz : aliasesGz;
+    res.writeHead(200, { 'content-length': String(body.length) });
+    res.write(body.subarray(0, 64));
+    return void setTimeout(() => res.end(body.subarray(64)), 30);
+  }
+  res.writeHead(404);
+  res.end();
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const HOST = `127.0.0.1:${srv.address().port}`;
+
+try {
+  // ================================================================ Add gene info… opens the step panel
+  {
+    steps.sel = null;
+    geneOffer.open();
+    eq(steps.sel, key, '"Add gene info…" opens Attach gene info (no dialog)');
+    ok(!('add' in geneInfoUi), 'no Add gene info dialog state');
+    section('Add gene info… opens the panel');
+  }
+
+  // ================================================================ no index configured
+  {
+    setGeneInfoUrl('');
+    gp.reset();
+    gp.ensure();
+    await until(() => gp.index.st === 'none', 'not configured');
+    eq(hits.index, 0, 'not configured: nothing fetched');
+    eq(gp.value(B()), 'file', 'no hosted list: File… by default');
+    hasnt(fields(), 'data-gi="index-line"', 'not configured: no index line');
+    section('index: not configured');
+  }
+
+  // ================================================================ the index down, Retry
+  {
+    setGeneInfoUrl(`http://${HOST}/v1`);
+    indexDown = true;
+    gp.reset();
+    gp.ensure();
+    await until(() => gp.index.st === 'down', 'index down');
+    const h = fields();
+    has(h, `Can't reach ${HOST} · 404 Not Found`, 'down: "Can\'t reach <host> · 404 Not Found"');
+    has(h, `>${T.retry}</button>`, 'down: Retry');
+    eq(gp.value(B()), 'file', 'down: File… (the drop zone works)');
+    indexDown = false;
+    gp.retry();
+    await until(() => gp.index.st === 'ok', 'Retry reads it');
+    hasnt(fields(), 'data-gi="index-line"', 'Retry: the line goes');
+    section('index: down, Retry');
+  }
+
+  // ================================================================ one genome, hosted: the block, the select, Run
+  {
+    await until(() => gp.comps, 'genomes');
+    eq(datasetOrg.genomes[0], 'builtin:ME49', 'the mock guesses ME49 from its gene ids');
+    eq(blocks().map((b) => [b.key, b.short]), [['builtin:ME49', 'ME49']], 'one block: the guessed genome');
+    eq(gp.heading.text, T.guessed, 'heading: "guessed from gene IDs"');
+    const b = B();
+    eq(b.hosted?.code, 'TgondiiME49', 'the index genome by its VEuPathDB code');
+    eq(gp.value(b), `hosted:${S68}`, 'latest preselected');
+    const opts = gp.options(b);
+    eq(opts.map((g) => [g.label, g.options.map((o) => o.label)]), [['Hosted', ['ToxoDB 68 · latest', 'ToxoDB 67']], ['', ['File…', 'None']]], 'the select: Hosted, then File…, None');
+    const h = fields();
+    has(h, `>${T.genomes}</span>`, '"Genomes" heading');
+    has(h, '>guessed from gene IDs</span>', 'the heading\'s source');
+    has(h, '<optgroup label="Hosted"><option value="hosted:ToxoDB-68_TgondiiME49" selected="">ToxoDB 68 · latest</option>', 'the select\'s Hosted group');
+    has(h, `${fmt(genesRows.length - 1)} genes · `, 'muted line: genes');
+    has(h, ' · CC BY 4.0</p>', 'muted line: license');
+    has(h, `>${T.alsoAdds}</p>`, '"Also adds gene_id_current, gene_id_status"');
+    for (const c of ['name', 'description', 'biotype']) has(h, `name="p-${key}-columns-${c}" data-sc="check" checked`, `Columns: ${c} checked`);
+    has(h, `<summary>${T.moreOptions}</summary>`, 'More options');
+    has(h, '>If a column exists</span>', 'If a column exists under More options');
+    hasnt(h, 'data-gi="ids"', 'no run yet: no Gene IDs block');
+    eq(steps.reasons(key).blocked, null, 'Run on');
+    ok(/^Downloads \d/.test(gp.estimateText), `"Downloads …" (${gp.estimateText})`);
+    has(clean(render(StepPanel, { props: {} }).body), 'data-gi="estimate"><span>Downloads ', 'StepPanel: the estimate above Run');
+    gp.set(b, `hosted:${S67}`);
+    has(fields(), T.noAliases, 'a release without an alias table: "No alias table · renamed IDs count as unknown"');
+    gp.set(b, `hosted:${S68}`);
+    eq(hits.genes + hits.aliases, 0, 'nothing downloaded before Run');
+
+    const before = toasts.items.length;
+    const lines = new Set();
+    const poll = setInterval(() => steps.job?.lastLine && lines.add(steps.job.lastLine), 3);
+    const ran1 = await steps.run(key);
+    if (!ran1) console.log('RUN', JSON.stringify(steps.runs[key]), toasts.items.slice(before).map((x) => x.text));
+    ok(ran1, 'Attach gene info ran');
+    clearInterval(poll);
+    eq([hits.genes, hits.aliases], [1, 1], 'Run downloads both tables');
+    ok([...lines].some((l) => l.startsWith('Downloading ToxoDB 68 · ')), `the job card's line while downloading (${[...lines].join(' | ')})`);
+    const gf = files.list.find((f) => f.name === `${S68}.genes.tsv.gz`);
+    const af = files.list.find((f) => f.name === `${S68}.aliases.tsv.gz`);
+    ok(gf && af, 'both saved to Files, named by the stem');
+    eq([gf.kind, gf.organisms, gf.meta?.gene_info], ['gene_table', ['builtin:ME49'], { role: 'gene_info', genome: 'builtin:ME49', release: 'ToxoDB 68', stem: S68 }], 'Files: gene info, the genome tag, its release');
+    eq(af.meta?.gene_info?.role, 'aliases', 'the alias table tagged aliases');
+    eq(gf.meta?.hosted?.citation, 'Synthetic (made up)', 'hosted meta: the citation');
+    const unknown = N - SAME - REN - AMB;
+    const toast = toasts.items.slice(before).find((x) => x.text.startsWith('Attached'));
+    eq(toast?.text, `Attached 3 columns to ${fmt(SAME + REN)} genes · ${REN} renamed · ${AMB} ambiguous · ${fmt(unknown)} unknown`, 'the toast: counts, zero parts left out');
+    eq(toast?.act?.label, T.showGenes, 'the toast: Show genes');
+    let shown = null;
+    const keep = gp.showStatus;
+    gp.showStatus = (s, g) => (shown = [s, g]);
+    toast.act.run();
+    gp.showStatus = keep;
+    eq(shown, ['renamed', null], 'Show genes: the first listed status');
+    ok(['gene_id_current', 'gene_id_status', 'name', 'description', 'biotype'].every((c) => MOCK_SUMMARY.var_columns.includes(c)), 'var: the columns and the status columns');
+    const st = (await runtime.backend.call('var.table', { offset: SAME - 1, limit: 3, columns: ['gene_id_status', 'gene_id_current', 'description'] })).rows;
+    eq(st.map((r) => r.slice(1).sort()), [['same', idOf(SAME - 1), `made-up protein ${SAME - 1}`], ['renamed', newId(SAME), `renamed protein ${SAME} · now ${newId(SAME)}`], ['renamed', newId(SAME + 1), `renamed protein ${SAME + 1} · now ${newId(SAME + 1)}`]].map((r) => r.sort()), 'renamed: the current id, the description noted');
+    const e = dataset.summary.history.at(-1);
+    eq([e.params.provenance?.genome, e.params.provenance?.status_counts], ['TgondiiME49', { same: SAME, renamed: REN, ambiguous: AMB, unknown }], 'History: provenance per genome');
+    eq(e.params.aliases, af.path, 'the run read the alias table from Files');
+
+    eq(latestByGenome(dataset.summary.history).length, 1, 'one run');
+    eq(gp.summaryRows.map((r) => [r.label, r.counts]), [['ME49', { same: SAME, renamed: REN, ambiguous: AMB, unknown }]], 'Gene IDs: one row, the short label');
+    const h2 = fields();
+    has(h2, `>${T.idsHeading}</span>`, 'the Gene IDs block');
+    has(h2, `aria-label="Show ${REN} renamed IDs in the Genes table"`, 'a count link\'s name');
+    has(h2, `${T.attached('ToxoDB 68')}</p>`, '"ToxoDB 68 attached · Run replaces it"');
+    has(h2, 'ToxoDB 68 · latest · in Files</option>', 'the option: in Files');
+    eq(gp.estimateText, T.under5, 'in Files: "Under 5 s"');
+    eq(valueText(GENE_INFO_STEP, { type: 'File', name: 'path' }, gf.path, {}), 'Hosted · latest', 'Workflows editor: "Hosted · latest"');
+    section('one genome, hosted: block, select, downloads, toast, status columns, Gene IDs');
+  }
+
+  // ================================================================ File…: a VEuPathDB GFF alone, then with its aliases
+  const gffText = (ids) => ['##gff-version 3', ...ids.map(([id, name, desc], i) => `syn1\tSynDB\tprotein_coding_gene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tID=${id};Name=${name};description=${desc}`)].join('\n') + '\n';
+  const gffIds = [];
+  for (let i = 0; i < 4500; i++) gffIds.push([idOf(i), `g${i}`, `made-up ${i}`]);
+  for (let i = 4500; i < 4550; i++) gffIds.push([newId(i), `n${i}`, `moved ${i}`]);
+  const blob = (text, name) => Object.assign(new Blob([text]), { name });
+  {
+    await open('toxo.h5ad');
+    gp.ensure();
+    await until(() => gp.comps && blocks()[0]?.key === 'builtin:ME49', 'genomes');
+    const b = B();
+    gp.set(b, 'file');
+    let h = fields();
+    has(h, '>Release</label>', 'File…: Release');
+    has(h, T.downloadFrom('ToxoDB'), '"Download from ToxoDB · needs a ToxoDB login"');
+    has(h, 'href="https://toxodb.org/a/service/raw-files/release-68/TgondiiME49/txt/ToxoDB-68_TgondiiME49_GeneAliases.txt"', 'the aliases link (the latest release)');
+    has(h, 'href="https://toxodb.org/a/service/raw-files/release-68/TgondiiME49/gff/data/ToxoDB-68_TgondiiME49.gff"', 'the GFF link');
+    has(h, 'aria-label="ToxoDB-68_TgondiiME49.gff, opens toxodb.org"', 'a link\'s accessible name');
+    has(h, `>${T.dropHere}</span>`, 'the drop zone');
+    has(h, `>${T.hint}</p>`, 'the hint');
+    eq(steps.reasons(key).blocked, T.addFile('ME49'), 'nothing dropped: "Add a file for ME49"');
+
+    // wrong kind
+    const nf = files.list.length;
+    await gp.addFiles(b, [blob('hello\tworld\n', 'notes.txt')]);
+    eq(gp.drop(b).error?.text, T.notGeneInfo, 'wrong kind: "Not gene info · …"');
+    eq(files.list.length, nf, 'wrong kind: not kept in Files');
+
+    // aliases only
+    await gp.addFiles(b, [blob('TGME49_9045000\tTGME49_228000\tTGME49_228007\n', 'ToxoDB-65_TgondiiME49_GeneAliases.txt')]);
+    eq(gp.drop(b).aliases?.n, 2, 'VEuPathDB aliases: its old ids');
+    eq(steps.reasons(key).blocked, T.needsGeneInfo('ME49'), 'aliases only: "Needs gene info for ME49 · …"');
+    gp.removeFile(b, 'aliases');
+
+    // the GFF alone
+    await gp.addFiles(b, [blob(gffText(gffIds), 'ToxoDB-66_TgondiiME49.gff')]);
+    const d = gp.drop(b);
+    eq([d.gene?.role, d.gene?.format, d.gene?.n, d.gene?.release], ['gene_info', 'gff', gffIds.length, 'ToxoDB 66'], 'the GFF: its role and genes, the release from its name');
+    eq(gp.releaseText(b), 'ToxoDB 66', 'Release: filled from the file name');
+    eq(d.status, `ToxoDB-66_TgondiiME49.gff · ${T.roleGene(gffIds.length)}`, 'the role line announced');
+    await until(() => gp.drop(b).match, 'match line');
+    eq(gp.matchLine(b), { text: `${fmt(4500)} of ${fmt(N)} genes matched`, warn: false }, 'the match line');
+    h = fields();
+    has(h, 'title="ToxoDB-66_TgondiiME49.gff">ToxoDB-66_TgondiiME49.gff</span>', 'the file row');
+    has(h, `aria-label="${T.remove('ToxoDB-66_TgondiiME49.gff')}"`, '× Remove <file>');
+    has(h, `${T.roleGene(gffIds.length)}</span>`, 'the role line');
+    has(h, `data-gi="no-aliases">${T.noAliases}</p>`, 'gene info without aliases: the muted line');
+    has(h, 'release-66/TgondiiME49/gff/data/ToxoDB-66_TgondiiME49.gff', 'the links follow the Release');
+    const gfile = files.list.find((f) => f.name === 'ToxoDB-66_TgondiiME49.gff');
+    eq(gfile?.meta?.gene_info, { role: 'gene_info', genome: 'builtin:ME49', release: 'ToxoDB 66', stem: 'ToxoDB-66_TgondiiME49' }, 'dropped: saved to Files with the genome and release');
+    eq(steps.reasons(key).blocked, null, 'GFF alone: Run on');
+    ok(await steps.run(key), 'ran with the GFF alone');
+    let e = dataset.summary.history.at(-1);
+    eq([e.params.matched, e.params.provenance], [4500, undefined], 'no aliases: matched, no provenance (sclab dev113)');
+    ok(MOCK_SUMMARY.var_columns.includes('symbol') && !MOCK_SUMMARY.var_columns.includes('gene_id_status'), 'GFF: symbol written, no status columns without aliases');
+
+    // with its aliases
+    const veuRows = [];
+    for (let i = 4500; i < 4550; i++) veuRows.push(`${newId(i)}\t${idOf(i)}`);
+    await gp.addFiles(b, [blob(veuRows.join('\n') + '\n', 'ToxoDB-66_TgondiiME49_GeneAliases.txt')]);
+    eq([gp.drop(b).error, gp.drop(b).aliases?.n], [null, 50], 'Aliases · 50 old IDs');
+    has(fields(), `${T.roleAliases(50)}</span>`, 'the aliases row');
+    await until(() => gp.drop(b).match?.matched === 4550, 'match with aliases');
+    eq(gp.matchLine(b)?.text, `${fmt(4550)} of ${fmt(N)} genes matched`, 'the match line counts renamed too');
+    ok(await steps.run(key), 'ran with GFF + aliases');
+    e = dataset.summary.history.at(-1);
+    eq(e.params.provenance?.status_counts, { same: 4500, renamed: 50, ambiguous: 0, unknown: N - 4550 }, 'status counts');
+    eq(gp.summaryRows[0].counts.renamed, 50, 'Gene IDs: the latest run');
+
+    // a GFF of another genome: refused here
+    await gp.addFiles(b, [blob(gffText([['PF3D7_0000100', 'x', 'y']]), 'PlasmoDB-72_Pfalciparum3D7.gff')]);
+    eq(gp.drop(b).error?.text, T.wrongGenome('PlasmoDB-72_Pfalciparum3D7.gff', '3D7'), 'wrong genome: "Wrong genome · <file> matches 3D7"');
+    eq(gp.drop(b).error?.useFor, null, 'no 3D7 block: no Use for');
+    eq(gp.drop(b).gene?.name, 'ToxoDB-66_TgondiiME49.gff', 'the block\'s file stays');
+    section('File…: GFF alone, then with aliases; wrong kind, wrong genome, aliases only');
+
+    // a replay refused when the alias table is gone
+    const af = files.list.find((f) => f.path === e.params.aliases);
+    await files.call('files.remove', { sha256: af.sha256, force: true });
+    await files.load();
+    await open('toxo.h5ad');
+    let err = '';
+    try {
+      await runtime.backend.call('session.replay', { entries: [e] });
+    } catch (x) {
+      err = String(x?.message ?? x);
+    }
+    ok(/gene alias table .* cannot be read/.test(err), `replay refused: the alias table can't be read (${err.split('\n')[0]})`);
+    section('replay refused without the alias table');
+  }
+
+  // ================================================================ two genomes: a gene tag each, two runs
+  {
+    await open('toxo.h5ad');
+    const v = runtime.backend.vf();
+    const half = 5000;
+    v.cols.push({ name: 'is_pf', kind: 'text', dtype: 'bool', values: v.index.map((_, i) => i >= half) });
+    v.cols.push({ name: 'is_tg', kind: 'text', dtype: 'bool', values: v.index.map((_, i) => i < half) });
+    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
+    const ref = { id: 'reference:syn', name: 'P. falciparum + T. gondii', components: [{ genome: 'builtin:3D7', annotation: null }, { genome: 'builtin:ME49', annotation: null }], extras: [] };
+    library.putRef(ref);
+    await dsInfo.ensure();
+    await dsInfo.save({ reference: ref.id });
+    await until(() => dsInfo.info.reference === ref.id, 'reference set');
+    eq(gp.heading.text, 'from P. falciparum + T. gondii', 'heading: "from <reference>"');
+    eq(blocks().map((b) => b.short), ['3D7', 'ME49'], 'one block per component, in order');
+    // the genes per genome as gene_info.genomes gives them (no gene tags yet)
+    gp.comps = { key: 'test', rows: [{ component: 'builtin:3D7', n_genes: N - half, mask_column: null }, { component: 'builtin:ME49', n_genes: half, mask_column: null }], none: 0 };
+    const [pf, tg] = blocks();
+    eq(gp.value(pf), 'file', '3D7: not hosted, File…');
+    has(fields(), T.notHosted('3D7'), '"No hosted gene info for 3D7"');
+    // 3D7: a hosted-format pair dropped in (gene table + long aliases)
+    const pfGenes = [['gene_id', 'name', 'description', 'biotype'], ...Array.from({ length: N - half }, (_, k) => [idOf(half + k), `pf${k}`, `pf thing ${k}`, 'protein_coding'])];
+    await gp.addFiles(pf, [blob(tsv(pfGenes), 'SynDB-3_Pfalciparum3D7.genes.tsv')]);
+    await gp.addFiles(pf, [blob(tsv([['alias', 'gene_id', 'kind', 'source'], ['OLD1', idOf(half), 'old_id', 'SynDB']]), 'SynDB-3_Pfalciparum3D7.aliases.tsv')]);
+    eq([gp.drop(pf).gene?.format, gp.drop(pf).aliases?.format], ['table', 'long'], '3D7: a gene table and a long alias table');
+    eq(steps.reasons(key).blocked, T.needsTag('3D7'), 'no boolean column per genome: "Needs a gene tag for 3D7"');
+    gp.comps = { key: 'test', rows: [{ component: 'builtin:3D7', n_genes: N - half, mask_column: 'is_pf' }, { component: 'builtin:ME49', n_genes: half, mask_column: 'is_tg' }], none: 2 };
+    has(fields(), T.noGenome(2), '"2 genes in no genome · skipped"');
+    eq(steps.reasons(key).blocked, null, 'a gene tag each: Run on');
+    eq(gp.value(tg), 'file', 'ME49: the choice made earlier on this dataset stays (File…)');
+    gp.set(tg, `hosted:${S68}`);
+    const n0 = dataset.summary.history.length;
+    const before = toasts.items.length;
+    ok(await steps.run(key), 'ran: one job');
+    const ran = dataset.summary.history.slice(n0);
+    eq(ran.map((x) => [x.params.genes, x.params.on_conflict, x.params.provenance?.genome]), [['is_pf', 'replace', 'Pfalciparum3D7'], ['is_tg', 'replace', 'TgondiiME49']], 'two runs, in block order, each on its genes; the second replaces');
+    const t = toasts.items.slice(before).find((x) => x.text.startsWith('Attached'));
+    eq(t?.text, `Attached 3 columns to ${fmt(N)} genes`, 'one toast for the job: every ID same, no tail');
+    eq(t?.act ?? null, null, 'all same: no Show genes');
+    eq(gp.summaryRows.map((r) => r.label), ['3D7', 'ME49'], 'Gene IDs: two rows, in block order');
+    const h = fields();
+    has(h, '<th scope="row">3D7</th>', 'two rows: 3D7');
+    has(h, '<th scope="row">ME49</th>', 'two rows: ME49');
+    has(h, '<td class="sc-num zero">0</td>', 'a 0: plain, muted');
+    section('two genomes: gene tags, two runs, provenance, two rows');
+  }
+} finally {
+  srv.close();
+  setGeneInfoUrl('');
+}
+
+console.log(`test-gene-aliases-ui: ${n} checks passed`);
+process.exit(0);

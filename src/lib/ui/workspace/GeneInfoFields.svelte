@@ -1,102 +1,257 @@
-<!-- Attach gene info's fields (docs/contracts/gene-info.md §1; StepPanel renders them instead of the generic ones):
-     "Table", the Files picker with the "Gene info" tables first, then the other tables (an upload is a gene table), and
-     the link "From GFF/GTF…" (Make gene table; Save and attach picks the new table here); "ID column", each option with
-     its overlap ("gene_id · 18,204 matched"); "Match on" (Gene IDs, or a names column of the dataset: shown when it has
-     one); the match line ("18,204 of 20,113 genes matched", amber below half with "· check the ID column"; none matched:
-     Run's reason says so); "Columns", every column but the ID, a column the dataset has already tagged amber "exists";
-     "If a column exists" Replace | Keep both | Skip; "Preview", the first 5 matched rows with the chosen columns (a Description column fills the width left, 120-320 px,
-     cut, its text in a tooltip). The
-     table read and matched by Python (panel_state's `gene_info`, sclab_web.gene_info); strings: state/geneInfoStep.ts. -->
+<!-- Attach gene info's fields (specs gene-aliases.md §1-§3, §6, §11; docs/contracts/gene-info.md §1; StepPanel renders
+     them instead of the generic ones): "Genomes", one block per genome (title, "Aligned to", the "Gene info" select with
+     Hosted / In Files / File… / None and its lines; File…: Release, VEuPathDB's links, the dropped files with their
+     roles, the match line, the drop zone); "Match on"; "Columns" (every chosen source's columns, "exists" tags, "Also
+     adds gene_id_current, gene_id_status"); "More options" (If a column exists); "Gene IDs", the last runs' counts per
+     genome with links to the Genes table. State: state/geneInfoPanel.svelte.ts; strings: GI_TEXT (geneInfoStep.ts). -->
 <script lang="ts">
-  import type { PanelState, ParamSchema } from '../../backend';
-  import { descColumn, fileParamField } from '../../files';
+  import type { PanelState } from '../../backend';
+  import { descColumn, FILES_TEXT } from '../../files';
   import { isNumberText } from '../../nb';
+  import { datasets } from '../../state/datasets.svelte';
+  import { datasetsPage } from '../../state/datasetsPage.svelte';
+  import { files } from '../../state/files.svelte';
   import { geneInfoUi } from '../../state/geneInfo.svelte';
-  import { GI_TEXT as T, matchLine } from '../../state/geneInfoStep';
+  import { geneInfoPanel as gp, type Block, type DropFile } from '../../state/geneInfoPanel.svelte';
+  import { ID_STATUSES, type IdStatus } from '../../state/geneInfoRecords';
+  import { GI_TEXT as T } from '../../state/geneInfoStep';
+  import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
-  import FileField from '../files/FileField.svelte';
+  import { GENE_OFFER_TEXT } from '../../geneCatalog';
   import ParamField from './ParamField.svelte';
+  import TableDialog from './TableDialog.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import type { TableChoice } from '../../state/tablebrowser.svelte';
 
-  const GFF = /\.(gff3?|gtf)(\.gz)?$/i;
   let { key, panel, values, locked }: { key: string; panel: PanelState; values: Record<string, unknown>; locked: boolean } = $props();
 
-  const schema = $derived(steps.schema(key));
-  const param = (n: string): ParamSchema | undefined => schema?.params.find((p) => p.name === n);
-  const pathP = $derived(param('path'));
-  const ff = $derived(pathP ? fileParamField(pathP) : null);
-  const info = $derived(panel.gene_info ?? null);
-  const ok = $derived(!!info && !info.error && typeof info.total === 'number');
-  const ps = $derived(panel.params);
-  const line = $derived(ok ? matchLine(info?.matched, info?.total) : null);
-  const matchOpts = $derived(ps.key?.options ?? []);
-  const colOpts = $derived((ps.columns?.options ?? []).map(([l, v]) => [l, String(v)] as [string, string]));
-  const chosen = $derived(new Set(Array.isArray(ps.columns?.value) ? (ps.columns.value as unknown[]).map(String) : []));
-  const exists = $derived(new Set(info?.exists ?? []));
-  const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
-  const pv = $derived(info?.preview ?? null);
-  /** the preview's Description column (not the ID column): fills the width left, cut, its text in a tooltip */
-  const desc = $derived(pv ? ((i) => (i > 0 ? i : -1))(descColumn(pv.columns)) : -1);
+  $effect(() => gp.ensure());
 
-  /** a table chosen: the ID column and columns back to their defaults (a hosted table's citation is found by its
-   *  file's fingerprint, Citations) */
-  function pick(path: string) {
-    geneInfoUi.pickTable(path);
+  const schema = $derived(steps.schema(key));
+  const ps = $derived(panel.params);
+  const info = $derived(panel.gene_info ?? null);
+  const blocks = $derived(gp.blocks);
+  const heading = $derived(gp.heading);
+  const idx = $derived(gp.index);
+  const cols = $derived(gp.columns);
+  const exists = $derived(gp.exists);
+  const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
+  const matchOpts = $derived(ps.key?.options ?? []);
+  const rows = $derived(gp.summaryRows);
+  const kernel = $derived(runtime.backend.kind === 'kernel');
+  let over = $state<string | null>(null);
+  const inputs: Record<string, HTMLInputElement | undefined> = {};
+  const chooseBtns: Record<string, HTMLButtonElement | undefined> = {};
+
+  const fmt = (x: number) => x.toLocaleString('en-US');
+  const genes = (k: number) => `${fmt(k)} ${k === 1 ? 'gene' : 'genes'}`;
+
+  function pick(b: Block, files: FileList | null) {
+    if (files?.length) void gp.addFiles(b, [...files]);
   }
-  /** the picker takes tables here: a GFF / GTF goes through "From GFF/GTF…" (Make gene table) */
-  const takes = (name: string) => !GFF.test(name) && (ff?.takes(name) ?? true);
-  function toggle(c: string, on: boolean) {
-    steps.setValue(key, 'columns', colOpts.map(([, v]) => v).filter((v) => (v === c ? on : chosen.has(v))));
+  function onDrop(b: Block, e: DragEvent) {
+    e.preventDefault();
+    over = null;
+    if (!locked) pick(b, e.dataTransfer?.files ?? null);
   }
+  function remove(b: Block, f: DropFile) {
+    gp.removeFile(b, f.role);
+    chooseBtns[b.key]?.focus();
+  }
+  function fromGff(b: Block) {
+    geneInfoUi.openMake(null, true, (path) => {
+      const lf = files.list.find((x) => x.path === path);
+      if (lf) void gp.takeFile(b, lf);
+    });
+  }
+  function setInInfo() {
+    datasetsPage.openInfo(datasets.current);
+  }
+  /** a custom table: its ID column and Preview come from the step's panel (the table is the step's path) */
+  const isCustom = (f: DropFile | null) => !!f && f.format === 'table' && !/\.genes\.tsv(\.gz)?$/i.test(f.name);
+  /** Server files…: the Choose a table dialog, for the block it was opened from */
+  let browsing = $state<Block | null>(null);
+  function useSource(c: TableChoice) {
+    const b = browsing;
+    browsing = null;
+    if (b) void gp.addSource(b, c);
+  }
+  const statusWord = (s: IdStatus) => s;
 </script>
 
 <div class="gi">
-  {#if pathP && ff}
-    <div class="tbl">
-      {#key key}
-        <FileField
-          step={key}
-          param="path"
-          label={T.table}
-          kind={['gene_table', 'table']}
-          sections={[T.groupGeneInfo, T.groupTables]}
-          uploadKind="gene_table"
-          accept={ff.accept.split(',').filter((a) => !GFF.test(a)).join(',')}
-          {takes}
-          value={values.path}
-          {locked}
-          onchange={pick}
-        />
-      {/key}
-      <button type="button" class="link from" data-sc="link" data-gi="from-gff" disabled={locked} onclick={() => geneInfoUi.openMake(null, true)}>{T.fromGff}</button>
+  <div class="param">
+    <div class="gh">
+      <span class="lbl" id="p-{key}-gi-genomes">{T.genomes}</span>
+      {#if heading.text}<span class="from" title={heading.full}>{heading.text}</span>{/if}
     </div>
+    {#if idx.line}
+      <p class="idx" role="status" data-gi="index-line">
+        <span>{idx.line}</span>
+        <button type="button" class="link" data-sc="link" onclick={() => gp.retry()}>{T.retry}</button>
+      </p>
+    {/if}
+    <div class="blocks" role="group" aria-labelledby="p-{key}-gi-genomes">
+      {#each blocks as b (b.key)}
+        {@const v = gp.value(b)}
+        {@const d = gp.drop(b)}
+        {@const lines = gp.lines(b)}
+        {@const links = v === 'file' ? gp.links(b) : null}
+        {@const match = gp.matchLine(b)}
+        <section
+          class="blk"
+          class:over={over === b.key}
+          data-gi-block={b.key || 'all'}
+          aria-label={b.title}
+          ondragover={(e) => {
+            if (v === 'file' && !locked) {
+              e.preventDefault();
+              over = b.key;
+            }
+          }}
+          ondragleave={() => (over = over === b.key ? null : over)}
+          ondrop={(e) => (v === 'file' ? onDrop(b, e) : undefined)}
+        >
+          <div class="bt">
+            <span class="title">{b.title}</span>
+            {#if b.nGenes != null}<span class="muted num">{genes(b.nGenes)}</span>{/if}
+          </div>
+          {#if b.aligned !== null}
+            <div class="row">
+              <span class="rl">{T.alignedTo}</span>
+              {#if b.aligned}<span data-gi="aligned">{b.aligned}</span>{:else}<span class="muted">{T.notSet}</span> <button type="button" class="link" data-sc="link" onclick={setInInfo}>{T.setInInfo}</button>{/if}
+            </div>
+          {/if}
+          <div class="row">
+            <label class="rl" for="p-{key}-gi-src-{b.key}">{T.geneInfo}</label>
+            <select id="p-{key}-gi-src-{b.key}" class="field" data-sc="field" data-gi="source" disabled={locked || idx.st === 'loading'} value={idx.st === 'loading' ? '' : v} onchange={(e) => gp.set(b, e.currentTarget.value)}>
+              {#if idx.st === 'loading'}
+                <option value="">{GENE_OFFER_TEXT.loading}</option>
+              {:else}
+                {#each gp.options(b) as g, i (i)}
+                  {#if g.label}
+                    <optgroup label={g.label}>
+                      {#each g.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+                    </optgroup>
+                  {:else}
+                    {#each g.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+                  {/if}
+                {/each}
+              {/if}
+            </select>
+          </div>
+          {#each lines as l, i (i)}<p class="sub" class:warn={l.warn} data-gi="line">{l.text}</p>{/each}
+
+          {#if v === 'file'}
+            <div class="row">
+              <label class="rl" for="p-{key}-gi-rel-{b.key}">{T.release}</label>
+              <input id="p-{key}-gi-rel-{b.key}" class="field" data-sc="field" data-gi="release" list="p-{key}-gi-rels-{b.key}" disabled={locked} value={gp.releaseText(b)} oninput={(e) => gp.setRelease(b, e.currentTarget.value)} />
+              <datalist id="p-{key}-gi-rels-{b.key}">{#each gp.releaseChoices(b) as r (r)}<option value={r}></option>{/each}</datalist>
+            </div>
+            {#if links}
+              <div class="links" data-gi="links">
+                <p class="sub">{T.downloadFrom(links.site)}</p>
+                {#each links.files as f (f.url)}
+                  <a class="mono lk" href={f.url} target="_blank" rel="noopener" aria-label="{f.name}, {T.opens(new URL(f.url).host)}">{f.name} ↗</a>
+                {/each}
+                {#if links.downloads}<a class="lk" href={links.downloads} target="_blank" rel="noopener" aria-label="{T.siteDownloads(links.site)}, {T.opens(new URL(links.downloads).host)}">{T.siteDownloads(links.site)}</a>{/if}
+              </div>
+            {/if}
+            {#each [d.gene, d.aliases].filter((x): x is DropFile => !!x) as f (f.role)}
+              <div class="frow" data-gi="file" data-role={f.role}>
+                <span class="ok" aria-hidden="true">✓</span>
+                <span class="mono fname" title={f.name}>{f.name}</span>
+                <button type="button" class="x" data-sc="btn-icon" aria-label={T.remove(f.name)} disabled={locked} onclick={() => remove(b, f)}>×</button>
+                <span class="sub role">{f.role === 'gene_info' ? T.roleGene(f.n) : T.roleAliases(f.n)}</span>
+              </div>
+              {#if f.role === 'gene_info' && isCustom(f) && info && !info.error && values.path === f.path}
+                {@const idP = schema?.params.find((p) => p.name === 'id_column')}
+                {#if idP && ps.id_column}
+                  <ParamField step={key} p={idP} ps={{ ...ps.id_column, label: T.idColumn }} value={values.id_column} {locked} onchange={(x) => steps.setValue(key, 'id_column', x)} />
+                {/if}
+                {@const pv = info.preview}
+                {#if pv && pv.columns.length && pv.rows.length}
+                  {@const desc = ((i) => (i > 0 ? i : -1))(descColumn(pv.columns))}
+                  <div class="pvwrap">
+                    <table class="pv" class:fit={desc > 0} data-gi="preview">
+                      <thead><tr>{#each pv.columns as c, i (i)}<th scope="col" class:desc={i === desc}>{c}</th>{/each}</tr></thead>
+                      <tbody>
+                        {#each pv.rows as r, i (i)}
+                          <tr>{#each r as x, j (j)}{#if j === desc}<td class="desc" title={x || undefined}><span class="clip">{x ?? ''}</span></td>{:else}<td class:mono={j === 0} class:sc-num={j > 0 && isNumberText(x)}>{x ?? ''}</td>{/if}{/each}</tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+                {/if}
+              {/if}
+            {/each}
+            {#if d.gene && !d.aliases}<p class="sub" data-gi="no-aliases">{T.noAliases}</p>{/if}
+            {#if d.reading}<p class="sub" data-gi="reading">{d.reading}</p>{/if}
+            {#if match}<p class="sub" class:warn={match.warn} data-gi="match">{match.text}</p>{/if}
+            {#if d.error}
+              <p class="err" role="alert" data-gi="error">
+                <span>{d.error.text}</span>
+                {#if d.error.useFor}
+                  {@const to = blocks.find((x) => x.key === d.error?.useFor)}
+                  {#if to}<button type="button" class="link" data-sc="link" onclick={() => gp.useFor(b, to.key)}>{T.useFor(to.short)}</button>{/if}
+                {/if}
+              </p>
+            {/if}
+            <span class="sr" role="status">{d.status}</span>
+            <div class="zone" data-gi="zone">
+              <span class="muted">{T.dropHere}</span>
+              <span class="acts">
+                <button type="button" class="link" data-sc="link" bind:this={chooseBtns[b.key]} disabled={locked} onclick={() => inputs[b.key]?.click()}>{T.chooseFile}</button>
+                <span class="muted">·</span>
+                <button type="button" class="link" data-sc="link" data-gi="from-gff" disabled={locked} onclick={() => fromGff(b)}>{T.fromGff}</button>
+                {#if kernel}
+                  <span class="muted">·</span>
+                  <button type="button" class="link" data-sc="link" data-gi="server-files" disabled={locked} onclick={() => (browsing = b)}>{T.serverFiles}</button>
+                {/if}
+              </span>
+              <input type="file" multiple hidden bind:this={inputs[b.key]} onchange={(e) => {
+                pick(b, e.currentTarget.files);
+                e.currentTarget.value = '';
+              }} />
+            </div>
+            <p class="sub" data-gi="hint">{b.veupath ? T.hint : b.genome?.source_kind === 'user' ? T.hintCustom : T.hint}</p>
+          {/if}
+        </section>
+      {/each}
+      {#if gp.noGenome > 0}<section class="blk"><p class="sub" data-gi="no-genome">{T.noGenome(gp.noGenome)}</p></section>{/if}
+    </div>
+  </div>
+
+  {#if matchOpts.length > 1 && schema?.params.find((p) => p.name === 'key')}
+    {@const onP = schema.params.find((p) => p.name === 'key')!}
+    <ParamField step={key} p={onP} ps={{ ...ps.key, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(x) => steps.setValue(key, 'key', x)} />
   {/if}
 
-  {#if ok}
-    {@const idP = param('id_column')}
-    {@const onP = param('key')}
-    {#if idP && ps.id_column}
-      <ParamField step={key} p={idP} ps={{ ...ps.id_column, label: T.idColumn }} value={values.id_column} {locked} onchange={(v) => steps.setValue(key, 'id_column', v)} />
-    {/if}
-    {#if onP && ps.key && matchOpts.length > 1}
-      <ParamField step={key} p={onP} ps={{ ...ps.key, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(v) => steps.setValue(key, 'key', v)} />
-    {/if}
-    {#if line}<p class="match" class:warn={line.warn} data-gi="match">{line.text}</p>{/if}
-
+  {#if cols.length}
     <div class="param" role="group" aria-labelledby="p-{key}-gi-columns">
-      <span class="lbl" id="p-{key}-gi-columns">{T.columns}</span>
+      <div class="gh">
+        <span class="lbl" id="p-{key}-gi-columns">{T.columns}</span>
+        {#if cols.length >= 4}
+          <span class="allnone"><button type="button" class="link" data-sc="link" disabled={locked} onclick={() => gp.setAll(true)}>All</button> · <button type="button" class="link" data-sc="link" disabled={locked} onclick={() => gp.setAll(false)}>None</button></span>
+        {/if}
+      </div>
       <ul class="cols">
-        {#each colOpts as [l, c] (c)}
+        {#each cols as c (c)}
           <li>
             <label class="chk">
-              <input type="checkbox" name="p-{key}-columns-{c}" data-sc="check" checked={chosen.has(c)} disabled={locked} onchange={(e) => toggle(c, e.currentTarget.checked)} />
-              <span class="cn">{l}</span>
+              <input type="checkbox" name="p-{key}-columns-{c}" data-sc="check" checked={gp.ticked(c)} disabled={locked} onchange={(e) => gp.tick(c, e.currentTarget.checked)} />
+              <span class="cn">{c}</span>
               {#if exists.has(c)}<span class="exists" data-gi="exists">{T.exists}</span>{/if}
             </label>
           </li>
         {/each}
       </ul>
+      <p class="sub" data-gi="also">{T.alsoAdds}</p>
     </div>
+  {/if}
 
+  <details class="more">
+    <summary>{T.moreOptions}</summary>
     <div class="param">
       <span class="lbl" id="p-{key}-gi-if-exists">{T.ifExists}</span>
       <div class="seg" role="radiogroup" aria-labelledby="p-{key}-gi-if-exists" data-gi="if-exists">
@@ -105,30 +260,39 @@
         {/each}
       </div>
     </div>
+  </details>
 
-    {#if pv && pv.columns.length}
-      <div class="param">
-        <span class="lbl">{T.preview}</span>
-        {#if pv.rows.length}
-          <div class="pvwrap">
-            <table class="pv" class:fit={desc > 0} data-gi="preview">
-              <thead><tr>{#each pv.columns as c, i (i)}<th scope="col" class:desc={i === desc}>{c}</th>{/each}</tr></thead>
-              <tbody>
-                {#each pv.rows as r, i (i)}
-                  <tr
-                    >{#each r as x, j (j)}{#if j === desc}<td class="desc" title={x || undefined}><span class="clip">{x ?? ''}</span></td>{:else}<td class:mono={j === 0} class:sc-num={j > 0 && isNumberText(x)}>{x ?? ''}</td>{/if}{/each}</tr
-                  >
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {:else}
-          <p class="cap">{T.noRows}</p>
-        {/if}
-      </div>
-    {/if}
+  {#if rows.length}
+    <div class="param" data-gi="ids">
+      <span class="lbl" id="p-{key}-gi-ids">{T.idsHeading}</span>
+      <table class="ids" aria-labelledby="p-{key}-gi-ids">
+        <thead>
+          <tr><td></td>{#each T.statusHeads as h (h)}<th scope="col" class="sc-num" data-glossary={h}>{h}</th>{/each}</tr>
+        </thead>
+        <tbody>
+          {#each rows as r (r.key)}
+            <tr>
+              <th scope="row">{r.label}</th>
+              {#each ID_STATUSES as s (s)}
+                {@const k = r.counts[s]}
+                <td class="sc-num" class:zero={!k}>
+                  {#if s !== 'same' && k > 0}
+                    <button type="button" class="link num" data-sc="link" aria-label={T.countLink(k, statusWord(s), rows.length > 1 ? r.label : '')} onclick={() => gp.showStatus(s as Exclude<IdStatus, 'same'>, rows.length > 1 ? r.label : null)}>{fmt(k)}</button>
+                  {:else}{fmt(k)}{/if}
+                </td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      {#each rows.filter((r) => r.low) as r (r.key)}<p class="sub warn">{r.low}</p>{/each}
+    </div>
   {/if}
 </div>
+
+{#if browsing}
+  <TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} accept={() => true} title={FILES_TEXT.serverTitle} useLabel={FILES_TEXT.useFile} noneLabel={FILES_TEXT.noneOfKind} onuse={useSource} onclose={() => (browsing = null)} />
+{/if}
 
 <style>
   .gi {
@@ -136,31 +300,148 @@
     flex-direction: column;
     gap: var(--sc-s-3);
   }
-  .tbl {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-1);
-  }
-  .from {
-    align-self: flex-start;
-    font-size: var(--sc-fs-sm);
-  }
   .param {
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-1);
   }
+  .gh {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+    min-width: 0;
+  }
   .lbl {
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink-2);
   }
-  .match {
-    margin: calc(-1 * var(--sc-s-2)) 0 0;
+  .from {
+    color: var(--sc-muted);
     font-size: var(--sc-fs-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .idx {
+    margin: 0;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-warn-ink);
+    display: flex;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+  }
+  .blocks {
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-md);
+  }
+  .blk {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    padding: var(--sc-s-2) var(--sc-s-3);
+  }
+  .blk + .blk {
+    border-top: 1px solid var(--sc-line-soft);
+  }
+  .blk.over {
+    background: var(--sc-accent-soft);
+  }
+  .bt {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+  }
+  .title {
+    font-weight: var(--sc-fw-medium);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .rl {
     color: var(--sc-ink-2);
   }
-  .match.warn {
+  .muted,
+  .sub {
+    color: var(--sc-muted);
+  }
+  .sub {
+    margin: 0;
+    font-size: var(--sc-fs-sm);
+  }
+  .sub.warn {
     color: var(--sc-warn-ink);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .links {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .lk {
+    font-size: var(--sc-fs-sm);
+    overflow-wrap: anywhere;
+  }
+  .mono {
+    font-family: var(--sc-font-mono);
+  }
+  .frow {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--sc-s-1);
+  }
+  .frow .role {
+    grid-column: 2 / 4;
+  }
+  .ok {
+    color: var(--sc-ok-ink, var(--sc-accent));
+  }
+  .fname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--sc-fs-sm);
+  }
+  .x {
+    border: 0;
+    background: none;
+    cursor: pointer;
+    color: var(--sc-muted);
+  }
+  .err {
+    margin: 0;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-danger-ink, var(--sc-warn-ink));
+    display: flex;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+  }
+  .zone {
+    border: 1px dashed var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .acts {
+    display: flex;
+    gap: var(--sc-s-1);
+    flex-wrap: wrap;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .cols {
     list-style: none;
@@ -181,6 +462,9 @@
     font-size: var(--sc-fs-sm);
     overflow-wrap: anywhere;
   }
+  .allnone {
+    font-size: var(--sc-fs-sm);
+  }
   .exists {
     padding: 0 4px;
     border-radius: var(--sc-r-sm);
@@ -189,7 +473,14 @@
     background: var(--sc-warn-soft);
     border: 1px solid var(--sc-warn-line);
   }
-  /* as scType's Annotate by (StepPanel), three options */
+  .more summary {
+    cursor: pointer;
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+  }
+  .more[open] summary {
+    margin-bottom: var(--sc-s-1);
+  }
   .seg {
     display: grid;
     grid-template-columns: repeat(3, minmax(64px, auto));
@@ -227,6 +518,30 @@
     background: var(--sc-surface-sunk);
     color: var(--sc-muted);
   }
+  .ids {
+    border-collapse: collapse;
+    font-size: var(--sc-fs-sm);
+  }
+  .ids th,
+  .ids td {
+    padding: 2px var(--sc-s-2);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .ids th[scope='row'] {
+    text-align: left;
+    font-weight: var(--sc-fw-medium);
+  }
+  .ids thead th {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .ids td.zero {
+    color: var(--sc-muted);
+  }
+  .ids .link {
+    color: var(--sc-accent-ink, var(--sc-accent));
+  }
   .pvwrap {
     overflow-x: auto;
     border: 1px solid var(--sc-line);
@@ -254,8 +569,6 @@
   .pv tr:last-child td {
     border-bottom: 0;
   }
-  /* the Description column: the width the other columns leave (the table fills its box; the column's own width
-     120 px, so it never widens the table), its text one line of at most 320 px, cut with an ellipsis */
   .fit {
     width: 100%;
   }
@@ -270,13 +583,5 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .mono {
-    font-family: var(--sc-font-mono);
-  }
-  .cap {
-    margin: 0;
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-muted);
   }
 </style>

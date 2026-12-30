@@ -2598,6 +2598,17 @@ export interface Methods {
   'gene_table.preview': { params: GeneTableOptions; result: GeneTablePreview };
   /** The whole table as TSV text; `name`: "<source>_genes.tsv". */
   'gene_table.make': { params: GeneTableOptions; result: { text: string; n_rows: number; repeats: number; header: string[]; name: string } };
+  /** A dropped file's role read from its content (sclab_web.gene_info.sniff_file; specs gene-aliases.md §2): gene info
+   *  (a GFF / GTF, a gene table) or aliases (VEuPathDB's _GeneAliases.txt, a long alias table); `n` genes or old ids;
+   *  the file name's stem (source, release, genome; '' none); `error` "not gene info" or why it can't be read. */
+  'gene_info.sniff': { params: { path: string; name?: string | null }; result: GeneInfoSniff };
+  /** The open dataset's genes per component of the user's reference (none: one entry, component null), each with the
+   *  boolean var column holding exactly its genes (Attach gene info's `genes`; null: none); `none`: genes of no
+   *  component. Kept for gene_info.check. */
+  'gene_info.genomes': { params: { doc: unknown; reference: string | null; gene_tables?: Record<string, unknown> | null }; result: { components: { component: string | null; n_genes: number; mask_column: string | null }[]; none: number; error?: string } };
+  /** A genome block's match line: sclab's attach_gene_info dry run of gene info `path` with alias table `aliases` on the
+   *  genes of `component` (null: all): matched (same + renamed with gene info), total, status_counts (null without aliases). */
+  'gene_info.check': { params: { path: string; aliases?: string | null; component?: string | null; key?: string | null; id_column?: string | null }; result: { matched: number; total: number; status_counts: Record<'same' | 'renamed' | 'ambiguous' | 'unknown', number> | null; error: string | null } };
   // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
   /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
    *  "data/.sclab/files"); `bytes`: their total size. */
@@ -2800,6 +2811,17 @@ export interface KernelPutFailure {
   status: number | null;
   code: string | null;
   kind: 'expired' | 'network' | 'refused';
+}
+
+/** gene_info.sniff's answer. */
+export interface GeneInfoSniff {
+  role: 'gene_info' | 'aliases' | null;
+  format: 'gff' | 'table' | 'long' | 'veupathdb' | null;
+  n: number | null;
+  source: string;
+  release: string;
+  genome: string;
+  error: string | null;
 }
 
 export class BackendError extends Error {

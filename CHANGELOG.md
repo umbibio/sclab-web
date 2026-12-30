@@ -27,6 +27,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - All · None buttons and an "n of m" count on longer checkbox groups.
 - Integration's Genes offers periodic genes and other gene tags.
 - With a Jupyter kernel, the Open page has a This computer tab: a file from this computer is uploaded to the kernel, then size-checked.
+- Attach gene info: one block per genome of the dataset's reference (else the genome guessed from gene IDs, else All genes), each with its Gene info: a hosted release (the latest preselected), a table in Files, a file dropped in (a GFF, a gene table, VEuPathDB's _GeneAliases.txt) or None. Hosted tables download when you Run and are kept in Files.
+- Attach gene info with an alias table: gene IDs of an older release are resolved first; gene_id_current and gene_id_status are added, the toast counts renamed, ambiguous and unknown IDs (Show genes), and a Gene IDs block sums up the last run per genome.
+- VEuPathDB genomes: links to the release's GFF and _GeneAliases.txt (a site login is needed); a GFF alone works too.
 
 ### Changed
 - Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
@@ -41,6 +44,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.
+- Add gene info… opens the Attach gene info panel; the Add gene info dialog is gone.
 
 ### Fixed
 - With a Jupyter kernel, Load of a dataset stored in this browser now works: its stored copy is uploaded to the kernel ("Uploading to the kernel · …") and opens there with its History. A picked file uploads the same way; when this page no longer has it, the row offers Locate file…. A folder from this computer, which a kernel can't open, says so and offers Use Python in this browser.

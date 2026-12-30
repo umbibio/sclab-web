@@ -5980,14 +5980,16 @@ def gene_info_genomes(doc: dict | None = None, reference: str | None = None, gen
 
 
 @method("gene_info.check")
-def gene_info_check(path: str, aliases: str | None = None, component: str | None = None, key: str | None = None):
+def gene_info_check(path: str, aliases: str | None = None, component: str | None = None, key: str | None = None,
+                    id_column: str | None = None):
     """A genome block's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table, on
     the genes of ``component``."""
     from . import files
 
     if S.adata is None:
         return {"matched": 0, "total": 0, "status_counts": None, "error": "No dataset"}
-    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, component, key)
+    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, component, key,
+                           id_column)
 
 
 def _adapt_panel(step: str, state: dict) -> dict:

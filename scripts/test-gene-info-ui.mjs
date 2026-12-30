@@ -2,10 +2,10 @@
 // components as a server (SSR) build. The mock's var_names are locus-tag ids (setMockGeneLayout) with `symbol` and
 // `description` columns; synthetic tables with made-up values. Checks:
 //   - the step in the catalog next to Attach Metadata;
-//   - Table: the picker's "Gene info" section first, then "Other tables"; Upload… adds a gene table; "From GFF/GTF…";
+//   - the genome block's File… (no hosted index): a custom table chosen; "From GFF/GTF…";
 //   - ID column options with their overlap, Match on, the match line (amber below half), Columns all checked with the
 //     amber "exists" tag, If a column exists (Replace default), Preview (5 matched rows, chosen columns);
-//   - no match: Run blocked with "No genes matched · check the ID column"; an unreadable table's reason;
+//   - no match: "No genes matched · check the ID column"; an unreadable file: "Not gene info";
 //   - Run: Replace / Keep both ("_2") / Skip into var, unmatched genes empty, the toast, the gene names picked up from
 //     "None (use IDs)", the History row; the mock's replay writes the columns again.
 //
@@ -50,8 +50,8 @@ globalThis.document = {
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, steps, openPending, toasts, files, FileFieldState, geneLabels, geneInfoUi, GI_TEXT: T, GENE_INFO_STEP, matchLine, namesPickup, isGeneInfo, rowParams, setMockGeneLayout, MOCK_SUMMARY } = U;
-const { GeneInfoFields, FilePicker, StepPanel } = U;
+const { render, runtime, dataset, steps, openPending, toasts, files, geneLabels, geneInfoUi, geneInfoPanel, GI_TEXT: T, GENE_INFO_STEP, matchLine, namesPickup, isGeneInfo, rowParams, setMockGeneLayout, MOCK_SUMMARY } = U;
+const { GeneInfoFields, StepPanel } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -139,60 +139,51 @@ const fNone = await add('none.tsv', none, 'gene_table');
 const fBad = await add('bad.tsv.gz', 'not gzip', 'gene_table');
 await files.load();
 
-// ================================================================ Table: the picker's sections, upload, From GFF/GTF…
-{
-  const st = new FileFieldState(['gene_table', 'table'], () => {}, () => true);
-  st.sections = [T.groupGeneInfo, T.groupTables];
-  st.uploadKind = 'gene_table';
-  eq(st.groups.map((g) => [g.label, g.files.map((f) => f.name).sort()]), [['Gene info', ['bad.tsv.gz', 'genes.tsv', 'none.tsv']], ['Other tables', ['few.tsv']]], 'sections: "Gene info" first, then the other tables');
-  st.open = true;
-  const h = clean(render(FilePicker, { props: { st, id: 'p-gi' } }).body);
-  ok(h.indexOf('>Gene info</div>') >= 0 && h.indexOf('>Gene info</div>') < h.indexOf('>Other tables</div>'), 'the picker: "Gene info" heading above "Other tables"');
-  ok(h.indexOf('genes.tsv') < h.indexOf('>Other tables</div>') && h.indexOf('few.tsv') > h.indexOf('>Other tables</div>'), 'each file under its kind');
-  st.upload(Object.assign(new Blob(['a,b\n1,2']), { name: 'upload.csv' }));
-  eq(files.adding?.locked, 'gene_table', 'Upload…: added as a gene table (a .csv would be a table)');
-  files.adding = null;
-  const plain = new FileFieldState(['gene_table', 'table'], () => {}, () => true);
-  eq(plain.groups.length, 1, 'other fields: one list');
-  section('Table: sections, upload');
-}
-
+// ================================================================ the genome block: File… (no hosted index here)
+const gp = geneInfoPanel;
 const panel = () => steps.panels[key];
 const info = () => panel()?.gene_info;
 const fields = () => clean(render(GeneInfoFields, { props: { key, panel: panel(), values: steps.values[key] ?? {}, locked: false } }).body);
+const B = () => gp.blocks[0];
+/** a table of Files as the block's gene info (dropped or chosen): its role read, then the step panel on it */
 async function pickTable(f) {
-  geneInfoUi.pickTable(f.path, null);
+  await gp.takeFile(B(), f);
+  if (gp.drop(B()).error) return;
   await until(() => info()?.name === f.name || (panel()?.reason ?? '').includes(f.name), `panel for ${f.name}`);
   await until(() => !steps.refreshing[key], 'panel settled');
 }
 
 steps.pick(key);
 await until(() => panel(), 'panel');
+gp.ensure();
+await until(() => gp.index.st === 'none' && gp.comps && B()?.key === 'builtin:ME49', 'blocks: the guessed genome');
 {
+  eq(gp.value(B()), 'file', 'no hosted index: File…');
   const h = fields();
-  has(h, '>Table</label>', 'the Table field');
-  has(h, `>${T.fromGff}</button>`, 'the link "From GFF/GTF…"');
+  hasnt(h, '>Table</label>', 'no Table field (specs gene-aliases.md §10 Removed)');
+  has(h, `>${T.fromGff}</button>`, 'the zone\'s "From GFF/GTF…"');
   hasnt(h, 'class="lbl">ID column', 'no table: no ID column yet');
-  eq(steps.reasons(key).blocked, 'Choose a table file', 'no table: Run waits');
+  eq(steps.reasons(key).blocked, T.addFile(B().short), 'no file: Run waits');
   geneInfoUi.openMake(null, true);
-  eq(geneInfoUi.make, { source: null, fromAttach: true }, '"From GFF/GTF…" opens Make gene table for this step');
+  eq([geneInfoUi.make?.source, geneInfoUi.make?.fromAttach], [null, true], '"From GFF/GTF…" opens Make gene table for this step');
   geneInfoUi.closeMake();
 }
 
-// ================================================================ a table: ID column, match, columns, preview
+// ================================================================ a custom table: ID column, match, columns, preview
 await pickTable(fBig);
 {
   const p = panel();
   eq(p.params.id_column.value, 'ID', 'ID column: the most overlap');
   eq(p.params.id_column.options[0][0], `ID · ${fmt(M)} matched`, 'each option with its overlap');
   ok(p.params.id_column.options.some(([l]) => l === 'Name · 0 matched'), 'other columns: their overlap too');
+  await until(() => gp.drop(B()).match, 'match line');
   const h = fields();
-  has(h, 'class="lbl">ID column', 'ID column');
+  has(h, 'class="lbl">ID column', 'ID column under the file row');
   has(h, `ID · ${fmt(M)} matched</option>`, 'ID column option text');
   has(h, 'class="lbl">Match on', 'Match on: the dataset has a names column');
   has(h, '>Gene IDs</option>', 'Match on: Gene IDs');
   eq(p.params.key.value, null, 'Match on: Gene IDs by default');
-  has(h, `<p class="match" data-gi="match">${fmt(M)} of ${fmt(N)} genes matched</p>`, 'the match line');
+  has(h, `data-gi="match">${fmt(M)} of ${fmt(N)} genes matched</p>`, 'the match line');
   for (const c of ['Name', 'product', 'symbol']) has(h, `name="p-${key}-columns-${c}" data-sc="check" checked`, `Columns: ${c} checked`);
   hasnt(h, `columns-ID"`, 'Columns: not the ID');
   eq((h.match(/data-gi="exists"/g) ?? []).length, 1, 'one "exists" tag');
@@ -205,19 +196,12 @@ await pickTable(fBig);
   eq((h.match(/<tr><td class="mono">/g) ?? []).length, 5, 'Preview: 5 matched rows');
   has(h, `<td class="mono">${idOf(0)}</td><td>gn0</td>`, 'Preview: a matched row (names sans, IDs mono)');
   ok(/<table class="pv fit" data-gi="preview">/.test(h), 'Preview: a Description column: the table fills the panel');
-  const d0 = /<td class="desc"( title="([^"]*)")?><span class="clip">([^<]*)<\/span><\/td>/.exec(h);
-  ok(d0, 'Preview: the Description cell, cut in a span');
-  eq(d0 && d0[1] ? d0[2] : d0?.[3], d0?.[3], 'Preview: the full text in its tooltip (none when blank)');
   eq(steps.reasons(key).blocked, null, 'Run enabled');
 
-  // unchecking a column: the preview follows
-  steps.setValue(key, 'columns', ['Name', 'product']);
-  await until(() => info()?.preview?.columns.length === 3, 'columns changed');
-  const h2 = fields();
-  has(h2, `name="p-${key}-columns-symbol" data-sc="check"/>`, "symbol unchecked");
-  hasnt(h2, '<th scope="col">symbol</th>', 'Preview: only the chosen columns');
-  steps.unsetValue(key, 'columns');
-  await until(() => info()?.preview?.columns.length === 4, 'columns back to all');
+  // unticking a column: the step runs without it
+  gp.tick('symbol', false);
+  has(fields(), `name="p-${key}-columns-symbol" data-sc="check"/>`, 'symbol unchecked');
+  gp.tick('symbol', true);
   section('ID column, Match on, match line, Columns, If a column exists, Preview');
 }
 
@@ -226,6 +210,7 @@ await pickTable(fBig);
   const h = clean(render(StepPanel, { props: {} }).body);
   has(h, 'data-gi="match"', 'StepPanel renders the gene info fields');
   hasnt(h, '>Source<', 'no generic field for the Data param');
+  has(h, `data-gi="estimate"><span>${T.under5}</span>`, 'nothing to download: "Under 5 s"');
   section('StepPanel');
 }
 
@@ -279,17 +264,16 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
 {
   await pickTable(fFew);
   eq(panel().params.id_column.value, 'locus', 'another table: its best ID column');
-  has(fields(), `<p class="match warn" data-gi="match">1,000 of ${fmt(N)} genes matched · check the ID column</p>`, 'below half: amber');
+  await until(() => gp.drop(B()).match?.matched === 1000, 'match line of few.tsv');
+  has(fields(), `<p class="sub warn" data-gi="match">1,000 of ${fmt(N)} genes matched${T.checkGenome}</p>`, 'below half: amber');
 
   await pickTable(fNone);
+  await until(() => gp.drop(B()).error, 'no match');
+  eq(gp.drop(B()).error.text, T.noMatch, 'zero: "No genes matched · check the ID column"');
   hasnt(fields(), 'data-gi="match"', 'zero: no match line');
-  eq(steps.reasons(key).blocked, T.noMatch, 'zero: Run blocked, "No genes matched · check the ID column"');
-  const sp = clean(render(StepPanel, { props: {} }).body);
-  has(sp, T.noMatch, 'zero: the reason by Run');
 
-  await pickTable(fBad);
-  eq(steps.reasons(key).blocked, "Can't read bad.tsv.gz · gzip is not read by the mock", 'unreadable: "Can\'t read <name> · <detail>"');
-  hasnt(fields(), 'class="lbl">ID column', 'unreadable: no ID column');
+  await gp.takeFile(B(), fBad);
+  eq(gp.drop(B()).error?.text, T.notGeneInfo, 'unreadable: "Not gene info · …"');
   section('amber, no match, unreadable');
 }
 

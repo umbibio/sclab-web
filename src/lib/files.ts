@@ -125,6 +125,9 @@ export interface LibraryFile {
 export interface FileMeta {
   source?: { name: string; sha256: string | null; feature: string; id_from: string; columns: string[]; location: boolean };
   hosted?: { id: string; name: string; source: string; release: string; genome: string; organism: string; license: string; citation: string; url: string };
+  /** a gene info file of Attach gene info (specs gene-aliases.md §2): its role, the registry genome it was dropped on
+   *  or downloaded for, its release ("PlasmoDB 72", '' none) and hosted stem ('' none) */
+  gene_info?: { role: 'gene_info' | 'aliases'; genome: string; release: string; stem: string };
   /** the Files page's Notes ("What this file is for"); absent: none */
   notes?: string;
 }

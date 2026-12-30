@@ -144,3 +144,14 @@ def test_genomes_masks(opened):
              aliases=str(opened / "ToyDB-72_Xspecies1_GeneAliases.txt"), component="genome:X")
     assert c["total"] == 6 and c["status_counts"] == {"same": 3, "renamed": 1, "ambiguous": 1, "unknown": 1}
     assert call("gene_info.genomes", doc=d, reference=None)["components"] == [{"component": None, "n_genes": len(GENES), "mask_column": None}]
+
+
+def test_custom_table(opened):
+    """A table of other columns is gene info too (its ID column picked in the panel); the dry run takes it."""
+    (opened / "mine.tsv").write_text("locus\tnote\n" + "".join(f"{g}\tn{i}\n" for i, g in enumerate(X_GENES[:3])))
+    s = call("gene_info.sniff", path=str(opened / "mine.tsv"))
+    assert (s["role"], s["format"], s["n"]) == ("gene_info", "table", 3)
+    c = call("gene_info.check", path=str(opened / "mine.tsv"), id_column="locus")
+    assert (c["matched"], c["total"], c["error"]) == (3, len(GENES), None)
+    (opened / "one.tsv").write_text("locus\n")
+    assert call("gene_info.sniff", path=str(opened / "one.tsv"))["error"] == "not gene info"

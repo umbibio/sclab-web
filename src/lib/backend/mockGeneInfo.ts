@@ -220,7 +220,11 @@ export const NO_COLUMNS = 'Choose columns to attach';
 
 /** A table's text as the mock reads it: header and rows (.csv by commas, .tsv/.txt by tabs). */
 export function readGeneTable(path: string, text: string): { columns: string[]; rows: string[][] } {
-  if (!/\.(csv|tsv|txt)$/i.test(path)) throw new Error(/\.gz$/i.test(path) ? 'gzip is not read by the mock' : 'use a .csv, .tsv, .txt or .xlsx file');
+  // a library file's text is read gunzipped (mock libTables); a plain upload's gzip is not
+  const gz = /\.gz$/i.test(path);
+  if (gz && /^\x1f\ufffd/.test(text)) throw new Error('gzip is not read by the mock');
+  path = path.replace(/\.gz$/i, '');
+  if (!/\.(csv|tsv|txt)$/i.test(path)) throw new Error(gz ? 'gzip is not read by the mock' : 'use a .csv, .tsv, .txt or .xlsx file');
   const sep = /\.csv$/i.test(path) ? ',' : '\t';
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
   if (!lines.length) throw new Error('No columns to parse from file');

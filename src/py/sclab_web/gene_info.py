@@ -727,10 +727,19 @@ def sniff_file(path: str, name: str | None = None) -> dict:
             return {**out, "role": "gene_info", "format": "gff", "n": int(len(df))}
         from sclab.genomes import read_gene_table
 
-        t = read_gene_table(path)
-        if "gene_id" not in t.columns:
-            raise ValueError("no gene id column")
-        return {**out, "role": "gene_info", "format": "table", "n": int(t["gene_id"].nunique())}
+        try:
+            t = read_gene_table(path)
+        except (ValueError, KeyError):
+            t = None
+        if t is not None and "gene_id" in t.columns:
+            return {**out, "role": "gene_info", "format": "table", "n": int(t["gene_id"].nunique())}
+        # any other table (its ID column is picked in the panel, as before): a header, two columns, a row
+        from sclab.io import read_table
+
+        t = read_table(path)
+        if t.shape[1] < 2 or not len(t):
+            raise ValueError("not a gene table")
+        return {**out, "role": "gene_info", "format": "table", "n": int(len(t))}
     except (OSError, UnicodeError) as e:
         return {**out, "error": _error_text(e)}
     except (ValueError, KeyError, ImportError):
@@ -791,14 +800,19 @@ def check(adata, path: str, aliases: str | None = None, component: str | None = 
         if is_table(path):
             from sclab.genomes import read_gene_table
 
-            table = read_gene_table(path).rename(columns={"gene_name": "symbol"})
-            if "gene_id" in table.columns:
+            try:
+                table = read_gene_table(path).rename(columns={"gene_name": "symbol"})
+            except (ValueError, KeyError):  # a table of other columns: as the step reads it
+                from sclab.io import read_table
+
+                table = read_table(path)
+            if id_column is None and "gene_id" in table.columns:
                 table = table.set_index("gene_id")
         else:
             table = _read(path, None, "gene", location=False)
         ali = read_aliases(aliases) if aliases else None
-        s = attach_gene_info(adata, table, key=key, columns=[], on_conflict="replace", inplace=False, aliases=ali,
-                             genes=_mask(adata, component))
+        s = attach_gene_info(adata, table, key=key, id_column=id_column or None, columns=[], on_conflict="replace",
+                             inplace=False, aliases=ali, genes=_mask(adata, component))
     except (OSError, ImportError, ValueError, KeyError) as e:
         return {"matched": 0, "total": 0, "status_counts": None, "error": _error_text(e)}
     return {"matched": int(s["matched"]), "total": int(s["total"]), "status_counts": s.get("status_counts"), "error": None}

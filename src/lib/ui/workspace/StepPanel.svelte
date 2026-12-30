@@ -65,6 +65,7 @@
   import { EN_STEP, GS_STEP, enrichUi } from '../../state/geneSetSteps.svelte';
   import { EN_TEXT, estimateLine } from '../../geneSetSteps';
   import { GENE_INFO_STEP } from '../../state/geneInfoStep';
+  import { geneInfoPanel } from '../../state/geneInfoPanel.svelte';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
   import StepStrip from './StepStrip.svelte';
@@ -297,6 +298,8 @@
   );
   /** Periodic genes: its own fields, and "Under 5 s" above Run */
   const periodicStep = $derived(schema?.name === PERIODIC_STEP);
+  /** Attach gene info: "Downloads 2.5 MB" (hosted tables not in Files), else "Under 5 s" */
+  const giStep = $derived(schema?.name === GENE_INFO_STEP);
   /** PCA's Genes mask and Integration's Genes read as the Genes choice ("All genes · 18,204", "Periodic genes · 412"; a
    *  tag with no genes off); Integration's also in its order */
   /** the steps that read the neighbors graph: their line says which PCs it was built on */
@@ -310,7 +313,7 @@
     return { ...ps, options };
   }
   const maskOff = $derived<Record<string, string>>(Object.fromEntries((maskChoice ?? []).filter((o) => o.disabled && o.value !== null).map((o) => [o.value as string, ''])));
-  const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep && !periodicStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
+  const slow = $derived(est?.seconds != null && flavorSlow == null && !enStep && !periodicStep && !giStep ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
   /** "Use harmony": switches the flavor, other values stay. */
   const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
   /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
@@ -642,6 +645,9 @@
           {/if}
           {#if periodicStep && !mine && !panel.reason}
             <p class="size enest" role="status"><span>{EN_TEXT.under5}</span></p>
+          {/if}
+          {#if giStep && !mine && !reasons.blocked}
+            <p class="size enest" role="status" data-gi="estimate"><span>{geneInfoPanel.estimateText}</span></p>
           {/if}
           <div class="runrow">
             {#if mine && !(job.action in PREVIEWS)}
