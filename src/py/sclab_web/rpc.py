@@ -5958,6 +5958,38 @@ def gene_table_make(path: str, feature: str, id_from: str, columns: list | None 
         raise ValueError(_table_error(e, path)) from None
 
 
+@method("gene_info.sniff")
+def gene_info_sniff(path: str, name: str | None = None):
+    """A dropped file's role read from its content (gene_info.sniff_file): gene info (a GFF / GTF or a gene table) or
+    aliases (VEuPathDB's _GeneAliases.txt, a long alias table), its count and the file name's stem."""
+    from . import files
+
+    return gene_info.sniff_file(files.localize(path), name)
+
+
+@method("gene_info.genomes")
+def gene_info_genomes(doc: dict | None = None, reference: str | None = None, gene_tables: dict | None = None):
+    """The open dataset's genes per component of the user's reference, each with the boolean var column holding exactly
+    its genes (Attach gene info's ``genes``; gene_info.assign); kept for gene_info.check."""
+    if S.adata is None:
+        return {"components": [], "none": 0}
+    try:
+        return gene_info.assign(S.adata, doc, reference, gene_tables)
+    except ValueError as e:
+        return {"components": [], "none": 0, "error": str(e).split("\n")[0]}
+
+
+@method("gene_info.check")
+def gene_info_check(path: str, aliases: str | None = None, component: str | None = None, key: str | None = None):
+    """A genome block's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table, on
+    the genes of ``component``."""
+    from . import files
+
+    if S.adata is None:
+        return {"matched": 0, "total": 0, "status_counts": None, "error": "No dataset"}
+    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, component, key)
+
+
 def _adapt_panel(step: str, state: dict) -> dict:
     """App wording and options for the panels of Gene Expression and Attach Metadata; Preprocess's batch count."""
     p = state.get("params") or {}

@@ -627,3 +627,178 @@ def _ref(key: str, src: dict, i: int, e: dict) -> dict:
             "used_by": [{"index": i, "parent": None, "step": e.get("step"), "slot": e.get("slot"),
                          "slot_label": e.get("slot_label"), "option": None}],
             "legacy": False}
+
+
+# ---------------------------------------------------------------- gene aliases and genomes (sclab 0.5.0.dev113)
+# specs gene-aliases.md §1, §2: the panel's blocks, one per genome of the dataset's reference. A dropped file's role is
+# read from its content (:func:`sniff_file`: a GFF / GTF or a gene table is gene info; VEuPathDB's _GeneAliases.txt or a
+# long alias table is aliases); the match line is a dry run of sclab's attach_gene_info with the alias table, limited to
+# the genome's genes (:func:`check`). sclab's step limits a run to a genome by a boolean var column (``genes``):
+# :func:`assign` finds, per component, a boolean var column holding exactly its genes (none: ``mask_column`` None).
+
+_ASSIGN: dict = {}  # {"key", "series" (the component per gene, assign_components), "masks" {component: column}}
+_ALIASES: dict = {}  # the last alias table read: {"key": file version, "table"}
+_SNIFF_BYTES = 64 * 1024
+
+
+def _head(path: str) -> str:
+    with open(path, "rb") as f:
+        raw = f.read(_SNIFF_BYTES)
+    if raw[:2] == b"\x1f\x8b":
+        with gzip.open(path, "rb") as f:
+            raw = f.read(_SNIFF_BYTES)
+    return raw.decode("utf-8", errors="replace").removeprefix("\ufeff")
+
+
+def _is_annotation_head(head: str) -> bool:
+    for line in head.splitlines():
+        if line.startswith("##gff-version"):
+            return True
+        if not line or line[:1] == "#":
+            continue
+        cols = line.split("\t")
+        return len(cols) >= 9 and ("=" in cols[8] or '"' in cols[8])
+    return False
+
+
+def _alias_format(name: str, head: str) -> str | None:
+    """"long" (a header with ``alias`` and ``gene_id``), "veupathdb" (``*_GeneAliases.txt``: no header, tab-separated
+    ids), or None (not an alias table)."""
+    first = next((ln for ln in head.splitlines() if ln.strip()), "")
+    cols = first.rstrip("\r").split("\t")
+    if {"alias", "gene_id"} <= set(cols):
+        return "long"
+    if re.search(r"_GeneAliases\.txt(\.gz)?$", name, re.IGNORECASE):
+        return "veupathdb"
+    return None
+
+
+def _stem(name: str) -> dict:
+    try:
+        from sclab.genomes import _stem_parts
+
+        return _stem_parts(name) or {}
+    except ImportError:  # sclab before dev113
+        return {}
+
+
+def read_aliases(path: str):
+    """sclab's read_gene_aliases, kept for the same file version."""
+    from sclab.genomes import read_gene_aliases
+
+    key = _version(path)
+    if _ALIASES.get("key") != key:
+        _ALIASES.clear()
+        _ALIASES.update(key=key, table=read_gene_aliases(path))
+    return _ALIASES["table"]
+
+
+def sniff_file(path: str, name: str | None = None) -> dict:
+    """A dropped file's role, read from its content: ``{"role": "gene_info" | "aliases" | None, "format" ("gff",
+    "table", "long", "veupathdb"), "n" (genes; for aliases the old ids: kind ``old_id``, else every alias), "source",
+    "release", "genome" (the file name's stem, "" if none), "error"}``. A GFF / GTF is read with sclab's
+    read_gene_annotation (gene features); a table needs an id column (read_gene_table)."""
+    name = name or os.path.basename(path)
+    stem = _stem(name)
+    out = {"role": None, "format": None, "n": None, "source": stem.get("source", ""), "release": stem.get("release", ""),
+           "genome": stem.get("genome", ""), "error": None}
+    try:
+        head = _head(path)
+        fmt = _alias_format(name, head)
+        if fmt:
+            t = read_aliases(path)
+            kinds = t["kind"].astype(object)
+            old = t.loc[kinds == "old_id", "alias"]
+            n = int((old if len(old) else t["alias"]).nunique())
+            if not n:
+                raise ValueError("no aliases")
+            if not out["genome"]:
+                g = t["genome"].dropna()
+                out["genome"] = str(g.iloc[0]) if len(g) else ""
+            if not out["release"]:
+                r = t["source_release"].dropna()
+                out["release"] = str(r.iloc[0]) if len(r) else ""
+            if not out["source"]:
+                s = t["source"].dropna()
+                out["source"] = str(s.iloc[0]) if len(s) else ""
+            return {**out, "role": "aliases", "format": fmt, "n": n}
+        if _is_annotation_head(head) or GFF.search(name):
+            df = _read(path, None, "gene", location=False)
+            return {**out, "role": "gene_info", "format": "gff", "n": int(len(df))}
+        from sclab.genomes import read_gene_table
+
+        t = read_gene_table(path)
+        if "gene_id" not in t.columns:
+            raise ValueError("no gene id column")
+        return {**out, "role": "gene_info", "format": "table", "n": int(t["gene_id"].nunique())}
+    except (OSError, UnicodeError) as e:
+        return {**out, "error": _error_text(e)}
+    except (ValueError, KeyError, ImportError):
+        return {**out, "error": "not gene info"}
+
+
+def _data_names(adata, key: str | None):
+    import pandas as pd
+
+    return pd.Index((adata.var_names if key is None else adata.var[key]).astype(str))
+
+
+def assign(adata, doc, reference: str | None, gene_tables: dict | None = None) -> dict:
+    """The component of each gene for the user's reference (sclab's assign_components; kept for :func:`check`) and,
+    per component, a boolean var column that holds exactly its genes (the step's ``genes``; None when there is none):
+    ``{"components": [{"component", "n_genes", "mask_column"}], "none": genes of no component}``. Without a reference:
+    one entry, component None, every gene."""
+    import numpy as np
+    import pandas as pd
+
+    n = int(adata.n_vars)
+    if not reference:
+        _ASSIGN.clear()
+        return {"components": [{"component": None, "n_genes": n, "mask_column": None}], "none": 0}
+    from . import genomes as gw
+
+    reg = gw.registry(doc if isinstance(doc, dict) else {})
+    s = gw._g().assign_components(adata.var_names, reference, reg, gene_tables=gene_tables or None)
+    bools = [c for c in adata.var.columns if pd.api.types.is_bool_dtype(adata.var[c])]
+    out = []
+    masks = {}
+    for comp in s.cat.categories:
+        m = (s == comp).to_numpy()
+        col = next((c for c in bools if np.array_equal(adata.var[c].to_numpy(dtype=bool), m)), None)
+        masks[str(comp)] = col
+        out.append({"component": str(comp), "n_genes": int(m.sum()), "mask_column": col})
+    _ASSIGN.clear()
+    _ASSIGN.update(key=(_data_key(adata), reference), series=s, masks=masks)
+    return {"components": out, "none": int(s.isna().sum())}
+
+
+def _mask(adata, component: str | None):
+    """The genes of ``component`` (the last :func:`assign`), None for all."""
+    if component is None or _ASSIGN.get("series") is None or _ASSIGN["key"][0] != _data_key(adata):
+        return None
+    return (_ASSIGN["series"] == component).to_numpy()
+
+
+def check(adata, path: str, aliases: str | None = None, component: str | None = None, key: str | None = None,
+          id_column: str | None = None) -> dict:
+    """The match line of a genome block: a dry run of sclab's attach_gene_info (``inplace=False``) of gene info
+    ``path`` with the alias table ``aliases`` on the genes of ``component``: ``{"matched" (same + renamed with gene
+    info), "total" (the genome's genes), "status_counts" (None without aliases), "error"}``."""
+    from sclab.tools.annotate import attach_gene_info
+
+    key = _key(adata, key)
+    try:
+        if is_table(path):
+            from sclab.genomes import read_gene_table
+
+            table = read_gene_table(path).rename(columns={"gene_name": "symbol"})
+            if "gene_id" in table.columns:
+                table = table.set_index("gene_id")
+        else:
+            table = _read(path, None, "gene", location=False)
+        ali = read_aliases(aliases) if aliases else None
+        s = attach_gene_info(adata, table, key=key, columns=[], on_conflict="replace", inplace=False, aliases=ali,
+                             genes=_mask(adata, component))
+    except (OSError, ImportError, ValueError, KeyError) as e:
+        return {"matched": 0, "total": 0, "status_counts": None, "error": _error_text(e)}
+    return {"matched": int(s["matched"]), "total": int(s["total"]), "status_counts": s.get("status_counts"), "error": None}
