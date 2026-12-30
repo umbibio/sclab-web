@@ -15,6 +15,7 @@
   import { fmtCount } from '../../nb';
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
   import { saveBytes, saveText } from '../../download';
+  import { plotDrawn } from '../../plot/firstDraw';
   import { readTheme } from '../../plot/colormaps';
   import { fmtAxis, inv } from '../../plot/scale';
   import { droppedNote } from '../../plot/scaleText';
@@ -264,6 +265,10 @@
   );
   const showLoading = $derived(!blocked && !miss && !over && (loading || (!ok && !error)));
   const chartOn = $derived(!blocked && !!ok && !loading);
+  // a message in place of the chart: no chart will draw
+  $effect(() => {
+    if (blocked || miss || over || error) plotDrawn.fail();
+  });
 
   // ---------------------------------------------------------------- caption
   const nCells = $derived(ok ? ok.n : onSel ? selN : (s?.n_obs ?? 0));
@@ -358,6 +363,7 @@
     if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, o, h);
     else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, o, tab.x, h);
     drawn = { m, G, Ys };
+    plotDrawn.mark();
   });
 
   $effect(() => {

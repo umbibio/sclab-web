@@ -9,6 +9,7 @@
 import type { PlotTheme } from './colormaps';
 import { SIZE_FACTORS, slotColors, type Encoded } from './encode';
 import { drawLabels, LABEL_BOX_H, labelFont, type Placed } from './catLabels';
+import { plotDrawn } from './firstDraw';
 import {
   type CameraState,
   FAR,
@@ -683,6 +684,8 @@ export class Scatter3D {
     }
     this.drawGL();
     this.drawOverlay();
+    // points on screen (a frame before the data is none)
+    if (this.n) plotDrawn.mark();
     if (!this.emitted || !sameCamera(this.emitted, this.cam, 1e-6)) {
       this.emitted = this.getCamera();
       this.opts.oncamera?.(this.emitted, this.framed);

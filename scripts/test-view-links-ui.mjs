@@ -119,9 +119,9 @@ await runtime.boot();
 
   // a newer version, an unreadable link, another fragment
   const before = toasts.msgs.length;
-  setHash('#v=2&view=e30');
+  setHash('#v=3&view=e30');
   viewLinks.read();
-  eq([last().kind, lastText(), viewLinks.pending, replaced.length], ['warning', 'This link needs a newer sclab-web · reload to update', null, 2], 'v=2: newer version, address cleaned');
+  eq([last().kind, lastText(), viewLinks.pending, replaced.length], ['warning', 'This link needs a newer sclab-web · reload to update', null, 2], 'v=3: newer version, address cleaned');
   setHash('#v=1&view=%%%');
   viewLinks.read();
   eq([last().kind, lastText(), viewLinks.pending, replaced.length], ['error', "Can't read this link", null, 3], 'unreadable: its toast, address cleaned');

@@ -12,6 +12,7 @@
 //   8. resume with steps since the last save: the banner, Discard with Undo, Replay;
 //   9. a second tab: view only, the banner, the other tab closes, Open a copy;
 //  10. delete with and without copies, Undo; ?session= not found; Copy link drops session; Troubleshoot keeps sessions.
+//  17. a saved plot tab stays one tab through Replay and Discard (the held UI applied again replaces its first tabs).
 //
 //   node scripts/test-sessions.mjs
 import { mkdtempSync } from 'node:fs';
@@ -1086,6 +1087,80 @@ let firstId = '';
   ui.section = 'analyze';
   await closeAll();
   section('16. filter cards not kept; "Unsaved changes" not beside "Session saved"');
+}
+
+// ================================================================ 17. a saved plot tab stays one tab through Replay (and Discard)
+{
+  const closeAll = async () => {
+    if (datasets.current) {
+      await datasets.doUnload([datasets.current.id]);
+      await until(() => idle(), 'unloaded');
+    }
+    datasets.toStartPage();
+    sessions.watch();
+    await until(() => !sessions.active && !sessions.held, 'closed');
+  };
+  sessions.saveError = null;
+  await closeAll();
+  ui.screen = 'picker';
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/tabs.h5ad' });
+  await U.openPending(null);
+  await until(() => idle() && datasets.current?.name === 'tabs', 'opened');
+  sessions.watch();
+  await until(() => sessions.active && datasets.current.entry && records.get(datasets.current.entry), 'its session and entry');
+  await records.idle();
+  const entry = datasets.current.entry;
+  const sid = sessions.active.id;
+  sessions.tick();
+  await until(() => !sessions.writing && records.get(entry).copy, 'its first copy');
+  // a Gene plot tab, saved; then Preprocess-like steps since the last save
+  plots.openGenes({ gene: 'CD3E', x: 'leiden' });
+  await sessions.saveRecord();
+  const savedTabs = async () => (await sessions.store.get(sid)).record.ui[entry]?.tabs ?? [];
+  eq((await savedTabs()).length, 1, 'one tab saved');
+  const genesTabs = () => plots.tabs.filter((t) => t.kind === 'genes').length;
+  const resumeWithSteps = async () => {
+    await closeAll();
+    records.update(entry, { pendingSteps: { steps: [{ step: 'Neighbors', params: {}, status: 'success' }], sclab: '0.0.1' } });
+    await sessions.resume(sid);
+    await until(() => idle() && !sessions.resuming && datasets.current?.entry === entry && sessions.offer, 'resumed, its steps offered');
+    eq(genesTabs(), 1, 'resumed: the one tab');
+  };
+  for (const round of [1, 2]) {
+    await resumeWithSteps();
+    await sessions.replay();
+    await until(() => idle() && !sessions.replaying, 'replayed');
+    eq([sessions.offer, genesTabs()], [null, 1], `Replay ${round}: still one tab`);
+    await sessions.saveRecord();
+    eq((await savedTabs()).length, 1, `Replay ${round}: one tab saved`);
+  }
+  await resumeWithSteps();
+  sessions.discard();
+  await until(() => idle(), 'discarded');
+  eq([sessions.offer, genesTabs()], [null, 1], 'Discard: still one tab');
+  await sessions.saveRecord();
+  eq((await savedTabs()).length, 1, 'Discard: one tab saved');
+  // a copy after a step that dropped cells: the start page row shows the shape saved (not the one opened)
+  const [, nv] = records.get(entry).shape;
+  dataset.summary = { ...dataset.summary, n_obs: 225, history: [...dataset.summary.history, { step: 'filter_rows', params: {}, status: 'success' }] };
+  sessions.watch();
+  await sessions.copyNow();
+  eq(records.get(entry).shape, [225, nv], 'the entry: the shape its copy holds');
+  eq(U.dataText(sessions.all.find((x) => x.id === sid), sessions.shown).text, `225 × ${nv.toLocaleString('en-US')}`, 'the Recent sessions row: that shape');
+  // the second application replaces the first one's tabs even when they came out differently (a column the replay
+  // made was missing at first); a list holding a tab twice (saved by the old bug) opens it once
+  const tab = (x) => ({ kind: 'genes', ...plots.genesTab({ gene: 'CD3E', x }), fitHand: true });
+  plots.tabs = [];
+  plots.current = 'main';
+  const other = plots.openGenes({ gene: 'CD3E', x: 'n_genes' }, true);
+  const firstApply = plots.restoreTabs([tab(undefined)], 0);
+  const again = plots.restoreTabs([tab('leiden')], 0, firstApply);
+  eq([plots.tabs.map((t) => t.id), plots.current], [[other, ...again], again[0]], 'replaced in place, in view');
+  plots.tabs = [];
+  plots.restoreTabs([tab('leiden'), tab('leiden')], 'main');
+  eq(plots.tabs.length, 1, 'a tab twice in a saved list: once');
+  await closeAll();
+  section('17. a saved plot tab stays one tab through Replay (and Discard)');
 }
 
 console.log(`sessions: ${n} checks passed`);

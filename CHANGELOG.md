@@ -8,6 +8,13 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Fixed
+- A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so, its History stays as it was, and Standard becomes the chosen workflow.
+- Viewer: a 3D first plot no longer leaves Python waiting under "Still loading". The same when the first plot is a Genes plot, or shows a message instead of a plot.
+- A wrapped line above a 3D plot (the cell count) is no longer cut off.
+
+## 0.1.0-dev.65 · 2026-12-30
+
 ### Added
 - Label… with a new key: list its categories, choose the value of the other cells (missing or a category) and the category the selected cells get. Every category is kept in the column, also ones no cell holds yet.
 - Label… with an existing categorical key: its list ends in New category….
@@ -64,6 +71,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - With a Jupyter kernel, Load of a dataset stored in this browser now works: its stored copy is uploaded to the kernel ("Uploading to the kernel · …") and opens there with its History. A picked file uploads the same way; when this page no longer has it, the row offers Locate file…. A folder from this computer, which a kernel can't open, says so and offers Use Python in this browser.
 - The link dialog no longer shifts when its scrollbar appears.
 - The code of Keep, Drop, Label and the Guided Pseudotime cell subset no longer fails on a range filter over a whole-number or decimal column with missing values; those cells count as not selected, as in the app.
+- Sessions: Replay or Discard of the steps since the last save no longer adds a second copy of each saved plot tab. A session saved with duplicate tabs opens each tab once.
+- Sessions: the Recent sessions row shows the shape of the dataset as last saved, where it could show the shape it had when opened.
 
 ### Security
 - Spreadsheet-facing exports and copies (CSV, TSV, Excel, Copy genes) put an apostrophe before text cells that could run as formulas. A cell gets one when it is longer than 12 characters, starts with = + - @, a tab or a carriage return, and is not a number. Short labels such as `+/+` or `-/-` are unchanged.

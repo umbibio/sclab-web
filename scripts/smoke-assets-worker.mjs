@@ -46,6 +46,8 @@ const cache = {
 };
 
 globalThis.self = globalThis;
+// the worker's 'error' / 'unhandledrejection' listeners (Pyodide's fatal check): nothing fires them here
+globalThis.addEventListener ??= () => {};
 globalThis.location = location;
 globalThis.fetch = fetchWithCors;
 globalThis.caches = { open: async () => cache, keys: async () => ['sclab-runtime-v1'], delete: async () => false };

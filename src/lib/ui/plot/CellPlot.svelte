@@ -567,6 +567,10 @@
   const missing = $derived(is1 ? (dreq && 'missing' in dreq ? dreq.missing : splitMsg) : 'missing' in creq ? creq.missing : '');
   const has = $derived(is1 ? !!shown1 : !!shown);
   const note = $derived(missing || error || (!has && steps.busy ? 'Waiting for step' : ''));
+  // nothing to plot, only the reason: no plot will draw (a failed read says so itself, `failed`)
+  $effect(() => {
+    if (missing && plotData.dataId()) plotDrawn.fail();
+  });
   const aria = $derived(
     is1
       ? grouped
@@ -1367,6 +1371,8 @@
   }
   .cap {
     position: absolute;
+    /* a wrapped line stays readable over the 3D canvas, which is opaque */
+    z-index: 1;
     top: var(--sc-s-3);
     left: var(--sc-s-4);
     /* clear of the toolbar (its measured width) and of a peeking inspector */

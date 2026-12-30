@@ -409,7 +409,7 @@ try {
     dataset.adopt({ source: src, info: null, maxBarcodes: null, summary: s2, openHistLen: 0, openSecs: null, openShape: null });
     const pcaStep = s2.history[2].step;
     hooks.failExport = true;
-    khooks.replay = (e) => (e.step === pcaStep ? { ...e, step: `${pcaStep} (not here)` } : e);
+    khooks.replay = (e) => (e.step === pcaStep ? { ...e, step: `${pcaStep} not here` } : e);
     const p = backendSwitch.request(browser, kb);
     await until(() => v()?.line.includes('about'), 'confirm');
     click('Switch');
@@ -422,7 +422,7 @@ try {
     const err = log.errors.at(-1);
     assert(/nothing was applied/.test(err?.message ?? '') && /not a step of this dashboard/.test(err?.message ?? ''), `7. sclab refused the replay up front: ${err?.message?.replace(/\n/g, ' · ')}`);
     const label = steps.historyLabel(pcaStep);
-    same(lastToast(), `Replay stopped at ${label} · data as of Preprocess`, '7. stop toast');
+    same(lastToast(), `Replay stopped at ${label} · not a step of this dashboard`, '7. stop toast: sclab\'s reason');
     const k = await kb.call('dataset.summary', {});
     same(core(dataset.summary), core(k), "7. the app's summary is the kernel's data as it is");
     same(k.history.map((h) => [h.step, h.status]), [['QC', 'success'], ['Preprocess', 'success']], '7. kernel: QC and Preprocess applied, nothing of the refused step');

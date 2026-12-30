@@ -386,7 +386,9 @@ try {
   assert(!/token/i.test(tag[1]), '1. no token field in the profile');
   const xsrfCookie = jar.cookies.find((c) => c.name === '_xsrf' && c.path === `/user/${USER}/`);
   assert(xsrfCookie && !xsrfCookie.httpOnly, `1. the _xsrf cookie on /user/${USER}/ (readable by the page)`);
-  assert(jar.cookies.some((c) => c.name === `jupyterhub-user-${USER}` && c.httpOnly), "1. the server's login cookie (HttpOnly)");
+  // the server's login cookie: jupyterhub-user-<OAuth client id> on its base URL (6.3 makes the id random, not the user's name)
+  const isLoginCookie = (c) => c.name.startsWith('jupyterhub-user-') && c.path === `/user/${USER}/`;
+  assert(jar.cookies.some((c) => isLoginCookie(c) && c.httpOnly), "1. the server's login cookie (HttpOnly)");
 
   // ================================================================ 2. the assets, as a browser loads them
   const refs = [...pageHtml.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^(https?:)?\/\//.test(u) && !u.startsWith('data:') && !u.startsWith('#'));
@@ -491,7 +493,7 @@ try {
   // ================================================================ 4. signed out: the server's login cookie gone
   const kernelKey = [...storage.m.keys()][0];
   const kernelId = storage.m.get(kernelKey);
-  jar.drop((c) => c.name === `jupyterhub-user-${USER}`);
+  jar.drop(isLoginCookie);
   const so = await rejects(A.b.files().list(''), 'signed out');
   same([so.type, so.message], ['KernelAuth', 'Signed out of JupyterHub'], '4. signed out: the next call says so');
   const lostSo = A.conn().at(-1);

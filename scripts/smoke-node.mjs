@@ -412,5 +412,14 @@ a.write_h5ad("/data/pca.h5ad")
   const code = (await call('session.code')).code;
   if (!code.includes('select_pcs') || !code.includes(key)) throw new Error('pc subset: not in the code');
   lap(`${res.name} · ${nb.entry.step} on ${key} (${mb()})`);
+  // a plugin's workflow chosen on a kernel, not installed here (a restore, as the worker reads one): Standard, named
+  // missing, History as it was
+  py.FS.mkdirTree('/snap');
+  await call('snapshot.write', { path: '/snap/wf.h5ad' });
+  const noPlugin = await call('snapshot.read', { path: '/snap/wf.h5ad', workflow: 'fakeplugin_review' });
+  const wl = await call('workflow.list');
+  if (wl.missing !== 'fakeplugin_review' || wl.active?.key !== 'standard' || noPlugin.history.length !== after.history.length)
+    throw new Error(`missing workflow: ${JSON.stringify({ missing: wl.missing, active: wl.active?.key, n: noPlugin.history.length })}`);
+  console.log('workflow not installed here: opened with', wl.active.name);
 }
 console.log('SMOKE OK');
