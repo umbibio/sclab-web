@@ -122,6 +122,8 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   attach_metadata: ['obs:*'],
   guided_pseudotime: ['obs:pseudotime*'],
   periodic_genes: ['var:periodic', 'var:cosinor_*'],
+  // the var columns the run wrote (Keep both renames them; with an alias table also gene_id_current, gene_id_status)
+  attach_gene_info: (p) => (Array.isArray(p.added) ? p.added.map((c) => `var:${String(c)}`) : []),
   subsample_cells: ['*'],
   // the Columns panel's steps: the columns they drop, make or set (a view colored by one is "changed since pin")
   drop_columns: (p) => columnWrites('drop_columns', p),

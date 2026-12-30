@@ -9,7 +9,8 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { plots } from '../../state/plots.svelte';
   import { fmtCell, groupParts, kindOf } from '../../state/resultKinds';
-  import { GENE_DESC_COL, GENE_ID_COL, PAGE, results, type ResultViewState } from '../../state/results.svelte';
+  import { GENE_CUR_COL, GENE_DESC_COL, GENE_ID_COL, PAGE, results, type ResultViewState } from '../../state/results.svelte';
+  import { GENE_ID_TEXT } from '../../state/geneLabels';
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -44,6 +45,8 @@
   const extraCols = $derived([
     ...(hasGene && geneLabels.named ? [{ name: GENE_ID_COL, label: 'ID' }] : []),
     ...(hasGene && geneLabels.cols.descs ? [{ name: GENE_DESC_COL, label: 'Description' }] : []),
+    // a renamed gene's current id, while the dataset has id statuses (specs gene-aliases.md §4)
+    ...(hasGene && geneLabels.hasStatus ? [{ name: GENE_CUR_COL, label: GENE_ID_TEXT.currentCol }] : []),
   ]);
   const choosable = $derived([
     ...kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && !entity(c.name)).map((c) => ({ name: c.name, label: c.label(parts) })),
@@ -53,7 +56,7 @@
   /** the hidden list the Columns menu shows: the result's, ID when off, Description unless on */
   const menuHidden = $derived([
     ...(results.hidden[info.key] ?? []),
-    ...extraCols.filter((c) => (c.name === GENE_ID_COL ? !gc.id : !gc.desc)).map((c) => c.name),
+    ...extraCols.filter((c) => (c.name === GENE_ID_COL ? !gc.id : c.name === GENE_DESC_COL ? !gc.desc : !gc.cur)).map((c) => c.name),
   ]);
   /** entity type by column name (from the result, not the registry) */
   const entity = (name: string) => {
@@ -220,12 +223,15 @@
         return;
       }
       const id = (v: unknown) => (v === null ? '' : String(v));
-      out.push({ ...col, text: (v) => geneLabels.short(id(v)), monoOf: (v) => geneLabels.keepMono(id(v)), tip: (v) => geneLabels.tip(id(v)) });
+      out.push({ ...col, text: (v) => geneLabels.short(id(v)), monoOf: (v) => geneLabels.keepMono(id(v)), tip: (v) => geneLabels.tip(id(v)), markOf: (v) => geneLabels.mark(id(v)) });
       const w = full ? 'minmax(112px,1fr)' : 'minmax(0,1fr)';
       if (extraCols.some((x) => x.name === GENE_ID_COL) && gc.id)
         out.push({ name: GENE_ID_COL, label: 'ID', at: idx[i], w, right: false, mono: true, muted: true, text: (v) => id(v) });
       if (extraCols.some((x) => x.name === GENE_DESC_COL) && gc.desc)
         out.push({ name: GENE_DESC_COL, label: 'Description', at: idx[i], w: full ? 'minmax(160px,2fr)' : 'minmax(0,1.5fr)', right: false, mono: false, muted: true, text: (v) => geneLabels.label(id(v)).description ?? '', tip: (v) => geneLabels.label(id(v)).description ?? '' });
+      // filled only where it differs: a renamed gene's current id
+      if (extraCols.some((x) => x.name === GENE_CUR_COL) && gc.cur)
+        out.push({ name: GENE_CUR_COL, label: GENE_ID_TEXT.currentCol, at: idx[i], w, right: false, mono: true, muted: true, text: (v) => geneLabels.label(id(v)).current ?? '' });
     });
     return out;
   });

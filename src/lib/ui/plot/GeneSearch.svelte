@@ -15,6 +15,7 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import { geneHitName } from '../../state/geneLabels';
   import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
   import { geneOffer } from '../../state/geneOffer.svelte';
 
@@ -173,7 +174,7 @@
     <div id="gs-list" class="menu" role="listbox" aria-label="Genes">
       {#if !qt && rows.length}<div class="head" aria-hidden="true">Recent</div>{/if}
       {#each rows as r, i (r.id)}
-        <button type="button" role="option" id="gs-opt-{i}" aria-selected={i === cur} class="row" class:on={i === cur} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => choose(r.id)}>
+        <button type="button" role="option" id="gs-opt-{i}" aria-selected={i === cur} aria-label={geneHitName(r) ?? undefined} class="row" class:on={i === cur} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => choose(r.id)}>
           <GeneHitText hit={r} />
         </button>
       {/each}

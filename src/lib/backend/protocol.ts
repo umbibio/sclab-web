@@ -860,12 +860,22 @@ export interface VarLabelInfo {
   id_kind?: { kind: 'ensembl' | 'id' | 'symbol' | 'mixed'; share: number; pattern: string | null };
 }
 
-/** `var.labels`: parallel to `ids` (the var_names). */
+/** `var.labels`: parallel to `ids` (the var_names). The `id_*` fields (specs gene-aliases.md §4): null without a
+ *  `gene_id_status` var column (Attach gene info with an alias table); absent from readers that don't send them (the
+ *  viewer's JS reader). */
 export interface VarLabels {
   ids: string[];
   names: (string | null)[] | null;
   alt: (string | null)[] | null;
   descriptions: { codes: number[]; values: string[] } | null;
+  /** per gene: gene_id_status (null: outside every run's genes) */
+  id_status?: ('same' | 'renamed' | 'ambiguous' | 'unknown' | null)[] | null;
+  /** per gene: the current id of a renamed gene, else null */
+  id_current?: (string | null)[] | null;
+  /** per gene: an ambiguous gene's candidate ids (its "now one of A, B" description), else null */
+  id_targets?: (string[] | null)[] | null;
+  /** per gene: the release its gene info came from ("PlasmoDB 72", else the file name), from History; code -1 none */
+  id_release?: { codes: number[]; values: string[] } | null;
 }
 
 /** Search (case-insensitive substring of the index or of a shown text/categorical column), sort (a shown column or
@@ -880,6 +890,8 @@ export interface FrameQuery {
   columns?: string[] | null;
   /** var.table: only the genes a gene tag (a true/false var column) marks */
   tag?: string | null;
+  /** var.table: only the genes of that gene_id_status (the Genes filter's Renamed / Ambiguous / Unknown IDs) */
+  status?: 'renamed' | 'ambiguous' | 'unknown' | null;
 }
 
 /** A feature the app downloads on demand (manifest.json `optional`). */
@@ -2364,7 +2376,7 @@ export interface Methods {
   'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
   /** Export table (Cells or Genes; sclab_web.cells_export): what its dialog shows. `query` and `scope` (the table's visible
    *  columns, null: all) are the table's search, counted in `shown` (and per sample). */
-  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null }; result: TableExportInfo };
+  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null; status?: string | null }; result: TableExportInfo };
   /** Export table as CSV text: the index first (cells: "barcode", merged names, or `original`: each sample's own; ValueError
    *  when they weren't kept; genes: "gene"), then `columns`. `rows` "shown": the table's search (`query` looked up in
    *  `scope`), "all": every row; both in the table's sort. Cells of a merged dataset: only those of `samples` (null:
@@ -2382,6 +2394,8 @@ export interface Methods {
       barcodes: 'original' | 'merged';
       /** genes: the Genes table's gene tag filter (`rows` "shown") */
       tag?: string | null;
+      /** genes: the Genes table's gene ID status filter (`rows` "shown") */
+      status?: string | null;
     };
     result: { text: string; rows: number };
   };

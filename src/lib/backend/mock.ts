@@ -57,7 +57,7 @@ import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, re
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
-import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
+import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneIdLabels, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
   exactNote,
@@ -228,7 +228,7 @@ function mockObs(): MockFrame {
  *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
  *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
  *  (IDs without names: the gene info offer). Set before the dataset opens. */
-export const mockGeneLayout = { ids: false, names: true };
+export const mockGeneLayout = { ids: false, names: true, aliases: false };
 /** A synthetic GFF3 / GTF of the mock's genes (files.add of an annotation URL): one gene per var name, ID SYNG000001…,
  *  Name the var name, and the mock's descriptions where a gene has one (GFF3 description=, GTF gene_description: Make
  *  gene table's Description row). */
@@ -242,16 +242,33 @@ function mockAnnotation(names: readonly string[], gtf: boolean): string {
   });
   return `${gtf ? '#!genome-build mock' : '##gff-version 3'}\n${rows.join('\n')}\n`;
 }
-const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
+/** The id layout with an alias table (`aliases`, specs gene-aliases.md §4): every 10th gene from 3 renamed (current id
+ *  TGME49_9xxxxx), every 20th from 7 ambiguous (no name; "now one of A, B"), every 20th from 17 unknown, the rest same. */
+const mockStatusOf = (i: number): 'same' | 'renamed' | 'ambiguous' | 'unknown' => (i % 10 === 3 ? 'renamed' : i % 20 === 7 ? 'ambiguous' : i % 20 === 17 ? 'unknown' : 'same');
+const mockCurrentOf = (i: number) => `TGME49_${900000 + i * 7}`;
+const mockTargetsOf = (i: number) => [`TGME49_${800000 + i * 7}`, `TGME49_${800001 + i * 7}`];
+const mockSymbolOf = (i: number) => (mockGeneLayout.aliases && mockStatusOf(i) === 'ambiguous' ? null : i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
 const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
-const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
+const mockPlainDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
+/** sclab's notes with an alias table: " · now <id>" on a renamed gene's description, "now one of A, B" for an ambiguous one */
+const mockDescOf = (i: number) => {
+  const d = mockPlainDescOf(i);
+  if (!mockGeneLayout.aliases) return d;
+  const st = mockStatusOf(i);
+  if (st === 'renamed') return d ? `${d} · now ${mockCurrentOf(i)}` : `now ${mockCurrentOf(i)}`;
+  if (st === 'ambiguous') return `now one of ${mockTargetsOf(i).join(', ')}`;
+  return d;
+};
 const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
-/** Switch the layout (and the summary's var columns). */
-export function setMockGeneLayout(ids: boolean, names = true) {
+/** Switch the layout (and the summary's var columns). `aliases` (ids with names): gene_id_current and gene_id_status
+ *  too, as Attach gene info with an alias table leaves them. */
+export function setMockGeneLayout(ids: boolean, names = true, aliases = false) {
   mockGeneLayout.ids = ids;
   mockGeneLayout.names = names;
+  mockGeneLayout.aliases = ids && names && aliases;
   MOCK_SUMMARY.var_columns = ids && !names ? MOCK_ID_COLS.filter((c) => c !== 'symbol' && c !== 'description') : [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
+  if (mockGeneLayout.aliases) MOCK_SUMMARY.var_columns.push('gene_id_current', 'gene_id_status');
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
 }
 
@@ -268,6 +285,8 @@ function mockVar(): MockFrame {
     if (name === 'means') return { name, kind: 'number', dtype: 'float64', values: means };
     if (name === 'symbol') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockSymbolOf(i)) };
     if (name === 'description') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockDescOf(i)) };
+    if (name === 'gene_id_status') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockStatusOf(i)) };
+    if (name === 'gene_id_current') return { name, kind: 'text', dtype: 'object', values: index.map((id, i) => (mockStatusOf(i) === 'same' ? id : mockStatusOf(i) === 'renamed' ? mockCurrentOf(i) : null)) };
     return { name, kind: 'number', dtype: 'float32', values: Array.from({ length: n }, () => +rnd().toFixed(3)) };
   });
   return { index, cols };
@@ -354,6 +373,13 @@ function frameRows(f: MockFrame, indexName: string, p: FrameQuery): { shown: Moc
   if (q) {
     const text = shown.filter((c) => c.kind === 'text' && c.dtype !== 'bool');
     rows = rows.filter((i) => f.index[i].toLowerCase().includes(q) || text.some((c) => String(c.values[i] ?? '').toLowerCase().includes(q)));
+  }
+  // var.table's Genes filter: a gene tag (a true/false column) or a gene id status (gene_id_status)
+  const tag = p.tag ? f.cols.find((c) => c.name === p.tag && c.dtype === 'bool') : undefined;
+  if (tag) rows = rows.filter((i) => tag.values[i] === 'True');
+  if (p.status) {
+    const st = f.cols.find((c) => c.name === 'gene_id_status');
+    rows = st ? rows.filter((i) => st.values[i] === p.status) : [];
   }
   const sc = p.sort === indexName ? { values: f.index as Cell[], rank: undefined } : shown.find((c) => c.name === p.sort);
   if (sc) {
@@ -1627,12 +1653,14 @@ export class MockBackend implements Backend {
   private varFrame: MockFrame | null = null;
   private varIds = false;
   private varNames = true;
+  private varAliases = false;
   /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
   private vf(): MockFrame {
-    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names) {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names || this.varAliases !== mockGeneLayout.aliases) {
       this.varFrame = mockVar();
       this.varIds = mockGeneLayout.ids;
       this.varNames = mockGeneLayout.names;
+      this.varAliases = mockGeneLayout.aliases;
     }
     return this.varFrame;
   }
@@ -3661,7 +3689,7 @@ export class MockBackend implements Backend {
           });
           descriptions = { codes, values };
         }
-        result = { ids: [...f.index], names: col(p.names), alt: col(p.alt), descriptions };
+        result = { ids: [...f.index], names: col(p.names), alt: col(p.alt), descriptions, ...geneIdLabels(f as never, MOCK_SUMMARY.history) };
         break;
       }
       case 'var.label_save':
@@ -3674,7 +3702,8 @@ export class MockBackend implements Backend {
         const obs = p.table === 'obs';
         const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
         const q = (p.query ?? '').trim();
-        const hit = q ? frameRows(f, obs ? 'cell' : 'gene', { query: q, columns: p.scope }).rows : null;
+        const filtered = !obs && (p.tag || p.status);
+        const hit = q || filtered ? frameRows(f, obs ? 'cell' : 'gene', { query: q || null, columns: p.scope, tag: obs ? null : p.tag, status: obs ? null : (p.status as FrameQuery['status']) }).rows : null;
         result = this.tableExport.info(f, MOCK_SUMMARY.history, MOCK_SUMMARY.name ?? 'dataset', p.table, hit);
         break;
       }
@@ -3684,7 +3713,8 @@ export class MockBackend implements Backend {
           const obs = p.table === 'obs';
           const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
           const q = p.rows === 'shown' ? (p.query ?? '').trim() : '';
-          const { rows } = frameRows(f, obs ? 'cell' : 'gene', { query: q || null, sort: p.sort, desc: p.desc, columns: p.scope });
+          const shown = p.rows === 'shown' && !obs;
+          const { rows } = frameRows(f, obs ? 'cell' : 'gene', { query: q || null, sort: p.sort, desc: p.desc, columns: p.scope, tag: shown ? p.tag : null, status: shown ? (p.status as FrameQuery['status']) : null });
           result = this.tableExport.csv(f, MOCK_SUMMARY.history, p as ParamsOf<'table.export_csv'>, rows);
         } catch (e) {
           throw new BackendError({ type: 'ValueError', message: (e as Error).message.replace(/^ValueError: /, '') });

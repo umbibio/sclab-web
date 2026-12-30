@@ -69,6 +69,7 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import { geneHitName } from '../../state/geneLabels';
   import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
 
   let { tab }: { tab: GenesTab } = $props();
@@ -532,7 +533,7 @@
           {#if q.trim()}
             <div class="sugg" role="listbox" aria-label="Genes">
               {#each hits as h, i (h.id)}
-                <button type="button" data-sc="row" role="option" aria-selected={i === hitIdx} class="sugrow" class:on={i === hitIdx} onpointerdown={(e) => e.preventDefault()} onclick={() => pickGene(h.id)}><GeneHitText hit={h} /></button>
+                <button type="button" data-sc="row" role="option" aria-selected={i === hitIdx} aria-label={geneHitName(h) ?? undefined} class="sugrow" class:on={i === hitIdx} onpointerdown={(e) => e.preventDefault()} onclick={() => pickGene(h.id)}><GeneHitText hit={h} /></button>
               {:else}
                 <span class="none">No match</span>
               {/each}
