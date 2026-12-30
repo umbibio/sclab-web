@@ -141,12 +141,16 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
 `state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
 
 - **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
-  else `All genes` (hosted releases ranked by ID overlap, ≥ 50%). `gene_info.genomes` gives each component's genes and
+  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap). `gene_info.genomes` gives each component's genes and
   the boolean var column holding exactly them (sclab's `genes`); with two or more blocks a block without one blocks
   Run with `Needs a gene tag for <genome>` (invented: dev113 can only limit a run by such a column).
 - **Hosted index:** `<base>/index.json` and `<base>/<Stem>/<Stem>.genes.tsv.gz` / `.aliases.tsv.gz`; the base comes
-  from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `geneIndex.ts` reads the index's
-  likely shapes (its keys are not settled). Tables download on Run, inside the job (`steps.prepares`), sha256 checked,
+  from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `index.json`: `{genomes: [{source,
+  genome, latest, releases: [{release, stem}]}]}`; a VEuPathDB source is the site, the genome its organism code
+  (matched to the registry by `genomeForCode`). `<Stem>.meta.json` (read when a release is shown or run): `counts`
+  (genes; aliases total / symbol / old_id / synonym), `licence`, `files` {name: sha256}. An alias table of 0 rows is not
+  downloaded; one without old IDs (symbols only) shows `No alias table · …` too. Sizes: HEAD's Content-Length per file
+  (HEAD refused: size unknown, no `Downloads …` line). Tables download on Run, inside the job (`steps.prepares`), sha256 checked,
   saved to Files with `meta.gene_info` {role, genome, release, stem} and `meta.hosted` (Citations).
 - **File…:** a dropped / chosen / server file goes to Files; `gene_info.sniff` reads its role (gene info: GFF / GTF,
   gene table, any table with an ID column picked in the panel; aliases: VEuPathDB `_GeneAliases.txt`, long table);

@@ -646,7 +646,7 @@
           {#if periodicStep && !mine && !panel.reason}
             <p class="size enest" role="status"><span>{EN_TEXT.under5}</span></p>
           {/if}
-          {#if giStep && !mine && !reasons.blocked}
+          {#if giStep && !mine && !reasons.blocked && geneInfoPanel.estimateText}
             <p class="size enest" role="status" data-gi="estimate"><span>{geneInfoPanel.estimateText}</span></p>
           {/if}
           <div class="runrow">

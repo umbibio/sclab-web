@@ -3,24 +3,23 @@
 // biotype), `<Stem>.aliases.tsv.gz` (alias, gene_id, kind, source) and `<Stem>.meta.json`, and `<base>/index.json`
 // listing them. The base comes from the deploy (VITE_SCLAB_GENE_INFO_URL; none: no index, nothing is fetched).
 //
-// index.json's exact keys are not settled yet (a dict with `genomes`, `releases`, `latest`): this parser reads the
-// likely shapes and keeps what it can. A release is an object (or a bare stem) under `releases` (a list, or a dict by
-// stem) or under its genome's `releases`; its fields, each optional: stem / id / name, source, release, genome,
-// genes / aliases (an object {url, size | bytes | size_bytes, sha256, n | rows | n_genes} or, for aliases, true / false),
-// n_genes / gene_count, size / bytes, sha256, license / licence, citation, ids / id_sample / bloom (the overlap of
-// "All genes", as geneCatalog.ts). A genome: code (its key), registry / registry_genome / genome_id (the registry
-// genome it matches), organism, site / veupathdb_site, code / organism_code, latest. `latest`: {genome: stem or
-// release}. Missing sizes or checksums are left out of the rows; a download without a checksum is not verified.
-// Pure but for fetch (node-testable).
-import { bloomTest, stripVersion, type CatalogBloom } from './geneCatalog';
-import { genomeForCode } from './geneInfoGenomes';
+// index.json: `{"genomes": [{"source": "CryptoDB", "genome": "CparvumIowaII", "latest": 72, "releases": [{"release":
+// 72, "stem": "CryptoDB-72_CparvumIowaII"}]}, …]}`. `<Stem>.meta.json`: {stem, source, release, genome, assembly (null |
+// {name, accession}), sources [{url, bytes, sha256}], counts {genes, aliases {total, symbol, old_id, synonym},
+// ambiguous_aliases, aliases_dropped_unknown_gene}, licence, files {"<Stem>.genes.tsv.gz": sha256, …}, built}. The
+// index names no site, organism code or registry genome: a VEuPathDB source is the site, the genome its organism code,
+// matched to the registry by geneInfoGenomes.genomeForCode. The meta gives the counts, the licence and the checksums;
+// the files' sizes come from a HEAD request (Content-Length; unknown when it fails). Pure but for fetch (node-testable).
+import { genomeForCode, VEUPATH_APP } from './geneInfoGenomes';
 import type { Registry } from './genomes';
 import { stemParts } from './state/geneInfoRecords';
 
 export interface HostedFile {
   url: string;
+  /** bytes (HEAD's Content-Length), null: not known */
   size: number | null;
   sha256: string | null;
+  /** rows: genes, or aliases (all kinds) */
   n: number | null;
 }
 
@@ -33,21 +32,21 @@ export interface HostedRelease {
   /** "Ensembl 116" */
   label: string;
   genes: HostedFile;
-  /** null: the release has no alias table */
+  /** null: the release's alias table is empty (the meta's counts.aliases.total 0) */
   aliases: HostedFile | null;
+  /** the alias table has old IDs (false: symbols only or empty, renamed IDs count as unknown; null: meta not read) */
+  oldIds: boolean | null;
   license: string;
   citation: string;
-  ids?: string[];
-  id_sample?: string[];
-  bloom?: CatalogBloom;
+  /** the meta was read (counts, checksums, sizes) */
+  meta: boolean;
 }
 
 export interface HostedGenome {
   code: string;
-  /** the registry genome id the index names, else null (matched by code) */
-  registry: string | null;
-  organism: string;
-  /** VEuPathDB's site ("PlasmoDB") and organism code, when the index gives them */
+  /** the index's source ("PlasmoDB", "Ensembl") */
+  source: string;
+  /** VEuPathDB's site ("PlasmoDB"; '' for another source) */
   site: string;
   /** newest first */
   releases: HostedRelease[];
@@ -88,14 +87,6 @@ export function geneInfoHost(): string {
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-const first = (o: Record<string, unknown> | null, keys: string[], f: (v: unknown) => unknown) => {
-  for (const k of keys) {
-    const v = f(o?.[k]);
-    if (v !== '' && v !== null && v !== undefined) return v;
-  }
-  return f(undefined);
-};
-const strList = (v: unknown): string[] | undefined => (Array.isArray(v) && v.length && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const sha = (v: unknown): string | null => {
   const s = str(v).toLowerCase().replace(/^sha256:/, '');
   return /^[0-9a-f]{64}$/.test(s) ? s : null;
@@ -104,49 +95,7 @@ const sha = (v: unknown): string | null => {
 /** "PlasmoDB-72_Pfalciparum3D7" → the URL of its `kind` file. */
 export const hostedUrl = (base: string, stem: string, kind: 'genes.tsv.gz' | 'aliases.tsv.gz' | 'meta.json') => `${base}/${encodeURIComponent(stem)}/${encodeURIComponent(stem)}.${kind}`;
 
-function fileOf(v: unknown, url: string, flat?: Record<string, unknown>): HostedFile {
-  const o = obj(v);
-  return {
-    url: str(o?.url) ? new URL(str(o?.url), `${url}`).href : url,
-    size: (first(o, ['size', 'bytes', 'size_bytes'], num) as number | null) ?? (flat ? (first(flat, ['size', 'bytes', 'size_bytes'], num) as number | null) : null),
-    sha256: (first(o, ['sha256', 'sha'], sha) as string | null) ?? (flat ? (first(flat, ['sha256'], sha) as string | null) : null),
-    n: (first(o, ['n', 'rows', 'n_genes', 'n_rows', 'count'], num) as number | null) ?? (flat ? (first(flat, ['n_genes', 'gene_count', 'genes_n'], num) as number | null) : null),
-  };
-}
-
-function releaseOf(raw: unknown, base: string, key = ''): HostedRelease | null {
-  const o = obj(raw) ?? (typeof raw === 'string' ? {} : null);
-  if (!o) return null;
-  const stem = str(o.stem) || str(o.id) || str(o.name) || key || (typeof raw === 'string' ? raw : '');
-  const parts = stemParts(stem);
-  const source = str(o.source) || parts?.source || '';
-  const release = str(o.release) || str(o.source_release) || parts?.release || '';
-  const genome = str(o.genome) || parts?.genome || '';
-  if (!stem || !source || !release) return null;
-  const files = obj(o.files);
-  const genes = fileOf(files?.genes ?? o.genes, hostedUrl(base, stem, 'genes.tsv.gz'), o);
-  const ali = files?.aliases ?? o.aliases;
-  const aliases = ali === false || ali === null || (ali === undefined && o.has_aliases === false) ? null : fileOf(ali, hostedUrl(base, stem, 'aliases.tsv.gz'));
-  const lic = o.license ?? o.licence;
-  const out: HostedRelease = {
-    stem,
-    source,
-    release,
-    genome,
-    label: `${source} ${release}`,
-    genes,
-    aliases,
-    license: str(lic) || str(obj(lic)?.text) || str(obj(lic)?.name),
-    citation: str(o.citation) || str(obj(lic)?.attribution),
-  };
-  const ids = strList(o.ids);
-  const sample = strList(o.id_sample);
-  const bloom = obj(o.bloom);
-  if (ids) out.ids = ids;
-  else if (sample) out.id_sample = sample;
-  else if (bloom && typeof bloom.m === 'number' && typeof bloom.k === 'number' && typeof bloom.bits === 'string') out.bloom = { m: bloom.m, k: bloom.k, bits: bloom.bits };
-  return out;
-}
+const noFile = (url: string): HostedFile => ({ url, size: null, sha256: null, n: null });
 
 /** Newest first: by release number where both are numbers, else as text (descending). */
 export function compareReleases(a: string, b: string): number {
@@ -158,82 +107,72 @@ export function compareReleases(a: string, b: string): number {
 
 /** The index's genomes and their releases (malformed entries dropped). */
 export function parseIndex(json: unknown, base: string): HostedIndex {
-  const root = obj(json) ?? {};
-  const rels: HostedRelease[] = [];
-  const addRels = (v: unknown) => {
-    if (Array.isArray(v)) for (const r of v) rels.push(...[releaseOf(r, base)].filter((x): x is HostedRelease => !!x));
-    else if (obj(v)) for (const [k, r] of Object.entries(v as object)) rels.push(...[releaseOf(r, base, k)].filter((x): x is HostedRelease => !!x));
-  };
-  addRels(root.releases);
-  const gRaw = root.genomes;
-  const gList: [string, Record<string, unknown>][] = Array.isArray(gRaw)
-    ? gRaw.map((g) => obj(g)).filter((g): g is Record<string, unknown> => !!g).map((g) => [str(g.code) || str(g.genome) || str(g.id) || str(g.name), g])
-    : obj(gRaw)
-      ? Object.entries(gRaw as object).map(([k, g]) => [k, obj(g) ?? {}])
-      : [];
-  for (const [, g] of gList) addRels(g.releases);
-  const latestMap = obj(root.latest) ?? {};
+  const list = obj(json)?.genomes;
   const byCode = new Map<string, HostedGenome>();
-  const genomeOf = (code: string): HostedGenome => {
-    let g = byCode.get(code);
-    if (!g) byCode.set(code, (g = { code, registry: null, organism: '', site: '', releases: [], latest: '' }));
-    return g;
-  };
-  for (const [code, g] of gList) {
-    if (!code) continue;
-    const h = genomeOf(code);
-    h.registry = str(g.registry) || str(g.registry_genome) || str(g.genome_id) || null;
-    h.organism = str(g.organism) || str(obj(g.organism)?.name) || str(obj(g.organism)?.scientific_name);
-    h.site = str(g.site) || str(g.veupathdb_site);
-    if (str(g.latest)) latestMap[code] ??= str(g.latest);
-  }
-  const seen = new Set<string>();
-  for (const r of rels) {
-    if (seen.has(r.stem)) continue;
-    seen.add(r.stem);
-    if (r.genome) genomeOf(r.genome).releases.push(r);
+  for (const raw of Array.isArray(list) ? list : []) {
+    const g = obj(raw);
+    if (!g) continue;
+    const source = str(g.source);
+    const code = str(g.genome);
+    for (const rr of Array.isArray(g.releases) ? g.releases : []) {
+      const r = obj(rr);
+      const stem = str(r?.stem);
+      if (!stem) continue;
+      const parts = stemParts(stem);
+      const src = source || parts?.source || '';
+      const release = str(r?.release) || parts?.release || '';
+      const genome = code || parts?.genome || '';
+      if (!src || !release || !genome) continue;
+      let h = byCode.get(genome);
+      if (!h) byCode.set(genome, (h = { code: genome, source: src, site: VEUPATH_APP[src] ? src : '', releases: [], latest: str(g.latest) }));
+      if (h.releases.some((x) => x.stem === stem)) continue;
+      h.releases.push({
+        stem,
+        source: src,
+        release,
+        genome,
+        label: `${src} ${release}`,
+        genes: noFile(hostedUrl(base, stem, 'genes.tsv.gz')),
+        aliases: noFile(hostedUrl(base, stem, 'aliases.tsv.gz')),
+        oldIds: null,
+        license: '',
+        citation: '',
+        meta: false,
+      });
+    }
   }
   const out: HostedGenome[] = [];
   for (const g of byCode.values()) {
     if (!g.releases.length) continue;
     g.releases.sort((a, b) => compareReleases(a.release, b.release));
-    const want = str(latestMap[g.code]);
-    const hit = g.releases.find((r) => r.stem === want || r.release === want);
-    g.latest = (hit ?? g.releases[0]).stem;
+    g.latest = (g.releases.find((r) => r.release === g.latest || r.stem === g.latest) ?? g.releases[0]).stem;
     out.push(g);
   }
   return { base, genomes: out };
 }
 
-/** The hosted genome for a registry genome: the one the index names, else by its codes. */
-export function hostedFor(index: HostedIndex | null, reg: Registry, genomeId: string): HostedGenome | null {
-  if (!index) return null;
-  return index.genomes.find((g) => g.registry === genomeId) ?? index.genomes.find((g) => !g.registry && genomeForCode(reg, g.code)?.id === genomeId) ?? null;
+/** A release with its `<Stem>.meta.json` read (counts, licence, checksums) and its files' sizes (null: unknown). */
+export function withMeta(r: HostedRelease, json: unknown, sizes: { genes?: number | null; aliases?: number | null } = {}): HostedRelease {
+  const m = obj(json) ?? {};
+  const counts = obj(m.counts);
+  const ac = obj(counts?.aliases);
+  const files = obj(m.files);
+  const total = num(ac?.total);
+  const fileSha = (kind: string) => sha(files?.[`${r.stem}.${kind}`]);
+  return {
+    ...r,
+    genes: { ...r.genes, n: num(counts?.genes), sha256: fileSha('genes.tsv.gz'), size: sizes.genes ?? null },
+    aliases: total === 0 ? null : { ...(r.aliases ?? noFile(r.genes.url.replace(/\.genes\.tsv\.gz$/, '.aliases.tsv.gz'))), n: total, sha256: fileSha('aliases.tsv.gz'), size: sizes.aliases ?? null },
+    oldIds: ac ? (num(ac.old_id) ?? 0) > 0 : null,
+    license: str(m.licence) || str(m.license),
+    meta: true,
+  };
 }
 
-/** "All genes": every hosted release by the share of `ids` it has (50% and up; the best first). */
-export function rankReleases(index: HostedIndex | null, ids: string[]): { release: HostedRelease; share: number }[] {
-  if (!index || !ids.length) return [];
-  const out: { release: HostedRelease; share: number }[] = [];
-  const bare = ids.map(stripVersion);
-  const count = (list: string[], has: (id: string) => boolean) => list.reduce((c, id) => c + (has(id) ? 1 : 0), 0);
-  for (const g of index.genomes) {
-    for (const r of g.releases) {
-      let share = 0;
-      if (r.ids || r.bloom) {
-        const set = r.ids ? new Set(r.ids) : null;
-        const has = set ? (id: string) => set.has(id) : bloomTest(r.bloom!);
-        share = Math.max(count(ids, has), count(bare, has)) / ids.length;
-      } else if (r.id_sample?.length && r.genes.n) {
-        const a = new Set(ids);
-        const b = new Set(bare);
-        const f = Math.max(count(r.id_sample, (id) => a.has(id)), count(r.id_sample, (id) => b.has(id))) / r.id_sample.length;
-        share = Math.min(1, (f * r.genes.n) / ids.length);
-      }
-      if (share >= 0.5) out.push({ release: r, share });
-    }
-  }
-  return out.sort((x, y) => y.share - x.share || compareReleases(x.release.release, y.release.release));
+/** The hosted genome for a registry genome, by its codes. */
+export function hostedFor(index: HostedIndex | null, reg: Registry, genomeId: string): HostedGenome | null {
+  if (!index) return null;
+  return index.genomes.find((g) => genomeForCode(reg, g.code)?.id === genomeId) ?? null;
 }
 
 // ---------------------------------------------------------------- fetch
@@ -246,6 +185,26 @@ export async function fetchIndex(signal?: AbortSignal): Promise<HostedIndex | nu
   const r = await fetch(`${abs}/index.json`, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
   if (!r.ok) throw new HttpError(r.status, r.statusText);
   return parseIndex(await r.json(), abs);
+}
+
+/** A release with its meta.json and its files' sizes (HEAD; a size unknown when HEAD fails). Throws when the meta
+ *  can't be read. */
+export async function fetchMeta(r: HostedRelease, signal?: AbortSignal): Promise<HostedRelease> {
+  const opts = { signal, credentials: 'omit', referrerPolicy: 'no-referrer' } as const;
+  const res = await fetch(r.genes.url.replace(/\.genes\.tsv\.gz$/, '.meta.json'), opts);
+  if (!res.ok) throw new HttpError(res.status, res.statusText);
+  const meta = await res.json();
+  const head = async (url: string) => {
+    try {
+      const h = await fetch(url, { ...opts, method: 'HEAD' });
+      return h.ok ? Number(h.headers.get('content-length')) || null : null;
+    } catch {
+      return null;
+    }
+  };
+  const base = withMeta(r, meta);
+  const [genes, aliases] = await Promise.all([head(base.genes.url), base.aliases ? head(base.aliases.url) : null]);
+  return withMeta(r, meta, { genes, aliases });
 }
 
 export class HttpError extends Error {

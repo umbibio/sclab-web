@@ -22,3 +22,4 @@ export { setMockGeneLayout, MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { valueText } from '../src/lib/ui/workflows/valueText';
 export { default as GeneInfoFields } from '../src/lib/ui/workspace/GeneInfoFields.svelte';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
+export { resourceSize } from '../src/lib/files';

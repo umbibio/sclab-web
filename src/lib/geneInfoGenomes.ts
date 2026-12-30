@@ -1,7 +1,7 @@
 // Registry genomes and the genome names of hosted tables and VEuPathDB files (specs gene-aliases.md §1, §2, §7): a hosted
 // stem's genome is VEuPathDB's organism code ("Pfalciparum3D7", "TgondiiME49") or Ensembl's "<Species>.<assembly>"
-// ("Homo_sapiens.GRCh38"). The index may name the registry genome a table matches; without it the code is derived from
-// the registry genome (species, strain, assembly). Pure (node tests).
+// ("Homo_sapiens.GRCh38"). The index names no registry genome: the code is derived from the registry genome (species,
+// strain, assembly). Pure (node tests).
 import type { Registry, ResolvedGenome } from './genomes';
 import { assemblyName, compTag, speciesSource, veupathSite } from './references';
 
@@ -46,7 +46,7 @@ export function genomeShort(reg: Registry, code: string | null | undefined): str
 }
 
 /** A genome's VEuPathDB site and organism code ({site: "PlasmoDB", code: "Pfalciparum3D7"}); null when it isn't a
- *  VEuPathDB genome. `site`/`code` given (the index's) win. */
+ *  VEuPathDB genome. `site`/`code` given (the index's source and genome) win. */
 export function veupathOf(reg: Registry, g: ResolvedGenome, given?: { site?: string; code?: string }): { site: string; code: string } | null {
   const site = given?.site || veupathSite(g.organism);
   if (!site && g.source !== 'VEuPathDB') return null;
@@ -67,5 +67,8 @@ export function veupathLinks(site: string, release: string, code: string): { ali
   };
 }
 
+/** VEuPathDB sites of the hosted index and their web app's path ("PlasmoDB" → plasmodb.org/plasmo/app/…). */
+export const VEUPATH_APP: Record<string, string> = { PlasmoDB: 'plasmo', ToxoDB: 'toxo', CryptoDB: 'cryptodb', GiardiaDB: 'giardiadb', PiroplasmaDB: 'piro' };
+
 /** A VEuPathDB site's downloads page (the one link when the organism code is unknown). */
-export const veupathDownloads = (site: string) => `https://${site.toLowerCase()}.org/a/app/downloads`;
+export const veupathDownloads = (site: string) => `https://${site.toLowerCase()}.org/${VEUPATH_APP[site] ?? 'a'}/app/downloads`;

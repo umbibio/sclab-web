@@ -125,18 +125,46 @@ const aliasesGz = gzipSync(Buffer.from(tsv(aliasRows)));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const S68 = 'ToxoDB-68_TgondiiME49';
 const S67 = 'ToxoDB-67_TgondiiME49';
+const S66 = 'ToxoDB-66_TgondiiME49';
+const emptyAliasesGz = gzipSync(Buffer.from('alias\tgene_id\tkind\tsource\n'));
+// the hosted shapes (index.json, <Stem>.meta.json); a made-up Ensembl genome the registry lacks
 const index = {
-  genomes: { TgondiiME49: { organism: 'Toxoplasma gondii', site: 'ToxoDB' } },
-  releases: [
-    { stem: S68, genes: { size: genesGz.length, sha256: sha(genesGz), n: genesRows.length - 1 }, aliases: { size: aliasesGz.length, sha256: sha(aliasesGz) }, license: 'CC BY 4.0', citation: 'Synthetic (made up)' },
-    { stem: S67, genes: { size: genesGz.length, sha256: sha(genesGz), n: genesRows.length - 1 }, aliases: false, license: 'CC BY 4.0' },
+  genomes: [
+    { source: 'ToxoDB', genome: 'TgondiiME49', latest: 68, releases: [{ release: 66, stem: S66 }, { release: 68, stem: S68 }, { release: 67, stem: S67 }] },
+    { source: 'Ensembl', genome: 'Madeup_species.SYN1', latest: 116, releases: [{ release: 116, stem: 'Ensembl-116_Madeup_species.SYN1' }] },
+    { source: 'ToxoDB', genome: 'TgondiiBROKEN', releases: [{ release: 68 }] },
   ],
-  latest: { TgondiiME49: S68 },
 };
-const hits = { genes: 0, aliases: 0, index: 0 };
+const metaOf = (stem, release, aliasCounts, aliasesBody) => ({
+  stem,
+  source: 'ToxoDB',
+  release,
+  genome: 'TgondiiME49',
+  assembly: null,
+  sources: [{ url: 'https://example.test/made-up.gff', bytes: 123, sha256: sha(Buffer.from('x')) }],
+  counts: { genes: genesRows.length - 1, aliases: aliasCounts, ambiguous_aliases: AMB, aliases_dropped_unknown_gene: 0 },
+  licence: 'CC BY 4.0',
+  files: { [`${stem}.genes.tsv.gz`]: sha(genesGz), [`${stem}.aliases.tsv.gz`]: sha(aliasesBody) },
+  built: '2026-12-30',
+});
+const metas = {
+  [S68]: metaOf(S68, 68, { total: aliasRows.length - 1, symbol: 0, old_id: aliasRows.length - 1, synonym: 0 }, aliasesGz),
+  // no GeneAliases upstream: an empty alias table (header only)
+  [S67]: metaOf(S67, 67, { total: 0, symbol: 0, old_id: 0, synonym: 0 }, emptyAliasesGz),
+  // symbols only: no old IDs
+  [S66]: metaOf(S66, 66, { total: 12, symbol: 12, old_id: 0, synonym: 0 }, aliasesGz),
+};
+const hits = { genes: 0, aliases: 0, index: 0, meta: 0, head: 0 };
 let indexDown = false;
+let noHead = false;
 const srv = createServer((req, res) => {
   const u = req.url ?? '';
+  const mm = /^\/v1\/([^/]+)\/\1\.meta\.json$/.exec(u);
+  if (mm && metas[decodeURIComponent(mm[1])]) {
+    hits.meta++;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return void res.end(JSON.stringify(metas[decodeURIComponent(mm[1])]));
+  }
   if (u === '/v1/index.json') {
     hits.index++;
     if (indexDown) {
@@ -147,6 +175,15 @@ const srv = createServer((req, res) => {
     return void res.end(JSON.stringify(index));
   }
   const m = /^\/v1\/([^/]+)\/\1\.(genes|aliases)\.tsv\.gz$/.exec(u);
+  if (m && req.method === 'HEAD') {
+    hits.head++;
+    if (noHead) {
+      res.writeHead(405);
+      return void res.end();
+    }
+    res.writeHead(200, { 'content-length': String((m[2] === 'genes' ? genesGz : aliasesGz).length) });
+    return void res.end();
+  }
   if (m) {
     hits[m[2]]++;
     const body = m[2] === 'genes' ? genesGz : aliasesGz;
@@ -207,10 +244,16 @@ try {
     eq(blocks().map((b) => [b.key, b.short]), [['builtin:ME49', 'ME49']], 'one block: the guessed genome');
     eq(gp.heading.text, T.guessed, 'heading: "guessed from gene IDs"');
     const b = B();
-    eq(b.hosted?.code, 'TgondiiME49', 'the index genome by its VEuPathDB code');
+    eq([b.hosted?.code, b.hosted?.source, b.hosted?.site], ['TgondiiME49', 'ToxoDB', 'ToxoDB'], 'the index genome by its VEuPathDB code; the site from its source');
+    eq(b.veupath, { site: 'ToxoDB', code: 'TgondiiME49' }, 'VEuPathDB site and organism code from the index');
+    eq(gp.index.data.genomes.map((g) => [g.code, g.site, g.latest]), [['TgondiiME49', 'ToxoDB', S68], ['Madeup_species.SYN1', '', 'Ensembl-116_Madeup_species.SYN1']], 'the index: genomes (a release without a stem dropped), Ensembl no site');
     eq(gp.value(b), `hosted:${S68}`, 'latest preselected');
     const opts = gp.options(b);
-    eq(opts.map((g) => [g.label, g.options.map((o) => o.label)]), [['Hosted', ['ToxoDB 68 · latest', 'ToxoDB 67']], ['', ['File…', 'None']]], 'the select: Hosted, then File…, None');
+    eq(opts.map((g) => [g.label, g.options.map((o) => o.label)]), [['Hosted', ['ToxoDB 68 · latest', 'ToxoDB 67', 'ToxoDB 66']], ['', ['File…', 'None']]], 'the select: Hosted newest first, then File…, None');
+    eq(gp.release(b).meta, false, 'the meta is read after the first look');
+    await until(() => gp.release(b).meta, 'meta.json read');
+    const r68 = gp.release(b);
+    eq([r68.genes.n, r68.genes.sha256, r68.genes.size, r68.aliases?.n, r68.aliases?.size, r68.oldIds, r68.license], [genesRows.length - 1, sha(genesGz), genesGz.length, aliasRows.length - 1, aliasesGz.length, true, 'CC BY 4.0'], 'meta: counts, checksums, licence; HEAD: sizes');
     const h = fields();
     has(h, `>${T.genomes}</span>`, '"Genomes" heading');
     has(h, '>guessed from gene IDs</span>', 'the heading\'s source');
@@ -226,8 +269,28 @@ try {
     ok(/^Downloads \d/.test(gp.estimateText), `"Downloads …" (${gp.estimateText})`);
     has(clean(render(StepPanel, { props: {} }).body), 'data-gi="estimate"><span>Downloads ', 'StepPanel: the estimate above Run');
     gp.set(b, `hosted:${S67}`);
+    gp.release(b);
+    await until(() => gp.release(b).meta, 'meta 67');
+    eq(gp.release(b).aliases, null, 'an empty alias table (counts.aliases.total 0): none to download');
     has(fields(), T.noAliases, 'a release without an alias table: "No alias table · renamed IDs count as unknown"');
+    eq(gp.estimateText, T.downloads(U.resourceSize(genesGz.length)), 'only the gene table to download');
+    gp.set(b, `hosted:${S66}`);
+    gp.release(b);
+    await until(() => gp.release(b).meta, 'meta 66');
+    ok(gp.release(b).aliases && gp.release(b).oldIds === false, 'symbols only: an alias table without old IDs');
+    has(fields(), T.noAliases, 'symbols only: "No alias table · …" too');
     gp.set(b, `hosted:${S68}`);
+    // HEAD refused: sizes unknown, no estimate line
+    noHead = true;
+    delete gp.metas[S68];
+    gp.release(b);
+    await until(() => gp.release(b).meta, 'meta 68 without HEAD');
+    eq([gp.release(b).genes.size, gp.release(b).genes.sha256, gp.estimateText], [null, sha(genesGz), ''], 'HEAD refused: size unknown, checksum kept, no estimate');
+    hasnt(clean(render(StepPanel, { props: {} }).body), 'data-gi="estimate"', 'size unknown: no estimate line');
+    noHead = false;
+    delete gp.metas[S68];
+    gp.release(b);
+    await until(() => gp.release(b).genes.size != null, 'meta 68 again');
     eq(hits.genes + hits.aliases, 0, 'nothing downloaded before Run');
 
     const before = toasts.items.length;
@@ -244,7 +307,7 @@ try {
     ok(gf && af, 'both saved to Files, named by the stem');
     eq([gf.kind, gf.organisms, gf.meta?.gene_info], ['gene_table', ['builtin:ME49'], { role: 'gene_info', genome: 'builtin:ME49', release: 'ToxoDB 68', stem: S68 }], 'Files: gene info, the genome tag, its release');
     eq(af.meta?.gene_info?.role, 'aliases', 'the alias table tagged aliases');
-    eq(gf.meta?.hosted?.citation, 'Synthetic (made up)', 'hosted meta: the citation');
+    eq(gf.meta?.hosted?.license, 'CC BY 4.0', 'hosted meta: the licence');
     const unknown = N - SAME - REN - AMB;
     const toast = toasts.items.slice(before).find((x) => x.text.startsWith('Attached'));
     eq(toast?.text, `Attached 3 columns to ${fmt(SAME + REN)} genes · ${REN} renamed · ${AMB} ambiguous · ${fmt(unknown)} unknown`, 'the toast: counts, zero parts left out');
@@ -298,6 +361,7 @@ try {
     let h = fields();
     has(h, '>Release</label>', 'File…: Release');
     has(h, T.downloadFrom('ToxoDB'), '"Download from ToxoDB · needs a ToxoDB login"');
+    eq(gp.links(b).downloads, null, 'organism code known: no downloads page');
     has(h, 'href="https://toxodb.org/a/service/raw-files/release-68/TgondiiME49/txt/ToxoDB-68_TgondiiME49_GeneAliases.txt"', 'the aliases link (the latest release)');
     has(h, 'href="https://toxodb.org/a/service/raw-files/release-68/TgondiiME49/gff/data/ToxoDB-68_TgondiiME49.gff"', 'the GFF link');
     has(h, 'aria-label="ToxoDB-68_TgondiiME49.gff, opens toxodb.org"', 'a link\'s accessible name');

@@ -50,7 +50,6 @@ export const GI_TEXT = {
   inFilesTag: ' · in Files',
   file: 'File…',
   none: 'None',
-  matchPct: (label: string, short: string, pct: string) => `${label} · ${short} · ${pct} match`,
   notHosted: (short: string) => `No hosted gene info for ${short}`,
   noAliases: 'No alias table · renamed IDs count as unknown',
   attached: (release: string) => `${release} attached · Run replaces it`,

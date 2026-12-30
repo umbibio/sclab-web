@@ -9,7 +9,7 @@ import { BackendError, type GeneInfoSniff } from '../backend';
 import { FILES_TEXT, resourceSize, type LibraryFile } from '../files';
 import { GENE_OFFER_TEXT } from '../geneCatalog';
 import { genomeCodes, genomeForCode, genomeShort, genomeTag, veupathDownloads, veupathLinks, veupathOf } from '../geneInfoGenomes';
-import { downloadHosted, fetchIndex, geneInfoHost, geneInfoUrl, hostedFor, indexWhy, rankReleases, type HostedGenome, type HostedIndex, type HostedRelease } from '../geneIndex';
+import { downloadHosted, fetchIndex, fetchMeta, geneInfoHost, geneInfoUrl, hostedFor, indexWhy, type HostedGenome, type HostedIndex, type HostedRelease } from '../geneIndex';
 import { genomeById, type ResolvedGenome } from '../genomes';
 import { TABLE_ID_COLUMNS } from '../geneIds';
 import { componentView, groupTitle } from '../references';
@@ -113,8 +113,8 @@ class GeneInfoPanel {
   drops = $state<Record<string, DropState>>({});
   /** columns unticked (by dataset) */
   unticked = $state<Record<string, string[]>>({});
-  /** the dataset's gene ids (All genes: the overlap) */
-  private ids = $state.raw<{ key: string; ids: string[] } | null>(null);
+  /** hosted releases with their meta.json read (by stem; 'failed': not readable, the index's entry is used) */
+  metas = $state<Record<string, HostedRelease | 'loading' | 'failed'>>({});
   private asked = '';
   private indexAsked = false;
   /** the files the job's runs read, by block (filled by prepare) */
@@ -172,14 +172,6 @@ class GeneInfoPanel {
 
   retry() {
     void this.loadIndex();
-  }
-
-  private async allIds(): Promise<string[]> {
-    const k = `${this.ds}|${dataset.summary?.n_vars ?? 0}`;
-    if (this.ids?.key === k) return this.ids.ids;
-    const v = await runtime.backend.call('var.labels', { names: null, descs: null, alt: null });
-    this.ids = { key: k, ids: v.ids };
-    return v.ids;
   }
 
   // ---------------------------------------------------------------- blocks
@@ -262,21 +254,6 @@ class GeneInfoPanel {
     return f.meta?.gene_info?.release || releaseLabel(f.name) || f.name;
   }
 
-  private ranked = $state.raw<{ key: string; list: { release: HostedRelease; share: number }[] } | null>(null);
-
-  /** All genes: the hosted releases by overlap (asked once per dataset and index) */
-  private rankedFor(): { release: HostedRelease; share: number }[] {
-    const idx = this.index.data;
-    if (!idx) return [];
-    const k = `${this.ds}|${dataset.summary?.n_vars ?? 0}|${idx.genomes.length}`;
-    if (this.ranked?.key === k) return this.ranked.list;
-    if (this.ranked?.key !== `${k}|asked`) {
-      this.ranked = { key: `${k}|asked`, list: [] };
-      void this.allIds().then((ids) => (this.ranked = { key: k, list: rankReleases(idx, ids) }));
-    }
-    return [];
-  }
-
   options(b: Block): OptionGroup[] {
     const reg = genomeStore.reg;
     const groups: OptionGroup[] = [];
@@ -289,12 +266,6 @@ class GeneInfoPanel {
           const tags = [r.stem === b.hosted.latest ? T.latest : '', b.aligned && r.label.toLowerCase() === b.aligned.toLowerCase() ? T.asAligned : '', this.inFiles(r.stem).gene ? T.inFilesTag : ''];
           items.push({ value: `hosted:${r.stem}`, label: r.label + tags.join('') });
         }
-      } else if (!b.genome) {
-        for (const m of this.rankedFor()) {
-          hostedStems.add(m.release.stem);
-          const pct = `${Math.floor(Math.min(1, m.share) * 100 + 1e-9)}%`;
-          items.push({ value: `hosted:${m.release.stem}`, label: T.matchPct(m.release.label, genomeShort(reg, m.release.genome), pct) });
-        }
       }
       if (items.length) groups.push({ label: T.hosted, options: items });
     }
@@ -306,10 +277,6 @@ class GeneInfoPanel {
 
   private defaultValue(b: Block): string {
     if (b.hosted) return `hosted:${b.hosted.latest}`;
-    if (!b.genome && this.index.st === 'ok') {
-      const best = this.rankedFor()[0];
-      if (best) return `hosted:${best.release.stem}`;
-    }
     return 'file';
   }
 
@@ -326,12 +293,37 @@ class GeneInfoPanel {
     if (f) void this.checkFiles(b, f);
   }
 
-  /** the hosted release a value names */
+  /** the hosted release a value names, with its meta once read (asked for here, read after this call) */
   release(b: Block, v = this.value(b)): HostedRelease | null {
     if (!v.startsWith('hosted:')) return null;
     const stem = v.slice(7);
     const idx = this.index.data;
-    return b.hosted?.releases.find((r) => r.stem === stem) ?? idx?.genomes.flatMap((g) => g.releases).find((r) => r.stem === stem) ?? null;
+    const r = b.hosted?.releases.find((x) => x.stem === stem) ?? idx?.genomes.flatMap((g) => g.releases).find((x) => x.stem === stem) ?? null;
+    if (!r) return null;
+    const m = this.metas[stem];
+    if (m === undefined) queueMicrotask(() => void this.withMeta(r));
+    return typeof m === 'object' ? m : r;
+  }
+
+  /** a release with its meta.json and sizes (the index's entry when the meta can't be read: no checksum, no counts) */
+  async withMeta(r: HostedRelease): Promise<HostedRelease> {
+    const m = this.metas[r.stem];
+    if (typeof m === 'object') return m;
+    if (m === 'failed') return r;
+    if (m === 'loading') {
+      for (let i = 0; i < 600 && this.metas[r.stem] === 'loading'; i++) await new Promise((ok) => setTimeout(ok, 50));
+      const x = this.metas[r.stem];
+      return typeof x === 'object' ? x : r;
+    }
+    this.metas[r.stem] = 'loading';
+    try {
+      const full = await fetchMeta(r);
+      this.metas[r.stem] = full;
+      return full;
+    } catch {
+      this.metas[r.stem] = 'failed';
+      return r;
+    }
   }
 
   /** the muted / amber lines under the select */
@@ -344,9 +336,9 @@ class GeneInfoPanel {
         const parts = [r.genes.n != null ? `${n(r.genes.n)} ${r.genes.n === 1 ? 'gene' : 'genes'}` : '', r.genes.size != null ? resourceSize(r.genes.size + (r.aliases?.size ?? 0)) : '', r.license].filter(Boolean);
         if (parts.length) out.push({ text: parts.join(' · ') });
       }
-      if (!r.aliases) out.push({ text: T.noAliases, warn: true });
+      if (r.meta && (!r.aliases || r.oldIds === false)) out.push({ text: T.noAliases, warn: true });
     } else if (this.index.st === 'ok' && b.genome && !b.hosted) out.push({ text: T.notHosted(b.short) });
-    else if (this.index.st === 'ok' && !b.genome && !this.rankedFor().length && v === 'file') out.push({ text: GENE_OFFER_TEXT.none });
+    else if (this.index.st === 'ok' && !b.genome && v === 'file') out.push({ text: GENE_OFFER_TEXT.none });
     if (v.startsWith('files:') && !this.aliasesFor(b, v.slice(6))) out.push({ text: T.noAliases });
     const last = this.lastRun(b);
     if (last && v !== 'none') out.push({ text: T.attached(runRelease(last)) });
@@ -614,23 +606,26 @@ class GeneInfoPanel {
     return null;
   }
 
-  /** bytes to download on Run: the hosted tables not in Files */
-  get downloadBytes(): number {
+  /** bytes to download on Run: the hosted tables not in Files (null: a size not known, HEAD gave none) */
+  get downloadBytes(): number | null {
     let sum = 0;
     for (const b of this.active) {
       const r = this.release(b);
       if (!r) continue;
       const have = this.inFiles(r.stem);
-      if (!have.gene) sum += r.genes.size ?? 0;
-      if (r.aliases && !have.aliases) sum += r.aliases.size ?? 0;
+      const todo = [have.gene ? null : r.genes, r.aliases && !have.aliases ? r.aliases : null].filter((f) => !!f);
+      for (const f of todo) {
+        if (f.size == null) return null;
+        sum += f.size;
+      }
     }
     return sum;
   }
 
-  /** above Run: "Downloads 2.5 MB", else "Under 5 s" */
+  /** above Run: "Downloads 2.5 MB", else "Under 5 s"; '' when a download's size is not known */
   get estimateText(): string {
     const b = this.downloadBytes;
-    return b > 0 ? T.downloads(resourceSize(b)) : T.under5;
+    return b == null ? '' : b > 0 ? T.downloads(resourceSize(b)) : T.under5;
   }
 
   /** In the job, before the runs: the hosted tables downloaded (sha256 checked) and saved to Files (on a kernel,
@@ -639,7 +634,8 @@ class GeneInfoPanel {
     this.resolved = {};
     for (const b of this.active) {
       const v = this.value(b);
-      const r = this.release(b, v);
+      const hosted = this.release(b, v);
+      const r = hosted ? await this.withMeta(hosted) : null;
       if (r) {
         const have = this.inFiles(r.stem);
         const gene = have.gene ?? (await this.download(b, r, 'gene_info', job));
@@ -671,7 +667,8 @@ class GeneInfoPanel {
     const hit = /^(.+)\.(genes|aliases)\.tsv\.gz$/.exec(m.name);
     if (!hit) return null;
     if (this.index.st !== 'ok') await this.loadIndex();
-    const r = this.index.data?.genomes.flatMap((g) => g.releases).find((x) => x.stem === hit[1]);
+    const entry = this.index.data?.genomes.flatMap((g) => g.releases).find((x) => x.stem === hit[1]);
+    const r = entry ? await this.withMeta(entry) : null;
     const f = hit[2] === 'genes' ? r?.genes : r?.aliases;
     if (!r || !f || (m.sha256 && f.sha256 && f.sha256 !== m.sha256)) return null;
     const role = hit[2] === 'genes' ? 'gene_info' : 'aliases';
@@ -780,8 +777,7 @@ class GeneInfoPanel {
     this.choice = {};
     this.drops = {};
     this.unticked = {};
-    this.ids = null;
-    this.ranked = null;
+    this.metas = {};
     this.resolved = {};
   }
 }
