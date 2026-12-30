@@ -2160,9 +2160,10 @@ export interface Methods {
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
-  /** Built-in workflows, the custom ones the app sent this Python session, the active one. `missing`: the key the app
-   *  sent for the open dataset that names no workflow here (a plugin's, not installed), the active one (Standard)
-   *  standing in for it; null or absent otherwise. */
+  /** Built-in workflows, the custom ones the app sent this Python session, the active one (null with no dataset open:
+   *  the list works without one, so the app knows which workflows a backend has before it sends one). `missing`: the
+   *  key the app sent for the open dataset that names no workflow here (a plugin's, not installed), the active one
+   *  (Standard) standing in for it; null or absent otherwise. */
   'workflow.list': { params: Record<string, never>; result: { active: WorkflowInfo | null; builtin: WorkflowInfo[]; custom: WorkflowInfo[]; missing?: string | null } };
   /** Switch workflow: a built-in by `key`, or a workflow file's `toml` text (import). Values the user changed stay,
    *  untouched ones take the new defaults. ValueError (nothing changes) for a file that isn't a valid workflow. */
@@ -2175,8 +2176,10 @@ export interface Methods {
   'workflow.draft': { params: { key?: string; toml?: string }; result: CheckedDraft };
   /** Workflows page: apply edits to a draft with sclab's Workflow API (in order); the new draft, issues and TOML. */
   'workflow.edit': { params: { draft: WorkflowDraft; ops?: DraftOp[] }; result: CheckedDraft };
-  /** Workflows page: the steps it offers that `steps.list` leaves out (Keep / Drop outside a workflow with such a slot). */
-  'workflow.extra': { params: Record<string, never>; result: StepSchema[] };
+  /** Workflows page: the steps it offers that `steps.list` leaves out (Keep / Drop outside a workflow with such a slot).
+   *  `all` (no dataset open in the app; Python with none does the same): every installed step, from sclab's registry,
+   *  so the page has step labels and parameters before any data. */
+  'workflow.extra': { params: { all?: boolean }; result: StepSchema[] };
   /** Workflows page: what the defaults form needs beyond the step's schema (read only). */
   'workflow.form': { params: { step: string }; result: { params: FormParam[] } };
   /** Remember a custom workflow for this Python session (`old_name`: renamed from); not made active. */

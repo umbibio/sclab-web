@@ -6,11 +6,13 @@
 // untouched.
 import type { CheckedDraft, DraftOp, FormParam, StepSchema, WorkflowDraft, WorkflowInfo, WorkflowIssue } from '../backend';
 import { saveText } from '../download';
+import { dataset } from './dataset.svelte';
+import { datasets } from './datasets.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { exportLockText, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
-import { tomlFileName, workflows } from './workflows.svelte';
+import { tomlFileName, WF_USE_TEXT, workflows } from './workflows.svelte';
 import { KeyReorder } from './keyReorder.svelte';
 
 export interface EditorRow {
@@ -21,8 +23,10 @@ export interface EditorRow {
   name: string;
   nSteps: number;
   dirty: boolean;
-  isDefault: boolean;
+  /** the one the step row shows, or the next dataset opens with (the list's "In use" tag) */
   inUse: boolean;
+  /** a plugin's workflow the backend in use doesn't list (its plugin isn't installed here): listed, can't be used */
+  missing: boolean;
 }
 
 export type EditorTab = 'edit' | 'toml';
@@ -53,12 +57,14 @@ class Editor {
   forms = $state.raw<Record<string, FormParam[]>>({});
   /** steps the page offers that steps.list leaves out (Keep / Drop outside a workflow with such a slot; rpc workflow.extra) */
   extra = $state.raw<StepSchema[]>([]);
+  /** `extra` was read with no dataset open (every installed step) */
+  private extraAll = false;
   /** reading the open workflow failed */
   failed = $state('');
   private chain: Promise<unknown> = Promise.resolve();
 
   get rows(): EditorRow[] {
-    const row = (w: WorkflowInfo, builtin: boolean): EditorRow => {
+    const row = (w: WorkflowInfo, builtin: boolean, missing = false): EditorRow => {
       const id = idOf(w);
       const d = this.drafts[id];
       return {
@@ -68,11 +74,15 @@ class Editor {
         name: d ? d.draft.name : w.name,
         nSteps: d ? d.draft.steps.length : slotCount(w.toml),
         dirty: !!d,
-        isDefault: w.key === 'standard',
-        inUse: workflows.isActive(w),
+        inUse: !missing && workflows.isActive(w),
+        missing,
       };
     };
-    return [...workflows.builtin.map((w) => row(w, true)), ...workflows.custom.map((w) => row(w, false))];
+    return [
+      ...workflows.builtin.map((w) => row(w, true)),
+      ...workflows.missingHere.map((w) => row(w, true, true)),
+      ...workflows.custom.map((w) => row(w, false)),
+    ];
   }
 
   get row(): EditorRow | undefined {
@@ -119,11 +129,14 @@ class Editor {
     return [...steps.list, ...this.extra.filter((s) => !have.has(s.name))];
   }
 
-  /** Read the extras once (again after a failure). */
+  /** Read the extras once (again after a failure, and when a dataset opens or closes). No dataset open: every
+   *  installed step (steps.list has none), so the strip and panel show labels and parameters. */
   async loadExtra() {
-    if (this.extra.length) return;
+    const all = !dataset.summary;
+    if (this.extra.length && this.extraAll === all) return;
     try {
-      this.extra = await runtime.backend.call('workflow.extra', {});
+      this.extra = await runtime.backend.call('workflow.extra', all ? { all } : {});
+      this.extraAll = all;
     } catch {
       // the page offers steps.list's
     }
@@ -180,8 +193,10 @@ class Editor {
     await this.newWorkflow();
   }
 
-  /** The page shows a workflow from the list (a rail click keeps the last one, if it still exists). */
+  /** The page shows a workflow from the list (a rail click keeps the last one, if it still exists). The backend's
+   *  workflows read first when no dataset has listed them (no data open yet). */
   async ensureOpen() {
+    await workflows.ensureListed();
     if (!this.row) await this.pick(this.defaultId());
     else await this.load(this.editId);
   }
@@ -201,7 +216,8 @@ class Editor {
     const r = this.rows.find((x) => x.id === id);
     if (!r || (this.base[id] && this.src[id] === r.info.toml)) return;
     try {
-      const c = await runtime.backend.call('workflow.draft', r.info.key ? { key: r.info.key } : { toml: r.info.toml });
+      // a plugin's workflow not installed here: from its TOML as last listed
+      const c = await runtime.backend.call('workflow.draft', r.info.key && !(r.missing && r.info.toml) ? { key: r.info.key } : { toml: r.info.toml });
       this.src[id] = r.info.toml;
       this.base = { ...this.base, [id]: c };
       const d = this.drafts[id];
@@ -434,6 +450,25 @@ class Editor {
     } catch (e) {
       toasts.push('error', `Can't delete ${r.info.name} · ${firstLine(e)}`);
     }
+  }
+
+  /** "Use this workflow" off, and why (HANDOFF 2026-12-30): its plugin isn't here, errors, unsaved changes, a step runs;
+   *  '' when it can be used. */
+  get useTip(): string {
+    const r = this.row;
+    if (!r) return '';
+    if (r.missing) return WF_USE_TEXT.notInstalled(r.info.plugin ?? r.name);
+    if (this.errors) return WF_USE_TEXT.fixFirst(this.errors); // before Save: it can't be saved with errors
+    if (this.dirty) return WF_USE_TEXT.saveFirst;
+    if (this.locked) return this.lockText;
+    return '';
+  }
+
+  /** "Use this workflow": the open one becomes the workflow in use (workflows.use). */
+  async use() {
+    const r = this.row;
+    if (!r || r.inUse || this.useTip) return;
+    await workflows.use(r.info, datasets.current?.name); // as the top bar names it
   }
 
   get deleteTip(): string {

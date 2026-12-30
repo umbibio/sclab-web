@@ -23,7 +23,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
     const reuse = datasets.reusableFor(dataset.pending?.source);
     await leaveCurrent();
     // the workflow chosen in the app (Standard by default), never one stored in the file
-    await dataset.openPending(maxBarcodes, workflows.ref);
+    await dataset.openPending(maxBarcodes, await workflows.refFor());
     if (dataset.pending) dataset.pending.phase = 'preparing';
     steps.reset();
     code.reset();
@@ -52,7 +52,7 @@ export async function openView() {
   try {
     const reuse = datasets.reusableFor(dataset.pending?.source);
     await leaveCurrent();
-    await dataset.openView(workflows.ref);
+    await dataset.openView(await workflows.refFor());
     if (dataset.pending) dataset.pending.phase = 'preparing';
     steps.reset();
     code.reset();

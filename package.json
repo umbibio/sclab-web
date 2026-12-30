@@ -151,6 +151,7 @@
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",
+    "test:workflows-ui": "node scripts/test-workflows-ui.mjs",
     "test:warmup": "node scripts/test-warmup.mjs",
     "test:dev76": "node scripts/test-dev76-state.mjs",
     "test:dev76-ui": "node scripts/test-dev76-ui.mjs",

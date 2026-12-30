@@ -379,11 +379,34 @@ action, its row keeps `Open…`).
 
 ## Workflow not installed here
 
-The workflow chosen is the app's, kept across backends. A plugin's workflow picked where the plugin is installed (a
-kernel), then sent where it isn't (the browser, another kernel), opens the dataset with Standard instead of failing
-(rpc `_host_workflow`), and Standard becomes the choice. Said once, as a warning: `wfMissingText` in
-`src/lib/state/workflows.svelte.ts`.
+The workflow chosen is the app's, kept across backends (localStorage `sclab-web.workflows.ref`, JSON `{key, name,
+plugin}`; a custom one `{toml, name}`; an earlier build's bare key is rewritten as JSON when read). What is sent with an
+open, switch, restore or activation is the effective workflow for that backend: the choice if its `workflow.list` lists
+it (read before the first send, with or without a dataset open), else Standard. The choice is kept and applies again on a
+backend that has the plugin. Python still falls back to Standard for a key it lacks (rpc `_host_workflow`), as a safety
+net. Said once per backend switch or page load, as a warning: `wfMissingText` in `src/lib/state/workflows.svelte.ts`.
 
 | When | Text |
 | --- | --- |
-| open, switch, restore, activation | `Workflow droplet_qc not installed here · opened with Standard` |
+| the choice's name and plugin stored | `Droplet QC needs scbamqc · using Standard` |
+| no plugin stored (a built-in another sclab lacks) | `Transfer metadata isn't installed here · using Standard` |
+| only the key stored (chosen in an earlier build) | `droplet_qc isn't installed here · using Standard` |
+
+## Workflows page: Use this workflow
+
+HANDOFF "Workflows page: use a workflow without data". `WF_USE_TEXT` in `src/lib/state/workflows.svelte.ts`. The open
+workflow's header: `Use this workflow` (btn-secondary) first among the actions; the one in use has no Use button, and an
+`In use` tag with a check beside the name field (the style of `Built-in · read-only`, after it). The list: `In use` on
+the workflow in use (one row; on the selected row a surface fill with a line border), no `Default` tag, no button per
+row. With no data open, "in use" is the workflow the next dataset opens with on this backend. The dataset in the toast is
+named as the top bar names it (no file extension). The fallback toast keeps `using Standard`, and a workflow name of up
+to 20 characters, on one line (no-break spaces).
+
+| When | Text |
+| --- | --- |
+| off: a plugin's workflow this backend lacks (listed from what the app knows) | `scbamqc isn't installed in this backend` |
+| off: errors (before unsaved changes: it can't be saved) | `Fix 3 errors first` · `Fix 1 error first` |
+| off: unsaved changes | `Save changes first` |
+| off: a step runs, a switch | the page's lock text (`editor.lockText`) |
+| used, a dataset open (a switch, changed values kept) | `Using Strict QC · synthetic_a` |
+| used, no dataset open | `Using Droplet QC · for the next dataset` |

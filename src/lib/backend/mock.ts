@@ -1262,9 +1262,10 @@ export class MockBackend implements Backend {
   }
 
   /** The key the host sent last that names no workflow here (rpc `_host_workflow`: Standard instead); workflow.list's
-   *  `missing`. A test sets `mock.wfGone` to a built-in's key to see one of the mock's own go missing. */
+   *  `missing`. A test sets `mock.wfGone` to a built-in's key to see one of the mock's own go missing; in the browser,
+   *  `?backend=mock&wfgone=droplet_qc` (a plugin's workflow chosen before, its plugin not in this backend). */
   private wfMissing: string | null = null;
-  wfGone: string | null = null;
+  wfGone: string | null = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('wfgone') : null;
 
   /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). A key
    *  of no workflow here (a plugin's, picked where it is installed): Standard, the key noted as missing. */
@@ -3176,7 +3177,9 @@ export class MockBackend implements Backend {
         result = mockChecked(mockEdit(p.draft, p.ops ?? []));
         break;
       case 'workflow.extra':
-        result = this.slotsOf(KEEP_DROP_STEP.name).length ? [] : [{ ...KEEP_DROP_STEP, slots: [] }];
+        // no dataset open in the app (`all`): every installed step, as rpc reads sclab's registry
+        if (p?.all) result = [...MOCK_STEPS.filter((st) => !st.hidden), KEEP_DROP_STEP].map((st) => ({ ...st, slots: [] }));
+        else result = this.slotsOf(KEEP_DROP_STEP.name).length ? [] : [{ ...KEEP_DROP_STEP, slots: [] }];
         break;
       case 'workflow.form': {
         // as rpc workflow.form: data options are typed (free) with this dataset's values as suggestions

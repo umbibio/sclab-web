@@ -155,7 +155,7 @@ class StartOver {
         ...(staged.format ? { format: staged.format } : {}),
         keep: [...keep],
         max_barcodes: dataset.maxBarcodes,
-        workflow: workflows.ref,
+        workflow: await workflows.refFor(),
         ...dataset.reopenChoice(),
       });
     } catch (e) {
