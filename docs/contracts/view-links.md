@@ -12,7 +12,8 @@ then a fragment. The fragment is never sent to a server; the app never puts the 
 https://<app address>/#v=1&view=<payload>
 ```
 
-- `v`: the format version, an integer. This document describes version 1.
+- `v`: the format version, an integer. This document describes versions 1 and 2
+  (2: a selection with a `not`).
 - `view`: the payload, UTF-8 JSON in base64url (RFC 4648 §5, no padding).
 
 ### Payload (v1)
@@ -37,7 +38,9 @@ missing), `high_on_top` ("Draw high values on top"; on when missing). The zoom a
 
 `sel`: sclab's filter language, as Keep / Drop records a selection made as code. `f`: one filter per obs column
 (`isin`, `not_in`, `between`, `ge`, `le`, `isna`, `notna`; `"na": true` beside `isin` for the missing values too); `sh`: at most one box or lasso (`basis` and component indices, or two obs
-columns as `dims`; vertices and bounds in data units, 7 significant digits). A selection that is a cell mask is never
+columns as `dims`; vertices and bounds in data units, 7 significant digits); `not`: cells left out, itself a selection
+of the same kind (`f`, `sh`, `not`; at most 16 deep), as an inverted selection is written. A link says `v=2` only when
+its `sel` has a `not`, so that an app without it refuses the link instead of selecting other cells; else `v=1`. A selection that is a cell mask is never
 in a link: the copy says "Link copied · selection left out (cell mask)". A fragment over 32,000 characters leaves the
 selection out ("Link copied · selection left out (too long)").
 
@@ -81,7 +84,7 @@ The fragment is read once at startup and on `hashchange`; the address bar is the
   and Dismiss. It applies as soon as a dataset of that name opens.
 - Another dataset open: "Link to a view of <name> · a different dataset is open", with Apply here, Open… and Dismiss.
 - The banner lasts until the link applies, is dismissed, or the tab closes (it is not stored).
-- `v` above 1: "This link needs a newer sclab-web · reload to update". Anything unreadable: "Can't read this link".
+- `v` above 2: "This link needs a newer sclab-web · reload to update". Anything unreadable: "Can't read this link".
 
 ## Versioning
 

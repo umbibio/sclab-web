@@ -1,7 +1,7 @@
 <!-- Keep / Drop's default values (the Workflows page): Keep or Drop, then the filters (column, In / Not in / Between / ≥ / ≤ /
      is NA / is not NA, values; an In that takes the missing values too says "or NA"), ANDed, as the Select tab's filters but typed: the dataset's columns are offered, a column typed that is not
      there is kept. A row stays here while it is incomplete (its error under it, once touched) and joins the slot's
-     filters when it is whole. A drawn shape the workflow has stays as a muted line. Commits on change (a field's blur or
+     filters when it is whole. A drawn shape the workflow has, and the selection it leaves out ("not (…)"), stay as muted lines. Commits on change (a field's blur or
      Enter), one workflow edit each. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
@@ -54,7 +54,7 @@
   };
   const made = $derived(filtersOf(rows, colType, values.filters));
   const drop = $derived(values.drop === true);
-  const shape = $derived(filterLines(null, values.shape, (b) => b));
+  const shape = $derived(filterLines(null, values.shape, (b) => b, values.not));
   const off = $derived(readOnly);
 
   function commit() {

@@ -10,7 +10,25 @@
 import { untrack } from 'svelte';
 import type { PlotColor } from '../backend';
 import { catLabel } from '../plot/scaleText';
-import { cellsInShape, modeOf, toFilterParams, valsText, type CatsShape, type FilterCard, type SclabShape, type SelShape } from '../plot/select';
+import {
+  andMask,
+  cellsInShape,
+  combine,
+  filterCells,
+  filterText,
+  invertMask,
+  modeOf,
+  selectionOf,
+  toFilterParams,
+  valsText,
+  type ActiveFilter,
+  type CatsShape,
+  type FilterCard,
+  type NotShape,
+  type SclabSelection,
+  type SclabShape,
+  type SelShape,
+} from '../plot/select';
 import { sha256Hex } from '../storage/sigv4';
 import { dataset } from './dataset.svelte';
 import { datasets, type DsRecord } from './datasets.svelte';
@@ -91,7 +109,7 @@ function selRule(): LinkSel | 'mask' | null {
   if (!sel) return null;
   if (modeOf(sel) !== 'code') return 'mask';
   const p = toFilterParams(sel);
-  return 'mask' in p ? 'mask' : { filters: p.filters, shape: p.shape };
+  return 'mask' in p ? 'mask' : p;
 }
 
 /** A gene as the open data names it (exact, else the one match ignoring case); null when it has none. A failed read
@@ -378,14 +396,15 @@ class ViewLinks {
     if (!s || !id) return null;
     const obs = new Map(s.obs.map((o) => [o.name, o]));
     const gone: string[] = [];
-    for (const [col, f] of Object.entries(rule.filters)) {
-      const o = obs.get(col);
-      const numeric = o?.kind === 'numeric';
-      const values = 'isin' in f || 'not_in' in f || 'isna' in f || 'notna' in f;
-      if (!o || numeric === values) gone.push(col);
-    }
-    const sh = rule.shape;
-    if (sh) {
+    for (let r: SclabSelection | undefined = rule; r; r = r.not) {
+      for (const [col, f] of Object.entries(r.filters ?? {})) {
+        const o = obs.get(col);
+        const numeric = o?.kind === 'numeric';
+        const values = 'isin' in f || 'not_in' in f || 'isna' in f || 'notna' in f;
+        if (!o || numeric === values) gone.push(col);
+      }
+      const sh = r.shape;
+      if (!sh) continue;
       if (sh.basis !== undefined) {
         const w = widthOf(s, sh.basis);
         if (!w || (sh.dims as number[]).some((d) => d >= w)) gone.push(sh.basis);
@@ -395,42 +414,73 @@ class ViewLinks {
       gone.forEach(missing);
       return null;
     }
-    const cards: FilterCard[] = [];
-    const parts: { part: SelShape; cells: Uint8Array }[] = [];
     try {
-      if (sh) {
-        const pos = await plotData.positions(id, { data_key: sh.basis ?? 'metadata', x: sh.dims[0], y: sh.dims[1], scale: ['linear', 'linear'] });
-        const raw = { x: pos.x, y: pos.y };
-        const on = sh.basis !== undefined ? basisName(sh.basis) : (sh.dims as string[]).join(' × ');
-        parts.push({ part: { op: 'set', shape: sh as SclabShape, on, exact: true }, cells: cellsInShape(sh, raw, raw, ['linear', 'linear']) });
-      }
-      for (const [col, f] of Object.entries(rule.filters)) {
-        const bool = obs.get(col)?.kind === 'bool';
-        const lit = (v: string | number | boolean) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
-        if ('isin' in f && !f.na) cards.push({ column: col, t: bool ? 'bool' : 'cat', values: f.isin.map(lit), open: false });
-        else if ('between' in f) cards.push({ column: col, t: 'num', lo: f.between[0], hi: f.between[1], open: false });
-        else if ('ge' in f) cards.push({ column: col, t: 'num', lo: f.ge, hi: null, open: false });
-        else if ('le' in f) cards.push({ column: col, t: 'num', lo: null, hi: f.le, open: false });
-        else {
-          // no card says the missing values: a category part. not_in (they stay) and notna are subtracted ones
-          const sub = 'not_in' in f || 'notna' in f;
-          const data: PlotColor = await plotData.color(id, { column: col });
-          if (data.kind !== 'categorical') throw new Error(col);
-          const values = 'not_in' in f ? f.not_in.map(lit) : 'isin' in f ? f.isin.map(lit) : [];
-          const missing = 'isna' in f || 'notna' in f || 'isin' in f;
-          const on = new Set(values);
-          const picked = data.categories.map((c) => on.has(c));
-          const cells = Uint8Array.from(data.codes, (k) => ((k === data.na_code ? missing : picked[k]) ? 1 : 0));
-          const text = valsText(col, values.map((v) => catLabel(v, data.n_na > 0)), missing);
-          const shape: CatsShape = { type: 'cats', column: col, values, ...(bool && { bool }), ...(missing && { missing }), text };
-          parts.push({ part: { op: sub ? 'sub' : 'and', shape, on: col, exact: true }, cells });
-        }
-      }
+      return await this.ruleParts(rule, id, new Set(s.obs.filter((o) => o.kind === 'bool').map((o) => o.name)));
     } catch {
       missing('selection');
       return null;
     }
+  }
+
+  /** One level of a rule (its columns checked); its "not" as the "Not (…)" part Invert makes. */
+  private async ruleParts(rule: SclabSelection, id: number, bools: ReadonlySet<string>): Promise<{ cards: FilterCard[]; parts: { part: SelShape; cells: Uint8Array }[] }> {
+    const cards: FilterCard[] = [];
+    const parts: { part: SelShape; cells: Uint8Array }[] = [];
+    const sh = rule.shape;
+    if (sh) {
+      const pos = await plotData.positions(id, { data_key: sh.basis ?? 'metadata', x: sh.dims[0], y: sh.dims[1], scale: ['linear', 'linear'] });
+      const raw = { x: pos.x, y: pos.y };
+      const on = sh.basis !== undefined ? basisName(sh.basis) : (sh.dims as string[]).join(' × ');
+      parts.push({ part: { op: 'set', shape: sh as SclabShape, on, exact: true }, cells: cellsInShape(sh, raw, raw, ['linear', 'linear']) });
+    }
+    for (const [col, f] of Object.entries(rule.filters ?? {})) {
+      const bool = bools.has(col);
+      const lit = (v: string | number | boolean) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
+      if ('isin' in f && !f.na) cards.push({ column: col, t: bool ? 'bool' : 'cat', values: f.isin.map(lit), open: false });
+      else if ('between' in f) cards.push({ column: col, t: 'num', lo: f.between[0], hi: f.between[1], open: false });
+      else if ('ge' in f) cards.push({ column: col, t: 'num', lo: f.ge, hi: null, open: false });
+      else if ('le' in f) cards.push({ column: col, t: 'num', lo: null, hi: f.le, open: false });
+      else {
+        // no card says the missing values: a category part. not_in (they stay) and notna are subtracted ones
+        const sub = 'not_in' in f || 'notna' in f;
+        const data: PlotColor = await plotData.color(id, { column: col });
+        if (data.kind !== 'categorical') throw new Error(col);
+        const values = 'not_in' in f ? f.not_in.map(lit) : 'isin' in f ? f.isin.map(lit) : [];
+        const missing = 'isna' in f || 'notna' in f || 'isin' in f;
+        const cells = filterCells(data, sub ? ('not_in' in f ? { isin: values } : { isna: true }) : f);
+        const text = valsText(col, values.map((v) => catLabel(v, data.n_na > 0)), missing);
+        const shape: CatsShape = { type: 'cats', column: col, values, ...(bool && { bool }), ...(missing && { missing }), text };
+        parts.push({ part: { op: sub ? 'sub' : 'and', shape, on: col, exact: true }, cells });
+      }
+    }
+    if (rule.not) parts.push(await this.notRulePart(rule.not, id, bools));
     return { cards, parts };
+  }
+
+  /** A rule's "not": its parts and cards folded into one "Not (…)" part (a second Invert puts them back), its cells
+   *  every one the rule under it doesn't pick. */
+  private async notRulePart(rule: SclabSelection, id: number, bools: ReadonlySet<string>): Promise<{ part: SelShape; cells: Uint8Array }> {
+    const inner = await this.ruleParts(rule, id, bools);
+    let shapeMask: Uint8Array | null = null;
+    const shapes: SelShape[] = [];
+    for (const { part, cells } of inner.parts) {
+      const op = shapeMask ? part.op : part.op === 'sub' ? 'sub' : 'set';
+      shapeMask = combine(shapeMask ?? (op === 'sub' ? new Uint8Array(cells.length).fill(1) : null), cells, op);
+      shapes.push({ ...part, op });
+    }
+    let picked = shapeMask;
+    const filters: ActiveFilter[] = [];
+    for (const { column } of inner.cards) {
+      const filter = rule.filters![column];
+      const cells = filterCells(await plotData.color(id, { column }), filter);
+      picked = picked ? andMask(picked, cells) : cells;
+      filters.push({ column, filter, text: filterText(column, filter) });
+    }
+    if (!picked) throw new Error('empty "not"');
+    const on = [...new Set(shapes.map((p) => p.on))].join(', ');
+    const form = { filters: {}, shape: null, on: null, not: selectionOf(rule) };
+    const shape: NotShape = { type: 'not', parts: shapes, filters, form, was: { shapes, shapeMask, cards: inner.cards } };
+    return { part: { op: 'and', shape, on, exact: true }, cells: invertMask(picked) };
   }
 
   // ---------------------------------------------------------------- copying a link

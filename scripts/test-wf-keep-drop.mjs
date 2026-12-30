@@ -95,7 +95,7 @@ await editor.ensureOpen();
 await until(() => editor.draft, 'a draft');
 await until(() => editor.extra.length, 'the extras');
 const kd = editor.stepOf('filter_rows');
-eq([kd?.label, kd?.available, kd?.params.map((p) => p.name)], ['Keep / Drop', true, ['filters', 'shape', 'drop']], 'its schema from workflow.extra');
+eq([kd?.label, kd?.available, kd?.params.map((p) => p.name)], ['Keep / Drop', true, ['filters', 'shape', 'not', 'drop']], 'its schema from workflow.extra');
 eq(editor.catalog.filter((s) => s.name === 'filter_rows').length, 1, 'the catalog offers it once');
 eq(editor.catalog.some((s) => s.name === 'qc'), true, 'the catalog keeps the steps of steps.list');
 eq(steps.list.some((s) => s.name === 'filter_rows'), false, 'the editor does not change steps.list');

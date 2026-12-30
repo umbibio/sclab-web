@@ -136,7 +136,7 @@ class SelectRun {
     return !this.reason(kind) && steps.canRunBasic && !this.asking && !selection.pending;
   }
 
-  /** filter_rows / apply_label params of the selection: the filters and shape as code, or a stored mask's id. */
+  /** filter_rows / apply_label params of the selection: the filters, shape and "not" as code, or a stored mask's id. */
   async paramsOf(sel: Selection): Promise<Record<string, unknown>> {
     const p = toFilterParams(sel);
     if ('mask' in p) {
@@ -146,6 +146,7 @@ class SelectRun {
     const out: Record<string, unknown> = {};
     if (Object.keys(p.filters).length) out.filters = p.filters;
     if (p.shape) out.shape = p.shape;
+    if (p.not) out.not = p.not;
     return out;
   }
 

@@ -1,0 +1,8 @@
+[
+  [{ "shape": { "type": "lasso", "basis": "X_umap", "dims": [0, 1], "polygon": [[0, 0], [1, 0], [1, 1]] }, "filters": { "leiden": { "isin": ["3"] } } }, "lasso on UMAP · leiden = 3"],
+  [{ "filters": { "leiden": { "isin": ["1", "3"], "na": true }, "batch": { "isin": [], "na": true } } }, "leiden in 1, 3 or NA · batch is NA"],
+  [{ "filters": { "leiden": { "not_in": ["0", "1"] }, "phase": { "isna": true }, "s": { "notna": true }, "flag": { "isin": [true] } } }, "leiden not in 0, 1 · phase is NA · s is not NA · flag = True"],
+  [{ "filters": { "total_counts": { "between": [500.5, 2000] }, "pct_mt": { "le": 3.9999999999999996 }, "n_genes": { "ge": 12.3456789 } } }, "total_counts in [500.5, 2000] · pct_mt ≤ 4 · n_genes ≥ 12.3457"],
+  [{ "shape": { "type": "box", "dims": ["total_counts", "n_genes"], "x": [0, 1], "y": [0, 1] }, "not": { "shape": { "type": "lasso", "basis": "X_umap", "dims": [0, 1], "polygon": [[0, 0], [1, 0], [1, 1]] }, "not": { "filters": { "leiden": { "isin": ["3"] } } } } }, "box on total_counts, n_genes · not (lasso on UMAP · not (leiden = 3))"],
+  [{ "mask": "sel1", "filters": { "leiden": { "isin": { "__summary__": "list", "len": 60 } } } }, "leiden in 60 values · picked cells"]
+]

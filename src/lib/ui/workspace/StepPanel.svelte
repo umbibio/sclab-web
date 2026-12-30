@@ -134,7 +134,7 @@
   });
   const kdLine = $derived(kdDone && !kdLive ? keepDropDone(kdDone) : (kdView?.count ?? ''));
   const kdCols = $derived(kd && Array.isArray(panel?.columns) && panel.columns.length > 0);
-  const kdShape = $derived(kd && panel ? filterLines(null, panel.params.shape?.value, basisName) : []);
+  const kdShape = $derived(kd && panel ? filterLines(null, panel.params.shape?.value, basisName, panel.params.not?.value) : []);
   const kdOn = $derived(kd && keepDropPreview.isOn(name));
   // Show on plot ends when the panel closes (another step, another tab, the inspector collapsed) or goes away
   $effect(() => {

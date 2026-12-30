@@ -6,13 +6,16 @@
 // Never in a link: a path, a URL, a server address, a cell mask. The address is the app's own (a pinned one stays
 // pinned) without its fragment and without the query's kernel address or token.
 import type { HistoryEntry } from '../backend';
-import type { SclabFilter, SclabShape } from '../plot/select';
+import type { SclabFilter, SclabSelection, SclabShape } from '../plot/select';
 import { SCALES } from '../plot/scale';
 import type { DistSpec, GeneSpec, PlotControls } from './plots.svelte';
 import type { GenesOpts } from './genes';
 
-/** The format's version: a link with a higher one asks for a newer sclab-web. */
-export const LINK_V = 1;
+/** The newest format version: a link with a higher one asks for a newer sclab-web. A link says 2 only when its
+ *  selection leaves cells out ("not"), so a reader that would drop it refuses the link; else 1. */
+export const LINK_V = 2;
+/** "not" nested deeper than this is unreadable */
+const NOT_MAX = 16;
 
 /** A link longer than this (characters of the fragment) leaves the selection out. */
 export const LINK_MAX = 32000;
@@ -51,10 +54,12 @@ export interface LinkGenes {
   o: Partial<GenesOpts>;
 }
 
-/** The selection as a rule: sclab's filters (one per obs column) and at most one box or lasso. */
+/** The selection as a rule: sclab's filters (one per obs column), at most one box or lasso, and the selection of the same
+ *  kind it leaves out. */
 export interface LinkSel {
   filters: Record<string, SclabFilter>;
   shape: SclabShape | null;
+  not?: SclabSelection;
 }
 
 export interface ViewLinkData {
@@ -207,8 +212,8 @@ function shapeIn(v: unknown): SclabShape | null {
   return null;
 }
 
-function selIn(v: unknown): LinkSel | null {
-  if (!isObj(v)) return null;
+function selIn(v: unknown, depth = 0): LinkSel | null {
+  if (!isObj(v) || depth > NOT_MAX) return null;
   const filters: Record<string, SclabFilter> = {};
   if (v.f !== undefined) {
     if (!isObj(v.f)) return null;
@@ -220,8 +225,15 @@ function selIn(v: unknown): LinkSel | null {
   }
   const shape = v.sh === undefined || v.sh === null ? null : shapeIn(v.sh);
   if (v.sh && !shape) return null;
-  if (!shape && !Object.keys(filters).length) return null;
-  return { filters, shape };
+  let not: SclabSelection | undefined;
+  if (v.not !== undefined && v.not !== null) {
+    const inner = selIn(v.not, depth + 1);
+    if (!inner) return null;
+    // as sclab takes it: without the empty keys
+    not = { ...(Object.keys(inner.filters).length && { filters: inner.filters }), ...(inner.shape && { shape: inner.shape }), ...(inner.not && { not: inner.not }) };
+  }
+  if (!shape && !not && !Object.keys(filters).length) return null;
+  return { filters, shape, ...(not && { not }) };
 }
 
 // ---------------------------------------------------------------- encode, decode
@@ -233,6 +245,11 @@ function shapeOut(sh: SclabShape): Obj {
   const base = { type: sh.type, ...(sh.basis !== undefined ? { basis: sh.basis } : {}), dims: sh.dims };
   if (sh.type === 'box') return { ...base, x: sh.x.map(sig), y: sh.y.map(sig) };
   return { ...base, polygon: sh.polygon.map(([a, b]) => [sig(a), sig(b)]) };
+}
+
+/** The selection in the payload: `f`, `sh`, `not`, the empty ones left out. */
+function selOut(sel: SclabSelection): Obj {
+  return { ...(Object.keys(sel.filters ?? {}).length ? { f: sel.filters } : {}), ...(sel.shape ? { sh: shapeOut(sel.shape) } : {}), ...(sel.not ? { not: selOut(sel.not) } : {}) };
 }
 
 /** The display name a link carries: no folder, no " (2)" the app adds to a second copy. */
@@ -248,8 +265,9 @@ export function encodeFragment(l: ViewLinkData): string {
   const p: Obj = { k: l.kind, d: { n: linkName(l.name), ...(l.fp ? { f: l.fp.slice(0, 8) } : {}) } };
   if (l.kind === 'plot') p.s = l.plot ?? {};
   else p.s = l.genes;
-  if (l.sel && (l.sel.shape || Object.keys(l.sel.filters).length)) p.sel = { ...(Object.keys(l.sel.filters).length ? { f: l.sel.filters } : {}), ...(l.sel.shape ? { sh: shapeOut(l.sel.shape) } : {}) };
-  return `v=${LINK_V}&view=${b64url(JSON.stringify(p))}`;
+  const sel = l.sel ? selOut(l.sel) : {};
+  if (Object.keys(sel).length) p.sel = sel;
+  return `v=${sel.not ? LINK_V : 1}&view=${b64url(JSON.stringify(p))}`;
 }
 
 /** Whether a fragment (with or without "#") is a view link: it has `view=`. */

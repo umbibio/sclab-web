@@ -3,12 +3,12 @@
 // a snapshot of the Select tab's selection instead of a category. Pure helpers (no runes): the snapshot of a selection
 // and of a recorded param, whether the selection changed since, its reasons, the params sent to sclab, the owner of
 // sclab's selection reasons, and the History text.
-// sclab (0.5.0.dev53): `cells_selection` / `order_fit_selection`, each None or {"filters", "shape", "mask", "n"} in
-// filter_rows' format without drop; a mask is a stored selection id (selection.store), recorded embedded as {"id",
+// sclab (0.5.0.dev53): `cells_selection` / `order_fit_selection`, each None or {"filters", "shape", "mask", "not",
+// "n"} in filter_rows' format without drop; a mask is a stored selection id (selection.store), recorded embedded as {"id",
 // "n_obs", "bits"}. With the category key the subset is the intersection: Selection sends the selection, the category
 // keys None. Session.run keeps every value passed, so leaving Selection sends `cells_selection: None` explicitly.
 import { fmtCount } from '../nb';
-import { recordedText, toFilterParams, type SclabFilter, type SclabShape, type Selection } from '../plot/select';
+import { recordedText, toFilterParams, type SclabFilter, type SclabSelection, type SclabShape, type Selection } from '../plot/select';
 
 /** The subsets that take a selection: Cells, and Principal curve's fit subset. */
 export type GpSub = 'cells' | 'order_fit';
@@ -25,6 +25,7 @@ export interface GpSelParam {
   filters?: Record<string, SclabFilter>;
   shape?: SclabShape;
   mask?: RecordedMask;
+  not?: SclabSelection;
   /** the cells it picked when taken (sclab warns when a replay matches another number) */
   n?: number;
 }
@@ -53,11 +54,11 @@ export const NO_SNAP_FIT = 'Fit subset needs a selection snapshot';
 export const MASK_NOTE = 'Recorded as a cell mask · replays only on this dataset';
 
 
-/** A selection param that picks cells (sclab's _active): filters, a shape or a mask. */
+/** A selection param that picks cells (sclab's _active): filters, a shape, a mask or a "not". */
 export function isActive(p: unknown): p is GpSelParam {
   if (!p || typeof p !== 'object') return false;
   const q = p as GpSelParam;
-  return (!!q.filters && Object.keys(q.filters).length > 0) || !!q.shape || !!q.mask;
+  return (!!q.filters && Object.keys(q.filters).length > 0) || !!q.shape || !!q.mask || !!q.not;
 }
 
 /** FNV-1a of a mask, as text. */
@@ -70,22 +71,23 @@ function hashMask(m: ArrayLike<number>): string {
   return `${m.length}:${(h >>> 0).toString(16)}`;
 }
 
-/** The code form's identity: filters and shape, as sent. */
-const codeSig = (filters: Record<string, SclabFilter> | undefined | null, shape: SclabShape | undefined | null) =>
-  'c:' + JSON.stringify([filters && Object.keys(filters).length ? filters : {}, shape ?? null]);
+/** The code form's identity: filters, shape and "not", as sent. */
+const codeSig = (p: SclabSelection | GpSelParam) =>
+  'c:' + JSON.stringify([p.filters && Object.keys(p.filters).length ? p.filters : {}, p.shape ?? null, ...(p.not ? [p.not] : [])]);
 
 /** What the selection is now, to compare with a snapshot's: its code form, or (as mask) its cells. */
 export function selSig(sel: Selection): string {
   const p = toFilterParams(sel);
-  return 'mask' in p ? 'm:' + hashMask(p.mask) : codeSig(p.filters, p.shape);
+  return 'mask' in p ? 'm:' + hashMask(p.mask) : codeSig(p);
 }
 
-/** The obs columns a selection param reads: its filters' and a shape's on obs axes. */
-export function colsOf(p: GpSelParam | null | undefined): string[] {
+/** The obs columns a selection param reads: its filters' and a shape's on obs axes, those in its "not" too. */
+export function colsOf(p: GpSelParam | SclabSelection | null | undefined): string[] {
   if (!p) return [];
   const out = Object.keys(p.filters ?? {});
   const sh = p.shape;
   if (sh && !sh.basis) for (const d of sh.dims) if (typeof d === 'string' && !out.includes(d)) out.push(d);
+  for (const c of colsOf(p.not)) if (!out.includes(c)) out.push(c);
   return out;
 }
 
@@ -130,7 +132,7 @@ export function snapFromParam(p: unknown, basisName: (b: string) => string): GpS
     n: typeof p.n === 'number' ? p.n : 0,
     mode: mask ? 'mask' : 'code',
     summary: mask ? 'cell mask' : recordedText(p as Record<string, unknown>, basisName),
-    sig: mask ? '' : codeSig(p.filters, p.shape),
+    sig: mask ? '' : codeSig(p),
     cols: colsOf(p),
     cells: null,
   };

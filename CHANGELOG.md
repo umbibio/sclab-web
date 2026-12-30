@@ -11,7 +11,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Added
 - Label… with a new key: list its categories, choose the value of the other cells (missing or a category) and the category the selected cells get. Every category is kept in the column, also ones no cell holds yet.
 - Label… with an existing categorical key: its list ends in New category….
-- Invert the selection (the Invert link in the Select tab, or I): the cells left that aren't selected, with Undo. An inverted filter on one column stays reproducible as code; other inverted selections are recorded as a cell mask.
+- Invert the selection (the Invert link in the Select tab, or I): the cells left that aren't selected, with Undo.
 - Sessions: work in the browser is saved as you go and resumed from the start page, Datasets › Sessions or a `?session=` link (open datasets, the one in front, plot tabs, filters, panels and step values; filters come back switched off, so nothing is selected); while the session is saved, datasets are not marked "Unsaved changes"; steps since the last save can be replayed; a second tab opens a session view only; hints when browser storage runs low.
 - Sessions: when a stored copy is lost, Locate file… or Open source again reopens the source and offers every recorded step to replay; recorded steps are never dropped without a message.
 - Find genes in the New / Edit gene set dialog: search a genome's gene table by ID, name and description (words, exact phrases, OR, exclusions, wildcards or a regular expression) and add the selected genes to the set.
@@ -28,12 +28,13 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Integration's Genes offers periodic genes and other gene tags.
 
 ### Changed
+- Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
 - History rows of an added categorical column name its categories in order, where they gave only their number.
 - Plot legends: the NA row highlights and selects the cells without a value, like a category row.
 - NA picks are written as filters: History reads `leiden is NA` and the code uses `.isna()`, where both had a cell mask.
 - Plot tab: Basis comes before Dimensions, and 3D shows only for embeddings with 3 or more components.
 - Embeddings with 3 or more components, PCA included, open in 3D, in the app, the viewer and embeds. The app keeps your 2D pick per basis; links and saved views keep their own dimensions, and an embed's `dims` wins.
-- Uses sclab 0.5.0.dev111; kernel backends need that version or newer.
+- Uses sclab 0.5.0.dev112; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
@@ -42,6 +43,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Fixed
 - The link dialog no longer shifts when its scrollbar appears.
+- The code of Keep, Drop, Label and the Guided Pseudotime cell subset no longer fails on a range filter over a whole-number or decimal column with missing values; those cells count as not selected, as in the app.
 
 ### Security
 - Spreadsheet-facing exports and copies (CSV, TSV, Excel, Copy genes) put an apostrophe before text cells that could run as formulas. A cell gets one when it is longer than 12 characters, starts with = + - @, a tab or a carriage return, and is not a number. Short labels such as `+/+` or `-/-` are unchanged.

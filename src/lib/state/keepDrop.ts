@@ -7,6 +7,7 @@ import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protoc
 import { fmtCount } from '../nb.ts';
 import { catLabel } from '../plot/scaleText.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn, rangeError } from '../plot/embedRange.ts';
+import { negationText } from '../plot/select.ts';
 
 /** sclab's step name (History records it as is) */
 export const KEEP_DROP_STEP = 'filter_rows';
@@ -63,12 +64,15 @@ export function filterLine(column: string, f: Filter): string {
   return column;
 }
 
-/** The slot's filters, one line each, and its shape ("lasso on UMAP"; `basisName` names an obsm key). */
-export function filterLines(filters: unknown, shape: unknown, basisName: (b: string) => string): string[] {
+/** The slot's filters, one line each, its shape ("lasso on UMAP"; `basisName` names an obsm key) and the selection it
+ *  leaves out, as sclab writes it ("not (leiden = 3)"; no controls for it). */
+export function filterLines(filters: unknown, shape: unknown, basisName: (b: string) => string, not?: unknown): string[] {
   const out: string[] = [];
   if (filters && typeof filters === 'object') for (const [c, f] of Object.entries(filters)) if (f && typeof f === 'object') out.push(filterLine(c, f as Filter));
   const sh = shape as { type?: string; basis?: string; dims?: unknown[] } | null | undefined;
   if (sh && typeof sh === 'object' && sh.type) out.push(`${sh.type} on ${sh.basis ? basisName(sh.basis) : (sh.dims ?? []).join(' × ')}`);
+  const left = negationText(not);
+  if (left) out.push(left);
   return out;
 }
 
@@ -88,7 +92,7 @@ const dropOf = (p: PanelState) => (p.run_label ? p.run_label === 'Drop' : p.para
 
 export function keepDropView(p: PanelState, basisName: (b: string) => string): KeepDropView {
   const drop = dropOf(p);
-  const lines = filterLines(p.params.filters?.value, p.params.shape?.value, basisName);
+  const lines = filterLines(p.params.filters?.value, p.params.shape?.value, basisName, p.params.not?.value);
   const n = p.n_obs ?? 0;
   const sel = p.selected ?? 0;
   const count = `${drop ? 'Drops' : 'Keeps'} ${sel.toLocaleString('en-US')} of ${fmtCount(n, 'cell')}`;
@@ -138,7 +142,7 @@ export const previewHint = (kept: number) => `Preview · ${fmtCount(kept, 'cell'
  *  an attempt without its count: the filters only. */
 export function keepDropEntryText(params: Record<string, unknown> | null | undefined, before: number | null | undefined, basisName: (b: string) => string): string {
   const p = params ?? {};
-  const parts = filterLines(p.filters, p.shape, basisName);
+  const parts = filterLines(p.filters, p.shape, basisName, p.not);
   if (typeof p.n === 'number') parts.push(before != null ? `${p.n.toLocaleString('en-US')} of ${fmtCount(before, 'cell')}` : fmtCount(p.n, 'cell'));
   return parts.join(' · ');
 }
