@@ -588,26 +588,40 @@ def _history(adata) -> list[dict]:
 def data_refs(adata, hosted: dict | None = None) -> list[dict]:
     """The references of the hosted gene tables the dataset's successful Attach gene info runs used, once each, in
     History order, as Citations' Data entries. A run's table is told by its file's fingerprint (``path_sha256``) in
-    ``hosted`` (the app's Files metadata: {sha256: {id, name, source, license, citation, url, ...}}); an entry of the
-    earlier step carries its own ``source``."""
+    ``hosted`` (the app's Files metadata: {sha256: {id, name, source, license, citation, url, ...}}), and its alias
+    table by the fingerprint in its library path (``aliases``: ``…/files/<sha256>/<name>``); an entry of the earlier
+    step carries its own ``source``. sclab dev113 records one entry per genome: each genome's release is its own
+    reference, one release read by several runs (or by a run's gene info and aliases) is listed once."""
     out, seen = [], set()
     for i, e in enumerate(_history(adata)):
         if (e.get("status") or "success") != "success" or str(e.get("step") or "").strip().lower().replace(" ", "_") != STEP:
             continue
         p = e.get("params") or {}
-        src = p.get("source") if isinstance(p.get("source"), dict) else (hosted or {}).get(p.get("path_sha256"))
-        if not isinstance(src, dict) or not str(src.get("citation") or "").strip():
-            continue
-        key = f"gene-info-{src.get('id') or src.get('name')}"
-        if key in seen:
-            for r in out:
-                if r["key"] == key:
-                    r["used_by"].append({"index": i, "parent": None, "step": e.get("step"), "slot": e.get("slot"),
-                                         "slot_label": e.get("slot_label"), "option": None})
-            continue
-        seen.add(key)
-        out.append(_ref(key, src, i, e))
+        if isinstance(p.get("source"), dict):
+            found = [p["source"]]
+        else:
+            m = _LIB_SHA.search(str(p.get("aliases") or ""))
+            found = [(hosted or {}).get(sha) for sha in (p.get("path_sha256"), m.group(1) if m else None) if sha]
+        keys = set()
+        for src in found:
+            if not isinstance(src, dict) or not str(src.get("citation") or "").strip():
+                continue
+            key = f"gene-info-{src.get('id') or src.get('name')}"
+            if key in keys:  # the run's gene info and aliases of one release
+                continue
+            keys.add(key)
+            if key in seen:
+                for r in out:
+                    if r["key"] == key:
+                        r["used_by"].append({"index": i, "parent": None, "step": e.get("step"), "slot": e.get("slot"),
+                                             "slot_label": e.get("slot_label"), "option": None})
+                continue
+            seen.add(key)
+            out.append(_ref(key, src, i, e))
     return out
+
+
+_LIB_SHA = re.compile(r"(?:^|/)files/([0-9a-f]{64})/[^/]+$")  # a Files library path (files.ts libRef)
 
 
 def _ref(key: str, src: dict, i: int, e: dict) -> dict:

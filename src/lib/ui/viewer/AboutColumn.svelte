@@ -4,7 +4,7 @@
      "Figures" (curated views; a click opens one in a new plot tab); the footer "Made with sclab · v<version>". About this
      dataset also shows the dataset's own info (docs/contracts/dataset-info.md, read from the data once open): its title
      and description where the configuration has none, the organism and genome, the DOI (unless the citation has one),
-     the accessions and the license. The viewer tier's dataset by address (SPEC §3.10): its name and address, the rest
+     the gene info releases attached (one line after the genome), the accessions and the license. The viewer tier's dataset by address (SPEC §3.10): its name and address, the rest
      "Waiting for Python" until Python has opened it (then the dataset's own info fills in). -->
 <script lang="ts">
   import { appVersion } from '../../state/appVersion.svelte';
@@ -18,6 +18,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import { needsPython, python } from '../../viewer/python.svelte';
+  import { aboutGeneInfo, latestByGenome } from '../../state/geneInfoRecords';
 
   // the dataset's own info, once it is open
   $effect(() => {
@@ -26,6 +27,8 @@
   });
   const info = $derived(dsInfo.data ? dsInfo.info : {});
   const about = $derived(aboutLines(info));
+  /** "Gene info · Ensembl 116 · PlasmoDB 72" (specs gene-aliases.md §7), after the genome */
+  const geneInfo = $derived(aboutGeneInfo(latestByGenome(dataset.summary?.history)));
   const ds = $derived(viewer.ds);
   /** the tier's address: About waits for Python for all but the name and address */
   const waiting = $derived(!!viewer.src && python.lazyOn && !python.ready);
@@ -51,9 +54,10 @@
         {#if ds.cells}<p class="muted shape">{T.shape(ds)}</p>{/if}
         {#if waiting}<p class="muted" data-py-wait>{python.failed ? T.pyFailed : T.waitingPy}</p>{/if}
         {#if desc}<div class="md" data-md>{@html desc}</div>{/if}
-        {#if about.organism || about.genome || (about.doi && !ds.citation.doi) || about.accessions.length || about.license}
+        {#if about.organism || about.genome || geneInfo || (about.doi && !ds.citation.doi) || about.accessions.length || about.license}
           <ul class="facts" data-about-info>
             {#if about.organism || about.genome}<li data-about-organism>{[about.organism, about.genome].filter(Boolean).join(' · ')}</li>{/if}
+            {#if geneInfo}<li data-about-gene-info>{geneInfo}</li>{/if}
             {#if about.doi && !ds.citation.doi}<li><a href={doiUrl(about.doi)} target="_blank" rel="noopener noreferrer" data-about-doi>{about.doi}</a></li>{/if}
             {#if about.accessions.length}<li data-about-accessions>{about.accessions.join(' · ')}</li>{/if}
             {#if about.license}<li data-about-license>{about.license}</li>{/if}

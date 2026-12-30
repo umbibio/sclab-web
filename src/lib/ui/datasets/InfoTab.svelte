@@ -1,6 +1,7 @@
 <!-- The dataset view's Info tab (docs/contracts/datasets-page.md; labels left 180 px, fields right, max 760 px; edits save
      on change): "Differs from the raw source · Update source · Keep", Sample › Species in sample (species + strain
-     rows), Alignment › Reference (the library's references, the genomes in it), Description (Title, Description,
+     rows), Alignment › Reference (the library's references, the genomes in it) and Gene info (read only: GeneInfoRow),
+     Description (Title, Description,
      Tissue, Assay, Suspension type, Donor, Development stage), Publishing (Checklist, CELLxGENE organism). The current
      dataset writes through sclab's Edit Dataset Info (state/datasetInfo.svelte.ts); another one keeps the edit in its
      record, written into the data when it is next opened. -->
@@ -16,6 +17,9 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import InfoChip from './InfoChip.svelte';
+  import GeneInfoRow from './GeneInfoRow.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { latestByGenome } from '../../state/geneInfoRecords';
 
   let { row }: { row: DsRow } = $props();
   /** + Add species: a new row's select, saved once a species is chosen */
@@ -35,6 +39,7 @@
     notSet: 'Not set',
     addGenome: 'Add genome…',
     notChecked: "Not set · gene IDs aren't checked",
+    geneInfo: 'Gene info',
     use: (name: string) => `Use ${name}`,
     description: 'Description',
     title: 'Title',
@@ -76,6 +81,8 @@
     if (name) genomesPage.wiz?.setName(name);
   }
   const comps = $derived(ref ? ref.components.map((c) => componentView(reg, c)) : []);
+  /** Gene info (specs gene-aliases.md §7): the open dataset's History, else what its record held when last open */
+  const geneRuns = $derived(row.current ? latestByGenome(dataset.summary?.history) : (row.r?.geneInfo ?? []));
   /** the open dataset's genes against the reference (the Genomes page's line) */
   const geneLine = $derived.by(() => {
     if (!live || !ref) return null;
@@ -208,6 +215,10 @@
         {/if}
       </div>
     </div>
+    <div class="irow">
+      <span class="lab">{S.geneInfo}</span>
+      <div class="col"><GeneInfoRow runs={geneRuns} open={row.current} /></div>
+    </div>
   </section>
 
   <section class="sec" aria-labelledby="dsi-desc">
@@ -266,6 +277,8 @@
 
 <style>
   .form {
+    /* GeneInfoRow folds its counts under 760 px */
+    container: dsinfo / inline-size;
     max-width: 760px;
     display: flex;
     flex-direction: column;

@@ -439,3 +439,26 @@ def test_citation_of_an_earlier_entry(monkeypatch):
     monkeypatch.setattr(gene_info, "_history", lambda adata: [entry, entry])
     refs = gene_info.data_refs(None)
     assert len(refs) == 1 and [u["index"] for u in refs[0]["used_by"]] == [0, 1]
+
+
+def test_citations_one_entry_per_genome(monkeypatch):
+    """sclab dev113 records one entry per genome: each hosted release is its own reference, found by the gene info file's
+    fingerprint or the alias table's library path; a release read twice (gene info and aliases, or two runs) is one."""
+    ens = {"id": "ensembl-116-grch38", "name": "Ensembl 116 · GRCh38", "source": "Ensembl", "citation": "Ensembl 2026."}
+    plas = {"id": "plasmodb-72-3d7", "name": "PlasmoDB 72 · 3D7", "source": "PlasmoDB", "citation": "PlasmoDB (2025)."}
+    a, b, c = "a" * 64, "b" * 64, "c" * 64
+
+    def run(sha, alias_sha, genome):
+        return {"step": "Attach Gene Info", "status": "success", "params": {
+            "path": f"/files/{sha}/x.genes.tsv.gz", "path_sha256": sha, "genes": f"genome_{genome}",
+            "aliases": f"/files/{alias_sha}/x.aliases.tsv.gz", "provenance": {"genome": genome}}}
+
+    hist = [run(a, b, "Homo_sapiens.GRCh38"), run(c, c, "Pfalciparum3D7"),
+            {"step": "Attach Gene Info", "status": "failed", "params": {"path_sha256": a}}]
+    monkeypatch.setattr(gene_info, "_history", lambda adata: hist)
+    refs = gene_info.data_refs(None, {a: ens, b: ens, c: plas})
+    assert [r["key"] for r in refs] == ["gene-info-ensembl-116-grch38", "gene-info-plasmodb-72-3d7"]
+    assert [[u["index"] for u in r["used_by"]] for r in refs] == [[0], [1]]
+    # an alias table from another hosted release than the gene info's: both cited
+    refs = gene_info.data_refs(None, {a: ens, b: plas})
+    assert [r["title"] for r in refs] == ["Ensembl 116 · GRCh38", "PlasmoDB 72 · 3D7"]
