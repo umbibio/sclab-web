@@ -8,6 +8,7 @@ import type { DatasetSource } from '../backend';
 import { csvSafe } from '../csvSafe';
 import { parseLineage, type LineageRecord } from '../lineage';
 import type { StoredCopy } from './copies';
+import { formatOf, objectUrl, type S3Location } from './s3';
 
 export const RECORDS_FILE = 'sclab-records.json';
 export const RECORDS_FORMAT = 'sclab-records/1';
@@ -23,6 +24,16 @@ export interface EntrySource {
   url?: string;
   bytes?: number | null;
   format?: 'zarr';
+}
+
+/** What a read of an entry's source gives, noted when the dataset was opened from it: the History rows the file itself
+ *  carries (`hist`; the app's steps come after), the barcode cap it was read with and the shape it gave. A dataset loaded
+ *  from its stored copy, or adopted from a kernel, takes them back with the source (Start over, Stop's and Restore's
+ *  reopen replay what came after `hist`). */
+export interface SourceRead {
+  hist: number;
+  cap: number | null;
+  shape: [number, number] | null;
 }
 
 export interface HistoryBrief {
@@ -83,6 +94,8 @@ export interface DatasetEntry {
   /** a raw source: read from a file with no History yet (the file as first opened) */
   raw: boolean;
   source: EntrySource | null;
+  /** how a read of `source` went (absent: not known, an entry from before: its source is not read again after a reload) */
+  sourceRead?: SourceRead;
   shape: [number, number] | null;
   /** size in memory when last measured */
   bytes: number | null;
@@ -165,6 +178,36 @@ export function sourceLine(s: EntrySource | null): string {
   if (s.kind === 'file' || s.kind === 'dir' || s.kind === 'mtx') return `${s.label} · local file`;
   if (s.kind === 'server') return `Server · ${s.path?.startsWith('/') ? s.path : `/${s.path ?? s.label}`}`;
   return s.label;
+}
+
+/** Where restageSource looks: the host of the Jupyter server whose kernel is in use (null: the browser's Python), and
+ *  the S3 connection of a bucket when exactly one is known here and can be read now (a session-only key not lost). */
+export interface RestageHere {
+  kernelHost: string | null;
+  s3: (bucket: string) => Pick<S3Location, 'endpoint' | 'bucket' | 'style'> | null;
+}
+
+/** The source a dataset loaded from its stored copy, or adopted from a kernel, reads again (Start over, Stop's and
+ *  Restore's reopen), when this backend can: a server file on the kernel of its own server, a plain URL, an S3 object
+ *  (.h5ad, .h5) in a bucket connected here (an unsigned URL: the backend signs where it fetches). Never a file or
+ *  folder of this computer (gone with the page), a server file in the browser or on another server, a 10x folder or
+ *  Zarr in a bucket. null: none. */
+export function restageSource(s: EntrySource | null, here: RestageHere): DatasetSource | null {
+  if (!s) return null;
+  if (s.kind === 'server') {
+    const host = here.kernelHost;
+    return host && s.where?.startsWith(`${host}/`) ? reloadSource(s) : null;
+  }
+  if (s.kind === 'url') return reloadSource(s);
+  if (s.kind !== 's3') return null;
+  const m = /^s3:\/\/([^/]+)\/(.+)$/.exec(s.label);
+  if (!m) return null;
+  const [, bucket, key] = m;
+  const name = key.slice(key.lastIndexOf('/') + 1);
+  const conn = here.s3(bucket);
+  if (!conn || !name || !formatOf(name)) return null;
+  const loc: S3Location = { endpoint: conn.endpoint, bucket: conn.bucket, style: conn.style, prefix: key.slice(0, key.length - name.length) };
+  return { kind: 'url', url: objectUrl(loc, key), name, s3: loc };
 }
 
 /** The DatasetSource an entry not in this session loads from again (a server file, a plain URL); null: none. */
@@ -366,18 +409,29 @@ export function exportRecords(list: DatasetEntry[], at = new Date()): string {
   return JSON.stringify({ format: RECORDS_FORMAT, exported: at.toISOString(), records }, null, 1);
 }
 
+/** A stored SourceRead, checked; null when malformed. */
+function readSourceRead(x: unknown): SourceRead | null {
+  const r = x as SourceRead | null | undefined;
+  if (!r || typeof r !== 'object' || !Number.isInteger(r.hist) || r.hist < 0) return null;
+  const cap = typeof r.cap === 'number' && r.cap > 0 ? r.cap : null;
+  const shape: [number, number] | null = Array.isArray(r.shape) && r.shape.length === 2 && r.shape.every((v) => Number.isInteger(v) && v >= 0) ? [r.shape[0], r.shape[1]] : null;
+  return { hist: r.hist, cap, shape };
+}
+
 /** One entry read back; null: not one this version reads. */
 export function readEntry(x: unknown): DatasetEntry | null {
   const e = x as DatasetEntry;
   if (!e || typeof e !== 'object' || typeof e.name !== 'string') return null;
   const lineage = parseLineage(e.lineage);
   if (!lineage) return null;
+  const read = readSourceRead(e.sourceRead);
   return {
     v: 1,
     id: lineage.id,
     name: e.name,
     raw: !!e.raw,
     source: e.source && typeof e.source === 'object' ? scrub(e.source) : null,
+    ...(read ? { sourceRead: read } : {}),
     shape: Array.isArray(e.shape) && e.shape.length === 2 ? [Number(e.shape[0]), Number(e.shape[1])] : null,
     bytes: typeof e.bytes === 'number' ? e.bytes : null,
     copy: e.copy && typeof e.copy.id === 'string' ? e.copy : null,

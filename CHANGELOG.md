@@ -12,6 +12,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so, its History stays as it was, and Standard becomes the chosen workflow.
 - Viewer: a 3D first plot no longer leaves Python waiting under "Still loading". The same when the first plot is a Genes plot, or shows a message instead of a plot.
 - A wrapped line above a 3D plot (the cell count) is no longer cut off.
+- Start over works after a reload · a dataset keeps its original file
 
 ## 0.1.0-dev.65 · 2026-12-30
 
