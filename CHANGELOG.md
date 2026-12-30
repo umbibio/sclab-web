@@ -26,6 +26,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer mode (first pass): Zarr datasets draw from the first paint, and Python starts only when needed.
 - All · None buttons and an "n of m" count on longer checkbox groups.
 - Integration's Genes offers periodic genes and other gene tags.
+- With a Jupyter kernel, the Open page has a This computer tab: a file from this computer is uploaded to the kernel, then size-checked.
 
 ### Changed
 - Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
@@ -42,6 +43,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.
 
 ### Fixed
+- With a Jupyter kernel, Load of a dataset stored in this browser now works: its stored copy is uploaded to the kernel ("Uploading to the kernel · …") and opens there with its History. A picked file uploads the same way; when this page no longer has it, the row offers Locate file…. A folder from this computer, which a kernel can't open, says so and offers Use Python in this browser.
 - The link dialog no longer shifts when its scrollbar appears.
 - The code of Keep, Drop, Label and the Guided Pseudotime cell subset no longer fails on a range filter over a whole-number or decimal column with missing values; those cells count as not selected, as in the app.
 

@@ -166,6 +166,9 @@ class KernelUi {
     this.startAddress = hint ?? DEFAULT_ADDRESS;
     this.hinted = !!hint;
     if (hint) this.seg = 'kernel';
+    // a dataset a kernel can't read (a folder from this browser): its toast's way back to the browser, none on a page
+    // the Jupyter server serves (no Python in it)
+    datasets.toBrowser = () => (this.local ? null : () => void this.disconnect());
   }
 
   /** The page is the local app (served by sclab-web's Jupyter server extension): its kernel, no form. */

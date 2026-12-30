@@ -167,7 +167,7 @@
         { label: 'Size', value: fmtSize(src.file.size), mono: true },
         { label: 'Cells × genes', value: 'Known after reading', mono: false },
       ],
-      note: 'Copied into browser memory · then size check',
+      note: kernel ? 'Uploaded to the kernel · then size check' : 'Copied into browser memory · then size check',
     };
   });
 
@@ -190,12 +190,12 @@
     if (!o) return null;
     if (o.waiting) return { tone: 'run', shape: 'running', title: 'Waiting for Python', detail: o.name, bar: 'ind' };
     const pct = o.total ? Math.round(((o.done ?? 0) / o.total) * 100) : undefined;
-    // a Jupyter kernel downloads it: "Downloading to the kernel", "1.2 of 3.4 GB"
-    const toKernel = kernel && o.label === 'Downloading';
+    // a Jupyter kernel downloads it ("Downloading to the kernel", "1.2 of 3.4 GB"), or a file from here goes up to it
+    const toKernel = kernel && (o.label === 'Downloading' || o.label === 'Uploading');
     return {
       tone: 'run',
       shape: 'running',
-      title: toKernel ? 'Downloading to the kernel' : o.label || (o.header ? 'Reading matrix header' : 'Copying file'),
+      title: toKernel ? `${o.label} to the kernel` : o.label || (o.header ? 'Reading matrix header' : 'Copying file'),
       measure: pct !== undefined ? `${pct}%` : fmtDuration(clock.since(o.startedAt)),
       detail: o.lastLine || (o.total ? (toKernel ? sizePair(o.done ?? 0, o.total) : `${fmtSize(o.done ?? 0)} of ${fmtSize(o.total)}`) : o.name),
       bar: pct !== undefined ? 'det' : 'ind',

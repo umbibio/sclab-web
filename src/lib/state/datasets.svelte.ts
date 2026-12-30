@@ -18,8 +18,9 @@
 // Clicking a Not loaded row runs the size check (loadNotLoaded).
 import { viewerMode } from '../viewer/mode';
 import { BACKING_TEXT, backingError, backingStatus, backingTag, fingerprint, isLocalSource, pickFile, sourceReadable, type Backing } from '../storage/backing';
-import { BROWSER_TEXT, type CopyMeta, type CopySource, type StoredCopy } from '../storage/copies';
-import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
+import { BROWSER_TEXT, copyStem, type CopyMeta, type CopySource, type StoredCopy } from '../storage/copies';
+import { folderCopyFile } from '../storage/folderCopies';
+import type { BackendEvent, DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
 import { BackendError } from '../backend/protocol';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
@@ -49,7 +50,7 @@ import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 import { START_TEXT } from '../startPage';
-import { newCopyId, UNSAVED_BESIDE_SAVED } from '../sessions';
+import { newCopyId, SESSION_TEXT, UNSAVED_BESIDE_SAVED } from '../sessions';
 
 /** '' clean · Modified: changed since opened or last exported · Saved: exported (HANDOFF "Saved means exported"). */
 export type EditState = '' | 'Modified' | 'Saved';
@@ -268,6 +269,31 @@ export const copyId = (r: DsRecord) => {
 const doneLen = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success').length;
 const firstLine = (s: string) => s.split('\n')[0];
 const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt';
+
+/** A load's progress: bytes read (or sent), and the job card's line when it isn't "Loading <name> · 12 of 40 MB". */
+type OnLoad = (done: number, total: number, line?: string) => void;
+
+/** The browser backend by name, as the app says it elsewhere ("use Python in this browser"). */
+export const PY_IN_BROWSER = 'Python in this browser';
+
+/** A load on a Jupyter kernel (Mockups, 2026-12-30). */
+export const LOAD_KERNEL_TEXT = {
+  uploading: (done: number, total: number) => `Uploading to the kernel · ${sizePair(done, total)}`,
+  reading: (name: string) => `Reading ${name} on the kernel`,
+  folder: "folders from this computer don't open on a kernel",
+  useBrowser: `Use ${PY_IN_BROWSER}`,
+};
+
+/** dataset.stage's progress as a load's: an upload to a kernel says so ("Uploading to the kernel · 12 of 40 MB", then
+ *  "Reading pbmc on the kernel"). */
+const uploading =
+  (name: string, onLoad?: OnLoad) =>
+  (e: BackendEvent): void => {
+    if (e.type !== 'progress' || !e.total) return;
+    const done = e.done ?? 0;
+    if (e.label !== 'Uploading') onLoad?.(done, e.total);
+    else onLoad?.(done, e.total, done >= e.total ? LOAD_KERNEL_TEXT.reading(name) : LOAD_KERNEL_TEXT.uploading(done, e.total));
+  };
 /** A read that failed because its source isn't there (a file moved or deleted, a URL gone). */
 const isGone = (e: { type: string; message: string }) =>
   /^(SourceMissing|FileNotFoundError|NotFoundError|NotReadableError)$/.test(e.type) || /\b404\b|not found|no such file/i.test(e.message);
@@ -429,10 +455,9 @@ class Datasets {
 
   // ---------------------------------------------------------------- what a dataset loads from
 
-  /** What a row shows as gone ('ok' for one in memory or kept in a kernel left; a kernel reads no browser copy). */
+  /** What a row shows as gone ('ok' for one in memory or kept in a kernel left). */
   stateOf(r: DsRecord): Backing {
     if (r.id === this.currentId || this.isLive(r) || this.isParked(r)) return 'ok';
-    if (r.backing === 'copy-lost' && this.noStore) return 'ok';
     return r.backing ?? 'ok';
   }
 
@@ -474,17 +499,41 @@ class Datasets {
 
   /** It loads from a file or folder on this computer. */
   private readsSource(r: DsRecord): boolean {
-    return r.id !== this.currentId && r.live == null && (this.noStore || r.copy == null) && isLocalSource(r.source);
+    return r.id !== this.currentId && r.live == null && r.copy == null && isLocalSource(r.source);
+  }
+
+  /** Its browser copy as a file, read by this page (a kernel: uploaded to it). Gone: CopyLost. */
+  private async copyFile(r: DsRecord): Promise<File> {
+    if (this.copyPlace(r) === 'folder') return folderCopyFile(await storagePlace.root.dir('datasets', 'folder'), copyId(r));
+    try {
+      const dir = await storagePlace.root.dir('datasets', 'browser', false);
+      return await (await dir.getFileHandle(`${copyStem(copyId(r))}.h5ad`)).getFile();
+    } catch (e) {
+      if ((e as Error)?.name === 'NotFoundError') throw new BackendError({ type: 'CopyLost', message: 'its stored copy is gone' });
+      throw e;
+    }
+  }
+
+  /** A folder from this computer (a .zarr, a 10x mtx folder): a kernel can't read it (only files are uploaded). */
+  private localFolder(r: DsRecord): boolean {
+    const s = r.source;
+    return s?.kind === 'dir' || (s?.kind === 'mtx' && s.files.some((f) => !!f.file));
   }
 
   /** The same check of one dataset, before it is opened or merged. */
   private async checkOne(r: DsRecord): Promise<Backing> {
     if (r.id === this.currentId || r.live != null) return 'ok';
-    if (!this.noStore && r.copy != null && !this.unreachable(r)) {
+    if (r.copy != null && !this.unreachable(r)) {
       const writes = this.writes;
       try {
         const at = this.copyPlace(r);
-        const has = (await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).some((s) => s.id === copyId(r) && (s.place ?? 'browser') === at);
+        // a kernel keeps no browser storage: this page reads it
+        const has = this.noStore
+          ? await this.copyFile(r).then(
+              () => true,
+              (e) => (toErrorInfo(e).type === 'CopyLost' ? false : Promise.reject(e)),
+            )
+          : (await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).some((s) => s.id === copyId(r) && (s.place ?? 'browser') === at);
         if (writes === this.writes) this.setBacking(r, has ? 'ok' : 'copy-lost');
       } catch {
         /* storage can't be read now: the load says */
@@ -527,9 +576,10 @@ class Datasets {
     return state === 'ok' ? null : { status: backingStatus(state), dis: this.block, ...this.wayOut(r, state) };
   }
 
-  /** "Can't load pbmc · its stored copy is gone" · "… · source file not found", with the way out. */
+  /** "Can't load pbmc · its stored copy is gone" (a kernel: "… · no stored copy") · "… · source file not found", with the way out. */
   private loadError(r: DsRecord, state: Backing) {
-    const text = state === 'copy-lost' ? BACKING_TEXT.loadCopy(r.name) : BACKING_TEXT.loadSource(r.name);
+    // a kernel: "Can't load pbmc · no stored copy" (the sessions' words)
+    const text = state === 'copy-lost' ? (this.noStore ? START_TEXT.cantLoad(r.name, SESSION_TEXT.noCopy) : BACKING_TEXT.loadCopy(r.name)) : BACKING_TEXT.loadSource(r.name);
     toasts.push('error', text, this.wayOut(r, state, () => void this.loadNotLoaded(r.id)));
   }
 
@@ -790,7 +840,8 @@ class Datasets {
     ui.goto('datasets');
   }
 
-  /** A Jupyter kernel keeps no browser copies to load from or write to; its datasets stay live in its memory. */
+  /** A Jupyter kernel: no browser copy is written (a stored one, read by this page, is uploaded to the kernel to load);
+   *  its datasets stay live in its memory. */
   get noStore(): boolean {
     return runtime.backend.kind === 'kernel';
   }
@@ -1060,9 +1111,9 @@ class Datasets {
   }
 
   /** A row (the switcher, the Datasets page's Open): the current one closes the menu, a live one (kernel) switches at
-   *  once, one kept in a kernel left is not available, one in browser storage switches; a Not loaded one runs the size
-   *  check (loadNotLoaded). Resolves once the load is over (loaded, failed, or waiting on a dialog); a click needn't
-   *  wait for it, a Resume does (sessions.svelte.ts). */
+   *  once, one kept in a kernel left is not available, one in browser storage switches (a kernel: its copy uploaded,
+   *  after the kernel memory ask); a Not loaded one runs the size check (loadNotLoaded). Resolves once the load is over
+   *  (loaded, failed, or waiting on a dialog); a click needn't wait for it, a Resume does (sessions.svelte.ts). */
   async pick(id: string, from: 'analyze' | 'datasets' = 'analyze', row = false): Promise<void> {
     const r = this.rec(id);
     if (!r || this.block) return;
@@ -1077,12 +1128,14 @@ class Datasets {
       return;
     }
     this.closeMenu();
-    if (this.copyGone(r) && !this.noStore) {
+    if (this.copyGone(r)) {
       // the row's Open / Load is the panel's "Open source again" (no source: "Open…")
       this.wayOut(r, 'copy-lost').run();
       return;
     }
-    if (r.copy != null && !this.noStore) {
+    if (r.copy != null) {
+      const go = () => void this.openCopy(id, row);
+      if (this.askMemory(r.name, r.bytes, 'open', go)) return;
       await this.openCopy(id, row);
       return;
     }
@@ -1124,6 +1177,10 @@ class Datasets {
   async loadNotLoaded(id: string, row = false): Promise<void> {
     const r = this.rec(id);
     if (!r || this.block || !this.notLoaded(r)) return;
+    if (this.noStore && this.localFolder(r)) {
+      this.kernelRefused(r, row);
+      return;
+    }
     if (!(await this.sourceThere(r))) {
       if (isLocalSource(r.source)) {
         this.setBacking(r, 'source-missing');
@@ -1152,6 +1209,19 @@ class Datasets {
     if (this.askMemory(r.name, r.bytes, 'open', go)) return;
     go();
   }
+
+  /** "Can't load heart · folders from this computer don't open on a kernel", with the way that works: the browser
+   *  (the row too, with nothing open). */
+  private kernelRefused(r: DsRecord, row: boolean) {
+    const text = START_TEXT.cantLoad(r.name, LOAD_KERNEL_TEXT.folder);
+    log.event(text);
+    if (row && this.none) this.rowError = { id: r.id, text };
+    const back = this.toBrowser();
+    toasts.push('warning', text, back ? { label: LOAD_KERNEL_TEXT.useBrowser, run: back } : null);
+  }
+
+  /** The way back to the browser (kernel.svelte.ts sets it: its Disconnect; none on a page the Jupyter server serves). */
+  toBrowser: () => (() => void) | null = () => () => ui.openSettings('backend');
 
   closeDialog() {
     this.dialog = null;
@@ -1390,7 +1460,7 @@ class Datasets {
 
   /** Make `r` the current dataset: from its browser copy or its source (Python's open dataset is replaced; a kernel adds
    *  it to its datasets in memory), or a live one in the kernel (activated as it is). */
-  private async enter(r: DsRecord, from: 'copy' | 'source' | 'live', onLoad?: (done: number, total: number) => void): Promise<void> {
+  private async enter(r: DsRecord, from: 'copy' | 'source' | 'live', onLoad?: OnLoad): Promise<void> {
     let summary: DatasetSummary;
     if (from === 'live') {
       summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
@@ -1398,22 +1468,34 @@ class Datasets {
       // a copy in the folder: its folder allowed first (in the click that loads it), else nothing is read
       if (this.copyPlace(r) === 'folder' && !(await storagePlace.ensure('folder')))
         throw new BackendError({ type: 'FolderLost', message: storagePlace.access === 'not-found' ? PLACE_TEXT.folderNotFound : PLACE_TEXT.notConnected });
-      // its progress (a share of the read) as bytes of the copy
-      const size = r.copy ?? r.bytes;
-      summary = await runtime.backend.call(
-        'snapshot.restore',
-        {
-          id: copyId(r),
-          dir: COPY_DIR,
-          place: this.copyPlace(r),
+      if (this.noStore) {
+        // a kernel: the copy, read here, goes up to it (as the backend switch moves a dataset) and opens there under its
+        // name, the generated code reading its source as before (the copy is capped already: its cap goes as the origin's)
+        const staged = await runtime.backend.call('dataset.stage', { source: { kind: 'file', file: await this.copyFile(r) } }, { onEvent: uploading(r.name, onLoad) });
+        summary = await runtime.backend.call('dataset.open', {
+          staged: { ...staged, name: r.name },
+          max_barcodes: null,
           workflow: workflows.ref,
-          name: r.name,
-          source: this.codeSource(r),
-          source_format: this.codeFormat(r),
-          max_barcodes: r.maxBarcodes,
-        },
-        { onEvent: (e) => e.type === 'progress' && !!e.total && size > 0 && onLoad?.(Math.round((size * Math.min(e.done ?? 0, e.total)) / e.total), size) },
-      );
+          origin: { source: this.codeSource(r), max_barcodes: r.maxBarcodes, source_format: this.codeFormat(r) },
+        });
+      } else {
+        // its progress (a share of the read) as bytes of the copy
+        const size = r.copy ?? r.bytes;
+        summary = await runtime.backend.call(
+          'snapshot.restore',
+          {
+            id: copyId(r),
+            dir: COPY_DIR,
+            place: this.copyPlace(r),
+            workflow: workflows.ref,
+            name: r.name,
+            source: this.codeSource(r),
+            source_format: this.codeFormat(r),
+            max_barcodes: r.maxBarcodes,
+          },
+          { onEvent: (e) => e.type === 'progress' && !!e.total && size > 0 && onLoad?.(Math.round((size * Math.min(e.done ?? 0, e.total)) / e.total), size) },
+        );
+      }
     } else {
       summary = await this.readSource(r, true, onLoad);
     }
@@ -1434,7 +1516,7 @@ class Datasets {
     await this.prepare(r);
     // a dataset open: the workspace (from the start page: a row's Load, a kernel's dataset)
     if (ui.screen === 'picker') ui.screen = 'workspace';
-    if (from === 'copy') this.seed(r);
+    if (from === 'copy' && !this.noStore) this.seed(r); // a kernel has no restore points
     // the records: opened now; info edited on the Info tab while it was not open goes into the data
     const e = records.of(r);
     if (e) {
@@ -1449,13 +1531,9 @@ class Datasets {
   /** Read `r` from its source (staged first): Python's open dataset is replaced (a kernel adds it to its datasets in
    *  memory). `activate` false (a kernel): the dataset that was active stays active; the summary is the new one's, with
    *  its `live_id` and `bytes`. */
-  private async readSource(r: DsRecord, activate: boolean, onLoad?: (done: number, total: number) => void): Promise<DatasetSummary> {
+  private async readSource(r: DsRecord, activate: boolean, onLoad?: OnLoad): Promise<DatasetSummary> {
     if (!r.source) throw new Error(`${r.name} has no source`);
-    const staged = await runtime.backend.call(
-      'dataset.stage',
-      { source: plainSource(r.source) },
-      { onEvent: (e) => e.type === 'progress' && e.total && onLoad?.(e.done ?? 0, e.total) },
-    );
+    const staged = await runtime.backend.call('dataset.stage', { source: plainSource(r.source) }, { onEvent: uploading(r.name, onLoad) });
     const quiet = { ...(activate ? {} : { activate: false }), ...choiceParams(r.expression ?? {}) };
     return r.lazy
       ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref, ...quiet })
@@ -1555,8 +1633,8 @@ class Datasets {
       if (load && save) t = beginLoad(); // the dataset left is safe: loading can be cancelled or stopped now
       try {
         line(loading());
-        await this.enter(r, from, (done, total) => {
-          line(`Loading ${r.name} · ${bytesPair(done, total)}`);
+        await this.enter(r, from, (done, total, text) => {
+          line(text ?? `Loading ${r.name} · ${bytesPair(done, total)}`);
           if (steps.datasetJobIs(t)) steps.job.progress = done / total;
           if (onRow && this.rowLoad?.id === r.id) this.rowLoad = { id: r.id, done, total };
         });

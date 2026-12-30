@@ -631,7 +631,7 @@ class Picker {
 
   /** The 10x mtx folder of the current tab, if it is one (S3 or local; a folder URL has its own `mtxView`). */
   private get choice(): MtxChoice | null {
-    return this.tab === 's3' ? this.s3Mtx : this.tab === 'local' ? this.localMtx : null;
+    return this.tab === 's3' ? this.s3Mtx : this.tab === 'local' && runtime.backend.kind !== 'kernel' ? this.localMtx : null;
   }
 
   /** The aside's 10x mtx block for the current tab, null when the selection is not a 10x mtx folder. */
@@ -706,6 +706,8 @@ class Picker {
       const o = this.s3Object;
       return o ? { kind: 'url', url: o.url, name: o.name, s3: o.dir } : null;
     }
+    // a Jupyter kernel: a file from this computer is uploaded; a folder isn't (LocalSource says so)
+    if ((this.localMtx || this.dir) && runtime.backend.kind === 'kernel') return null;
     if (this.localMtx) return this.mtxSource(this.localMtx);
     if (this.dir) return isZarrDir(this.dir) && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
     const fmt = this.file ? formatOf(this.file.name) : '';
