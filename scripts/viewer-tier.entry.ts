@@ -20,6 +20,8 @@ export { LazyBackend } from '../src/lib/viewer/lazyBackend';
 export { JsReader, PASS } from '../src/lib/viewer/jsReader';
 export { chooseSrc, signedSearchSrc, srcOf } from '../src/lib/viewer/source';
 export { plotDrawn } from '../src/lib/plot/firstDraw';
+export { Scatter3D as Renderer3D } from '../src/lib/plot/gl3d';
+export { default as Scatter3D } from '../src/lib/ui/plot/Scatter3D.svelte';
 export { default as ViewerApp } from '../src/lib/ui/viewer/ViewerApp.svelte';
 export { default as Inspector } from '../src/lib/ui/workspace/Inspector.svelte';
 export { openDataset } from '../src/embed/session';
