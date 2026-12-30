@@ -146,6 +146,10 @@ numeric columns: a scatter; a categorical and a numeric column: violins). A plot
 
 Workflows: register them on import with `sclab.methods.register_workflow(files("my_plugin.workflows") / "qc.toml")`
 (sclab `>=0.5.0.dev75`). The workflow picker lists them under "From plugins", with your plugin's package name.
+The app keeps the chosen workflow, not the dataset: where your plugin isn't installed (the browser, another kernel), a
+dataset opened, restored or activated with it opens with Standard (rpc `_host_workflow`, `workflow.list` `missing`), a
+warning says `Workflow <key> not installed here · opened with Standard`, Standard becomes the choice, and History keeps
+your steps' runs.
 
 ## 6. History
 

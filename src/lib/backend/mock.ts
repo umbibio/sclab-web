@@ -1261,8 +1261,20 @@ export class MockBackend implements Backend {
     return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));
   }
 
-  /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). */
+  /** The key the host sent last that names no workflow here (rpc `_host_workflow`: Standard instead); workflow.list's
+   *  `missing`. A test sets `mock.wfGone` to a built-in's key to see one of the mock's own go missing. */
+  private wfMissing: string | null = null;
+  wfGone: string | null = null;
+
+  /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). A key
+   *  of no workflow here (a plugin's, picked where it is installed): Standard, the key noted as missing. */
   private useWorkflow(ref: string | null | undefined) {
+    this.wfMissing = null;
+    const key = ref && !/[\n=]/.test(ref) ? ref : null;
+    if (key && (key === this.wfGone || !MOCK_BUILTIN.some((b) => b.key === key || b.name.toLowerCase() === key.toLowerCase()))) {
+      this.wfMissing = key;
+      ref = null;
+    }
     if (ref) this.setWorkflow(/[\n=]/.test(ref) ? { toml: ref, keep: false } : { key: ref });
     else {
       this.wf = MOCK_BUILTIN[0];
@@ -3121,11 +3133,17 @@ export class MockBackend implements Backend {
         result = this.stepsList().map((st) => this.dev76.schemaResources(st));
         break;
       case 'workflow.list':
-        result = { active: this.wfInfo(this.wf), builtin: MOCK_BUILTIN.map((w) => this.wfInfo(w)), custom: this.custom.map((w) => this.wfInfo(w)) };
+        result = {
+          active: this.wfInfo(this.wf),
+          builtin: MOCK_BUILTIN.filter((w) => w.key !== this.wfGone).map((w) => this.wfInfo(w)),
+          custom: this.custom.map((w) => this.wfInfo(w)),
+          missing: this.wfMissing,
+        };
         break;
       case 'workflow.set': {
         await sleep(300);
         const warnings = this.setWorkflow(p);
+        this.wfMissing = null;
         result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), warnings };
         break;
       }

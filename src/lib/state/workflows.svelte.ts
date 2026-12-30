@@ -23,6 +23,9 @@ const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 
 /** The workflow lists' words (designer's spec 2026-12-16: plugin workflows in the picker). */
 export const WF_TEXT = { builtin: 'Built-in', plugins: 'From plugins', custom: 'Custom' } as const;
+/** A dataset opened, restored or activated with a workflow chosen elsewhere that isn't installed here (a plugin's, picked
+ *  on a kernel that has the plugin): Python used `fallback` in its place (rpc `_host_workflow`, workflow.list `missing`). */
+export const wfMissingText = (key: string, fallback: string) => `Workflow ${key} not installed here · opened with ${fallback}`;
 /** New workflow (feedback-2026-12-17 1a): the Workflows page's primary action, the picker's first item, the empty page */
 export const NEW_WF_TEXT = { button: 'New workflow', short: 'New', item: 'New workflow…', none: 'No workflows yet' } as const;
 
@@ -190,7 +193,11 @@ class Workflows {
     // Python only holds what the app sent (the mock starts with an example): keep any the app lacks
     for (const w of r.custom) if (!list.some((x) => x.name === w.name) && !this.builtin.some((b) => b.name === w.name)) list.push(w);
     this.custom = list;
+    // the choice names a workflow not installed here: Python opened with Standard; said once, and the choice follows
+    // (stored), so later opens don't ask for it again
+    const missing = r.missing && r.missing === this.#ref ? r.missing : null;
     this.active = r.active;
+    if (missing) toasts.push('warning', wfMissingText(missing, r.active?.name ?? 'Standard'), null, `wf-missing:${missing}`);
   }
 
   /** Remember custom workflows by name; a newer one with the same name replaces the older (import, save). */

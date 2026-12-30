@@ -376,3 +376,14 @@ texts are `LOAD_KERNEL_TEXT` in `src/lib/state/datasets.svelte.ts`; `no stored c
 
 A page the Jupyter server serves has no Python in the browser: no `Use Python in this browser` (the folder's toast has no
 action, its row keeps `Open…`).
+
+## Workflow not installed here
+
+The workflow chosen is the app's, kept across backends. A plugin's workflow picked where the plugin is installed (a
+kernel), then sent where it isn't (the browser, another kernel), opens the dataset with Standard instead of failing
+(rpc `_host_workflow`), and Standard becomes the choice. Said once, as a warning: `wfMissingText` in
+`src/lib/state/workflows.svelte.ts`.
+
+| When | Text |
+| --- | --- |
+| open, switch, restore, activation | `Workflow droplet_qc not installed here · opened with Standard` |
