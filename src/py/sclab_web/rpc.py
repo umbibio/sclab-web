@@ -5007,6 +5007,10 @@ def var_labels(names: str | None = None, descs: str | None = None, alt: str | No
 # candidates are only in its description ("now one of A, B"). The release each gene's info came from is in History.
 _ID_STATUSES = ("same", "renamed", "ambiguous", "unknown")
 _ID_TARGETS = re.compile(r"^now one of (.+)$")
+# a hosted stem ("PlasmoDB-72_Pfalciparum3D7") or a file named as one plus a known ending, as sclab.genomes reads them
+# (and geneInfoRecords.ts' stemParts)
+_STEM = re.compile(r"([A-Za-z][A-Za-z0-9]*)-([0-9][^_/\\]*)_([^/\\]+)")
+_STEM_ENDINGS = re.compile(r"(?:_GeneAliases\.txt|\.(?:genes|aliases)\.tsv|\.meta\.json|\.gff3?|\.gtf)(?:\.gz)?$", re.I)
 
 
 def _id_targets(var, have, at) -> list:
@@ -5034,14 +5038,7 @@ def _run_release(params: dict) -> str:
     prov = params.get("provenance") if isinstance(params.get("provenance"), dict) else {}
     gi = prov.get("gene_info") if isinstance(prov.get("gene_info"), dict) else {}
     src = gi.get("source") if isinstance(gi.get("source"), str) else (params.get("path") if isinstance(params.get("path"), str) else None)
-    try:
-        from sclab.genomes import _stem_parts
-
-        parts = _stem_parts(src) if src else {}
-    except ImportError:
-        parts = {}
-    if parts:
-        return f"{parts['source']} {gi.get('release') or parts['release']}"
+    name = ""
     if src:
         name = src
         if name.startswith(("http://", "https://")):
@@ -5049,9 +5046,10 @@ def _run_release(params: dict) -> str:
 
             name = urlparse(name).path
         name = os.path.basename(name.replace("\\", "/"))
-        if name:
-            return name
-    return str(params.get("path_file") or "")
+    m = _STEM.fullmatch(_STEM_ENDINGS.sub("", name)) if name else None
+    if m:
+        return f"{m.group(1)} {gi.get('release') or m.group(2)}"
+    return name or str(params.get("path_file") or "")
 
 
 def _id_release(var) -> dict | None:
