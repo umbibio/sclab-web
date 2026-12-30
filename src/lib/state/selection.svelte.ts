@@ -276,12 +276,13 @@ class SelectionStore {
     return { op, before, after: inside };
   }
 
-  /** The ranges on this plot's two axes as the box they make (a missing side spans the axis: `ext`); null: none. */
+  /** The ranges on this plot's two axes as the box they make (a missing side spans the axis: `ext`); null: none. A
+   *  card with no bounds (just added, or restored switched off) is no range. */
   rangeBox(basis: string, dims: [number, number], ext: { x: [number, number] | null; y: [number, number] | null }): { x: [number, number]; y: [number, number] } | null {
     const cards = this.live?.cards ?? [];
     const side = (dim: number, e: [number, number] | null): [number, number] | null | undefined => {
       const c = cards.find((k) => k.column === embedColumn(basis, dim));
-      if (!c || c.t !== 'num') return undefined;
+      if (!c || c.t !== 'num' || (c.lo == null && c.hi == null)) return undefined;
       const lo = c.lo ?? e?.[0];
       const hi = c.hi ?? e?.[1];
       return lo == null || hi == null ? null : [lo, hi];

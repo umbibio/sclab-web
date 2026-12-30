@@ -188,9 +188,6 @@ export const DS_ACT_TEXT = {
   alreadyUnloaded: 'Already unloaded',
   saved: 'Saved',
   unsaved: 'Unsaved changes',
-  /** open question 3 of sessions (UNSAVED_BESIDE_SAVED false): the export state's other words */
-  notExported: 'Not exported',
-  exported: 'Exported',
   unloadTitle: (name: string) => `Unload ${name}?`,
   unloadTitleN: (n: number) => `Unload ${n} datasets?`,
   removeTitle: (name: string) => `Remove ${name}?`,
@@ -339,8 +336,8 @@ class Datasets {
   /** A session open in another tab, view only here (state/sessions.svelte.ts): nothing is written, no stored copy. */
   readOnly = $state(false);
   /** The session (state/sessions.svelte.ts): told when a dataset leaves (its UI state is kept) and when one is the
-   *  current one (a resumed session's state applies, the replay offer). */
-  sessionHooks: { leaving: (r: DsRecord) => void; entered: (r: DsRecord, how: 'load' | 'startover' | 'open') => Promise<void> } = { leaving: () => {}, entered: async () => {} };
+   *  current one (a resumed session's state applies, the replay offer); asked whether the top bar says it is saved. */
+  sessionHooks: { leaving: (r: DsRecord) => void; entered: (r: DsRecord, how: 'load' | 'startover' | 'open') => Promise<void>; saved: () => boolean } = { leaving: () => {}, entered: async () => {}, saved: () => false };
 
   constructor() {
     steps.exportedHooks.push((file) => this.markSaved(file));
@@ -405,14 +402,19 @@ class Datasets {
     return n !== r.baseHist ? 'Modified' : '';
   }
 
+  /** "Unsaved changes" as a row's status: left out beside the top bar's "Session saved" (UNSAVED_BESIDE_SAVED). */
+  unsavedShown(r: DsRecord): boolean {
+    return this.editOf(r) === 'Modified' && (UNSAVED_BESIDE_SAVED || !this.sessionHooks.saved());
+  }
+
   /** Shape: live for the current dataset. */
   shapeOf(r: DsRecord): [number, number] {
     const s = dataset.summary;
     return r.id === this.currentId && s ? [s.n_obs, s.n_vars] : r.shape;
   }
 
-  /** A switcher row's second line: "8,057 × 18,210 · Saved", "… · Unsaved changes" (amber), "Not loaded"; a row kept
-   *  in a kernel left: "… · In kernel". */
+  /** A switcher row's second line: "8,057 × 18,210 · Saved", "… · Unsaved changes" (amber; unsavedShown, else the
+   *  shape alone), "Not loaded"; a row kept in a kernel left: "… · In kernel". */
   rowLine(r: DsRecord): { shape: string; status: string; amber: boolean } {
     const gone = backingTag(this.stateOf(r));
     if (gone) return { shape: '', status: gone, amber: true };
@@ -420,10 +422,9 @@ class Datasets {
     const [n, g] = this.shapeOf(r);
     const shape = `${fmtInt(n)} × ${fmtInt(g)}`;
     if (this.isParked(r)) return { shape, status: LIVE_TEXT.parked, amber: false };
-    const unsaved = this.editOf(r) === 'Modified';
-    // open question 3 (sessions.ts): the export state renamed once work is kept by itself
-    const words = UNSAVED_BESIDE_SAVED ? DS_ACT_TEXT : { unsaved: DS_ACT_TEXT.notExported, saved: DS_ACT_TEXT.exported };
-    return { shape, status: unsaved ? words.unsaved : words.saved, amber: unsaved };
+    if (this.editOf(r) !== 'Modified') return { shape, status: DS_ACT_TEXT.saved, amber: false };
+    const shown = this.unsavedShown(r);
+    return { shape, status: shown ? DS_ACT_TEXT.unsaved : '', amber: shown };
   }
 
   // ---------------------------------------------------------------- what a dataset loads from

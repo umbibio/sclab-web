@@ -117,7 +117,7 @@ A failed copy is retried after the next 20 s idle; one warning toast per failure
 
 Resume (a Start row, the Sessions table, `?session=<id>`): this tab's session is saved and closed; the datasets with
 stored copies become switcher rows; the front one loads (Datasets page Load: its progress on the row, on the boot
-screen for `?session=`); its UI applies; the address gets `?session=<id>` (`history.replaceState`, the rest kept). The
+screen for `?session=`); its UI applies (filter cards switched off, §9); the address gets `?session=<id>` (`history.replaceState`, the rest kept). The
 address loses it on close, on delete and when not found; Copy link drops it.
 
 Steps in the entry but not in the data: the banner `N steps since the last save · …` (with `Recorded with sclab X · now
@@ -167,13 +167,23 @@ failed for room, or `left` < 1.1 × the next save; unknown quota or a folder: no
 Start (Recent sessions, else Stored datasets), as the Datasets toolbar's usage tail, and in the top bar's save state and
 popover. Manage storage opens Datasets › Sessions by Size.
 
-## 9. Open questions (one constant each)
+## 9. The user's answers (one constant each)
 
-| Question | Built | Constant |
+| Question | Answer | Constant |
 | --- | --- | --- |
-| restored filter cards select their cells again | yes | `RESTORED_FILTERS_SELECT` |
-| Delete's "stored copies too" checkbox | off | `DELETE_COPIES_DEFAULT` |
-| "Unsaved changes" beside "Session saved" | stays | `UNSAVED_BESIDE_SAVED` (false: the Datasets rows read `Not exported`) |
+| restored filter cards select their cells again | no | `RESTORED_FILTERS_SELECT` (false) |
+| Delete's "stored copies too" checkbox | off | `DELETE_COPIES_DEFAULT` (false) |
+| "Unsaved changes" beside "Session saved" | not shown | `UNSAVED_BESIDE_SAVED` (false) |
+
+**Filter cards on Resume** come back switched off: the same columns, open or folded as left, nothing ticked, no bounds,
+so nothing is selected. A card made by a drag keeps the drawn range behind its Reset. A card with no bounds is no range
+for Shift / Alt drags on its axes. The next save writes the cards as they are then.
+
+**"Unsaved changes"** (changed since opened or exported) is left out while the top bar says the session is saved (also
+while a save runs): the switcher row shows the shape alone, the Datasets rows and dataset view drop the tag, the
+Storage tab's copy line drops `· unsaved changes since`. It shows with `Session not saved` and where there is no session
+(a Jupyter kernel, view only in a second tab). The warnings before data is lost (Unload, Remove, Delete session,
+Reload, Shut down) keep their words. `Saved` on a dataset (exported) is unchanged.
 
 ## 10. Mock switches (`?backend=mock`)
 
