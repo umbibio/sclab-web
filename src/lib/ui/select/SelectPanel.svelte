@@ -85,7 +85,7 @@
     {#if (shapes.length && !range) || (is3 && !shapes.length)}
       <div class="shape">
         <Icon name="lasso" size={16} style="color:var(--sc-muted)" />
-        <span class="stext">{shapeText}</span>
+        <span class="stext" title={shapeText}>{shapeText}</span>
         {#if shapes.length && !range}
           <button type="button" data-sc="btn-icon" class="x" aria-label="Remove shape" title="Remove shape" onclick={() => selection.removeShapes()}>
             <Icon name="x" size={14} />

@@ -6,7 +6,7 @@
      empty"; an empty label clears to missing (muted hint). Apply runs the job "Label"; Cancel or Escape closes. -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import { CAT_TEXT, countsLine, MAX_CATS } from '../../state/labelCats';
+  import { CAT_TEXT, countsLine, focusAfterRemove, MAX_CATS } from '../../state/labelCats';
   import { NEW_KEY, selectRun } from '../../state/selectRun.svelte';
   import { selection } from '../../state/selection.svelte';
   import Icon from '../Icon.svelte';
@@ -29,6 +29,15 @@
     if (!id) return;
     await tick();
     catList?.querySelector<HTMLInputElement>(`input[data-cat="${id}"]`)?.focus();
+  }
+
+  /** A removed row's button had the focus: it goes to the next row, the previous one or Add category. */
+  async function removeCat(id: number) {
+    const next = focusAfterRemove(f?.rows ?? [], id);
+    selectRun.removeCategory(id);
+    if (next) return focusCat(next);
+    await tick();
+    catList?.querySelector<HTMLButtonElement>('.addcat')?.focus();
   }
 
   const enter = (e: KeyboardEvent) => e.key === 'Enter' && !e.isComposing && !e.repeat;
@@ -91,7 +100,7 @@
               autocomplete="off"
               {disabled}
             />
-            <button type="button" data-sc="btn-icon" class="rm" aria-label={CAT_TEXT.remove} title={CAT_TEXT.remove} onclick={() => selectRun.removeCategory(row.id)} {disabled}>
+            <button type="button" data-sc="btn-icon" class="rm" aria-label={CAT_TEXT.remove} title={CAT_TEXT.remove} onclick={() => void removeCat(row.id)} {disabled}>
               <Icon name="x" size={14} />
             </button>
           </div>
@@ -116,7 +125,8 @@
       </label>
       <label class="fl">
         {CAT_TEXT.applyTo}
-        <select name="select-label-apply" class="field" data-sc="field" value={String(cats.applyId ?? '')} onchange={(e) => selectRun.setLabel({ applyTo: Number(e.currentTarget.value) })} {disabled}>
+        <select name="select-label-apply" class="field" data-sc="field" value={String(cats.applyId ?? '')} onchange={(e) => selectRun.setLabel({ applyTo: Number(e.currentTarget.value) })} disabled={disabled || !cats.cats.length}>
+          {#if !cats.cats.length}<option value="">{CAT_TEXT.none}</option>{/if}
           {#each cats.cats as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
         </select>
       </label>
@@ -170,7 +180,7 @@
       </div>
     {/if}
     <div class="btns">
-      <button type="button" class="btn" data-sc="btn-primary" disabled={disabled || !chk.canApply} onclick={() => void selectRun.applyLabel()}>Apply</button>
+      <button type="button" class="btn" data-sc="btn-primary" disabled={disabled || !chk.canApply} title={chk.hint === CAT_TEXT.nameNew ? CAT_TEXT.nameNew : undefined} onclick={() => void selectRun.applyLabel()}>Apply</button>
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => selectRun.toggleLabel()}>Cancel</button>
     </div>
   </div>
@@ -275,6 +285,7 @@
   }
   .addcat {
     align-self: flex-start;
+    margin-top: var(--sc-s-1);
     padding: 0;
     border: 0;
     background: transparent;

@@ -11,7 +11,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { addCat, CAT_TEXT, checkCats, countsLine, firstCats, MAX_CATS } from '../src/lib/state/labelCats.ts';
+import { addCat, CAT_TEXT, checkCats, countsLine, firstCats, focusAfterRemove, MAX_CATS } from '../src/lib/state/labelCats.ts';
+import { categoryNames, columnEntryText } from '../src/lib/state/columns.ts';
 import { notForm, notText } from '../src/lib/plot/select.ts';
 import { isInvertKey } from '../src/lib/util/keys.ts';
 import { KEYS, SHORTCUT_GROUPS, withKeys } from '../src/lib/util/shortcuts.ts';
@@ -52,6 +53,19 @@ eq(checkCats(rows('a'), 7, 9, false).other, null, 'a removed row: the defaults a
 eq(countsLine(12034, 18518, 'B', null), `12,034${NB}cells get B · the other 6,484 get missing`, 'the line of counts');
 eq(countsLine(1, 3, 'B', 'T'), `1${NB}cell gets B · the other 2 get T`, 'one cell');
 
+// ---------- History names the categories ----------
+eq(categoryNames(['T', 'B', 'NK']), 'T, B, NK', 'in the recorded order');
+eq(categoryNames(Array.from({ length: 17 }, (_, i) => `c${i}`)), 'c0, c1, c2, c3, c4 +12', 'at most 5 names');
+eq(categoryNames(['a'.repeat(40), 'b'.repeat(40), 'c']), `${'a'.repeat(40)} +2`, 'cut by length');
+eq(categoryNames(['a'.repeat(80)]), 'a'.repeat(80), 'the first name shows');
+eq(columnEntryText('add_column', { axis: 'obs', column: 'ct', dtype: 'category', value: 'B', categories: ['T', 'B'], ordered: false }), 'obs · ct · categorical · T, B · value=B', 'the row');
+eq(columnEntryText('add_column', { axis: 'obs', column: 'ct', dtype: 'category', value: null, categories: { __summary__: 'list', len: 60, sha256: 'x' } }), 'obs · ct · categorical · 60\u00a0categories', 'a summarized list: its length');
+
+// ---------- focus after removing a category row ----------
+eq([focusAfterRemove(rows('a', 'b', 'c'), 2), focusAfterRemove(rows('a', 'b', 'c'), 3), focusAfterRemove(rows('a'), 1)], [3, 2, null], 'the next row, else the previous, else Add category');
+const panel = readFileSync(join(root, 'src/lib/ui/select/LabelPanel.svelte'), 'utf8');
+eq([panel.includes('focusAfterRemove(f?.rows'), panel.includes("querySelector<HTMLButtonElement>('.addcat')?.focus()"), panel.includes('onclick={() => void removeCat(row.id)}')], [true, true, true], 'the panel moves the focus');
+
 // ---------- Not: the complement in sclab's filters ----------
 const sel = (filters, shapes = []) => ({ key: '', total: 10, mask: new Uint8Array(10), count: 0, shapes, filters: filters.map(([column, filter]) => ({ column, filter, text: column })) });
 const ends = () => ({ ext: [0, 10], nan: false });
@@ -63,19 +77,22 @@ eq(not([['leiden', { isin: ['0', '2'] }]]), { leiden: { not_in: ['0', '2'] } }, 
 eq(not([['leiden', { not_in: ['0'] }]]), { leiden: { isin: ['0'] } }, 'not_in: isin');
 eq(not([['leiden', { isna: true }]]), { leiden: { notna: true } }, 'isna: notna');
 eq(not([['leiden', { notna: true }]]), { leiden: { isna: true } }, 'notna: isna');
-eq(not([['leiden', { isin: ['0'], na: true }]]), 'missing values', 'isin with na: no one filter');
+eq(not([['leiden', { isin: ['0'], na: true }]]), 'inverted', 'isin with na: no one filter, a mask');
 eq(not([['x', { ge: 4 }]]).x.le < 4, true, 'at least: below');
 eq(not([['x', { le: 4 }]]).x.ge > 4, true, 'at most: above');
-eq(not([['x', { between: [2, 5] }]]), 'range with a gap', 'a range in the middle');
-eq(not([['x', { ge: 4 }]], () => ({ ext: [0, 10], nan: true })), 'range leaves out missing values', 'missing values: no bound takes them');
-eq(not([['x', { ge: 4 }]], () => null), 'range leaves out missing values', 'ends not known: a mask');
-eq(not([['a', { isin: ['0'] }], ['b', { isin: ['1'] }]]), 'subtraction', 'two columns: a mask');
+eq(not([['x', { between: [2, 5] }]]), 'inverted', 'a range in the middle');
+eq(not([['x', { ge: 4 }]], () => ({ ext: [0, 10], nan: true })), 'inverted', 'missing values: no bound takes them');
+eq(not([['x', { ge: 4 }]], () => null), 'inverted', 'ends not known: a mask');
+eq(not([['a', { isin: ['0'] }], ['b', { isin: ['1'] }]]), 'inverted', 'two columns: a mask');
 const box = { op: 'set', on: 'UMAP', exact: true, shape: { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [0, 1] } };
-eq(notForm(sel([], [box]), ends), { why: 'subtraction' }, 'a shape: a mask');
+eq(notForm(sel([], [box]), ends), { why: 'inverted' }, 'a shape: a mask');
 eq(notForm(sel([], [{ ...box, exact: false, why: 'log axes' }]), ends), { why: 'log axes' }, 'not reproducible before: its own reason');
 const cats = { op: 'add', on: 'leiden', exact: true, shape: { type: 'cats', column: 'leiden', values: ['0'], text: 'leiden = 0' } };
 eq(notText({ parts: [box, { ...box, op: 'add' }], filters: [{}] }), `Not (2${NB}shapes · 1${NB}filter)`, 'shapes and filters');
-eq(notText({ parts: [cats], filters: [] }), `Not (1${NB}filter)`, 'a category pick is a filter');
+eq(notText({ parts: [cats], filters: [] }), 'Not leiden = 0', 'one part: named by its text');
+eq(notText({ parts: [], filters: [{ text: 'leiden = 1' }] }), 'Not leiden = 1', 'one filter card');
+eq(notText({ parts: [box], filters: [] }), 'Not box on UMAP', 'one shape');
+eq(notText({ parts: [cats, { ...cats, op: 'add' }], filters: [] }), `Not (2${NB}filters)`, 'two parts: counted');
 eq(notText({ parts: [{ op: 'set', on: '', exact: false, shape: { type: 'not', parts: [box], filters: [] } }, box], filters: [] }), `Not (2${NB}shapes)`, 'through an earlier Not');
 
 // ---------- the key ----------
@@ -153,7 +170,7 @@ ui.viewOnly = false;
 eq([selection.current.count, Array.from(selection.current.mask).every((v, i) => v !== before[i])], [N - picked, true], 'the cells that were not selected');
 eq(last().text, `Inverted · ${(N - picked).toLocaleString('en-US')}${NB}cells`, 'toast');
 eq(last().act.label, 'Undo', 'with Undo');
-eq([selection.live.cards.length, selection.live.shapes.length, S.summaryOf(selection.current)], [0, 1, `Not (1${NB}filter)`], 'folded into one row');
+eq([selection.live.cards.length, selection.live.shapes.length, S.summaryOf(selection.current)], [0, 1, 'Not leiden in 0, 1'], 'folded into one row');
 eq([S.modeOf(selection.current), S.toFilterParams(selection.current).filters], ['code', { leiden: { not_in: ['0', '1'] } }], 'as code');
 eq((await real('selection.count', S.toFilterParams(selection.current))).selected, N - picked, "the backend's count of the code");
 toasts.act(last().id);
@@ -161,6 +178,33 @@ eq([selection.current.count, selection.live.cards.map((x) => x.values)], [picked
 selectRun.invert();
 selectRun.invert();
 eq([selection.current.count, selection.live.cards.map((x) => x.values), selection.live.shapes.length], [picked, [['0', '1']], 0], 'twice: the rows are back');
+
+// ---------- only the latest Invert is undoable ----------
+const invertToasts = () => toasts.msgs.filter((m) => m.text.startsWith('Inverted'));
+const tick = () => new Promise((r) => setTimeout(r, 30));
+toasts.clear();
+selection.clear();
+await ready('leiden');
+selection.toggleValue('leiden', '0');
+selectRun.invert();
+selection.toggleOpen('leiden'); // nothing to open: the card is folded in
+await tick();
+eq(invertToasts().map((m) => !!m.act), [true], 'still undoable');
+selectRun.invert();
+await tick();
+eq([invertToasts().map((m) => !!m.act), toasts.shown.includes(invertToasts()[0].id)], [[false, true], false], 'a newer Invert: the older toast closes without its Undo');
+selection.toggleOpen('leiden');
+await tick();
+eq(!!invertToasts()[1].act, true, 'folding a card is no change');
+selection.toggleValue('leiden', '1');
+await tick();
+eq([!!invertToasts()[1].act, toasts.shown.includes(invertToasts()[1].id)], [false, false], 'another selection change ends the Undo');
+eq(selection.live.cards[0].values, ['0', '1'], 'the later work stays');
+selectRun.invert();
+const stale = invertToasts().at(-1).act.run;
+selection.clear();
+stale(); // before the effect ran: still nothing to discard
+eq(selection.current, null, 'a stale Undo does nothing');
 
 // ---------- a shape and a filter: a mask; parts drawn after combine; × ----------
 selection.clear();
@@ -173,7 +217,7 @@ selection.apply({ op: 'set', shape, on: 'UMAP', exact: true }, S.inBox(umap.x, u
 const both = selection.current.count;
 selectRun.invert();
 eq([selection.current.count, S.summaryOf(selection.current)], [N - both, `Not (1${NB}shape · 1${NB}filter)`], 'the parts AND the filters, inverted');
-eq([S.modeOf(selection.current), S.maskReason(selection.current)], ['mask', 'subtraction'], 'a cell mask');
+eq([S.modeOf(selection.current), S.maskReason(selection.current)], ['mask', 'inverted'], 'a cell mask');
 const inNot = Array.from(selection.current.mask);
 const right = S.inBox(umap.x, umap.y, half, umap.x_range[1], umap.y_range[0], umap.y_range[1]);
 selection.apply({ op: 'and', shape: { ...shape, x: [half, umap.x_range[1]] }, on: 'UMAP', exact: true }, right);
@@ -209,6 +253,8 @@ eq([history()[h + 1].params.label, history()[h + 1].params.filters, history()[h 
 eq([last().text, selectRun.label, selection.current.count], [`Labeled ${zero.toLocaleString('en-US')}${NB}cells · ct = T`, null, zero], 'toast; panel closed; selection kept');
 let col = await color('ct');
 eq([col.categories, col.counts, col.n_na], [['T', 'B', 'NK'], [zero, 0, 0], N - zero], 'every category a level, unused ones too');
+const histRows = S.historyRows({ entries: history(), attempts: steps.attempts, load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
+eq(histRows.at(-2).params, 'obs · ct · categorical · T, B, NK', 'History names the categories in order');
 
 // Other cells a category, and a step queued meanwhile: the second run still follows the first
 open('ct2');
@@ -231,12 +277,29 @@ type('x', 'y');
 onRun = (p) => (p.step === 'apply_label' ? Promise.reject(new Error('boom')) : null);
 eq(await selectRun.applyLabel(), false, 'the second step failed');
 onRun = null;
+eq(last().text, 'Label failed · ct3 added · label not applied · Error: boom', 'the toast says what stayed');
 eq([selectRun.label.key, selectRun.label.label, selectRun.check.canApply], ['ct3', 'y', true], 'Apply again labels the column');
 eq(await selectRun.applyLabel(), true, 'and it does');
 
-// an existing key: its hint and apply_label alone, as before
+// "New category…" with nothing typed: Apply off, nothing is cleared
 selectRun.toggleLabel();
-selectRun.setLabel({ key: 'ct', label: 'B' });
+selectRun.setLabel({ key: 'ct' });
+selectRun.setLabel({ label: '', newCat: true });
+h = history().length;
+eq([selectRun.check.canApply, selectRun.check.hint, await selectRun.applyLabel(), history().length], [false, 'Name the category', false, h], 'waits for the name');
+selectRun.setLabel({ label: '  ' });
+eq(selectRun.check.canApply, false, 'spaces are no name');
+selectRun.setLabel({ label: ' Mono ' });
+eq(selectRun.check.canApply, true, 'named');
+await selectRun.applyLabel();
+eq(history().at(-1).params.label, 'Mono', 'trimmed');
+// the field left empty by hand still clears to missing
+selectRun.toggleLabel();
+selectRun.setLabel({ key: 'ct' });
+eq([selectRun.check.canApply, selectRun.check.hint], [true, 'Empty label clears to missing'], 'the explicit clear');
+
+// an existing key: its hint and apply_label alone, as before
+selectRun.setLabel({ label: 'B' });
 h = history().length;
 await selectRun.applyLabel();
 eq(history().slice(h).map((e) => e.step), ['apply_label'], 'one entry');

@@ -226,9 +226,23 @@ const summaryLen = (v: unknown): number | null => (v && typeof v === 'object' &&
 /** how many items a recorded list has (null: not a list) */
 const listCount = (v: unknown): number | null => (Array.isArray(v) ? v.length : summaryLen(v));
 const litText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
+/** how many names a History row shows, and their length together */
+const NAMES_MAX = 5;
+const NAMES_CHARS = 60;
+/** "T, B, NK" in the recorded order, a long list cut: "T, B +12" (the first name shows whatever its length) */
+export function categoryNames(names: readonly unknown[]): string {
+  const shown: string[] = [];
+  for (const v of names.slice(0, NAMES_MAX)) {
+    const next = [...shown, litText(v)];
+    if (shown.length && next.join(', ').length > NAMES_CHARS) break;
+    shown.push(litText(v));
+  }
+  const rest = names.length - shown.length;
+  return `${shown.join(', ')}${rest ? ` +${rest}` : ''}`;
+}
 
 /** The params text of a column step's History row (the mock's): "obs · tmp_flag, leiden" (drop), "obs · celltype ·
- *  categorical · 4 categories · ordered · value=T cells" (add; "obs · score · boolean · empty"), "obs · leiden · 12
+ *  categorical · T, B, NK · ordered · value=T" (add; "obs · score · boolean · empty"), "obs · leiden · 12
  *  categories · 2 renamed · ordered" (set: from the recorded params, which hold the result, not what changed),
  *  "cluster · 12 categories" (Make categorical, the label "Make categorical" before it; var: "var · n_hits · ..."; the
  *  count is not in the params: `made`, what the column has now, else left out). null for other steps. */
@@ -242,8 +256,9 @@ export function columnEntryText(step: string, p: Record<string, unknown> | null 
     const dt = String(p.dtype ?? '') as ColDtype;
     const parts = [axis, String(p.column), DT_TAG[dt] ?? String(p.dtype)];
     if (dt === 'category') {
-      const cats = listCount(p.categories) ?? (noValue ? 0 : 1);
-      parts.push(catCount(cats));
+      // the recorded names in order; without them (none given, or summarized in a saved h5ad) how many there are
+      const names = Array.isArray(p.categories) && p.categories.length ? p.categories : null;
+      parts.push(names ? categoryNames(names) : catCount(listCount(p.categories) ?? (noValue ? 0 : 1)));
       if (p.ordered) parts.push('ordered');
       if (!noValue) parts.push(`value=${litText(p.value)}`);
     } else parts.push(noValue ? 'empty' : `value=${litText(p.value)}`);

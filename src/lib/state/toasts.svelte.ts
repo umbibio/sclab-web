@@ -120,6 +120,14 @@ class Toasts {
     if (read) for (const m of this.msgs) if (m.id === id) m.read = true;
   }
 
+  /** A message's action no longer applies (Invert's Undo after another change): its toast closes, the action goes. */
+  retire(id: number) {
+    const m = this.msgs.find((x) => x.id === id);
+    if (!m?.act) return;
+    m.act = null;
+    this.close(id, false);
+  }
+
   /** A message's action (from its toast or the list) runs once: the message is read, its toast and the panel close. */
   act(id: number) {
     const m = this.msgs.find((x) => x.id === id);

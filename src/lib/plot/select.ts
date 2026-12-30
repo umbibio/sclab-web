@@ -578,12 +578,13 @@ export const WHY = {
   gap: 'range with a gap',
   missing: 'range leaves out missing values',
   missingValues: 'missing values',
+  inverted: 'inverted',
 } as const;
 
 /** one part alone as a form */
 function partForm(p: SelShape): Formed {
   const s = p.shape;
-  if (s.type === 'not') return s.form ? { form: s.form } : { why: p.why || WHY.subtracted };
+  if (s.type === 'not') return s.form ? { form: s.form } : { why: p.why || WHY.inverted };
   if (s.type === 'range') {
     if (!p.exact || !s.column) return { why: p.why || 'PC range' };
     return { form: { filters: { [s.column]: { between: [s.lo, s.hi] } }, shape: null, on: null } };
@@ -704,21 +705,29 @@ export function modeOf(sel: Selection): 'code' | 'mask' {
 /** A numeric column's finite ends and whether it has missing values (null: not known). */
 export type ColumnEnds = (column: string) => { ext: [number, number] | null; nan: boolean } | null;
 
-/** The cells not in `sel` as sclab's filters. sclab has no "not" over a selection, so only one filter on one column has
- *  a complement: a shape, or filters on two columns, make a cell mask (as subtracting them does). */
+/** The cells not in `sel` as sclab's filters, or why they are a cell mask: the selection's own reason when it wasn't
+ *  reproducible before, else "inverted". The one place where an inversion becomes a mask. */
 export function notForm(sel: Selection, ends: ColumnEnds): Formed {
   const f = formOf(sel);
   if ('why' in f) return f;
-  const cols = Object.keys(f.form.filters);
-  if (f.form.shape || cols.length !== 1) return { why: WHY.subtracted };
+  // TODO(sclab dev112): its selection key "not" writes any reproducible selection, shapes and multi-column filters
+  // too. With that pin, return the "not" form of `f.form` here instead of WHY.inverted.
+  return oneColumnNot(f.form, ends) ?? { why: WHY.inverted };
+}
+
+/** sclab has no "not" over a selection (dev111): only one filter on one column has a complement in its ops, as
+ *  subtracting it from every cell writes it. null: a shape, two columns, or a complement no one op says. */
+function oneColumnNot(form: FilterForm, ends: ColumnEnds): Formed | null {
+  const cols = Object.keys(form.filters);
+  if (form.shape || cols.length !== 1) return null;
   const column = cols[0];
-  const x = f.form.filters[column];
-  const numeric = !valsOf(x);
+  const numeric = !valsOf(form.filters[column]);
   const e = numeric ? ends(column) : null;
   // the complement of a bound holds the missing values, which no bound takes
-  if (numeric && (!e || e.nan)) return { why: WHY.missing };
+  if (numeric && (!e || e.nan)) return null;
   const range: RangeShape = { type: 'range', column, lo: 0, hi: 0, text: '', ext: e?.ext ?? null, nan: false };
-  return less(ALL, f.form, { op: 'sub', shape: range, on: column, exact: true });
+  const not = less(ALL, form, { op: 'sub', shape: range, on: column, exact: true });
+  return 'form' in not ? not : null;
 }
 
 /** Drawn shapes (lasso, box) and filters (cards, ranges, categories) in a selection's parts, through earlier "Not"s. */
@@ -735,9 +744,10 @@ function partCounts(parts: readonly SelShape[], filters: readonly ActiveFilter[]
   return out;
 }
 
-/** "Not (2 shapes · 1 filter)" */
+/** "Not leiden = 1" (one part, by its own text), "Not (2 shapes · 1 filter)" (more) */
 export function notText(s: Pick<NotShape, 'parts' | 'filters'>): string {
   const n = partCounts(s.parts, s.filters);
+  if (n.shapes + n.filters === 1) return `Not ${s.filters.length ? s.filters[0].text : partWord(s.parts[0], true)}`;
   const bits: string[] = [];
   if (n.shapes) bits.push(fmtCount(n.shapes, 'shape'));
   if (n.filters) bits.push(fmtCount(n.filters, 'filter'));

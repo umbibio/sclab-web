@@ -10,11 +10,11 @@ import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
 import { hostLock } from './kernelLock.svelte';
-import { checkCats, firstCats, addCat, type LabelCat } from './labelCats';
+import { addCat, CAT_TEXT, checkCats, firstCats, type LabelCat } from './labelCats';
 import { QUEUE_TEXT } from './queueModel';
 import { keptToast, ranMarks } from './ranmarks';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { selection } from './selection.svelte';
+import { sameChoice, selection, type SelModel } from './selection.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -101,8 +101,10 @@ export function checkLabel(f: LabelForm, kinds: Map<string, string>, canRun: boo
     err = boolLabelError(name);
     errOn = 'label';
   }
-  const hint = !isNew && name && f.label === '' && !err ? 'Empty label clears to missing' : '';
-  const named = !isNew || (f.rows ?? []).some((r) => r.name.trim());
+  // "New category…" waits for its name: only the field left empty by hand clears to missing
+  const unnamed = !isNew && !!f.newCat && !f.label.trim();
+  const hint = !isNew && name && !err ? (unnamed ? CAT_TEXT.nameNew : f.label === '' ? 'Empty label clears to missing' : '') : '';
+  const named = isNew ? (f.rows ?? []).some((r) => r.name.trim()) : !unnamed;
   return { name, isNew, kind, err, errOn, hint, canApply: !!name && !err && named && canRun };
 }
 
@@ -299,10 +301,11 @@ class SelectRun {
       this.setLabel({ adding: undefined });
       return false;
     }
-    if (!(await steps.runBasic('apply_label', { column: name, label: cats.apply, ...sent.params, n: sent.n }, 'Label', { follows: true }))) {
-      // the column is there: Apply again goes to it as an existing key
-      this.setLabel({ key: name, label: cats.apply, adding: undefined });
-      void this.loadCats(name);
+    const after = { follows: true, left: `${name} added · label not applied` };
+    if (!(await steps.runBasic('apply_label', { column: name, label: cats.apply, ...sent.params, n: sent.n }, 'Label', after))) {
+      // the column is there (unless a Stop took it back): Apply again goes to it as an existing key
+      const there = dataset.summary?.obs.some((o) => o.name === name);
+      this.setLabel(there ? { key: name, label: cats.apply, adding: undefined } : { adding: undefined });
       return false;
     }
     this.label = null;
@@ -345,13 +348,32 @@ class SelectRun {
     return sel.count >= sel.total ? EVERY_SELECTED : '';
   }
 
-  /** Invert the selection; the toast's Undo puts it back. */
+  /** the latest Invert's toast, while its Undo still applies: the selection as that Invert left it */
+  private undoable: { id: number; after: SelModel } | null = null;
+
+  /** Invert the selection; the toast's Undo puts it back, until the selection is changed again. */
   invert(): boolean {
     if (this.invertReason()) return false;
     const r = selection.invert();
     if (!r) return false;
-    toasts.push('success', `Inverted · ${fmtCount(r.count, 'cell')}`, { label: 'Undo', run: () => selection.restore(r.before) });
+    this.retireInvert();
+    const after = selection.live!;
+    const undo = () => {
+      if (sameChoice(selection.live, after)) selection.restore(r.before);
+    };
+    const id = toasts.push('success', `Inverted · ${fmtCount(r.count, 'cell')}`, { label: 'Undo', run: undo });
+    this.undoable = { id, after };
     return true;
+  }
+
+  /** The selection is now `m`: a change since the latest Invert ends its Undo (it would discard the change). */
+  followSelection(m: SelModel | null) {
+    if (this.undoable && !sameChoice(m, this.undoable.after)) this.retireInvert();
+  }
+
+  private retireInvert() {
+    if (this.undoable) toasts.retire(this.undoable.id);
+    this.undoable = null;
   }
 
   /** Apply: the job "Label"; the selection and the cell count stay. */
@@ -364,7 +386,7 @@ class SelectRun {
     const sent = await this.labelParams(sel);
     if (!sent) return false;
     const { params, n } = sent;
-    const value = labelValue(chk.kind, f.label);
+    const value = labelValue(chk.kind, f.newCat ? f.label.trim() : f.label);
     const ok = await steps.runBasic('apply_label', { column: chk.name, label: value, ...params, n }, 'Label');
     if (!ok) return false;
     this.label = null;
@@ -387,5 +409,9 @@ $effect.root(() => {
   $effect(() => {
     void datasets.currentId;
     untrack(() => selectRun.reset());
+  });
+  $effect(() => {
+    const m = selection.live;
+    untrack(() => selectRun.followSelection(m));
   });
 });

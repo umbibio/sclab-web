@@ -28,6 +28,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Integration's Genes offers periodic genes and other gene tags.
 
 ### Changed
+- History rows of an added categorical column name its categories in order, where they gave only their number.
 - Plot legends: the NA row highlights and selects the cells without a value, like a category row.
 - NA picks are written as filters: History reads `leiden is NA` and the code uses `.isna()`, where both had a cell mask.
 - Plot tab: Basis comes before Dimensions, and 3D shows only for embeddings with 3 or more components.

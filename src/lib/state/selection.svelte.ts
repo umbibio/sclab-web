@@ -71,6 +71,13 @@ export interface SelModel {
   cards: FilterCard[];
 }
 
+/** Two models that choose the same: the same parts, and the same filters (a card opened or closed changes nothing). */
+export function sameChoice(a: SelModel | null, b: SelModel | null): boolean {
+  if (!a || !b) return a === b;
+  const cards = (m: SelModel) => JSON.stringify(m.cards.map((c) => ({ ...c, open: false })));
+  return a.key === b.key && a.shapes === b.shapes && a.shapeMask === b.shapeMask && cards(a) === cards(b);
+}
+
 /** What a drawn part did (for the plot's live message): its op, the cells selected before and after. */
 export interface Applied {
   op: SelOp;

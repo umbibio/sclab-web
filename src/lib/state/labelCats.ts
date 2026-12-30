@@ -18,6 +18,8 @@ export const CAT_TEXT = {
   dup: 'Already in the list',
   empty: 'Name the category or remove the row',
   none: 'Add a category first',
+  /** "New category…" chosen and nothing typed: under the field, and Apply's tooltip */
+  nameNew: 'Name the category',
   same: 'Other cells and the selection get the same category',
 } as const;
 
@@ -38,6 +40,12 @@ export function addCat(rows: readonly LabelCat[], after?: number): { rows: Label
   const out = [...rows];
   out.splice(at < 0 ? out.length : at + 1, 0, { id, name: '', blurred: false });
   return { rows: out, id };
+}
+
+/** Where focus goes when row `id` is removed: the next row, else the previous one (null: none left, Add category). */
+export function focusAfterRemove(rows: readonly LabelCat[], id: number): number | null {
+  const i = rows.findIndex((r) => r.id === id);
+  return i < 0 ? null : (rows[i + 1]?.id ?? rows[i - 1]?.id ?? null);
 }
 
 export interface CatsCheck {
