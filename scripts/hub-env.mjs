@@ -17,7 +17,7 @@ export const defaultCache = () => process.env.SCLAB_HUB_CACHE ?? join(process.en
 /** the kernel environment the single-user servers run in */
 export const kernelPython = () => join(root, '.venv-kernel/bin/python');
 /** what jupyterhub.singleuser imports that .venv-kernel doesn't have (installed --no-deps next to jupyterhub) */
-const SU_EXTRA = ['aiohttp', 'multidict', 'yarl', 'propcache', 'aiohappyeyeballs', 'aiosignal', 'frozenlist', 'sqlalchemy', 'alembic', 'mako'];
+const SU_EXTRA = ['aiohttp', 'multidict', 'yarl', 'propcache', 'aiohappyeyeballs', 'aiosignal', 'frozenlist', 'sqlalchemy', 'alembic', 'mako', 'pyjwt'];
 
 function uv() {
   const local = join(homedir(), '.local/bin/uv');

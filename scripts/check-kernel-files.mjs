@@ -186,7 +186,7 @@ try {
 
   // ---- the Genomes page's file (<root>/.sclab/genomes.json) and the feature probe
   const gpath = join(rootDir, '.sclab', 'genomes.json');
-  const empty = { version: 2, organisms: [], strains: [], genomes: [], annotations: [], deleted: {} };
+  const empty = { version: 2, organisms: [], strains: [], genomes: [], annotations: [], references: [], deleted: {} };
   same(await b.call('genomes.saved', {}), { doc: empty, path: 'sclab-data/.sclab/genomes.json' }, 'genomes: saved, empty without a file');
   same(existsSync(gpath), false, 'genomes: no file before a save');
   const me49 = { id: 'genome:ME49', name: 'ME49', organism: 'organism:tgondii', id_patterns: [{ prefix: 'TGME49_' }], modified: 1000 };
