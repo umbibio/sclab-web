@@ -5,7 +5,7 @@
 // boolean var column, limits a run to one genome; the second and later runs replace); the toast; the Gene IDs block.
 // Nothing is read before Run but the index (hosted tables download on Run) and a dropped file (read for its role).
 // Strings: GI_TEXT (geneInfoStep.ts). The panel: ui/workspace/GeneInfoFields.svelte.
-import { BackendError, type GeneInfoSniff } from '../backend';
+import { BackendError, type GeneInfoSniff, type GenomeBlockGenes, type GenomeRule } from '../backend';
 import { FILES_TEXT, resourceSize, type LibraryFile } from '../files';
 import { GENE_OFFER_TEXT } from '../geneCatalog';
 import { genomeCodes, genomeForCode, genomeShort, genomeTag, veupathDownloads, veupathLinks, veupathOf } from '../geneInfoGenomes';
@@ -49,8 +49,12 @@ export interface Block {
   nGenes: number | null;
   /** the annotation release of the reference's component ("Ensembl 110"; '' not set; null: no reference row) */
   aligned: string | null;
-  /** the boolean var column holding exactly its genes (sclab's `genes`), null: none */
+  /** an existing boolean var column holding exactly its genes (sclab's `genes`), null: none */
   mask: string | null;
+  /** how its genes are told (gene_info.genomes; null: not known yet, or All genes) */
+  by: GenomeBlockGenes['by'] | undefined;
+  /** the run's genome_rule (null: all genes, no mask) */
+  rule: GenomeRule | null;
   hosted: HostedGenome | null;
   /** VEuPathDB's site and organism code (null: not a VEuPathDB genome) */
   veupath: { site: string; code: string } | null;
@@ -107,7 +111,7 @@ interface Resolved {
 class GeneInfoPanel {
   index = $state.raw<IndexState>({ st: 'loading', data: null, line: '' });
   /** gene_info.genomes of the open dataset (per component: its genes and var column) */
-  comps = $state.raw<{ key: string; rows: { component: string | null; n_genes: number; mask_column: string | null }[]; none: number } | null>(null);
+  comps = $state.raw<{ key: string; rows: GenomeBlockGenes[]; none: number; multi: { n: number; ids: string[] } } | null>(null);
   /** the user's choice per block (by `${dataset}|${block}`) */
   choice = $state<Record<string, string>>({});
   drops = $state<Record<string, DropState>>({});
@@ -142,15 +146,16 @@ class GeneInfoPanel {
     if (!s) return;
     void datasetOrg.refresh();
     const ref = this.reference;
-    const key = `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${s.var_columns.join(',')}|${ref?.id ?? ''}|${genomeStore.reg.genomes.length}`;
+    const guess = ref ? null : (this.guessedGenome?.id ?? null);
+    const key = `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${s.var_columns.join(',')}|${ref?.id ?? ''}|${guess ?? ''}|${genomeStore.reg.genomes.length}|${genomeStore.reg.genomes.reduce((a, g) => a + (g.id_patterns?.length ?? 0), 0)}`;
     if (key === this.asked) return;
     this.asked = key;
     void (async () => {
       try {
-        const r = await runtime.backend.call('gene_info.genomes', { doc: genomeStore.forBackend, reference: ref?.id ?? null, gene_tables: ref ? library.loadedTables(ref) : null });
-        if (this.asked === key) this.comps = { key, rows: r.components, none: r.none };
+        const r = await runtime.backend.call('gene_info.genomes', { doc: genomeStore.forBackend, reference: ref?.id ?? null, gene_tables: ref ? library.loadedTables(ref) : null, genome: guess });
+        if (this.asked === key) this.comps = { key, rows: r.components, none: r.none, multi: r.multi ?? { n: 0, ids: [] } };
       } catch {
-        if (this.asked === key) this.comps = { key, rows: [], none: 0 };
+        if (this.asked === key) this.comps = { key, rows: [], none: 0, multi: { n: 0, ids: [] } };
       }
     })();
   }
@@ -213,6 +218,8 @@ class GeneInfoPanel {
         nGenes: row(g.id)?.n_genes ?? null,
         aligned,
         mask: row(g.id)?.mask_column ?? null,
+        by: row(g.id)?.by,
+        rule: row(g.id)?.rule ?? null,
         hosted,
         veupath: veupathOf(reg, g, hosted?.site ? { site: hosted.site, code: hosted.code } : undefined),
       };
@@ -226,15 +233,36 @@ class GeneInfoPanel {
       if (out.length) return out;
     }
     const g = this.guessedGenome;
-    if (g) return [{ ...make(g, null), nGenes: dataset.summary?.n_vars ?? null, mask: null }];
-    return [{ key: '', genome: null, title: T.allGenes, short: T.allGenes, nGenes: dataset.summary?.n_vars ?? null, aligned: null, mask: null, hosted: null, veupath: null }];
+    if (g) return [make(g, null)];
+    return [{ key: '', genome: null, title: T.allGenes, short: T.allGenes, nGenes: dataset.summary?.n_vars ?? null, aligned: null, mask: null, by: null, rule: null, hosted: null, veupath: null }];
   }
 
-  /** genes of no genome (extras, unassigned): "2 genes in no genome · skipped" */
+  /** a block heading's muted line: "5,720 genes · by ID pattern" | "… · by gene table" | "… · from column <name>"
+   *  (one genome, all genes or but another genome's: the count alone) */
+  genesLine(b: Block): string {
+    if (b.nGenes == null) return '';
+    const count = `${n(b.nGenes)} ${b.nGenes === 1 ? 'gene' : 'genes'}`;
+    const how = b.by === 'pattern' ? T.byPattern : b.by === 'table' ? T.byTable : b.by === 'column' && b.mask ? T.fromColumn(b.mask) : '';
+    return how ? `${count} · ${how}` : count;
+  }
+
+  /** genes of no genome (extras, unmatched): "312 genes in no genome · skipped" */
   get noGenome(): number {
-    if (!this.reference || !this.comps) return 0;
-    const genomes = new Set(this.blocks.map((b) => b.key));
-    return this.comps.rows.filter((r) => !r.component || !genomes.has(r.component)).reduce((a, r) => a + r.n_genes, 0) + this.comps.none;
+    if (!this.comps || !this.blocks.some((b) => b.genome)) return 0;
+    return this.comps.none;
+  }
+
+  /** genes two genomes match: "4 genes match 2 genomes · skipped", the IDs (at most 10, "+ 6 more") as its tooltip */
+  get multi(): { text: string; ids: string } | null {
+    const m = this.comps?.multi;
+    if (!m?.n) return null;
+    return { text: T.multi(m.n), ids: [...m.ids, ...(m.n > m.ids.length ? [T.more(m.n - m.ids.length)] : [])].join('\n') };
+  }
+
+  /** a genome given 0 genes: the block's blocker ("No genes match 3D7 · …" | "No ID pattern or gene table for 3D7") */
+  noGenes(b: Block): string | null {
+    if (!b.genome || b.nGenes !== 0 || b.by === undefined) return null;
+    return b.by === null ? T.noRule(b.short) : T.noGenes(b.short);
   }
 
   // ---------------------------------------------------------------- the select
@@ -514,7 +542,7 @@ class GeneInfoPanel {
 
   private async checkPaths(b: Block, gene: string, aliases: string | null, table: boolean) {
     try {
-      const r = await runtime.backend.call('gene_info.check', { path: gene, aliases, component: b.genome && this.reference ? b.genome.id : null, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: table ? this.idColumn(gene) : null });
+      const r = await runtime.backend.call('gene_info.check', { path: gene, aliases, rule: b.rule, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: table ? this.idColumn(gene) : null });
       if (r.error) {
         this.patch(b, { match: null, error: { text: T.cantRead(gene.split('/').pop() ?? gene, r.error), useFor: null, file: null } });
         return;
@@ -601,7 +629,10 @@ class GeneInfoPanel {
       const d = this.drop(b);
       if (!d.gene) return d.aliases ? T.needsGeneInfo(b.short) : T.addFile(b.short);
     }
-    if (this.blocks.length > 1) for (const b of act) if (!b.mask) return T.needsTag(b.short);
+    for (const b of act) {
+      const no = this.noGenes(b);
+      if (no) return no;
+    }
     if (!this.columns.some((c) => this.ticked(c))) return T.chooseColumns;
     return null;
   }
@@ -720,6 +751,7 @@ class GeneInfoPanel {
         alignment_release: b.aligned ?? '',
         genes: b.mask,
       };
+      if (!b.mask && b.rule) over.genome_rule = b.rule;
       if (r.idColumn) over.id_column = r.idColumn;
       parts.push({ tag: b.short, over, line: T.attaching(b.short), chip: '', independent: false });
       i++;

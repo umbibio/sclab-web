@@ -1,5 +1,5 @@
 """Gene aliases in Attach gene info (specs gene-aliases.md; sclab 0.5.0.dev113): a dropped file's role read from its
-content (gene_info.sniff), the genes per genome with their boolean var column (gene_info.genomes), the match line's dry
+content (gene_info.sniff), the genes per genome by their rule (gene_info.genomes), the match line's dry
 run (gene_info.check), and the step run once per genome with an alias table (status columns, provenance in History,
 a replay refused when the alias table is gone). Synthetic data, invented IDs (XQ1_..., XQ0_..., YB2_...)."""
 
@@ -60,7 +60,6 @@ def opened(tmp_path):
                 "YB2_0002\tYy2\ttwo\tprotein_coding\nYB2_0003\tYy3\tthree\tncRNA\n")
     (tmp_path / "notes.txt").write_text("hello\tworld\n")
     gene_info._ALIASES.clear()
-    gene_info._ASSIGN.clear()
     yield tmp_path
     rpc.S.__init__()
 
@@ -128,22 +127,96 @@ def test_replay_refused_without_alias_table(opened):
         call("session.replay", entries=[entry])
 
 
-def test_genomes_masks(opened):
-    """Per component: its genes and the boolean var column holding exactly them (the step's `genes`), else None."""
-    org = {"id": "organism:Xs", "name": "Xus species", "taxon_id": None}
-    gx = {"id": "genome:X", "name": "X1", "organism": "organism:Xs", "id_patterns": [{"prefix": "XQ"}]}
-    gy = {"id": "genome:Y", "name": "Y2", "organism": "organism:Xs", "id_patterns": [{"prefix": "YB2_"}]}
-    ref = {"id": "reference:xy", "name": "X + Y", "components": [{"genome": "genome:X", "annotation": None},
-           {"genome": "genome:Y", "annotation": None}], "extras": [{"id": "extra:MRK", "name": "MRK", "flag": "marker", "genes": ["MRK-1"]}]}
-    d = {"version": 2, "organisms": [org], "strains": [], "genomes": [gx, gy], "annotations": [], "references": [ref], "deleted": {}}
+ORG = {"id": "organism:Xs", "name": "Xus species", "taxon_id": None}
+ORG_Z = {"id": "organism:Zs", "name": "Zus other", "taxon_id": None}
+
+
+def _doc(gx_patterns, gy_patterns=None, extra=True, more=()):
+    gx = {"id": "genome:X", "name": "X1", "organism": "organism:Xs", "id_patterns": gx_patterns}
+    gy = {"id": "genome:Y", "name": "Y2", "organism": "organism:Xs", "id_patterns": gy_patterns or []}
+    comps = [{"genome": "genome:X", "annotation": None}, {"genome": "genome:Y", "annotation": None}]
+    extras = [{"id": "extra:MRK", "name": "MRK", "flag": "marker", "genes": ["MRK-1"]}] if extra else []
+    refs = [{"id": "reference:xy", "name": "X + Y", "components": comps, "extras": extras},
+            {"id": "reference:x", "name": "X", "components": comps[:1], "extras": extras}]
+    return {"version": 2, "organisms": [ORG, ORG_Z], "strains": [], "genomes": [gx, gy, *more], "annotations": [],
+            "references": refs, "deleted": {}}
+
+
+def test_genomes_by_pattern(opened):
+    """Two genomes by their ID patterns: the genes, the rule, an existing exact boolean column; the marker in no
+    genome; a gene two patterns match skipped (specs gene-aliases.md "Genes per genome")."""
+    d = _doc([{"prefix": "XQ"}], [{"prefix": "YB2_"}])
     r = call("gene_info.genomes", doc=d, reference="reference:xy")
     rows = {c["component"]: c for c in r["components"]}
-    assert rows["genome:X"]["n_genes"] == 6 and rows["genome:X"]["mask_column"] == "is_x"
-    assert rows["genome:Y"]["mask_column"] == "is_y" and rows["extra:MRK"]["mask_column"] is None
+    assert list(rows) == ["genome:X", "genome:Y"]  # extras get no block
+    assert (rows["genome:X"]["n_genes"], rows["genome:X"]["by"], rows["genome:X"]["mask_column"]) == (6, "column", "is_x")
+    assert rows["genome:X"]["rule"] == {"genome": "genome:X", "by": "pattern", "patterns": [{"prefix": "XQ"}], "skip": [],
+                                        "column": "genome_X"}
+    assert (r["none"], r["multi"]) == (1, {"n": 0, "ids": []})
     c = call("gene_info.check", path=str(opened / "ToyDB-72_Xspecies1.gff"),
-             aliases=str(opened / "ToyDB-72_Xspecies1_GeneAliases.txt"), component="genome:X")
+             aliases=str(opened / "ToyDB-72_Xspecies1_GeneAliases.txt"), rule=rows["genome:X"]["rule"])
     assert c["total"] == 6 and c["status_counts"] == {"same": 3, "renamed": 1, "ambiguous": 1, "unknown": 1}
-    assert call("gene_info.genomes", doc=d, reference=None)["components"] == [{"component": None, "n_genes": len(GENES), "mask_column": None}]
+    # Y's pattern also matches X's genes XQ1_*: those match 2 genomes, skipped
+    d = _doc([{"prefix": "XQ"}], [{"prefix": "YB2_"}, {"regex": "XQ1_\\d+"}])
+    r = call("gene_info.genomes", doc=d, reference="reference:xy")
+    rows = {c["component"]: c for c in r["components"]}
+    assert r["multi"] == {"n": 3, "ids": ["XQ1_0001", "XQ1_0002", "XQ1_0003"]}
+    assert (rows["genome:X"]["n_genes"], rows["genome:X"]["by"], rows["genome:Y"]["n_genes"]) == (3, "pattern", 3)
+    assert rows["genome:X"]["rule"]["skip"] == ["XQ1_0001", "XQ1_0002", "XQ1_0003"]
+    whole = call("gene_info.genomes", doc=d, reference=None)
+    assert whole["components"] == [{"component": None, "n_genes": len(GENES), "by": None, "mask_column": None, "rule": None}]
+
+
+def test_genomes_by_table_and_none(opened):
+    """A genome without ID patterns by its gene table; without either it gets 0 genes (Run blocked in the panel)."""
+    d = _doc([{"prefix": "XQ"}], [])
+    r = call("gene_info.genomes", doc=d, reference="reference:xy")
+    y = r["components"][1]
+    assert (y["n_genes"], y["by"], y["rule"]["by"]) == (0, None, None)
+    r = call("gene_info.genomes", doc=d, reference="reference:xy", gene_tables={"genome:Y": {"gene_id": Y_GENES[:2]}})
+    y = r["components"][1]
+    assert (y["n_genes"], y["by"], y["rule"]["genes"]) == (2, "table", Y_GENES[:2])
+    assert r["none"] == 2  # YB2_0003 and the marker
+
+
+def test_one_genome(opened):
+    """One genome: every gene but those another library genome's pattern matches (not its own) and the extras."""
+    gz = {"id": "genome:Z", "name": "Z9", "organism": "organism:Zs", "id_patterns": [{"prefix": "YB"}]}
+    d = _doc([{"prefix": "XQ"}], [], more=[gz])
+    r = call("gene_info.genomes", doc=d, reference="reference:x")
+    (x,) = r["components"]
+    assert (x["n_genes"], x["by"], r["none"]) == (6, "column", 4)  # is_x: exactly the X genes
+    assert x["rule"]["by"] == "all" and x["rule"]["skip"] == ["MRK-1"]
+    assert {"prefix": "YB"} in x["rule"]["others"] and {"prefix": "XQ"} not in x["rule"]["others"]  # built-ins' too
+    r = call("gene_info.genomes", doc=d, reference=None, genome="genome:X")
+    (x,) = r["components"]
+    assert (x["n_genes"], r["none"], x["rule"]["skip"]) == (7, 3, [])  # no reference: no extras; the marker is X's
+    d = _doc([{"prefix": "XQ"}], [], extra=False)
+    (x,) = call("gene_info.genomes", doc=d, reference=None, genome="genome:X")["components"]
+    assert (x["n_genes"], x["rule"]) == (len(GENES), None)  # nothing another genome matches: all genes, no mask
+
+
+def test_run_by_rule_replays(opened):
+    """A run by a genome rule writes the rule's column, records the rule in History; a replay writes it again."""
+    d = _doc([{"prefix": "XQ"}], [{"prefix": "YB2_"}], extra=True)
+    rule = {**call("gene_info.genomes", doc=d, reference="reference:xy")["components"][1]["rule"], "column": "genome_Y"}
+    y = {"path": str(opened / "Toy-9_Yspecies2.genes.tsv.gz"), "aliases": str(opened / "Toy-9_Yspecies2.aliases.tsv.gz"),
+         "genome_rule": rule, "columns": ["name"], "id_column": "gene_id", "on_conflict": "replace"}
+    out = call("step.run", step=gene_info.STEP, params=y)
+    assert out["entry"]["params"]["genome_rule"] == rule and out["entry"]["params"]["genes"] == "genome_Y"
+    var = rpc.S.adata.var
+    assert var["genome_Y"].tolist() == [g in Y_GENES for g in GENES]
+    assert pd.isna(var.loc["XQ1_0001", "gene_id_status"]) and var.loc["YB2_0003", "gene_id_status"] == "same"
+    entry = [h for h in call("dataset.summary")["history"] if h["step"] == "Attach Gene Info"][-1]
+    assert entry["params"]["genome_rule"] == rule  # in uns too
+    call("dataset.open", path=str(opened / "syn.h5ad"), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"},
+         analyze="X")
+    assert "genome_Y" not in rpc.S.adata.var
+    call("session.replay", entries=[entry])
+    var = rpc.S.adata.var
+    assert var["genome_Y"].tolist() == [g in Y_GENES for g in GENES] and var.loc["YB2_0003", "gene_id_status"] == "same"
+    again = [h for h in call("dataset.summary")["history"] if h["step"] == "Attach Gene Info"][-1]
+    assert again["params"]["genome_rule"] == rule
 
 
 def test_custom_table(opened):

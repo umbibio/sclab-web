@@ -2,7 +2,9 @@
 // sclab_web.gene_info's sniff / genomes / check): a file's role from its content, an alias table read (VEuPathDB's
 // _GeneAliases.txt: a current id, then its past ids; the long form: alias, gene_id, kind, source), the ids resolved
 // (same, renamed, ambiguous, unknown), the run limited to a boolean var column, its provenance. Small and synthetic.
-import type { GeneInfoSniff } from './protocol';
+import type { GeneInfoSniff, GenomeRule } from './protocol';
+import { compilePattern, type IdPattern, type Registry } from '../genomes';
+import { tableHas, type GeneTableWire } from './mockGeneSets';
 import { stemParts } from '../state/geneInfoRecords';
 import { parseAttributes } from './mockGeneInfo';
 
@@ -157,6 +159,7 @@ export interface VarFrame {
 /** the genes of `genes` (a boolean var column; null: all) */
 export function maskOf(v: VarFrame, genes: unknown): boolean[] {
   if (genes == null || genes === '') return v.index.map(() => true);
+  if (Array.isArray(genes)) return genes.map((x) => x === true);
   const c = v.cols.find((x) => x.name === genes);
   if (!c) throw new Error(`genes: adata.var has no column '${String(genes)}'`);
   return c.values.map((x) => x === true || x === 'True' || x === 1);
@@ -229,31 +232,92 @@ export function attach(
   return summary;
 }
 
-/** gene_info.genomes on the mock: components from the genomes' id prefixes, each with the boolean var column holding
- *  exactly its genes. */
-export function genomesOf(v: VarFrame, doc: unknown, reference: string | null) {
-  const n = v.index.length;
-  if (!reference) return { components: [{ component: null, n_genes: n, mask_column: null }], none: 0 };
-  const d = (doc ?? {}) as { genomes?: { id: string; id_patterns?: { prefix?: string; regex?: string }[] }[]; references?: { id: string; components: { genome: string }[]; extras?: { id: string; genes?: string[] }[] }[] };
-  const ref = d.references?.find((r) => r.id === reference);
-  if (!ref) return { components: [{ component: null, n_genes: n, mask_column: null }], none: 0 };
-  const of = v.index.map(() => null as string | null);
-  for (const e of ref.extras ?? []) v.index.forEach((g, i) => (e.genes ?? []).includes(g) && (of[i] = e.id));
-  for (const c of ref.components) {
-    const pats = d.genomes?.find((g) => g.id === c.genome)?.id_patterns ?? [];
-    v.index.forEach((g, i) => {
-      if (of[i]) return;
-      if (pats.some((p) => (p.prefix ? g.startsWith(p.prefix) : p.regex ? new RegExp(p.regex).test(g) : false))) of[i] = c.genome;
-    });
+type Pat = { prefix?: string; regex?: string };
+const plainPatterns = (ps: readonly IdPattern[] | undefined): Pat[] => (ps ?? []).flatMap((p): Pat[] => (p.prefix ? [{ prefix: p.prefix }] : p.regex ? [{ regex: p.regex }] : []));
+const samePattern = (a: { prefix?: string; regex?: string }, b: { prefix?: string; regex?: string }) => a.prefix === b.prefix && a.regex === b.regex;
+
+function matcher(ps: readonly { prefix?: string; regex?: string }[] | undefined): (n: string) => boolean {
+  const res = (ps ?? []).map((p) => compilePattern(p as IdPattern)).filter((r): r is RegExp => !!r);
+  return (n) => res.some((r) => r.test(n));
+}
+
+/** sclab_web.gene_info.rule_mask: a genome's genes by its recorded rule. */
+export function ruleMask(names: readonly string[], rule: GenomeRule): boolean[] {
+  const skip = new Set(rule.skip ?? []);
+  let m: boolean[];
+  if (rule.by === 'pattern') m = names.map(matcher(rule.patterns));
+  else if (rule.by === 'table') {
+    const have = new Set(rule.genes ?? []);
+    m = names.map((n) => have.has(n));
+  } else if (rule.by === 'all') {
+    const other = matcher(rule.others);
+    const own = matcher(rule.patterns);
+    m = names.map((n) => !(other(n) && !own(n)));
+  } else m = names.map(() => false);
+  return m.map((x, i) => x && !skip.has(names[i]));
+}
+
+export const ruleColumn = (rule: GenomeRule) => rule.column || `genome_${(rule.genome.split(':').pop() ?? '').replace(/[^A-Za-z0-9_.-]+/g, '_')}`;
+
+/** gene_info.genomes on the mock (sclab_web.gene_info.assign): the genes of each genome block by ID patterns, else
+ *  the gene table; one genome: all but another library genome's; extras and genes of two genomes skipped. */
+export function genomesOf(v: VarFrame, reg: Registry, reference: string | null, geneTables: Record<string, GeneTableWire | null> | null, genome: string | null) {
+  const names = v.index;
+  const n = names.length;
+  const everything = { components: [{ component: null, n_genes: n, by: null, mask_column: null, rule: null }], none: 0, multi: { n: 0, ids: [] as string[] } };
+  const ref = reference ? reg.references.find((r) => r.id === reference) : null;
+  const comps = ref ? ref.components.map((c) => c.genome) : genome ? [genome] : [];
+  if (!comps.length) return everything;
+  const extras = new Set((ref?.extras ?? []).flatMap((x) => x.genes ?? []));
+  const isExtra = names.map((g) => extras.has(g));
+  const patternsOf = (id: string) => {
+    const g = reg.genomes.find((x) => x.id === id);
+    if (!g) return [];
+    if (g.id_patterns?.length) return plainPatterns(g.id_patterns);
+    return plainPatterns(reg.genomes.filter((x) => x.organism_level && x.organism === g.organism).flatMap((x) => x.id_patterns ?? []));
+  };
+  const rules: Record<string, GenomeRule> = {};
+  const hits: Record<string, boolean[]> = {};
+  if (comps.length === 1) {
+    const g = comps[0];
+    const own = patternsOf(g);
+    const org = reg.genomes.find((x) => x.id === g)?.organism;
+    const others: { prefix?: string; regex?: string }[] = [];
+    for (const x of reg.genomes) if (x.id !== g && x.organism !== org) for (const p of plainPatterns(x.id_patterns)) if (!own.some((o) => samePattern(o, p)) && !others.some((o) => samePattern(o, p))) others.push(p);
+    rules[g] = { genome: g, by: 'all', patterns: own, others, skip: [], column: '' };
+    hits[g] = ruleMask(names, rules[g]);
+  } else {
+    const tables = geneTables ?? {};
+    for (const g of comps) {
+      const pats = patternsOf(g);
+      if (pats.length) {
+        rules[g] = { genome: g, by: 'pattern', patterns: pats, skip: [], column: '' };
+        hits[g] = names.map(matcher(pats));
+      } else if (tables[g]) {
+        const has = tableHas(tables[g]!);
+        hits[g] = names.map(has);
+        rules[g] = { genome: g, by: 'table', genes: names.filter((_, i) => hits[g][i]), skip: [], column: '' };
+      } else {
+        rules[g] = { genome: g, by: null, skip: [], column: '' };
+        hits[g] = names.map(() => false);
+      }
+    }
   }
+  const multi = names.map((_, i) => !isExtra[i] && comps.filter((g) => hits[g][i]).length > 1);
   const bools = v.cols.filter((c) => c.dtype === 'bool');
-  const comps = [...ref.components.map((c) => c.genome), ...(ref.extras ?? []).map((e) => e.id)];
-  const components = comps.map((id) => {
-    const m = of.map((x) => x === id);
-    const col = bools.find((c) => c.values.every((x, i) => (x === true) === m[i]));
-    return { component: id, n_genes: m.filter(Boolean).length, mask_column: col?.name ?? null };
+  const covered = names.map(() => false);
+  const components = comps.map((g) => {
+    const r = rules[g];
+    r.skip = names.filter((_, i) => hits[g][i] && (multi[i] || isExtra[i]));
+    r.column = ruleColumn(r);
+    const m = hits[g].map((x, i) => x && !multi[i] && !isExtra[i]);
+    m.forEach((x, i) => x && (covered[i] = true));
+    const col = bools.find((c) => c.name !== r.column && c.values.every((x, i) => (x === true) === m[i]));
+    const whole = comps.length === 1 && m.every(Boolean);
+    return { component: g, n_genes: m.filter(Boolean).length, by: col && !whole ? ('column' as const) : r.by, mask_column: col?.name ?? null, rule: whole ? null : r };
   });
-  return { components, none: of.filter((x) => x == null).length };
+  const ids = names.filter((_, i) => multi[i]);
+  return { components, none: names.filter((_, i) => !covered[i] && !multi[i]).length, multi: { n: ids.length, ids: ids.slice(0, 10) } };
 }
 
 export const fileName = base;

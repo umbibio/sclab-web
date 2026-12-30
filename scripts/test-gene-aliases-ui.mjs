@@ -8,7 +8,8 @@
 //   - the index down (Can't reach … · Retry), not configured;
 //   - File… drop-in: a VEuPathDB GFF alone (no alias table line, the match line, Release from the file name, the two
 //     links), then with its _GeneAliases.txt (status counts); wrong kind; wrong genome; aliases only;
-//   - two genomes: Needs a gene tag, two runs (the second replaces), provenance per genome, two Gene IDs rows;
+//   - two genomes: genes per genome by ID pattern (no genome, two genomes, 0 genes blocks Run), two runs on the rule
+//     columns (the rule recorded, replayed), provenance per genome, two Gene IDs rows;
 //   - a replay refused when the alias table is gone; Add gene info… opens the panel; Workflows "Hosted · latest".
 //
 //   node scripts/test-gene-aliases-ui.mjs
@@ -243,6 +244,8 @@ try {
     eq(datasetOrg.genomes[0], 'builtin:ME49', 'the mock guesses ME49 from its gene ids');
     eq(blocks().map((b) => [b.key, b.short]), [['builtin:ME49', 'ME49']], 'one block: the guessed genome');
     eq(gp.heading.text, T.guessed, 'heading: "guessed from gene IDs"');
+    await until(() => B().by !== undefined, 'genes of the guessed genome');
+    eq([B().nGenes, B().by, B().rule, gp.genesLine(B()), gp.noGenome], [N, 'all', null, `${fmt(N)} genes`, 0], 'one genome: every gene (none another genome\'s pattern matches), no rule, no mask');
     const b = B();
     eq([b.hosted?.code, b.hosted?.source, b.hosted?.site], ['TgondiiME49', 'ToxoDB', 'ToxoDB'], 'the index genome by its VEuPathDB code; the site from its source');
     eq(b.veupath, { site: 'ToxoDB', code: 'TgondiiME49' }, 'VEuPathDB site and organism code from the index');
@@ -438,51 +441,91 @@ try {
     section('replay refused without the alias table');
   }
 
-  // ================================================================ two genomes: a gene tag each, two runs
+  // ================================================================ two genomes: genes per genome by ID pattern, two runs
   {
     await open('toxo.h5ad');
-    const v = runtime.backend.vf();
     const half = 5000;
-    v.cols.push({ name: 'is_pf', kind: 'text', dtype: 'bool', values: v.index.map((_, i) => i >= half) });
-    v.cols.push({ name: 'is_tg', kind: 'text', dtype: 'bool', values: v.index.map((_, i) => i < half) });
-    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
-    const ref = { id: 'reference:syn', name: 'P. falciparum + T. gondii', components: [{ genome: 'builtin:3D7', annotation: null }, { genome: 'builtin:ME49', annotation: null }], extras: [] };
+    const both = `PF3D7_9999999/TGME49_9999999`;
+    // made-up ids: the first half P. falciparum-like; one gene both genomes' patterns match; one no pattern matches; a marker
+    const rename = () => {
+      const f = runtime.backend.vf();
+      for (let i = 0; i < half; i++) f.index[i] = `PF3D7_${String(1000000 + i)}`;
+      f.index[half] = both;
+      f.index[half + 1] = 'MADEUP_1';
+      return f;
+    };
+    let v = rename();
+    const marker = v.index[N - 1];
+    const ref = { id: 'reference:syn', name: 'P. falciparum + T. gondii', components: [{ genome: 'builtin:3D7', annotation: null }, { genome: 'builtin:ME49', annotation: null }], extras: [{ id: 'extra:mrk', name: 'MRK', flag: 'marker', genes: [marker] }] };
     library.putRef(ref);
     await dsInfo.ensure();
     await dsInfo.save({ reference: ref.id });
     await until(() => dsInfo.info.reference === ref.id, 'reference set');
+    gp.ensure();
+    await until(() => gp.comps && blocks().length === 2 && blocks().every((b) => b.by !== undefined), 'genes per genome');
     eq(gp.heading.text, 'from P. falciparum + T. gondii', 'heading: "from <reference>"');
-    eq(blocks().map((b) => b.short), ['3D7', 'ME49'], 'one block per component, in order');
-    // the genes per genome as gene_info.genomes gives them (no gene tags yet)
-    gp.comps = { key: 'test', rows: [{ component: 'builtin:3D7', n_genes: N - half, mask_column: null }, { component: 'builtin:ME49', n_genes: half, mask_column: null }], none: 0 };
+    eq(blocks().map((b) => b.short), ['3D7', 'ME49'], 'one block per component, in order; the marker gets none');
+    const nTg = N - half - 3;
+    eq(blocks().map((b) => [b.nGenes, b.by, b.mask, b.rule?.by, b.rule?.column]), [[half, 'pattern', null, 'pattern', 'genome_3D7'], [nTg, 'pattern', null, 'pattern', 'genome_ME49']], 'genes by ID pattern, the column a run writes');
+    eq(blocks()[1].rule.skip, [both, marker], 'ME49 skips the gene of two genomes and the marker');
+    eq([gp.noGenome, gp.multi?.text, gp.multi?.ids], [2, T.multi(1), both], 'in no genome: the made-up id and the marker; one gene of two genomes');
+    let h = fields();
+    has(h, `data-gi="genes">${fmt(half)} genes · ${T.byPattern}</span>`, 'the block heading: "5,000 genes · by ID pattern"');
+    has(h, `data-gi="no-genome">${T.noGenome(2)} <button type="button" class="link" data-sc="link">${T.checkPatterns}</button>`, '"2 genes in no genome · skipped" with Check ID patterns');
+    has(h, `data-gi="multi" title="${both}">${T.multi(1)}</p>`, '"1 gene matches 2 genomes · skipped", its ID in the tooltip');
     const [pf, tg] = blocks();
+    eq(gp.genesLine(pf), `${fmt(half)} genes · ${T.byPattern}`, 'genesLine: by ID pattern');
+    eq(gp.genesLine({ ...pf, by: 'table' }), `${fmt(half)} genes · ${T.byTable}`, 'genesLine: by gene table');
+    eq(gp.genesLine({ ...pf, by: 'column', mask: 'is_pf' }), `${fmt(half)} genes · from column is_pf`, 'genesLine: from column <name>');
     eq(gp.value(pf), 'file', '3D7: not hosted, File…');
-    has(fields(), T.notHosted('3D7'), '"No hosted gene info for 3D7"');
+    has(h, T.notHosted('3D7'), '"No hosted gene info for 3D7"');
     // 3D7: a hosted-format pair dropped in (gene table + long aliases)
-    const pfGenes = [['gene_id', 'name', 'description', 'biotype'], ...Array.from({ length: N - half }, (_, k) => [idOf(half + k), `pf${k}`, `pf thing ${k}`, 'protein_coding'])];
+    const pfGenes = [['gene_id', 'name', 'description', 'biotype'], ...Array.from({ length: half }, (_, k) => [v.index[k], `pf${k}`, `pf thing ${k}`, 'protein_coding'])];
     await gp.addFiles(pf, [blob(tsv(pfGenes), 'SynDB-3_Pfalciparum3D7.genes.tsv')]);
-    await gp.addFiles(pf, [blob(tsv([['alias', 'gene_id', 'kind', 'source'], ['OLD1', idOf(half), 'old_id', 'SynDB']]), 'SynDB-3_Pfalciparum3D7.aliases.tsv')]);
+    await gp.addFiles(pf, [blob(tsv([['alias', 'gene_id', 'kind', 'source'], ['OLD1', v.index[0], 'old_id', 'SynDB']]), 'SynDB-3_Pfalciparum3D7.aliases.tsv')]);
     eq([gp.drop(pf).gene?.format, gp.drop(pf).aliases?.format], ['table', 'long'], '3D7: a gene table and a long alias table');
-    eq(steps.reasons(key).blocked, T.needsTag('3D7'), 'no boolean column per genome: "Needs a gene tag for 3D7"');
-    gp.comps = { key: 'test', rows: [{ component: 'builtin:3D7', n_genes: N - half, mask_column: 'is_pf' }, { component: 'builtin:ME49', n_genes: half, mask_column: 'is_tg' }], none: 2 };
-    has(fields(), T.noGenome(2), '"2 genes in no genome · skipped"');
-    eq(steps.reasons(key).blocked, null, 'a gene tag each: Run on');
+    await until(() => gp.drop(pf).match, '3D7 match line');
+    eq(gp.drop(pf).match.total, half, 'the match line counts the genome\'s genes (its rule)');
     eq(gp.value(tg), 'file', 'ME49: the choice made earlier on this dataset stays (File…)');
     gp.set(tg, `hosted:${S68}`);
+    eq(steps.reasons(key).blocked, null, 'every genome has genes: Run on');
+
+    // a genome given 0 genes blocks Run, with Open Genomes
+    const keep = gp.comps;
+    gp.comps = { ...keep, rows: keep.rows.map((r) => (r.component === 'builtin:3D7' ? { ...r, n_genes: 0 } : r)) };
+    eq(steps.reasons(key).blocked, T.noGenes('3D7'), 'no genes match: "No genes match 3D7 · add its gene ID pattern"');
+    has(fields(), `data-gi="no-genes">${T.noGenes('3D7')} <button type="button" class="link" data-sc="link">${T.openGenomes}</button>`, 'the block\'s line with Open Genomes');
+    gp.comps = { ...keep, rows: keep.rows.map((r) => (r.component === 'builtin:3D7' ? { ...r, n_genes: 0, by: null } : r)) };
+    eq(steps.reasons(key).blocked, T.noRule('3D7'), 'no pattern, no table: "No ID pattern or gene table for 3D7"');
+    gp.set(pf, 'none');
+    eq(steps.reasons(key).blocked, null, 'a genome set to None does not block');
+    gp.set(pf, 'file');
+    gp.comps = keep;
+
     const n0 = dataset.summary.history.length;
     const before = toasts.items.length;
     ok(await steps.run(key), 'ran: one job');
     const ran = dataset.summary.history.slice(n0);
-    eq(ran.map((x) => [x.params.genes, x.params.on_conflict, x.params.provenance?.genome]), [['is_pf', 'replace', 'Pfalciparum3D7'], ['is_tg', 'replace', 'TgondiiME49']], 'two runs, in block order, each on its genes; the second replaces');
-    const t = toasts.items.slice(before).find((x) => x.text.startsWith('Attached'));
-    eq(t?.text, `Attached 3 columns to ${fmt(N)} genes`, 'one toast for the job: every ID same, no tail');
-    eq(t?.act ?? null, null, 'all same: no Show genes');
+    eq(ran.map((x) => [x.params.genes, x.params.genome_rule?.by, x.params.genome_rule?.genome, x.params.on_conflict, x.params.provenance?.genome]), [['genome_3D7', 'pattern', 'builtin:3D7', 'replace', 'Pfalciparum3D7'], ['genome_ME49', 'pattern', 'builtin:ME49', 'replace', 'TgondiiME49']], 'two runs, in block order, each on its genome\'s rule column, the rule recorded; the second replaces');
+    const sum = (c) => Object.values(c ?? {}).reduce((a, x) => a + x, 0);
+    eq(ran.map((x) => sum(x.params.provenance?.status_counts)), [half, nTg], 'each run counts only its genome\'s genes');
+    const col = (name) => v.cols.find((c) => c.name === name)?.values;
+    eq([col('genome_3D7')?.filter(Boolean).length, col('genome_ME49')?.filter(Boolean).length], [half, nTg], 'the rule columns written');
+    ok(toasts.items.slice(before).some((x) => x.text.startsWith('Attached 3 columns to ')), 'one toast for the job');
     eq(gp.summaryRows.map((r) => r.label), ['3D7', 'ME49'], 'Gene IDs: two rows, in block order');
-    const h = fields();
+    h = fields();
     has(h, '<th scope="row">3D7</th>', 'two rows: 3D7');
     has(h, '<th scope="row">ME49</th>', 'two rows: ME49');
-    has(h, '<td class="sc-num zero">0</td>', 'a 0: plain, muted');
-    section('two genomes: gene tags, two runs, provenance, two rows');
+    await until(() => gp.comps && blocks()[0].by === 'pattern' && blocks()[0].mask === null, 'genes per genome again');
+    eq(blocks().map((b) => b.by), ['pattern', 'pattern'], 'after the run: still by ID pattern (its own column is not "from column")');
+
+    // a replay writes the rule columns again
+    await open('toxo.h5ad');
+    v = rename();
+    eq(v.cols.some((c) => c.name === 'genome_3D7'), false, 'reopened: the rule columns gone');
+    await runtime.backend.call('session.replay', { entries: ran });
+    eq([col('genome_3D7')?.filter(Boolean).length, col('genome_ME49')?.filter(Boolean).length], [half, nTg], 'replay: the rule columns written again');
+    section('two genomes: genes per genome, blockers, two runs, rules recorded and replayed');
   }
 } finally {
   srv.close();

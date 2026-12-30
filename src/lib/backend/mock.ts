@@ -57,7 +57,7 @@ import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, re
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
-import { attach as attachAliases, blobText, fileName as fileNameOf, genomesOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
+import { attach as attachAliases, blobText, fileName as fileNameOf, genomesOf, readGeneInfo as readGeneInfoMock, ruleColumn, ruleMask, sniff as sniffGeneInfo } from './mockGeneAliases';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneIdLabels, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
@@ -75,7 +75,7 @@ import {
   SOURCE_NOT_COUNTS,
   TRANSFORM_STEP,
 } from '../state/expression';
-import type { ExampleMark, LayerKind, LayerRole, LayerRoles } from './protocol';
+import type { ExampleMark, GenomeRule, LayerKind, LayerRole, LayerRoles } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -1689,11 +1689,17 @@ export class MockBackend implements Backend {
     this.geneInfoDirty = true;
     return out;
   }
+  /** a genome rule's boolean var column (sclab_web.gene_info.write_rule_column): its name */
+  private writeRuleColumn(rule: GenomeRule): string {
+    const v = this.vf();
+    const name = ruleColumn(rule);
+    v.cols = [...v.cols.filter((c) => c.name !== name), { name, kind: 'text', dtype: 'bool', values: ruleMask(v.index, rule) } as never];
+    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
+    this.geneInfoDirty = true;
+    return name;
+  }
   /** var columns Attach gene info added (dropped on open) */
   private geneInfoDirty = false;
-  /** the last gene_info.genomes' registry and reference (gene_info.check's component) */
-  private lastGenomesDoc: unknown = null;
-  private lastGenomesRef: string | null = null;
 
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
@@ -3423,6 +3429,12 @@ export class MockBackend implements Backend {
           else MOCK_SUMMARY.obsm.push({ key: 'X_pca', width });
         }
         const first = this.slotsOf(p.step)[0]?.id;
+        // Attach gene info by a genome rule: its column written, `genes` that column; the rule recorded (gene_info.prepare)
+        const genomeRule = p.step === GENE_INFO_STEP ? ((p.params?.genome_rule as GenomeRule | null | undefined) ?? null) : null;
+        if (genomeRule) {
+          const { genome_rule: _, ...rest } = p.params as Record<string, unknown>;
+          p.params = { ...rest, genes: this.writeRuleColumn(genomeRule) };
+        }
         let params = p.params;
         let attachedLooks: string[] = [];
         if (quick || p.step === 'celltypist') {
@@ -3432,6 +3444,7 @@ export class MockBackend implements Backend {
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') attachedLooks = this.attach(params);
           if (p.step === GENE_INFO_STEP) params = this.attachGeneInfo(params);
+          if (genomeRule) params = { ...params, genome_rule: genomeRule };
           if (p.step === ROLES_STEP) params = this.rolesRun(params);
           if (p.step === TRANSFORM_STEP) params = this.transformRun(params);
           // the plugin records its resolved params and whether it normalized the counts
@@ -3703,8 +3716,7 @@ export class MockBackend implements Backend {
         break;
       }
       case 'gene_info.genomes':
-        [this.lastGenomesDoc, this.lastGenomesRef] = [p.doc, p.reference ?? null];
-        result = genomesOf(this.vf() as never, p.doc, p.reference ?? null);
+        result = genomesOf(this.vf() as never, mergeGenomes(readGenomesDoc(p.doc)), p.reference ?? null, (p.gene_tables as never) ?? null, p.genome ?? null);
         break;
       case 'gene_info.check': {
         const text = this.tables.get(String(p.path));
@@ -3714,12 +3726,7 @@ export class MockBackend implements Backend {
           break;
         }
         const v = this.vf();
-        let genes: string | null = null;
-        if (p.component) {
-          // the component's genes as a mask (the mock's own, not written)
-          const g = genomesOf(v as never, this.lastGenomesDoc, this.lastGenomesRef);
-          genes = g.components.find((c) => c.component === p.component)?.mask_column ?? null;
-        }
+        const genes = p.rule ? ruleMask(v.index, p.rule) : null;
         try {
           const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genes, id_column: p.id_column ?? null, inplace: false });
           result = { matched: s.matched as number, total: s.total as number, status_counts: (s.status_counts as never) ?? null, error: null };
@@ -4131,6 +4138,7 @@ export class MockBackend implements Backend {
         for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {
           await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
           // Attach gene info writes its columns again (its recorded params)
+          if (e.step === GENE_INFO_TITLE && e.params?.genome_rule) this.writeRuleColumn(e.params.genome_rule as GenomeRule);
           if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
           // Edit Dataset Info writes its fields again
           if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);

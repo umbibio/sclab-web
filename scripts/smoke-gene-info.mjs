@@ -181,13 +181,21 @@ eq(pv3.rows.slice(0, 2), [['gene-n0', `gene-${genes[0]}`, 'own text'], ['gene-n1
   const sb = await call('gene_info.sniff', { path: libFile('notes.txt', new TextEncoder().encode('hello\n')), name: 'notes.txt' });
   eq([sb.role, sb.error], [null, 'not gene info'], 'sniff: not gene info');
   const g0 = await call('gene_info.genomes', { doc: null, reference: null });
-  eq(g0.components, [{ component: null, n_genes: s.n_vars, mask_column: null }], 'genomes: no reference, all genes');
+  eq([g0.components, g0.none, g0.multi], [[{ component: null, n_genes: s.n_vars, by: null, mask_column: null, rule: null }], 0, { n: 0, ids: [] }], 'genomes: no reference, all genes');
   const ck = await call('gene_info.check', { path: gffA, aliases: aliA });
   eq([ck.matched, ck.total, ck.status_counts], [15, s.n_vars, { same: 10, renamed: 5, ambiguous: 0, unknown: s.n_vars - 15 }], 'check: the dry run counts');
   const r = await call('step.run', { step: STEP, params: { path: gffA, aliases: aliA, alignment_release: 'SynDB 8', columns: ['symbol', 'description'], on_conflict: 'replace' } });
   eq([r.entry.params.provenance.genome, r.entry.params.provenance.status_counts.renamed], ['Xsyn', 5], 'run with aliases: provenance');
   const v = await call('var.table', { offset: 10, limit: 1, columns: ['gene_id_status', 'gene_id_current'] });
   eq(v.rows[0].slice(1).sort(), ['SYNNEW_0', 'renamed'], 'run: gene_id_status, gene_id_current');
+  // a run by a genome rule (Genes per genome): its column written, `genes` that column, the rule in History
+  const rule = { genome: 'genome:Xsyn', by: 'table', genes: genes.slice(0, 15), skip: [genes[0]], column: 'genome_Xsyn' };
+  const ck2 = await call('gene_info.check', { path: gffA, aliases: aliA, rule });
+  eq([ck2.total, ck2.status_counts], [14, { same: 9, renamed: 5, ambiguous: 0, unknown: 0 }], 'check: on the rule\'s genes');
+  const r2 = await call('step.run', { step: STEP, params: { path: gffA, aliases: aliA, genome_rule: rule, columns: ['symbol'], on_conflict: 'replace' } });
+  eq([r2.entry.params.genes, r2.entry.params.genome_rule?.column, r2.entry.params.provenance.status_counts], ['genome_Xsyn', 'genome_Xsyn', { same: 9, renamed: 5, ambiguous: 0, unknown: 0 }], 'run by a genome rule: its column, the rule recorded');
+  const h = (await call('dataset.summary', {})).history.at(-1);
+  eq(h.params.genome_rule?.genes?.length, 15, 'the rule in the saved History (uns)');
 }
 
 console.log(`\n${n} checks passed\nSMOKE OK`);

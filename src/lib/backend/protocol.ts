@@ -2616,13 +2616,16 @@ export interface Methods {
    *  (a GFF / GTF, a gene table) or aliases (VEuPathDB's _GeneAliases.txt, a long alias table); `n` genes or old ids;
    *  the file name's stem (source, release, genome; '' none); `error` "not gene info" or why it can't be read. */
   'gene_info.sniff': { params: { path: string; name?: string | null }; result: GeneInfoSniff };
-  /** The open dataset's genes per component of the user's reference (none: one entry, component null), each with the
-   *  boolean var column holding exactly its genes (Attach gene info's `genes`; null: none); `none`: genes of no
-   *  component. Kept for gene_info.check. */
-  'gene_info.genomes': { params: { doc: unknown; reference: string | null; gene_tables?: Record<string, unknown> | null }; result: { components: { component: string | null; n_genes: number; mask_column: string | null }[]; none: number; error?: string } };
+  /** The open dataset's genes per genome block (specs gene-aliases.md "Genes per genome"): per component of the user's
+   *  reference (else the one `genome`; neither: one entry, component null, every gene) its genes, the rule they come
+   *  by (`by`: ID pattern, gene table, one genome, an existing boolean column; null: none, 0 genes), that column and
+   *  the run's `genome_rule` (null: all genes, no mask); `none`: genes of no genome (extras too); `multi`: genes two
+   *  genomes match (skipped; `ids` the first 10). */
+  'gene_info.genomes': { params: { doc: unknown; reference: string | null; gene_tables?: Record<string, unknown> | null; genome?: string | null }; result: { components: GenomeBlockGenes[]; none: number; multi: { n: number; ids: string[] }; error?: string } };
   /** A genome block's match line: sclab's attach_gene_info dry run of gene info `path` with alias table `aliases` on the
-   *  genes of `component` (null: all): matched (same + renamed with gene info), total, status_counts (null without aliases). */
-  'gene_info.check': { params: { path: string; aliases?: string | null; component?: string | null; key?: string | null; id_column?: string | null }; result: { matched: number; total: number; status_counts: Record<'same' | 'renamed' | 'ambiguous' | 'unknown', number> | null; error: string | null } };
+   *  genes of the genome's `rule` (gene_info.genomes; null: all): matched (same + renamed with gene info), total,
+   *  status_counts (null without aliases). */
+  'gene_info.check': { params: { path: string; aliases?: string | null; rule?: GenomeRule | null; key?: string | null; id_column?: string | null }; result: { matched: number; total: number; status_counts: Record<'same' | 'renamed' | 'ambiguous' | 'unknown', number> | null; error: string | null } };
   // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
   /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
    *  "data/.sclab/files"); `bytes`: their total size. */
@@ -2828,6 +2831,28 @@ export interface KernelPutFailure {
 }
 
 /** gene_info.sniff's answer. */
+/** How a genome's genes are told (Attach gene info's `genome_rule`, recorded in History; sclab_web.gene_info.rule_mask):
+ *  by its ID patterns; by its gene table (`genes`: the dataset's genes it has); "all" (one genome: every gene but those
+ *  another library genome's patterns match, `others`, and not its own); less `skip` (extras, genes of two genomes).
+ *  `column`: the boolean var column the run writes. */
+export interface GenomeRule {
+  genome: string;
+  by: 'pattern' | 'table' | 'all' | null;
+  patterns?: { prefix?: string; regex?: string }[];
+  others?: { prefix?: string; regex?: string }[];
+  genes?: string[];
+  skip: string[];
+  column: string;
+}
+
+export interface GenomeBlockGenes {
+  component: string | null;
+  n_genes: number;
+  by: 'pattern' | 'table' | 'all' | 'column' | null;
+  mask_column: string | null;
+  rule: GenomeRule | null;
+}
+
 export interface GeneInfoSniff {
   role: 'gene_info' | 'aliases' | null;
   format: 'gff' | 'table' | 'long' | 'veupathdb' | null;

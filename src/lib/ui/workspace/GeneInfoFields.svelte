@@ -17,6 +17,7 @@
   import { GI_TEXT as T } from '../../state/geneInfoStep';
   import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
+  import { ui } from '../../state/ui.svelte';
   import { GENE_OFFER_TEXT } from '../../geneCatalog';
   import ParamField from './ParamField.svelte';
   import TableDialog from './TableDialog.svelte';
@@ -44,7 +45,6 @@
   const chooseBtns: Record<string, HTMLButtonElement | undefined> = {};
 
   const fmt = (x: number) => x.toLocaleString('en-US');
-  const genes = (k: number) => `${fmt(k)} ${k === 1 ? 'gene' : 'genes'}`;
 
   function pick(b: Block, files: FileList | null) {
     if (files?.length) void gp.addFiles(b, [...files]);
@@ -114,8 +114,11 @@
         >
           <div class="bt">
             <span class="title">{b.title}</span>
-            {#if b.nGenes != null}<span class="muted num">{genes(b.nGenes)}</span>{/if}
+            {#if b.nGenes != null}<span class="muted num" data-gi="genes">{gp.genesLine(b)}</span>{/if}
           </div>
+          {#if gp.noGenes(b)}
+            <p class="sub warn" data-gi="no-genes">{gp.noGenes(b)} <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{T.openGenomes}</button></p>
+          {/if}
           {#if b.aligned !== null}
             <div class="row">
               <span class="rl">{T.alignedTo}</span>
@@ -218,7 +221,12 @@
           {/if}
         </section>
       {/each}
-      {#if gp.noGenome > 0}<section class="blk"><p class="sub" data-gi="no-genome">{T.noGenome(gp.noGenome)}</p></section>{/if}
+      {#if gp.noGenome > 0 || gp.multi}
+        <section class="blk">
+          {#if gp.noGenome > 0}<p class="sub" data-gi="no-genome">{T.noGenome(gp.noGenome)} <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{T.checkPatterns}</button></p>{/if}
+          {#if gp.multi}<p class="sub" data-gi="multi" title={gp.multi.ids}>{gp.multi.text}</p>{/if}
+        </section>
+      {/if}
     </div>
   </div>
 

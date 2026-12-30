@@ -2897,6 +2897,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
+    genome_rule = (params or {}).get("genome_rule") if step == gene_info.STEP else None
     if step == gene_info.STEP and S.adata is not None:
         params = gene_info.prepare(S.adata, params)
     if step == periodic.STEP:  # the panel runs cosinor; a periodogram runs only from a replayed entry
@@ -2927,6 +2928,9 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
+    if genome_rule and entry and len(history) > n:  # the genome's genes by their rule, for a replay
+        gene_info.record_rule(session.processor, n, genome_rule)
+        entry = {**entry, "params": {**(entry.get("params") or {}), "genome_rule": genome_rule}}
     if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
         raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     if step == "qc" and qc_filters:
@@ -3289,6 +3293,7 @@ def session_replay(entries: list):
         _replay_start_over(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
+    rules = gene_info.replay_columns(S.adata, entries[len(done):])  # Attach gene info's genes by genome
     with citations.replaying(session) as on_step, periodic.replaying():
         try:
             session.replay(entries, on_step=on_step)
@@ -3296,6 +3301,8 @@ def session_replay(entries: list):
             if SCLAB_R_OFF in str(e):
                 raise UsesR(_r_text(str(e))) from e
             raise
+        finally:
+            gene_info.replay_rules(session.processor, len(done), rules)
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
@@ -3320,6 +3327,8 @@ def _replay_start_over(session, todo: list) -> None:
             start_over.replay(session.adata.obs, e.get("params") or {})
             session.processor.append_to_step_history(_START_OVER, dict(e.get("params") or {}), "success", None, shape)
             continue
+        start = len(session.processor.step_history)
+        rules = gene_info.replay_columns(session.adata, [e])
         with citations.replaying(session) as on_step, periodic.replaying():
             try:
                 session.replay(list(read_step_history(session.adata)) + [e], on_step=on_step)
@@ -3327,6 +3336,8 @@ def _replay_start_over(session, todo: list) -> None:
                 if SCLAB_R_OFF in str(err):
                     raise UsesR(_r_text(str(err))) from err
                 raise
+            finally:
+                gene_info.replay_rules(session.processor, start, rules)
     _loaded_by_step()
 
 
@@ -6075,27 +6086,28 @@ def gene_info_sniff(path: str, name: str | None = None):
 
 
 @method("gene_info.genomes")
-def gene_info_genomes(doc: dict | None = None, reference: str | None = None, gene_tables: dict | None = None):
-    """The open dataset's genes per component of the user's reference, each with the boolean var column holding exactly
-    its genes (Attach gene info's ``genes``; gene_info.assign); kept for gene_info.check."""
+def gene_info_genomes(doc: dict | None = None, reference: str | None = None, gene_tables: dict | None = None,
+                      genome: str | None = None):
+    """The open dataset's genes per genome block (gene_info.assign): per component of the user's reference (else the
+    one ``genome``) its genes, the rule they come by and the run's ``genome_rule``; genes of no genome, of two."""
     if S.adata is None:
-        return {"components": [], "none": 0}
+        return {"components": [], "none": 0, "multi": {"n": 0, "ids": []}}
     try:
-        return gene_info.assign(S.adata, doc, reference, gene_tables)
+        return gene_info.assign(S.adata, doc, reference, gene_tables, genome)
     except ValueError as e:
-        return {"components": [], "none": 0, "error": str(e).split("\n")[0]}
+        return {"components": [], "none": 0, "multi": {"n": 0, "ids": []}, "error": str(e).split("\n")[0]}
 
 
 @method("gene_info.check")
-def gene_info_check(path: str, aliases: str | None = None, component: str | None = None, key: str | None = None,
+def gene_info_check(path: str, aliases: str | None = None, rule: dict | None = None, key: str | None = None,
                     id_column: str | None = None):
     """A genome block's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table, on
-    the genes of ``component``."""
+    the genes of the genome's ``rule`` (gene_info.genomes; None: all)."""
     from . import files
 
     if S.adata is None:
         return {"matched": 0, "total": 0, "status_counts": None, "error": "No dataset"}
-    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, component, key,
+    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, rule, key,
                            id_column)
 
 

@@ -40,6 +40,17 @@ export const GI_TEXT = {
   setInInfo: 'Set in Info',
   allGenes: 'All genes',
   noGenome: (k: number) => `${n(k)} ${k === 1 ? 'gene' : 'genes'} in no genome · skipped`,
+  /** a genome block's heading: its genes and the rule they come by */
+  byPattern: 'by ID pattern',
+  byTable: 'by gene table',
+  fromColumn: (col: string) => `from column ${col}`,
+  checkPatterns: 'Check ID patterns',
+  multi: (k: number) => `${n(k)} ${k === 1 ? 'gene matches' : 'genes match'} 2 genomes · skipped`,
+  /** the multi line's tooltip: the IDs, at most 10, then "+ 6 more" */
+  more: (k: number) => `+ ${n(k)} more`,
+  noGenes: (short: string) => `No genes match ${short} · add its gene ID pattern`,
+  noRule: (short: string) => `No ID pattern or gene table for ${short}`,
+  openGenomes: 'Open Genomes',
   geneInfo: 'Gene info',
   hosted: 'Hosted',
   /** the Workflows editor's value text of a hosted table */
@@ -82,8 +93,6 @@ export const GI_TEXT = {
   addFile: (short: string) => `Add a file for ${short}`,
   needsGeneInfo: (short: string) => `Needs gene info for ${short} · add a .gff or a gene table`,
   chooseColumns: 'Choose columns to attach',
-  /** invented: sclab 0.5.0.dev113 limits a run to one genome by a boolean var column, and there is none for it */
-  needsTag: (short: string) => `Needs a gene tag for ${short}`,
   attaching: (short: string) => `Attaching ${short}`,
   idsHeading: 'Gene IDs',
   statusHeads: ['Same', 'Renamed', 'Ambiguous', 'Unknown'] as const,

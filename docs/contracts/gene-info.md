@@ -141,9 +141,19 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
 `state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
 
 - **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
-  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap). `gene_info.genomes` gives each component's genes and
-  the boolean var column holding exactly them (sclab's `genes`); with two or more blocks a block without one blocks
-  Run with `Needs a gene tag for <genome>` (invented: dev113 can only limit a run by such a column).
+  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap).
+- **Genes per genome** (spec "Genes per genome"): `gene_info.genomes` (`gene_info.assign`) tells each block's genes:
+  two or more components by their ID patterns (own, else the organism-level genome's), else the component's gene
+  table; extras and genes two genomes match are skipped (`312 genes in no genome · skipped` · `Check ID patterns`;
+  `4 genes match 2 genomes · skipped`, IDs in the tooltip). One genome (guessed, or a one-component reference): every
+  gene but those another library genome's patterns match (and not its own) and the extras. Each block's heading:
+  `5,720 genes · by ID pattern` / `· by gene table` / `· from column <name>` (an existing boolean column holding
+  exactly its genes; then the run uses it). A genome of 0 genes blocks Run (`No genes match <genome> · add its gene ID
+  pattern` / `No ID pattern or gene table for <genome>`, with `Open Genomes`). The run passes the block's rule as
+  `genome_rule` (GenomeRule: by, patterns / genes / others, skip, column); `gene_info.prepare` writes it as a boolean
+  var column (`genome_<genome>`) and sets `genes`; after the run the rule is added to the History entry
+  (`record_rule`, sclab records only its params); a replay writes the columns first (`replay_columns`) and sets the
+  rules again (`replay_rules`). Interim until sclab writes a categorical genome column.
 - **Hosted index:** `<base>/index.json` and `<base>/<Stem>/<Stem>.genes.tsv.gz` / `.aliases.tsv.gz`; the base comes
   from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `index.json`: `{genomes: [{source,
   genome, latest, releases: [{release, stem}]}]}`; a VEuPathDB source is the site, the genome its organism code
