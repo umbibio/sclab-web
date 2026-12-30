@@ -44,15 +44,24 @@
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
   /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
-   *  Jupyter kernel, Server files takes Local file's place (Picker.dc.html). */
+   *  Jupyter kernel, Server files comes first (Picker.dc.html), then This computer: a file from here is uploaded to the
+   *  kernel (as the backend switch moves a dataset). */
   const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
-    kernel ? { id: 'server', label: 'Server files', off: '' } : { id: 'local', label: 'Local file', off: '' },
+    ...(kernel
+      ? [
+          { id: 'server' as const, label: 'Server files', off: '' },
+          { id: 'local' as const, label: 'This computer', off: '' },
+        ]
+      : [{ id: 'local' as const, label: 'Local file', off: '' }]),
     { id: 'url', label: 'URL', off: '' },
     { id: 's3', label: 'S3', off: '' },
   ]);
+  // a kernel connected: Server files first; back in the browser, Local file
+  let wasKernel: boolean | null = null;
   $effect(() => {
-    if (kernel && picker.tab === 'local') picker.tab = 'server';
+    if (kernel && wasKernel !== true && picker.tab === 'local') picker.tab = 'server';
     else if (!kernel && picker.tab === 'server') picker.tab = 'local';
+    wasKernel = kernel;
   });
   /** the tab in view can't be used: its reason and what to do instead */
   const tabNa = $derived.by(() => {

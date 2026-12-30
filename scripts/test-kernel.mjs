@@ -2,7 +2,7 @@
 // the version comparison (npm semver vs PEP 440), the profile (auth headers, credentials, socket URL, page and dev
 // profiles, label, scrub) and the wire framing; then boots on the fake server: the installed package, a push of the
 // app's sources (missing or another version), sclab missing or too old, calls (progress and log events, buffers as typed
-// arrays, the Pyodide param mapping, Unsupported methods, no browser storage), Cancel -> Cancelled, Stop -> Stopped and a
+// arrays, the Pyodide param mapping, a dataset file from this browser uploaded, Unsupported methods, no browser storage), Cancel -> Cancelled, Stop -> Stopped and a
 // fresh bootstrap, a dropped socket (reconnect, the reply kept by the server arrives), the kernel gone (KernelLost), a
 // kernel that died (KernelRestarted, usable again), reattach after a reload (takeover; the old page's comm closes), a
 // duplicated tab (refused, Retry starts its own kernel), an unreachable server, a wrong token, a server that echoes it.
@@ -270,11 +270,34 @@ try {
     delete fake.handlers['packages.install'];
   }
 
+  // a dataset file from this browser (a picked file, a browser copy read by the page): uploaded into the temp folder in
+  // chunks (progress "Uploading"), opened there, its temp file deleted once open (a failed open too)
+  {
+    const dropped = [];
+    fake.handlers['dataset.drop_temp'] = (p, { files }) => (dropped.push(p.path), { deleted: files.delete(p.path) });
+    const body = new Uint8Array(3000).map((_, i) => i & 255);
+    const evs = [];
+    const st = await b.call('dataset.stage', { source: { kind: 'file', file: new File([body], 'lung.h5ad') } }, { onEvent: (e) => evs.push(note(e)) });
+    ok(/^sclab-web-tmp\/[0-9a-f-]+\.h5ad$/.test(st.path) && st.name === 'lung.h5ad' && st.bytes === 3000, 'dataset.stage of a file: uploaded into the temp folder under its own name');
+    eq(evs.map((e) => [e.label, e.done, e.total]), [['Uploading', 0, 3000], ['Uploading', 3000, 3000]], 'dataset.stage of a file: Uploading progress');
+    ok(Buffer.compare(fake.files.get(st.path), Buffer.from(body)) === 0, 'the kernel has the file byte for byte');
+    const opened = await b.call('dataset.open', { staged: st, workflow: 'standard' });
+    eq([opened.received.path, dropped, fake.files.has(st.path)], [st.path, [st.path], false], 'opened: its temp file deleted');
+    // dataset.open of a file source: staged (uploaded), then opened, then deleted
+    const o2 = await b.call('dataset.open', { source: { kind: 'file', file: new File([body], 'gut.h5') } });
+    ok(/^sclab-web-tmp\/[0-9a-f-]+\.h5$/.test(o2.received.path) && dropped.at(-1) === o2.received.path, 'dataset.open of a file: uploaded, opened, deleted');
+    // a size check closed without opening: the next file staged replaces it
+    const s1 = await b.call('dataset.stage', { source: { kind: 'file', file: new File([body], 'a.h5ad') } });
+    await b.call('dataset.stage', { source: { kind: 'file', file: new File([body], 'b.h5ad') } });
+    await sleep(50);
+    ok(dropped.includes(s1.path) && !fake.files.has(s1.path), 'an upload never opened goes when the next one is staged');
+    delete fake.handlers['dataset.drop_temp'];
+  }
+
   // host-side methods: Unsupported
-  const file = new Blob(['x']);
   const unsupported = [
-    ['dataset.stage', { source: { kind: 'file', file } }],
-    ['dataset.open', { source: { kind: 'file', file } }],
+    ['dataset.stage', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
+    ['dataset.stage', { source: { kind: 'mtx', name: 'x', files: [{ name: 'matrix.mtx.gz', file: new Blob(['x']) }] } }],
     ['dataset.view', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
     ['snapshot.save', { id: 'a' }],
     ['snapshot.restore', { id: 'a' }],

@@ -212,7 +212,7 @@ runtime.memory = { used: 5e9, limit: 64e9, source: 'cgroup' };
 {
   const h = html(Picker);
   has(text(h), 'Kernel limit · 64 GB', 'Open dialog: the kernel limit');
-  eq([...h.matchAll(/role="tab"[^>]*id="tab-(\w+)"/g)].map((m) => m[1]), ['server', 'url', 's3'], 'Open dialog with a kernel: tabs Server files, URL, S3');
+  eq([...h.matchAll(/role="tab"[^>]*id="tab-(\w+)"/g)].map((m) => m[1]), ['server', 'local', 'url', 's3'], 'Open dialog with a kernel: tabs Server files, This computer (uploaded), URL, S3');
   has(h, 'data-term="Kernel limit">Kernel limit</span>', 'Kernel limit is a glossary term');
   runtime.memory = null;
   const saved = runtime.env;

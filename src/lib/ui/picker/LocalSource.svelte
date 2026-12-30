@@ -1,9 +1,11 @@
 <!-- Local file tab (Picker.dc.html): drop zone or the chosen file or folder, and where it goes. A .zarr is a folder: chosen
      with "Choose a folder" or dropped; it is read in place (view only), not copied. A folder of 10x mtx files is one
-     dataset (badge, "N files · size"); its roles are chosen in Selected data, and it is copied into browser memory. -->
+     dataset (badge, "N files · size"); its roles are chosen in Selected data, and it is copied into browser memory.
+     With a Jupyter kernel ("This computer"): files only, uploaded to the kernel; a folder is refused (Server files). -->
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
   import { gb, WASM_LIMIT } from '../../sizing';
+  import { runtime } from '../../state/runtime.svelte';
   import { datasetReaders, dirFromEntry, dirFromInput, fmtLong, formatOf, isZarrDir, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
   import GlossaryText from '../common/GlossaryText.svelte';
@@ -12,6 +14,8 @@
   let folder: HTMLInputElement;
   let over = $state(false);
 
+  /** a Jupyter kernel: a file is uploaded to it; folders don't open there */
+  const kernel = $derived(runtime.backend.kind === 'kernel');
   const mtx = $derived(picker.localMtx);
   const picked = $derived(
     mtx
@@ -26,15 +30,21 @@
   const fmt = $derived(mtx ? 'mtx' : picker.dir ? (isZarrDir(picker.dir) ? 'zarr' : '') : picked ? formatOf(picked.name) : '');
   /** a file named .zarr is not a store; a folder must be one (or hold 10x mtx files) */
   const bad = $derived(
-    !picked || mtx
+    !picked
       ? ''
-      : picker.dir
-        ? fmt === 'zarr'
+      : kernel && (mtx || picker.dir)
+        ? "Folders from this computer don't open on a kernel · use Server files"
+        : mtx
           ? ''
-          : 'Unsupported folder · use a .zarr or 10x mtx folder'
-        : !fmt || fmt === 'zarr'
-          ? 'Unsupported file type · use .h5ad, .h5 or a folder'
-          : '',
+          : picker.dir
+            ? fmt === 'zarr'
+              ? ''
+              : 'Unsupported folder · use a .zarr or 10x mtx folder'
+            : !fmt || fmt === 'zarr'
+              ? kernel
+                ? 'Unsupported file type · use .h5ad or .h5'
+                : 'Unsupported file type · use .h5ad, .h5 or a folder'
+              : '',
   );
 
   /** the plugins' dataset types after sclab's own (sclab dev77): ", .loom" */
@@ -87,11 +97,11 @@
     ondrop={onDrop}
   >
     <Icon name="upload" size={24} style="color:var(--sc-muted)" />
-    <strong>Drop a file or folder here</strong>
-    <span class="cap" title={pluginTitle}><GlossaryText text="Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx" /></span>
+    <strong>{kernel ? 'Drop a file here' : 'Drop a file or folder here'}</strong>
+    <span class="cap" title={pluginTitle}><GlossaryText text={kernel ? `Files: .h5ad, 10x .h5${pluginTypes}` : `Files: .h5ad, 10x .h5${pluginTypes} · folders: .zarr, 10x mtx`} /></span>
     <span class="choose">
       <button type="button" class="btn" data-sc="btn-primary" onclick={() => input.click()}>Choose a file</button>
-      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>
+      {#if !kernel}<button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>{/if}
     </span>
   </div>
 {:else}
@@ -117,7 +127,11 @@
 <p class="notice">
   <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px" />
   <span
-    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the ' + gb(WASM_LIMIT) + ' limit · not uploaded'}</span
+    >{kernel
+      ? 'Uploaded to the kernel · size check first, against kernel memory'
+      : picker.dir && fmt === 'zarr'
+        ? 'Read in place · opens view only · load to compute · not uploaded'
+        : 'Loaded into browser memory · counts against the ' + gb(WASM_LIMIT) + ' limit · not uploaded'}</span
   >
 </p>
 

@@ -14,7 +14,9 @@
 //
 // Cancel = POST interrupt (KeyboardInterrupt: the reply is type 'Cancelled'). Stop = POST restart: pending calls reject
 // with 'Stopped', then the bootstrap runs again. Methods whose work the Pyodide worker does in the browser (files read
-// into MEMFS, OPFS browser storage) reject with 'Unsupported'. Package installs run the environment's own manager in
+// into MEMFS, OPFS browser storage) reject with 'Unsupported'; a file from this browser (a picked file, a dataset's
+// browser copy read by the page) goes up into the kernel's temp folder (contents API, as the backend switch's move) and is
+// opened there, its temp file deleted once open. Package installs run the environment's own manager in
 // the kernel (packages.plan, packages.install; cancelInstall interrupts). S3 works through URLs this browser signs
 // (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here. Download (.h5ad) and Excel: the kernel
 // writes a temp file that this browser downloads over the comm (dataset.read_file); Export · Server files is the
@@ -640,7 +642,7 @@ export class KernelBackend implements Backend {
     // temp file the kernel moves in; a server file is copied in by the kernel; bytes come back through dataset.read_file
     if (method === 'files.add') return this.addFile(p as ParamsOf<'files.add'>, opts) as Promise<ResultOf<M>>;
     if (method === 'files.read') return this.readFile((p as ParamsOf<'files.read'>).sha256, opts) as Promise<ResultOf<M>>;
-    // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
+    // a source: a server file (nothing copied), a URL the kernel downloads, a file from this browser uploaded
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
     // a merge input from its source, staged on the kernel side (a dataset live in the kernel needs none: it is read in
     // place); a browser copy: there is none here
@@ -648,6 +650,11 @@ export class KernelBackend implements Backend {
     if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
       const { source, ...rest } = p;
       return this.stage(source as DatasetSource, opts).then((staged) => this.call(method, { ...rest, staged } as ParamsOf<M>, opts));
+    }
+    // an uploaded file, once read into memory (opened, read again by a start over): its temp file goes
+    if (method === 'dataset.open' || method === 'dataset.start_over') {
+      const path = method === 'dataset.open' ? (p.staged as StagedFile | undefined)?.path : (p.path as string | undefined);
+      if (path && this.uploads.has(path)) return this.request(method, this.wireParams(method, p), opts).finally(() => this.dropUpload(path)) as Promise<ResultOf<M>>;
     }
     // Download (Export) and Excel: the kernel writes a temp file, this browser downloads it through the comm
     if (method === 'dataset.export_h5ad') return this.exportH5ad(opts) as Promise<ResultOf<M>>;
@@ -671,6 +678,35 @@ export class KernelBackend implements Backend {
 
   /** The running table upload's abort (cancel) */
   private tableAbort: AbortController | null = null;
+  /** The running upload of a dataset file from this browser (cancel) */
+  private stageAbort: AbortController | null = null;
+  /** Dataset files uploaded into the temp folder and not read yet (contents paths): deleted once opened, or when the next
+   *  one is staged (a size check closed without opening) */
+  private uploads = new Set<string>();
+
+  /** A dataset file from this browser (a picked file, a browser copy) up into the temp folder in 8 MB chunks (progress
+   *  "Uploading", bytes), as the backend switch moves a dataset. Cancel aborts it (the partial file is deleted). */
+  private async uploadDataset(file: File, opts?: CallOptions): Promise<StagedFile> {
+    for (const old of [...this.uploads]) void this.dropUpload(old);
+    const ac = (this.stageAbort = new AbortController());
+    const path = `${TEMP_DIR}/${uuid()}${/\.[A-Za-z0-9]{1,8}$/.exec(file.name)?.[0] ?? ''}`;
+    try {
+      await this.files().upload(path, file, {
+        signal: ac.signal,
+        onProgress: (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total }),
+      });
+    } finally {
+      if (this.stageAbort === ac) this.stageAbort = null;
+    }
+    this.uploads.add(path);
+    return { path, name: file.name, bytes: file.size };
+  }
+
+  /** An uploaded dataset file goes (the kernel deletes it; failing that, the contents API). */
+  private async dropUpload(path: string): Promise<void> {
+    this.uploads.delete(path);
+    await this.request('dataset.drop_temp', { path }).catch(() => this.files().remove(path).catch(() => {}));
+  }
 
   /** table.upload here: a file from this browser goes to the server in 8 MB chunks (the contents API, into the temp
    *  folder; progress "Uploading"), a URL is downloaded by the kernel (as a dataset's; progress "Downloading"); then
@@ -738,8 +774,9 @@ export class KernelBackend implements Backend {
   /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
    *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place), a 10x mtx folder of URLs downloaded into
    *  one folder (dataset.fetch_files). A URL in a credentialed bucket goes presigned (kernel/s3.ts fetchSigned: an
-   *  expired link is signed again once). A file or folder from this browser, a .zarr in a credentialed bucket (read in
-   *  place, a request per chunk): Unsupported. A URL the user typed or picked goes `trusted` (a local-network source
+   *  expired link is signed again once). A file from this browser is uploaded (uploadDataset). A folder from this
+   *  browser (a .zarr, a 10x mtx folder), a .zarr in a credentialed bucket (read in place, a request per chunk):
+   *  Unsupported. A URL the user typed or picked goes `trusted` (a local-network source
    *  is allowed); one that came in a link (`linked`) does not. */
   private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
     if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
@@ -760,7 +797,8 @@ export class KernelBackend implements Backend {
         throw this.clean(e);
       });
     }
-    return Promise.reject(unsupported('opening files from this browser'));
+    if (source?.kind === 'file') return this.uploadDataset(source.file, opts);
+    return Promise.reject(unsupported('folders from this browser'));
   }
 
   // ------------------------------------------------------------------ Download (the kernel writes, this browser downloads)
@@ -1042,6 +1080,7 @@ export class KernelBackend implements Backend {
 
   cancel() {
     this.tableAbort?.abort();
+    this.stageAbort?.abort();
     this.exportAbort?.abort();
     // calls waiting for a notebook's cell: never sent, rejected; the cell is interrupted (the user said Cancel both)
     if (this.dropHeld()) {

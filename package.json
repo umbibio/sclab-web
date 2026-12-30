@@ -113,7 +113,7 @@
     "test:embed-genes": "node scripts/test-embed-genes.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
-    "test:kernel": "node scripts/test-kernel.mjs",
+    "test:kernel": "node scripts/test-kernel.mjs && node scripts/test-kernel-load.mjs",
     "test:kernel-move": "node scripts/test-kernel-move.mjs",
     "test:kernel-ui": "node scripts/test-kernel-ui.mjs",
     "test:kernel-save": "node scripts/test-kernel-save.mjs",

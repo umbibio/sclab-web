@@ -42,7 +42,7 @@ import { browserCopies } from './browserCopies.svelte';
 import { placeSize, PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { dataset } from './dataset.svelte';
 import { dsInfo } from './datasetInfo.svelte';
-import { copyId, datasets, type DsRecord } from './datasets.svelte';
+import { copyId, datasets, LOAD_KERNEL_TEXT, type DsRecord } from './datasets.svelte';
 import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
 import { datasetOrg } from './organism.svelte';
@@ -459,12 +459,31 @@ class DatasetsPage {
         return again;
       case 'copy-lost':
         if (r?.source || reloadSource(e.source) || e.source?.kind === 's3') return again;
-        return act(T.openFile, () => this.openFile(row));
+        return this.openAction(row);
       case 'source-missing':
         return act(T.locate, () => void this.locate(row));
       default:
-        return act(T.openFile, () => this.openFile(row));
+        return this.openAction(row);
     }
+  }
+
+  /** No data here to load: "Open…" (the loader). A kernel, whose Open page reads files from this computer but no
+   *  folder: a picked file is "Locate file…" (chosen again, uploaded to the kernel); a folder says why, and offers the
+   *  browser. */
+  private openAction(row: DsRow): { label: string; short: string; run: () => void } {
+    const src = row.e.source;
+    const back = datasets.toBrowser();
+    if (this.kernel && src?.kind === 'file') return { label: T.locate, short: T.locate, run: () => void this.chooseFile(row, true) };
+    if (this.kernel && back && (src?.kind === 'dir' || (src?.kind === 'mtx' && !src.url)))
+      return {
+        label: LOAD_KERNEL_TEXT.useBrowser,
+        short: LOAD_KERNEL_TEXT.useBrowser,
+        run: () => {
+          toasts.push('info', START_TEXT.cantLoad(row.name, LOAD_KERNEL_TEXT.folder));
+          back();
+        },
+      };
+    return { label: T.openFile, short: T.openFile, run: () => this.openFile(row) };
   }
 
   /** No data: record only, browser copy lost, source file not found (the banner). */
