@@ -9,18 +9,24 @@ import {
   LabelIndex,
   geneHistory,
   geneIdKind,
+  geneMark,
   geneMono,
+  idStatusLine,
   geneShort,
   geneTip,
   pickLabelCols,
   type GeneIdKind,
   type GeneLabel,
+  type IdChange,
+  type IdStatusValue,
   type LabelChoice,
   type LabelCols,
   type VarColStat,
 } from './geneLabels';
 
 const NONE: LabelCols = { names: null, descs: null, alt: null };
+/** sclab's var column of gene id statuses (Attach gene info with an alias table) */
+const STATUS_COL = 'gene_id_status';
 
 class GeneLabels {
   /** var_names: ids or symbols (by a sample); 'symbol' until read */
@@ -82,6 +88,32 @@ class GeneLabels {
     return this.index?.find(text) ?? text.trim();
   }
 
+  /** the dataset has gene id statuses (Attach gene info with an alias table: gene_id_status) */
+  get hasStatus(): boolean {
+    return !!this.index?.hasStatus;
+  }
+
+  /** a gene's id status as written, Same included (null: none) */
+  rawStatus(id: string): IdStatusValue | null {
+    return this.index?.rawStatus(id) ?? null;
+  }
+
+  /** genes per status other than Same, live (null: the dataset has no statuses) */
+  statusCounts(): Record<IdChange, number> | null {
+    return this.index?.hasStatus ? this.index.statusCounts() : null;
+  }
+
+  /** a tooltip with the gene's id status line after it (chips whose tooltip isn't geneTip: Enrichment, PCA loadings) */
+  withIdLine(id: string, tip: string): string {
+    const line = id ? idStatusLine(this.label(id)) : '';
+    return line ? `${tip}\n${line}` : tip;
+  }
+
+  /** the mark a gene's text carries (null: none) */
+  mark(id: string): 'renamed' | 'ambiguous' | null {
+    return id ? geneMark(this.label(id)) : null;
+  }
+
   /** whether any gene has a description (CSV) */
   get hasDesc(): boolean {
     return !!this.cols.descs && !!this.index;
@@ -105,7 +137,9 @@ class GeneLabels {
       const saved = info.saved ?? null;
       const cols = pickLabelCols(kind, info.columns, saved);
       let index: LabelIndex | null = null;
-      if (cols.names || cols.descs || cols.alt) {
+      // gene id statuses (specs gene-aliases.md §4): read even when no label column is in use
+      const status = info.columns.some((c) => c.name === STATUS_COL);
+      if (cols.names || cols.descs || cols.alt || status) {
         const v = await runtime.backend.call('var.labels', { names: cols.names, descs: cols.descs, alt: cols.alt });
         if (n !== this.seq) return;
         index = new LabelIndex(v);

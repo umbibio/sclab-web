@@ -1,8 +1,9 @@
 // The mock's gene info (docs/contracts/gene-info.md), as sclab_web.gene_info does it: Make gene table's GFF3 / GTF
 // reading (scan, preview, make; plain text only, no gzip) and the step Attach gene info (its panel extras and its run).
 // Pure: the mock passes the file texts and its var frame.
-import type { GeneInfoPanel, GeneTableDescription, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
+import type { GeneInfoPanel, GeneTableDescription, GeneTableOptions, GeneTablePreview, GeneTableScan, HistoryEntry, PanelState, VarLabels } from './protocol';
 import { idLike, stripIdPrefix } from '../geneIds.ts';
+import { runOf, runRelease } from '../state/geneInfoRecords';
 
 // ---------------------------------------------------------------- GFF3 / GTF
 
@@ -363,4 +364,48 @@ export function geneInfoDone(p: Record<string, unknown>): string | null {
 export function legacyGeneInfo(p: Record<string, unknown>): Record<string, unknown> {
   const { match_on, if_exists, source: _source, added_from: _from, ...rest } = p;
   return { ...rest, key: rest.key ?? match_on ?? null, on_conflict: rest.on_conflict ?? if_exists ?? 'replace' };
+}
+
+// ---------------------------------------------------------------- gene id statuses (var.labels)
+
+const ID_STATUS = new Set(['same', 'renamed', 'ambiguous', 'unknown']);
+const TARGETS = /^now one of (.+)$/;
+const TARGET_COLS = ['description', 'description_2', 'gene_description', 'gene_description_2', 'product', 'product_2'];
+
+/** var.labels' id fields as sclab_web.rpc._id_labels gives them (specs gene-aliases.md §4): all null without a
+ *  gene_id_status column; else per gene the status, a renamed gene's current id, an ambiguous gene's candidates (its
+ *  "now one of A, B" description) and the release of the Attach gene info run (with provenance) that covered it. */
+export function geneIdLabels(v: GeneInfoVar, history: readonly HistoryEntry[]): Pick<VarLabels, 'id_status' | 'id_current' | 'id_targets' | 'id_release'> {
+  const st = v.cols.find((c) => c.name === 'gene_id_status');
+  if (!st) return { id_status: null, id_current: null, id_targets: null, id_release: null };
+  const n = v.index.length;
+  const text = (x: unknown) => (x == null || x === '' ? null : String(x));
+  type Status = NonNullable<NonNullable<VarLabels['id_status']>[number]>;
+  const status = st.values.map((x): Status | null => (ID_STATUS.has(String(x)) ? (String(x) as Status) : null));
+  const cur = v.cols.find((c) => c.name === 'gene_id_current');
+  const targets: (string[] | null)[] = new Array(n).fill(null);
+  for (const name of TARGET_COLS) {
+    const c = v.cols.find((x) => x.name === name);
+    if (!c) continue;
+    c.values.forEach((x, i) => {
+      const m = targets[i] === null ? TARGETS.exec(text(x) ?? '') : null;
+      if (m) targets[i] = m[1].split(',').map((t) => t.trim()).filter(Boolean);
+    });
+  }
+  const values: string[] = [];
+  const codes: number[] = new Array(n).fill(-1);
+  history.forEach((e, k) => {
+    const r = runOf(e, k);
+    if (!r || !r.counts) return;
+    const label = runRelease(r);
+    if (label && !values.includes(label)) values.push(label);
+    const g = r.genes ? v.cols.find((c) => c.name === r.genes) : undefined;
+    for (let i = 0; i < n; i++) if (!g || g.values[i] === 'True') codes[i] = label ? values.indexOf(label) : -1;
+  });
+  return {
+    id_status: status,
+    id_current: status.map((s, i) => (s === 'renamed' ? text(cur?.values[i]) : null)),
+    id_targets: status.map((s, i) => (s === 'ambiguous' ? targets[i] : null)),
+    id_release: values.length ? { codes, values } : null,
+  };
 }

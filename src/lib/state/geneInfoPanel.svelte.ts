@@ -27,6 +27,7 @@ import { datasetOrg } from './organism.svelte';
 import { library } from './references.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps, type RunPart } from './steps.svelte';
+import { showGenesWithStatus } from './tables.svelte';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
@@ -118,8 +119,9 @@ class GeneInfoPanel {
   private indexAsked = false;
   /** the files the job's runs read, by block (filled by prepare) */
   private resolved: Record<string, Resolved> = {};
-  /** opens the Genes table on a status (History & tables › Genes' Genes filter) */
-  showStatus: (status: Exclude<IdStatus, 'same'>, genome: string | null) => void = () => {};
+  /** opens the Genes table on a status (History & tables › Genes' Genes filter; per genome: not yet, sclab dev113
+   *  records no genome per gene) */
+  showStatus: (status: Exclude<IdStatus, 'same'>, genome: string | null) => void = (s, g) => showGenesWithStatus(s, g);
 
   private get ds(): string {
     return dataset.summary?.name ?? '';

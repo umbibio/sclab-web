@@ -57,6 +57,7 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { geneSearch as geneFinder, type GeneHit } from '../../state/geneSearch.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import { geneHitName } from '../../state/geneLabels';
   import { nValues } from '../../state/genes';
   import { LABELS_TEXT, labelsOff } from '../../plot/catLabels';
   import { axesSideOf, colorSideOf, moreLabel, moreSetCount, PLOT_TAB_TEXT as T, withAxesSide, withColorSide, type AxesSide, type ColorSide } from '../../state/plotTab';
@@ -299,6 +300,7 @@
                     class="hit"
                     aria-selected={i === active}
                     onpointerdown={(e) => e.preventDefault()}
+                    aria-label={geneHitName(g) ?? undefined}
                     onclick={() => choose(g.id)}><GeneHitText hit={g} /></button
                   >
                 {:else}

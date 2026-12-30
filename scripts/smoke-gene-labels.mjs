@@ -118,4 +118,38 @@ const li2 = await call('var.label_info');
 eq(li2.saved, { names: null, descs: 'description' }, 'the choice is kept in the dataset');
 eq(L.pickLabelCols(kind, li2.columns, li2.saved).names, null, '"None (use IDs)" wins over detection');
 eq((await call('dataset.summary')).history.length, before, 'no History entry');
+
+// Attach gene info with an alias table (sclab 0.5.0.dev113; specs gene-aliases.md §3-4): gene 1 renamed, gene 2
+// ambiguous, gene 3 unknown, the rest the same ids; var.labels sends the statuses, the current id, the candidates and
+// the release (History) through the worker's reply path; var.table filters by status
+await call('var.label_save', { auto: true });
+await py.runPythonAsync(`
+import pandas as pd, sclab_web.rpc as rpc
+ids = list(rpc.S.adata.var_names)
+cur = list(ids)
+cur[1] = "TGME49_999007"
+genes = pd.DataFrame({"gene_id": [c for i, c in enumerate(cur) if i not in (2, 3)]})
+genes["symbol"] = [f"SYM{i}" for i in range(len(genes))]
+genes["description"] = "protein"
+genes = pd.concat([genes, pd.DataFrame({"gene_id": ["TGME49_998014", "TGME49_997014"], "symbol": ["AMB1", "AMB2"], "description": ["a", "b"]})])
+genes.to_csv("/data/PlasmoDB-72_Psynthetic.genes.tsv", sep="\\t", index=False)
+rows = [(s, g, "symbol") for g, s in zip(genes["gene_id"], genes["symbol"])]
+rows += [(ids[1], cur[1], "old_id"), (ids[2], "TGME49_998014", "old_id"), (ids[2], "TGME49_997014", "old_id")]
+pd.DataFrame(rows, columns=["alias", "gene_id", "kind"]).to_csv("/data/PlasmoDB-72_Psynthetic.aliases.tsv", sep="\\t", index=False)
+`);
+const ids = (await call('var.table', { offset: 0, limit: 4, columns: [] })).rows.map((r) => r[0]);
+const run = await call('step.run', { step: 'attach_gene_info', params: { path: '/data/PlasmoDB-72_Psynthetic.genes.tsv', aliases: '/data/PlasmoDB-72_Psynthetic.aliases.tsv', id_column: 'gene_id', columns: ['symbol', 'description'], on_conflict: 'replace' } });
+eq(run.entry.status, 'success', 'Attach gene info with an alias table ran');
+const li3 = await call('var.label_info');
+const cols3 = L.pickLabelCols(kind, li3.columns, li3.saved);
+const ix3 = new L.LabelIndex(await call('var.labels', { names: cols3.names, descs: cols3.descs, alt: cols3.alt }));
+eq(ix3.hasStatus, true, 'var.labels: the statuses');
+eq([0, 1, 2, 3].map((i) => ix3.rawStatus(ids[i])), ['same', 'renamed', 'ambiguous', 'unknown'], 'same, renamed, ambiguous, unknown');
+eq(ix3.label(ids[1]).current, 'TGME49_999007', 'the renamed gene\'s current id');
+eq(L.geneTip(ix3.label(ids[1])).split('\n').at(-1), 'Renamed ID · gene info from PlasmoDB 72', 'its tooltip line: the release from History');
+eq(L.geneTip(ix3.label(ids[2])), `${ids[2]}\nAmbiguous ID · maps to TGME49_997014, TGME49_998014`, 'the ambiguous gene: no name, its candidates');
+eq(L.geneTip(ix3.label(ids[3])), `${ids[3]}\nUnknown ID · not in PlasmoDB 72`, 'the unknown gene');
+eq(ix3.search('TGME49_999007', 4).map((h) => [h.id, h.field]), [[ids[1], 'current']], 'the current id finds the gene');
+const ren = await call('var.table', { offset: 0, limit: 10, status: 'renamed', columns: ['gene_id_current', 'gene_id_status'] });
+eq([ren.total, ren.rows[0]], [1, [ids[1], 'TGME49_999007', 'renamed']], 'var.table: the Genes filter on Renamed IDs');
 console.log(`\n${n} checks passed\nSMOKE OK`);

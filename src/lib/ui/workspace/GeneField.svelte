@@ -10,6 +10,7 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import { geneHitName } from '../../state/geneLabels';
 
   let { step, label, value, locked, onchange }: { step: string; label: string; value: unknown; locked: boolean; onchange: (v: string) => void } = $props();
 
@@ -137,6 +138,7 @@
             class="hit"
             aria-selected={i === active}
             onpointerdown={(e) => e.preventDefault()}
+            aria-label={geneHitName(g) ?? undefined}
             onclick={() => choose(g.id)}><GeneHitText hit={g} /></button
           >
         {:else}

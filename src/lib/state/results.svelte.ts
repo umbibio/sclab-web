@@ -24,6 +24,8 @@ import { viewerMode } from '../viewer/mode';
  *  column; shown until hidden) and Description (off until shown). Not the result's own columns. */
 export const GENE_ID_COL = '__gene_id';
 export const GENE_DESC_COL = '__gene_desc';
+/** the Columns menu's "Current ID" (specs gene-aliases.md §4): a renamed gene's current id */
+export const GENE_CUR_COL = '__gene_current';
 
 /** Rows a page of the table holds. */
 export const PAGE = 250;
@@ -115,12 +117,12 @@ class Results {
   /** Columns left out of each result's table (Columns menu), by uns key: the user's choice for the session, kept
    *  through reloads and dataset opens; a column the result no longer has is dropped (apply). */
   hidden = $state<Record<string, string[]>>({});
-  /** The gene label columns per result (GENE_ID_COL, GENE_DESC_COL): ID on and Description off until the Columns menu
-   *  says otherwise. */
-  geneCols = $state<Record<string, { id: boolean; desc: boolean }>>({});
+  /** The gene label columns per result (GENE_ID_COL, GENE_DESC_COL, GENE_CUR_COL): ID on, Description and Current ID
+   *  off until the Columns menu says otherwise. */
+  geneCols = $state<Record<string, { id: boolean; desc: boolean; cur: boolean }>>({});
 
-  geneColsOf(key: string): { id: boolean; desc: boolean } {
-    return this.geneCols[key] ?? { id: true, desc: false };
+  geneColsOf(key: string): { id: boolean; desc: boolean; cur: boolean } {
+    return this.geneCols[key] ?? { id: true, desc: false, cur: false };
   }
 
   /** The last table page each result showed: a view mounted while Python is busy shows it until it can fetch; the
@@ -392,8 +394,8 @@ class Results {
 
   /** Columns menu: hide or show one column of a result's table. */
   setHidden(key: string, column: string, hide: boolean) {
-    if (column === GENE_ID_COL || column === GENE_DESC_COL) {
-      this.geneCols[key] = { ...this.geneColsOf(key), [column === GENE_ID_COL ? 'id' : 'desc']: !hide };
+    if (column === GENE_ID_COL || column === GENE_DESC_COL || column === GENE_CUR_COL) {
+      this.geneCols[key] = { ...this.geneColsOf(key), [column === GENE_ID_COL ? 'id' : column === GENE_DESC_COL ? 'desc' : 'cur']: !hide };
       return;
     }
     const h = (this.hidden[key] ?? []).filter((c) => c !== column);
@@ -404,7 +406,7 @@ class Results {
 
   showAll(key: string) {
     this.hidden[key] = [];
-    this.geneCols[key] = { id: true, desc: true };
+    this.geneCols[key] = { id: true, desc: true, cur: true };
   }
 
   // ---------------------------------------------------------------- data
@@ -558,8 +560,12 @@ class Results {
       let head: string[] = keep;
       if (gi >= 0) {
         const hasDesc = geneLabels.hasDesc;
-        head = [...keep.slice(0, gi), ...geneCsvCols(hasDesc), ...keep.slice(gi + 1)];
-        rows = rows.map((r) => [...r.slice(0, gi), ...geneCsvVals(geneLabels.label(String(r[gi] ?? '')), hasDesc, geneLabels.symbols), ...r.slice(gi + 1)]);
+        const hasStatus = geneLabels.hasStatus; // gene_id_current, gene_id_status after symbol (specs gene-aliases.md §4)
+        head = [...keep.slice(0, gi), ...geneCsvCols(hasDesc, hasStatus), ...keep.slice(gi + 1)];
+        rows = rows.map((r) => {
+          const id = String(r[gi] ?? '');
+          return [...r.slice(0, gi), ...geneCsvVals(geneLabels.label(id), hasDesc, geneLabels.symbols, hasStatus ? geneLabels.rawStatus(id) : undefined), ...r.slice(gi + 1)];
+        });
       }
       const text = [head.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
       const part = [info.key, v.group, v.identity].filter((x) => x !== null && x !== '').join('.');

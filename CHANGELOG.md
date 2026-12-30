@@ -34,6 +34,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - About this dataset (viewer) names the attached gene info releases, e.g. "Gene info · Ensembl 116 · PlasmoDB 72".
 - A replay stopped by a hosted gene info table missing from Files says so ("Replay stopped at Attach gene info · Ensembl 116 isn't in Files") with Download, which fetches it and goes on with the replay.
 - Glossary hovers for Same, Renamed, Ambiguous, Unknown, Aligned to and alias table.
+- Gene IDs renamed or ambiguous in the attached gene info are marked in gene search rows and tables; gene tooltips say why (renamed, maps to several genes, not in the release).
+- Gene search finds a gene by its current ID too.
+- History & tables › Genes: the Genes filter offers Renamed IDs, Ambiguous IDs and Unknown IDs, with live counts.
+- Result tables: a Current ID column in the Columns menu.
 
 ### Changed
 - Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
@@ -45,6 +49,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Uses sclab 0.5.0.dev113; kernel backends need that version or newer.
 - History entries written by plain sclab's Periodic Genes step replay here.
 - The workflow editor leaves out step settings it has no control for; one a workflow sets shows as text, with its reset.
+- Gene CSV exports add gene_id_current and gene_id_status after symbol, when the dataset has them.
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.

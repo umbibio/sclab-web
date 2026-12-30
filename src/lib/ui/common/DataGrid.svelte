@@ -23,6 +23,8 @@
     muted?: boolean;
     /** a true/false column drawn as a check: "True" a check, "False" nothing */
     check?: boolean;
+    /** per cell: a gene id's mark after the text (GeneIdMark: renamed, ambiguous; null none) */
+    markOf?: (v: Cell) => 'renamed' | 'ambiguous' | null;
     /** cells are buttons acting on the column; the tooltip */
     act?: string;
   }
@@ -33,6 +35,7 @@
   import { firstTerm } from '../../glossary';
   import { glossaryHover } from '../../state/glossary.svelte';
   import Icon from '../Icon.svelte';
+  import GeneIdMark from './GeneIdMark.svelte';
 
   let {
     label,
@@ -93,6 +96,7 @@
   const cellText = (c: GridColumn, r: Cell[]) => (c.at < 0 ? '' : c.text(r[c.at]));
   const cellMono = (c: GridColumn, r: Cell[]) => (c.monoOf && c.at >= 0 ? c.monoOf(r[c.at]) : c.mono);
   const cellTip = (c: GridColumn, r: Cell[]) => (c.tip && c.at >= 0 && r[c.at] !== null ? c.tip(r[c.at]) : undefined);
+  const cellMark = (c: GridColumn, r: Cell[]) => (c.markOf && c.at >= 0 && r[c.at] !== null ? c.markOf(r[c.at]) : null);
 
   function pick(e: MouseEvent, r: Cell[]) {
     if (!ent || ent.at < 0) return;
@@ -100,6 +104,8 @@
     if (v !== null) onrow?.(String(v), e);
   }
 </script>
+
+{#snippet body(c: GridColumn, r: Cell[])}{@const m = cellMark(c, r)}{#if c.check}{@render mark(c, r)}{:else if m}<span class="ct">{cellText(c, r)}</span><GeneIdMark mark={m} />{:else}{cellText(c, r)}{/if}{/snippet}
 
 {#snippet mark(c: GridColumn, r: Cell[])}
   {#if c.at >= 0 && r[c.at] === 'True'}<span class="tick" role="img" aria-label="True"><Icon name="check" size={14} /></span>{/if}
@@ -143,7 +149,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{#if c.check}{@render mark(c, r)}{:else}{cellText(c, r)}{/if}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} class:marked={!!cellMark(c, r)} title={cellTip(c, r)}>{@render body(c, r)}</span>
             {/each}
           </button>
         {:else}
@@ -155,7 +161,7 @@
                   >{cellText(c, r)}</button
                 >
               {:else}
-                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
+                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} class:marked={!!cellMark(c, r)} title={cellTip(c, r)}>{@render body(c, r)}</span>
               {/if}
             {/each}
           </div>
@@ -294,6 +300,16 @@
   }
   .cell.r {
     text-align: right;
+  }
+  /* a gene id's mark after the text: the text is cut, the mark stays */
+  .cell.marked {
+    display: flex;
+    align-items: center;
+  }
+  .ct {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .cell.muted,
   .cell.mono.muted {

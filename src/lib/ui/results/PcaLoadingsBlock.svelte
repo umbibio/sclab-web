@@ -43,7 +43,7 @@
           {#if !pole.rows.length}<p class="muted">{PCA_TEXT.noGenes}</p>{/if}
           {#each pole.rows as [gene, value] (gene)}
             <div class="gene">
-              <button type="button" class="name" data-sc="link" title={gene} onclick={(e) => pickEntity('gene', gene, e.ctrlKey || e.metaKey, from)}>{geneLabels.short(gene)}</button>
+              <button type="button" class="name" data-sc="link" title={geneLabels.withIdLine(gene, gene)} onclick={(e) => pickEntity('gene', gene, e.ctrlKey || e.metaKey, from)}>{geneLabels.short(gene)}</button>
               <span class="num sc-num">{value.toFixed(3).replace('-', '−')}</span>
               <span class="axis" aria-hidden="true">
                 <span class="bar" class:neg={value < 0} style="width:{(Math.abs(value) / most) * 50}%"></span>

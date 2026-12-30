@@ -22,8 +22,12 @@
   import { viewerMode } from '../../viewer/mode';
   import { PERIODIC_COLUMN } from '../../timeGenes';
   import { pickEntity } from '../results/actions';
+  import { geneLabels } from '../../state/geneLabels.svelte';
 
   let { frame }: { frame: Frame } = $props();
+
+  /** sclab's current gene id column (Attach gene info with an alias table) */
+  const CURRENT_COL = 'gene_id_current';
 
   const view = $derived(tables.views[frame]);
   const shown = $derived(tables.last[frame]);
@@ -83,8 +87,11 @@
     const rows = shown.rows.slice(0, PAGE);
     return shown.columns.map((c, i) => {
       const fmt = text(c.kind, c.dtype);
-      const mono = i === 0 || c.kind === 'gene';
+      // the current id reads as an id (specs gene-aliases.md §3)
+      const mono = i === 0 || c.kind === 'gene' || (frame === 'var' && c.name === CURRENT_COL);
       const label = c.name;
+      // Genes: the gene cell carries a renamed / ambiguous id's mark and the gene's tooltip (specs gene-aliases.md §4)
+      const gene = frame === 'var' && i === 0 && !!geneLabels.index;
       return {
         name: c.name,
         label,
@@ -95,6 +102,7 @@
         text: fmt,
         check: frame === 'var' && c.name === PERIODIC_COLUMN,
         act: frame === 'obs' && i > 0 ? `Color by ${c.name}` : undefined,
+        ...(gene ? { markOf: (v: Cell) => geneLabels.mark(String(v)), tip: (v: Cell) => geneLabels.tip(String(v)) } : {}),
       };
     });
   });
@@ -111,7 +119,7 @@
     if (!shown) return '';
     const parts: string[] = [];
     if (total > PAGE) parts.push(`Rows ${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}`);
-    else if (view.q.trim() || tables.genesTag(frame) !== null) parts.push(`${fmtInt(total)} of ${fmtCount(all, 'row')}`);
+    else if (view.q.trim() || tables.genesTag(frame) !== null || tables.genesStatus(frame) !== null) parts.push(`${fmtInt(total)} of ${fmtCount(all, 'row')}`);
     else parts.push(fmtCount(total, 'row'));
     if (nShown < nCols) parts.push(`${fmtInt(nShown)} of ${fmtCount(nCols, 'column')}`);
     if (view.sort !== null) parts.push(`sorted by ${view.sort}`);
