@@ -3257,10 +3257,11 @@ def selection_masks():
 
 
 @method("selection.count")
-def selection_count(filters: dict | None = None, shape: dict | None = None, mask: str | None = None, drop: bool = False):
+def selection_count(filters: dict | None = None, shape: dict | None = None, mask: str | None = None, drop: bool = False, **negated):
     """Dry run of filter_rows (sclab dev50 Session.selection_count): ``{"selected", "kept", "reason"}``, reason None,
-    "No cells left", "Load the data into memory first" (counts still given), or a missing column / selection."""
-    return _session().selection_count(filters=filters, shape=shape, mask=mask, drop=bool(drop))
+    "No cells left", "Load the data into memory first" (counts still given), or a missing column / selection.
+    ``negated``: the selection's "not" (a keyword Python can't name; sclab dev112)."""
+    return _session().selection_count(filters=filters, shape=shape, mask=mask, drop=bool(drop), **negated)
 
 
 @method("session.replay")
@@ -5205,15 +5206,15 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
 def plot_keep_mask(slot: str | None = None):
     """The cells a workflow's Keep / Drop slot (sclab's filter_rows slot ``slot``; None: the first) leaves, for its
     "Show on plot" preview: buffer ``mask`` (uint8 per cell in obs order, 1: stays), with ``kept`` and ``n_obs``. The
-    slot's filters and shape (its defaults, as sclab's panel_state resolves them) through Session.selection_mask, the
-    same mask its count and its run use; Drop inverts it. A column not there yet raises sclab's KeyError."""
+    slot's filters, shape and "not" (its defaults, as sclab's panel_state resolves them) through Session.selection_mask,
+    the same mask its count and its run use; Drop inverts it. A column not there yet raises sclab's KeyError."""
     import numpy as np
 
     _BUFFERS.clear()  # nothing left over from a call that failed
     session = _session()
     state = session.processor.filter_slot_state(slot)
     values = {k: p.get("value") for k, p in state["params"].items()}
-    sel = np.asarray(session.selection_mask(values.get("filters"), values.get("shape")), dtype=bool)
+    sel = np.asarray(session.selection_mask(values.get("filters"), values.get("shape"), **{"not": values.get("not")}), dtype=bool)
     keep = ~sel if values.get("drop") else sel
     _BUFFERS.update(mask=np.ascontiguousarray(keep.astype(np.uint8)))
     return {"kept": int(keep.sum()), "n_obs": int(keep.size), "id": state["id"]}
@@ -5223,7 +5224,7 @@ def plot_keep_mask(slot: str | None = None):
 # The numbers of the Genes plot tab (sclab 0.5.0.dev58: sclab.tools.expression_by_group / expression_trend), as compact
 # summaries: JSON for the per-group and per-bin numbers, binary buffers (see _BUFFERS) for the arrays that grow with the
 # plot (violin densities, sampled points, the 2D histogram). Nothing here writes to the dataset. The cells of "Cells:
-# Selection" come as a recorded selection ({"filters", "shape", "mask"}, as Guided Pseudotime's cells_selection) and go to
+# Selection" come as a recorded selection ({"filters", "shape", "mask", "not"}, as Guided Pseudotime's cells_selection) and go to
 # sclab as a boolean mask built here (a string id goes through sclab's own lookup, which creates an empty
 # uns["sclab"]["selections"] when there is none: checked first).
 
@@ -5302,13 +5303,13 @@ def _genes_cells(adata, cells: str | None, selection: dict | None):
 
     if cells != "selection":
         return None
-    if not isinstance(selection, dict) or not any(selection.get(k) for k in ("filters", "shape", "mask")):
+    if not isinstance(selection, dict) or not any(selection.get(k) for k in ("filters", "shape", "mask", "not")):
         raise ValueError("No selection")
     mask = selection.get("mask")
     if isinstance(mask, str) and mask not in ((adata.uns.get("sclab") or {}).get("selections") or {}):
         # sclab's lookup would create an empty uns["sclab"]["selections"] before failing
         raise KeyError(f"selection {mask!r} not in adata.uns['sclab']['selections']")
-    return np.asarray(_session().selection_mask(selection.get("filters"), selection.get("shape"), mask), dtype=bool)
+    return np.asarray(_session().selection_mask(selection.get("filters"), selection.get("shape"), mask, **{"not": selection.get("not")}), dtype=bool)
 
 
 def _genes_code_head(name: str, layer_label: str, selection: dict | None) -> list:
@@ -6207,7 +6208,8 @@ def _adapt_combine(state: dict) -> None:
 def _gp_cells(obs, cells_key, cells_values, cells_selection=None):
     """The Cells selection of Guided Pseudotime as a boolean mask: ``cells_key`` one of ``cells_values`` (None: every
     category, the cells with a value; no column: all cells), and the cells ``cells_selection`` picks (sclab dev53: a
-    recorded selection {"filters", "shape", "mask", "n"} as filter_rows', read on the open dataset), as sclab's step."""
+    recorded selection {"filters", "shape", "mask", "not", "n"} as filter_rows', read on the open dataset), as sclab's
+    step."""
     import numpy as np
 
     if cells_key is None:
@@ -6217,9 +6219,9 @@ def _gp_cells(obs, cells_key, cells_values, cells_selection=None):
     else:
         column = obs[cells_key]
         cells = (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
-    if isinstance(cells_selection, dict) and any(cells_selection.get(k) for k in ("filters", "shape", "mask")):
+    if isinstance(cells_selection, dict) and any(cells_selection.get(k) for k in ("filters", "shape", "mask", "not")):
         sel = cells_selection
-        cells = cells & _session().selection_mask(sel.get("filters"), sel.get("shape"), sel.get("mask"))
+        cells = cells & _session().selection_mask(sel.get("filters"), sel.get("shape"), sel.get("mask"), **{"not": sel.get("not")})
     return cells
 
 

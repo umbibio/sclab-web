@@ -479,6 +479,7 @@ const KEEP_DROP_STEP: StepSchema = STEP({
   params: [
     P({ type: 'Data', name: 'filters', label: 'Filters' }),
     P({ type: 'Data', name: 'shape', label: 'Shape' }),
+    P({ type: 'Data', name: 'not', label: 'Not' }),
     P({ type: 'Bool', name: 'drop', label: 'Drop the selected cells instead of keeping them', default: false }),
   ],
 });
@@ -1853,8 +1854,8 @@ export class MockBackend implements Backend {
   /** The cells a Guided Pseudotime selection param picks (sclab dev53's selection_mask; null: none given). */
   private gpSel(p: unknown): Uint8Array | null {
     if (!p || typeof p !== 'object') return null;
-    const q = p as { filters?: Record<string, unknown>; shape?: unknown; mask?: unknown };
-    if (!(q.filters && Object.keys(q.filters).length) && !q.shape && !q.mask) return null;
+    const q = p as { filters?: Record<string, unknown>; shape?: unknown; mask?: unknown; not?: unknown };
+    if (!(q.filters && Object.keys(q.filters).length) && !q.shape && !q.mask && q.not == null) return null;
     return this.selMask(q as never);
   }
 
@@ -2163,9 +2164,10 @@ export class MockBackend implements Backend {
     return key === 'X_umap' ? pl.umap : key === 'X_pca' ? pl.pca : this.gp.coords(key);
   }
 
-  /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask. KeyError for a missing column
-   *  or selection; a mask of another length: MaskLengthError (a reason in selection.count). */
-  private selMask(p: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, any> | null; mask?: unknown }): Uint8Array {
+  /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask AND NOT "not" (a selection of
+   *  the same keys). KeyError for a missing column or selection; a mask of another length: MaskLengthError (a reason in
+   *  selection.count); ValueError for an empty "not" or one with other keys. */
+  private selMask(p: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, any> | null; mask?: unknown; not?: unknown }): Uint8Array {
     const obs = (this.obsFrame ??= mockObs());
     const pl = (this.plotFrame ??= mockPlot(obs));
     const n = obs.index.length;
@@ -2231,6 +2233,15 @@ export class MockBackend implements Backend {
       if (s.length !== n) throw new BackendError({ type: 'MaskLengthError', message: `mask was made on ${s.length} cells, data has ${n}` });
       for (let i = 0; i < n; i++) m[i] &= s[i];
     }
+    if (p.not != null) {
+      const inner = p.not as Record<string, unknown>;
+      const full = (v: unknown) => !!v && (typeof v !== 'object' || Object.keys(v).length > 0);
+      const keys = typeof inner === 'object' && !Array.isArray(inner) ? Object.keys(inner) : null;
+      if (!keys || !keys.every((k) => ['filters', 'shape', 'mask', 'not'].includes(k)) || !Object.values(inner).some(full))
+        throw valueError(`not: takes a selection (filters, shape, mask, not), not ${JSON.stringify(inner)}`);
+      const s = this.selMask(inner as never);
+      for (let i = 0; i < n; i++) m[i] &= s[i] ^ 1;
+    }
     return m;
   }
 
@@ -2269,14 +2280,15 @@ export class MockBackend implements Backend {
     const d = { ...(s.defaults ?? {}), ...(this.kdEdits.get(sid) ?? {}) };
     const filters = (d.filters ?? null) as Record<string, Record<string, unknown>> | null;
     const shape = (d.shape ?? null) as Record<string, unknown> | null;
+    const not = (d.not ?? null) as Record<string, unknown> | null;
     const drop = d.drop === true;
-    const c = this.selCount({ filters, shape, drop } as never);
+    const c = this.selCount({ filters, shape, not, drop } as never);
     const obs = (this.obsFrame ??= mockObs());
     const missing = Object.keys(filters ?? {}).find((k) => !parseEmbedColumn(k) && !obs.cols.some((col) => col.name === k));
     const n = obs.index.length;
     const ps = (value: unknown) => ({ value, visible: true, enabled: true });
     return {
-      params: { filters: ps(filters), shape: ps(shape), drop: ps(drop) },
+      params: { filters: ps(filters), shape: ps(shape), not: ps(not), drop: ps(drop) },
       unavailable: null,
       reason: missing ? `Column '${missing}' not found: run the earlier steps first` : c.reason,
       warning: null,
@@ -2345,6 +2357,7 @@ export class MockBackend implements Backend {
     const params: Record<string, unknown> = {};
     if (v('filters')) params.filters = v('filters');
     if (v('shape')) params.shape = v('shape');
+    if (v('not')) params.not = v('not');
     params.n = st.selected;
     if (v('drop')) params.drop = true;
     const res = await this.selectionStep({ step: KEEP_DROP_STEP.name, params }, opts);
@@ -2358,7 +2371,7 @@ export class MockBackend implements Backend {
     const q = p.params ?? {};
     const n0 = MOCK_SUMMARY.n_obs;
     if (p.step === 'filter_rows') {
-      const c = this.selCount({ filters: q.filters, shape: q.shape, mask: q.mask, drop: !!q.drop });
+      const c = this.selCount({ filters: q.filters, shape: q.shape, mask: q.mask, not: q.not, drop: !!q.drop });
       if (c.reason) throw valueError(c.reason);
     }
     await this.work(this.hang ? 20000 : 600, p.step === 'filter_rows' ? 'Filtering cells' : 'Labelling cells', opts);
@@ -3446,7 +3459,7 @@ export class MockBackend implements Backend {
         await sleep(30);
         const st = this.keepDropPanel(p.slot);
         const v = (k: string) => st.params[k]?.value as never;
-        const sel = this.selMask({ filters: v('filters'), shape: v('shape') });
+        const sel = this.selMask({ filters: v('filters'), shape: v('shape'), not: v('not') });
         const mask = v('drop') ? sel.map((b) => b ^ 1) : sel;
         result = { mask, kept: countMask(mask), n_obs: mask.length, id: st.id };
         break;

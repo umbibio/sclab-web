@@ -13,3 +13,6 @@ export { historyRows } from '../src/lib/ui/history/historyRows';
 export { andMask, countMask, inBox, inPolygon, inRange, isWholeRange, toFilterParams, modeOf, maskReason, summaryOf } from '../src/lib/plot/select';
 export { pseudotime } from '../src/lib/state/pseudotime.svelte';
 export { selectCategory } from '../src/lib/ui/results/actions';
+export { viewLinks } from '../src/lib/state/viewLinks.svelte';
+export { decodeFragment } from '../src/lib/state/viewLink';
+export { freshControls } from '../src/lib/state/plots.svelte';

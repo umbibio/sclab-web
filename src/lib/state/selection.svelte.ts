@@ -23,7 +23,6 @@ import {
   numDp,
   type ActiveFilter,
   type ColType,
-  type ColumnEnds,
   type FilterCard,
   type SelOp,
   type SelShape,
@@ -50,6 +49,7 @@ export {
   type FilterCard,
   type RangeShape,
   type SclabFilter,
+  type SclabSelection,
   type SclabShape,
   type SelShape,
   type Selection,
@@ -451,13 +451,7 @@ class SelectionStore {
       const { shapes, shapeMask, cards } = only.was;
       this.model = { ...m, shapes, shapeMask, cards: [...cards, ...idle.filter((c) => !cards.some((w) => w.column === c.column))] };
     } else {
-      const ends: ColumnEnds = (column) => {
-        const d = this.dataOf(column);
-        if (d?.kind === 'numeric') return { ext: d.range, nan: d.n_nan > 0 };
-        const r = cur.shapes.map((s) => s.shape).find((s) => s.type === 'range' && s.column === column);
-        return r?.type === 'range' ? { ext: r.ext ?? null, nan: !!r.nan } : null;
-      };
-      const part = notPart(cur, ends, { shapes: m.shapes, shapeMask: m.shapeMask, cards: m.cards.filter((c) => active.has(c.column)) });
+      const part = notPart(cur, { shapes: m.shapes, shapeMask: m.shapeMask, cards: m.cards.filter((c) => active.has(c.column)) });
       this.model = { ...m, shapes: [part], shapeMask: invertMask(cur.mask), cards: idle };
     }
     return { before: m, count: cur.total - cur.count };

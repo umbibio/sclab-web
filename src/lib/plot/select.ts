@@ -175,6 +175,15 @@ export type SclabFilter =
   | { isna: true }
   | { notna: true };
 
+/** A selection as sclab takes it (filter_rows' format): the filters AND the shape AND NOT `not`, a selection of the
+ *  same kind (nestable; sclab dev112). A missing value passes no filter, so `not` selects it. Empty keys are left out:
+ *  sclab refuses an empty "not". */
+export interface SclabSelection {
+  filters?: Record<string, SclabFilter>;
+  shape?: SclabShape | null;
+  not?: SclabSelection;
+}
+
 /** "1,234", "0.25", "−0.62" (en-US, a true minus) */
 export function fmtNum(v: number, dp: number): string {
   return v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp }).replace('-', '−');
@@ -412,6 +421,18 @@ export function catPick(column: string, c: Extract<PlotColor, { kind: 'categoric
  *  "Select condition is NA". */
 export const pickTip = (column: string, value: string | null) => `Select ${value === null ? valsText(column, [], true) : valsText(column, [value])}`;
 
+/** The cells one filter keeps of a column's values, as sclab's selection_mask reads it. */
+export function filterCells(data: PlotColor, f: SclabFilter): Uint8Array {
+  if (data.kind === 'numeric') {
+    const [lo, hi] = boundsOf(f)!;
+    return inRange(data.values, lo, hi);
+  }
+  const v = valsOf(f)!;
+  const on = new Set(('in' in v ? v.in : v.out).map(litText));
+  const listed = data.categories.map((c) => on.has(c) === 'in' in v);
+  return Uint8Array.from(data.codes, (k) => ((k === data.na_code ? v.na : listed[k]) ? 1 : 0));
+}
+
 /** Invert's fold: the cells left that were not in the parts and filters it replaced. */
 export interface NotShape {
   type: 'not';
@@ -480,12 +501,21 @@ const is2D = (s: SelShape) => s.shape.type === 'box' || s.shape.type === 'lasso'
 
 // ---------------------------------------------------------------- the parts as filters (sclab's filter language)
 
-/** What sclab's filter_rows can take: one op per obs column, ANDed, and at most one shape (on the view `on`). */
+/** What sclab's filter_rows can take: one op per obs column, ANDed, at most one shape (on the view `on`), and at most
+ *  one selection left out (`not`). */
 export interface FilterForm {
   filters: Record<string, SclabFilter>;
   shape: SclabShape | null;
   on: string | null;
+  not?: SclabSelection;
 }
+
+/** A form as the selection sclab takes, its empty keys left out. */
+export function selectionOf(f: SclabSelection): SclabSelection {
+  return { ...(f.filters && Object.keys(f.filters).length && { filters: f.filters }), ...(f.shape && { shape: f.shape }), ...(f.not && { not: f.not }) };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** a form, or why the selection can't be one */
 export type Formed = { form: FilterForm } | { why: string };
@@ -533,6 +563,8 @@ function fromVals(v: Vals): SclabFilter | null {
   if (v.na) return { not_in: v.out };
   return v.out.length ? null : { notna: true };
 }
+/** all the column's other cells, as a filter; null: no op says it */
+const otherVals = (v: Vals): SclabFilter | null => fromVals('in' in v ? { out: v.in, na: !v.na } : { in: v.out, na: !v.na });
 const minus = (a: Lit[], b: Lit[]) => a.filter((v) => !b.includes(v));
 const inter = (a: Lit[], b: Lit[]) => a.filter((v) => b.includes(v));
 const union = (a: Lit[], b: Lit[]) => [...a, ...minus(b, a)];
@@ -601,18 +633,21 @@ function partForm(p: SelShape): Formed {
 /** F AND G */
 function conj(f: FilterForm, g: FilterForm): Formed {
   if (f.shape && g.shape) return { why: f.on !== g.on ? WHY.severalViews : WHY.intersected };
+  if (f.not && g.not && !same(f.not, g.not)) return { why: WHY.inverted };
+  const not = f.not ?? g.not;
   const filters = { ...f.filters };
   for (const [c, x] of Object.entries(g.filters)) {
     const m = filters[c] ? meet(filters[c], x) : x;
     if (!m) return noFilter(filters[c], x);
     filters[c] = m;
   }
-  return { form: { filters, shape: f.shape ?? g.shape, on: f.shape ? f.on : g.on } };
+  return { form: { filters, shape: f.shape ?? g.shape, on: f.shape ? f.on : g.on, ...(not && { not }) } };
 }
 
-/** F OR G: the same but in one column (joined there), or one side's filter on a column the other lacks (dropped) */
+/** F OR G: the same but in one column (joined there), or one side's filter on a column the other lacks (dropped). Both
+ *  must leave out the same selection, or none. */
 function disj(f: FilterForm, g: FilterForm): Formed {
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (!same(f.not, g.not)) return { why: WHY.severalShapes };
   if (!same(f.shape, g.shape)) {
     if (f.shape && g.shape) return { why: f.on !== g.on ? WHY.severalViews : WHY.severalShapes };
     return { why: WHY.addedShape };
@@ -637,7 +672,7 @@ function disj(f: FilterForm, g: FilterForm): Formed {
 /** F minus the part `p` (its form `g`, one column): F AND NOT g. A range's complement is one bound only where F's
  *  own bounds on the column (or the variable's ends, without missing values) leave one piece. */
 function less(f: FilterForm, g: FilterForm, p: SelShape): Formed {
-  if (g.shape) return { why: WHY.subtracted };
+  if (g.shape || g.not) return { why: WHY.subtracted };
   const cols = Object.keys(g.filters);
   if (cols.length !== 1) return { why: WHY.acrossColumns };
   const c = cols[0];
@@ -645,8 +680,7 @@ function less(f: FilterForm, g: FilterForm, p: SelShape): Formed {
   const vals = valsOf(x);
   let not: SclabFilter | null;
   if (vals) {
-    // the set's complement
-    not = fromVals('in' in vals ? { out: vals.in, na: !vals.na } : { in: vals.out, na: !vals.na });
+    not = otherVals(vals);
     if (!not) return { why: WHY.missingValues };
   } else {
     const [lo, hi] = boundsOf(x)!;
@@ -702,32 +736,27 @@ export function modeOf(sel: Selection): 'code' | 'mask' {
 
 // ---------------------------------------------------------------- Invert
 
-/** A numeric column's finite ends and whether it has missing values (null: not known). */
-export type ColumnEnds = (column: string) => { ext: [number, number] | null; nan: boolean } | null;
-
-/** The cells not in `sel` as sclab's filters, or why they are a cell mask: the selection's own reason when it wasn't
- *  reproducible before, else "inverted". The one place where an inversion becomes a mask. */
-export function notForm(sel: Selection, ends: ColumnEnds): Formed {
+/** The cells not in `sel` as sclab's filters, or why they are a cell mask: the selection's own reason when it was a
+ *  mask already. One filter on values stays one filter (in ↔ not in, is NA ↔ is not NA); anything else (shapes, ranges,
+ *  several columns, an earlier inversion) is sclab's "not" of the selection. */
+export function notForm(sel: Selection): Formed {
   const f = formOf(sel);
   if ('why' in f) return f;
-  // TODO(sclab dev112): its selection key "not" writes any reproducible selection, shapes and multi-column filters
-  // too. With that pin, return the "not" form of `f.form` here instead of WHY.inverted.
-  return oneColumnNot(f.form, ends) ?? { why: WHY.inverted };
+  const simple = otherValues(f.form);
+  if (simple) return { form: { filters: simple, shape: null, on: null } };
+  const not = selectionOf(f.form);
+  // nothing to leave out: sclab refuses an empty "not"
+  return Object.keys(not).length ? { form: { filters: {}, shape: null, on: null, not } } : { why: WHY.inverted };
 }
 
-/** sclab has no "not" over a selection (dev111): only one filter on one column has a complement in its ops, as
- *  subtracting it from every cell writes it. null: a shape, two columns, or a complement no one op says. */
-function oneColumnNot(form: FilterForm, ends: ColumnEnds): Formed | null {
+/** The complement of a form that is one filter on a column's values, as one filter; null: any other form, or values no
+ *  one op says ("in … or NA"). */
+function otherValues(form: FilterForm): Record<string, SclabFilter> | null {
   const cols = Object.keys(form.filters);
-  if (form.shape || cols.length !== 1) return null;
-  const column = cols[0];
-  const numeric = !valsOf(form.filters[column]);
-  const e = numeric ? ends(column) : null;
-  // the complement of a bound holds the missing values, which no bound takes
-  if (numeric && (!e || e.nan)) return null;
-  const range: RangeShape = { type: 'range', column, lo: 0, hi: 0, text: '', ext: e?.ext ?? null, nan: false };
-  const not = less(ALL, form, { op: 'sub', shape: range, on: column, exact: true });
-  return 'form' in not ? not : null;
+  if (form.shape || form.not || cols.length !== 1) return null;
+  const v = valsOf(form.filters[cols[0]]);
+  const other = v && otherVals(v);
+  return other ? { [cols[0]]: other } : null;
 }
 
 /** Drawn shapes (lasso, box) and filters (cards, ranges, categories) in a selection's parts, through earlier "Not"s. */
@@ -756,8 +785,8 @@ export function notText(s: Pick<NotShape, 'parts' | 'filters'>): string {
 
 /** The one part that replaces `sel` when it is inverted: its cells are the caller's (the mask's complement). `was`:
  *  the model's pieces it replaces. */
-export function notPart(sel: Selection, ends: ColumnEnds, was: NotShape['was']): SelShape {
-  const f = notForm(sel, ends);
+export function notPart(sel: Selection, was: NotShape['was']): SelShape {
+  const f = notForm(sel);
   const parts = partsOf(sel);
   const on = [...new Set(parts.map((p) => p.on).filter(Boolean))].join(', ');
   const shape: NotShape = { type: 'not', parts, filters: sel.filters, form: 'form' in f ? f.form : null, was };
@@ -834,10 +863,10 @@ export function fullText(sel: Selection): string {
 
 /** What Keep / Drop (filter_rows) and Label (apply_label) get: the filters and one exact shape as code, else the mask
  *  (stored first with selection.store). */
-export function toFilterParams(sel: Selection): { filters: Record<string, SclabFilter>; shape: SclabShape | null } | { mask: Uint8Array } {
+export function toFilterParams(sel: Selection): { filters: Record<string, SclabFilter>; shape: SclabShape | null; not?: SclabSelection } | { mask: Uint8Array } {
   const f = formOf(sel);
   if ('why' in f) return { mask: sel.mask };
-  return { filters: f.form.filters, shape: f.form.shape };
+  return { filters: f.form.filters, shape: f.form.shape, ...(f.form.not && { not: f.form.not }) };
 }
 
 // ---------------------------------------------------------------- History text of a selection step
@@ -867,6 +896,46 @@ export function filterText(column: string, f: Record<string, unknown>): string {
   return column;
 }
 
+/** a number as sclab's text writes it (integers whole, else 6 significant figures) */
+const g6 = (v: unknown) => (typeof v === 'number' && !Number.isInteger(v) ? String(Number(v.toPrecision(6))) : litText(v));
+/** a recorded list, or History's summary of a long one */
+const listText = (v: unknown): string => (Array.isArray(v) ? v.map(g6).join(', ') : v && typeof v === 'object' && 'len' in v ? `${v.len} values` : g6(v));
+
+/** one filter as sclab's describe_selection writes it; an embedding's coordinate reads as elsewhere ("UMAP 1 2.1–5.4") */
+function sclabFilterText(column: string, f: Record<string, unknown>): string {
+  const emb = isEmbedColumn(column) ? filterRangeText(column, f) : '';
+  if (emb) return emb;
+  if ('isin' in f) {
+    const n = Array.isArray(f.isin) ? f.isin.length : 0;
+    if (f.na === true) return Array.isArray(f.isin) && !n ? `${column} is NA` : `${column} in ${listText(f.isin)} or NA`;
+    return `${column} ${n === 1 ? '=' : 'in'} ${listText(f.isin)}`;
+  }
+  if ('not_in' in f) return `${column} not in ${listText(f.not_in)}`;
+  if ('between' in f) return `${column} in [${listText(f.between)}]`;
+  if ('ge' in f) return `${column} ≥ ${listText(f.ge)}`;
+  if ('le' in f) return `${column} ≤ ${listText(f.le)}`;
+  if ('isna' in f) return `${column} is NA`;
+  return 'notna' in f ? `${column} is not NA` : column;
+}
+
+/** sclab's describe_selection (dev112): "lasso on UMAP · leiden = 3 · not (picked cells)". The app writes a
+ *  selection's "not" with it, as sclab's History and slot panel do. */
+export function describeSelection(selection: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const sh = selection.shape as { type?: string; basis?: string; dims?: unknown[] } | null | undefined;
+  if (sh) parts.push(`${sh.type} on ${sh.basis ? sh.basis.replace(/^X_/, '').toUpperCase() : (sh.dims ?? []).join(', ')}`);
+  for (const [c, f] of Object.entries((selection.filters ?? {}) as Record<string, Record<string, unknown>>)) parts.push(sclabFilterText(c, f));
+  if (selection.mask) parts.push('picked cells');
+  const not = negationText(selection.not);
+  if (not) parts.push(not);
+  return parts.join(' · ');
+}
+
+/** "not (lasso on UMAP · leiden = 3)": a selection's "not" ('' without one) */
+export function negationText(not: unknown): string {
+  return not && typeof not === 'object' ? `not (${describeSelection(not as Record<string, unknown>)})` : '';
+}
+
 /** "leiden 0–3 + lasso on UMAP", "cell mask": the selection a filter_rows / apply_label entry recorded. `basisName`
  *  names an obsm key ("X_umap" → "UMAP"). */
 export function recordedText(params: Record<string, unknown>, basisName: (b: string) => string): string {
@@ -876,6 +945,8 @@ export function recordedText(params: Record<string, unknown>, basisName: (b: str
   const sh = params.shape as { type?: string; basis?: string; dims?: unknown[] } | null | undefined;
   if (sh && sh.type) parts.push(`${sh.type} on ${sh.basis ? basisName(sh.basis) : (sh.dims ?? []).join(' × ')}`);
   if (params.mask) parts.push('cell mask');
+  const not = negationText(params.not);
+  if (not) parts.push(not);
   return parts.join(' + ');
 }
 

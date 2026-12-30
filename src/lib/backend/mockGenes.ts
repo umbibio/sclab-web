@@ -773,10 +773,15 @@ function codeHead(name: string, layerLabel: string, selection: Record<string, un
   if (selection) L.push('# Cells: the selection', ...maskLines(selection), '');
   return L;
 }
-/** sclab's _mask_lines for the filters of a selection (a shape or a stored mask: a line that says so). */
+/** sclab's _mask_lines for the filters of a selection (a shape or a stored mask: a line that says so); a "not" as
+ *  `~(...)`. */
 function maskLines(sel: Record<string, unknown>): string[] {
+  const terms = maskTerms(sel);
+  return terms.length ? [`mask = ${terms[0]}`, ...terms.slice(1).map((t) => `mask &= ${t}`)] : [];
+}
+function maskTerms(sel: Record<string, unknown>, negated = false): string[] {
   const lit = (v: unknown): string => (typeof v === 'string' ? pyStr(v) : Array.isArray(v) ? `[${v.map(lit).join(', ')}]` : typeof v === 'boolean' ? (v ? 'True' : 'False') : Number.isInteger(v) ? String(v) : String(v));
-  const terms: string[] = [];
+  let terms: string[] = [];
   for (const [col, f] of Object.entries((sel.filters ?? {}) as Record<string, Record<string, unknown>>)) {
     const o = `adata.obs[${pyStr(col)}]`;
     if ('between' in f) terms.push(`${o}.between(${(f.between as unknown[]).map(lit).join(', ')})`);
@@ -787,7 +792,13 @@ function maskLines(sel: Record<string, unknown>): string[] {
     else if ('ge' in f) terms.push(`${o} >= ${lit(f.ge)}`);
     else if ('le' in f) terms.push(`${o} <= ${lit(f.le)}`);
   }
+  if (negated) terms = terms.map((t) => `(${t}).to_numpy(dtype=bool, na_value=False)`);
   if (sel.shape) terms.push('shape  # the lasso or box: see the Select tab');
   if (sel.mask) terms.push('stored_mask  # cells picked in the dashboard');
-  return terms.length ? [`mask = ${terms[0]}`, ...terms.slice(1).map((t) => `mask &= ${t}`)] : [];
+  if (sel.not) {
+    const inner = maskTerms(sel.not as Record<string, unknown>, true);
+    const body = inner.length > 1 ? inner.map((t) => `(${t})`).join('\n& ') : inner[0];
+    terms.push(`~(\n${body.replace(/^/gm, '    ')}\n)`);
+  }
+  return terms;
 }

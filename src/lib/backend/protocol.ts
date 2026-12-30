@@ -2223,7 +2223,7 @@ export interface Methods {
   'selection.store': { params: { indices: number[] }; result: { id: string } };
   /** sclab dev50 Session.selection_count: dry run of filter_rows (reason: "No cells left", "Load the data into memory first", a missing column) */
   'selection.count': {
-    params: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, unknown> | null; mask?: string | null; drop?: boolean };
+    params: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, unknown> | null; mask?: string | null; not?: Record<string, unknown> | null; drop?: boolean };
     result: { selected: number; kept: number; reason: string | null };
   };
   'step.action': { params: { step: string; action: string; params?: Record<string, unknown> }; result: StepResult };

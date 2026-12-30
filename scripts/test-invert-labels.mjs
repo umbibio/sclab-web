@@ -1,5 +1,5 @@
 // The Select tab's label categories and Invert (HANDOFF "Select tab: label categories and Invert"): the pure checks of the
-// category rows (plot/select's "Not" forms, state/labelCats, the "I" key), then both flows through the state objects the
+// category rows (plot/select's "Not" forms and sclab's "not" text, state/labelCats, the "I" key), then both flows through the state objects the
 // components use, against the mock backend (Vite bundles them with the Svelte plugin; select-state's entry). No DOM, no
 // Python. Synthetic data only.
 //
@@ -13,7 +13,7 @@ import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { addCat, CAT_TEXT, checkCats, countsLine, firstCats, focusAfterRemove, MAX_CATS } from '../src/lib/state/labelCats.ts';
 import { categoryNames, columnEntryText } from '../src/lib/state/columns.ts';
-import { notForm, notText } from '../src/lib/plot/select.ts';
+import { describeSelection, notForm, notText, selectionOf } from '../src/lib/plot/select.ts';
 import { isInvertKey } from '../src/lib/util/keys.ts';
 import { KEYS, SHORTCUT_GROUPS, withKeys } from '../src/lib/util/shortcuts.ts';
 
@@ -68,25 +68,25 @@ eq([panel.includes('focusAfterRemove(f?.rows'), panel.includes("querySelector<HT
 
 // ---------- Not: the complement in sclab's filters ----------
 const sel = (filters, shapes = []) => ({ key: '', total: 10, mask: new Uint8Array(10), count: 0, shapes, filters: filters.map(([column, filter]) => ({ column, filter, text: column })) });
-const ends = () => ({ ext: [0, 10], nan: false });
-const not = (filters, e = ends) => {
-  const f = notForm(sel(filters), e);
-  return 'why' in f ? f.why : f.form.filters;
+const not = (filters, shapes) => {
+  const f = notForm(sel(filters, shapes));
+  return 'why' in f ? f.why : selectionOf(f.form);
 };
-eq(not([['leiden', { isin: ['0', '2'] }]]), { leiden: { not_in: ['0', '2'] } }, 'isin: not_in (the missing values in it)');
-eq(not([['leiden', { not_in: ['0'] }]]), { leiden: { isin: ['0'] } }, 'not_in: isin');
-eq(not([['leiden', { isna: true }]]), { leiden: { notna: true } }, 'isna: notna');
-eq(not([['leiden', { notna: true }]]), { leiden: { isna: true } }, 'notna: isna');
-eq(not([['leiden', { isin: ['0'], na: true }]]), 'inverted', 'isin with na: no one filter, a mask');
-eq(not([['x', { ge: 4 }]]).x.le < 4, true, 'at least: below');
-eq(not([['x', { le: 4 }]]).x.ge > 4, true, 'at most: above');
-eq(not([['x', { between: [2, 5] }]]), 'inverted', 'a range in the middle');
-eq(not([['x', { ge: 4 }]], () => ({ ext: [0, 10], nan: true })), 'inverted', 'missing values: no bound takes them');
-eq(not([['x', { ge: 4 }]], () => null), 'inverted', 'ends not known: a mask');
-eq(not([['a', { isin: ['0'] }], ['b', { isin: ['1'] }]]), 'inverted', 'two columns: a mask');
+eq(not([['leiden', { isin: ['0', '2'] }]]), { filters: { leiden: { not_in: ['0', '2'] } } }, 'isin: not_in (the missing values in it)');
+eq(not([['leiden', { not_in: ['0'] }]]), { filters: { leiden: { isin: ['0'] } } }, 'not_in: isin');
+eq(not([['leiden', { isna: true }]]), { filters: { leiden: { notna: true } } }, 'isna: notna');
+eq(not([['leiden', { notna: true }]]), { filters: { leiden: { isna: true } } }, 'notna: isna');
+eq(not([['leiden', { isin: ['0'], na: true }]]), { not: { filters: { leiden: { isin: ['0'], na: true } } } }, 'isin with na: no one filter');
+for (const f of [{ ge: 4 }, { le: 4 }, { between: [2, 5] }]) eq(not([['x', f]]), { not: { filters: { x: f } } }, 'a range: sclab\'s not (the missing values in it)');
+eq(not([['a', { isin: ['0'] }], ['b', { isin: ['1'] }]]), { not: { filters: { a: { isin: ['0'] }, b: { isin: ['1'] } } } }, 'two columns');
 const box = { op: 'set', on: 'UMAP', exact: true, shape: { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [0, 1] } };
-eq(notForm(sel([], [box]), ends), { why: 'inverted' }, 'a shape: a mask');
-eq(notForm(sel([], [{ ...box, exact: false, why: 'log axes' }]), ends), { why: 'log axes' }, 'not reproducible before: its own reason');
+eq(not([], [box]), { not: { shape: box.shape } }, 'a shape');
+eq(not([['a', { isin: ['0'] }]], [box]), { not: { filters: { a: { isin: ['0'] } }, shape: box.shape } }, 'a shape and a filter');
+eq(not([], [{ ...box, exact: false, why: 'log axes' }]), 'log axes', 'not reproducible before: its own reason');
+eq(not([], [box, { ...box, op: 'add', shape: { ...box.shape, x: [2, 3] } }]), 'union of selections', 'a mask before: its own reason');
+
+// ---------- sclab's words for a selection (the same cases as tests/py/test_negated_selection.py) ----------
+for (const [selection, text] of JSON.parse(readFileSync(join(root, 'tests/describe-selection-cases.json'), 'utf8'))) eq(describeSelection(selection), text, text);
 const cats = { op: 'add', on: 'leiden', exact: true, shape: { type: 'cats', column: 'leiden', values: ['0'], text: 'leiden = 0' } };
 eq(notText({ parts: [box, { ...box, op: 'add' }], filters: [{}] }), `Not (2${NB}shapes · 1${NB}filter)`, 'shapes and filters');
 eq(notText({ parts: [cats], filters: [] }), 'Not leiden = 0', 'one part: named by its text');
@@ -116,12 +116,12 @@ await build({
   resolve: { conditions: ['browser'] },
   build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/select-state.entry.ts'), formats: ['es'], fileName: 'state' } },
 });
-globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+globalThis.location = { protocol: 'http:', search: '?backend=mock', href: 'http://example.test/?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { selection, selectRun, NEW_KEY, dataset, runtime, steps, toasts, ui, openPending } = S;
+const { selection, selectRun, NEW_KEY, dataset, runtime, steps, toasts, ui, openPending, viewLinks, decodeFragment, freshControls } = S;
 
 const until = async (cond, what, ms = 30000) => {
   for (let t = 0; t < ms; t += 20) {
@@ -206,7 +206,7 @@ selection.clear();
 stale(); // before the effect ran: still nothing to discard
 eq(selection.current, null, 'a stale Undo does nothing');
 
-// ---------- a shape and a filter: a mask; parts drawn after combine; × ----------
+// ---------- a shape and a filter: sclab's not; parts drawn after combine; × ----------
 selection.clear();
 await ready('leiden');
 selection.toggleValue('leiden', '0');
@@ -217,7 +217,8 @@ selection.apply({ op: 'set', shape, on: 'UMAP', exact: true }, S.inBox(umap.x, u
 const both = selection.current.count;
 selectRun.invert();
 eq([selection.current.count, S.summaryOf(selection.current)], [N - both, `Not (1${NB}shape · 1${NB}filter)`], 'the parts AND the filters, inverted');
-eq([S.modeOf(selection.current), S.maskReason(selection.current)], ['mask', 'inverted'], 'a cell mask');
+eq([S.modeOf(selection.current), S.toFilterParams(selection.current).not], ['code', { filters: { leiden: { isin: ['0'] } }, shape }], 'as code');
+eq((await real('selection.count', S.toFilterParams(selection.current))).selected, N - both, "the backend's count of the code");
 const inNot = Array.from(selection.current.mask);
 const right = S.inBox(umap.x, umap.y, half, umap.x_range[1], umap.y_range[0], umap.y_range[1]);
 selection.apply({ op: 'and', shape: { ...shape, x: [half, umap.x_range[1]] }, on: 'UMAP', exact: true }, right);
@@ -303,6 +304,102 @@ selectRun.setLabel({ label: 'B' });
 h = history().length;
 await selectRun.applyLabel();
 eq(history().slice(h).map((e) => e.step), ['apply_label'], 'one entry');
+
+// ---------- negated selections through the count, Label, replay and Keep ----------
+const reopen = async () => {
+  selection.clear();
+  selectRun.label = null;
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy && dataset.summary?.n_obs === N, 'reopen');
+};
+const lassoOn = async () => {
+  const c = await real('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+  // 7 significant figures, as a link writes a shape
+  const [x0, x1] = c.x_range.map((v) => Number(v.toPrecision(7)));
+  const [y0, y1] = c.y_range.map((v) => Number(v.toPrecision(7)));
+  const mid = Number(((x0 + x1) / 2).toPrecision(7));
+  const polygon = [[x0, y0], [mid, y0], [mid, y1], [x0, y1]];
+  selection.apply({ op: 'set', shape: { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon }, on: 'UMAP', exact: true }, S.inPolygon(c.x, c.y, polygon));
+  return { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon };
+};
+const tickBoth = async () => {
+  await ready('leiden');
+  await ready('stage');
+  for (const v of ['0', '1', '2']) selection.toggleValue('leiden', v);
+  selection.toggleValue('stage', selection.dataOf('stage').categories[0]);
+};
+const two = () => ({ leiden: { isin: ['0', '1', '2'] }, stage: { isin: [selection.live.cards.find((c) => c.column === 'stage')?.values[0]] } });
+const CASES = {
+  'an inverted lasso': async () => {
+    const shape = await lassoOn();
+    const inside = selection.current.count;
+    selectRun.invert();
+    return { want: { not: { shape } }, count: N - inside, text: 'not (lasso on UMAP)' };
+  },
+  'an inverted multi-filter': async () => {
+    await tickBoth();
+    const filters = two();
+    const inside = selection.current.count;
+    selectRun.invert();
+    return { want: { not: { filters } }, count: N - inside, text: `not (leiden in 0, 1, 2 · stage = ${filters.stage.isin[0]})` };
+  },
+  'a nested inversion': async () => {
+    const shape = await lassoOn();
+    selectRun.invert();
+    await ready('leiden');
+    for (const v of ['3', '4']) selection.toggleValue('leiden', v);
+    const inside = selection.current.count;
+    selectRun.invert();
+    return { want: { not: { filters: { leiden: { isin: ['3', '4'] } }, not: { shape } } }, count: N - inside, text: 'not (leiden in 3, 4 · not (lasso on UMAP))' };
+  },
+};
+for (const [name, make] of Object.entries(CASES)) {
+  await reopen();
+  const { want, count, text } = await make();
+  const mask = Array.from(selection.current.mask);
+  eq([S.modeOf(selection.current), S.maskReason(selection.current)], ['code', ''], `${name}: reproducible as code`);
+  eq([await selectRun.paramsOf(selection.current), selection.current.count, count > 0 && count < N], [want, count, true], `${name}: the params`);
+  eq((await real('selection.count', want)).selected, count, `${name}: the count`);
+
+  // a view link rebuilds it, its "Not" row too; a second Invert puts the parts back
+  const summary = S.summaryOf(selection.current);
+  const { url } = viewLinks.build({ kind: 'plot', controls: freshControls() }, true, '');
+  const { link } = decodeFragment(url.split('#')[1]);
+  eq([url.includes('#v=2&'), selectionOf(link.sel)], [true, want], `${name}: the link says it`);
+  selection.clear();
+  await viewLinks.apply(link, true);
+  await until(() => !selection.pending && selection.current, 'link cards');
+  eq([Array.from(selection.current.mask).join(''), await selectRun.paramsOf(selection.current), S.summaryOf(selection.current).startsWith('Not'), summary.startsWith('Not')], [mask.join(''), want, true, true], `${name}: the same cells and rule`);
+  selectRun.invert();
+  eq(selection.current.count, N - count, `${name}: a second Invert`);
+  selectRun.invert();
+  await until(() => !selection.pending && selection.current?.count === count, 'inverted again');
+  eq(await selectRun.paramsOf(selection.current), want, `${name}: and back`);
+
+  // Label, then the entry replayed: its recorded selection picks the same cells
+  open('inv');
+  type('a', 'b');
+  selectRun.setLabel({ applyTo: 1 });
+  eq(await selectRun.applyLabel(), true, `${name}: Label`);
+  const entry = history().at(-1);
+  eq([entry.step, entry.params.label, entry.params.n, entry.params.not], ['apply_label', 'a', count, want.not], `${name}: recorded`);
+  eq((await color('inv')).counts, [count, 0], `${name}: the cells labelled`);
+  eq((await real('selection.count', { not: entry.params.not })).selected, count, `${name}: replayed from the entry`);
+  eq((await real('session.replay', { entries: [entry] })).n_obs, N, `${name}: replay takes it`);
+
+  // Keep: the same params, the cells left
+  await selectRun.openAsk('keep');
+  eq([selectRun.ask.selected, selectRun.ask.params], [count, want], `${name}: Keep asks`);
+  eq(await selectRun.confirm(), true, `${name}: Keep ran`);
+  eq([dataset.summary.n_obs, history().at(-1).step, history().at(-1).params.not], [count, 'filter_rows', want.not], `${name}: kept`);
+  const rows = S.historyRows({ entries: history(), attempts: steps.attempts, load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
+  eq(rows.at(-1).params.includes(text), true, `${name}: History says ${text} (${rows.at(-1).params})`);
+}
+
+// sclab's refusals of a "not": the mock's too
+for (const bad of [{}, { filters: {} }, { n: 3 }, { drop: true }, 'leiden']) eq((await real('selection.count', { not: bad })).reason?.startsWith('not: takes a selection'), true, `refused: ${JSON.stringify(bad)}`);
+eq((await real('selection.count', { not: null, filters: { leiden: { isin: ['0'] } } })).reason, null, '"not": null is absent');
 
 console.log(`ok · ${n} checks on label categories and Invert`);
 process.exit(0);

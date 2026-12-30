@@ -1,6 +1,6 @@
 // View links' format (src/lib/state/viewLink.ts; docs/contracts/view-links.md) in node, no app state. Synthetic values
 // only. Checks: encode/decode round trip (plot and Genes state, every filter kind, a box and a lasso, a unicode name);
-// the version (v above 1: newer; 0, missing or not a number: unreadable; no `view=`: not a link); junk (not base64url,
+// a selection's "not"; the version (2 with a "not", else 1; above 2: newer; 0, missing or not a number: unreadable; no `view=`: not a link); junk (not base64url,
 // not JSON, wrong kinds, wrong types, a malformed selection, a URL as the name); the size (a typical link, a long
 // selection, long gene and column names); nothing path- or URL-like in a link (the name without its folder, the
 // address without kernel / token / old fragment, unknown keys dropped); the diffs a copy puts in; the fingerprint's input.
@@ -39,7 +39,7 @@ const payloadOf = (frag) => JSON.parse(Buffer.from(new URLSearchParams(frag).get
 const frag = (p, v = 1) => `v=${v}&view=${b64(typeof p === 'string' ? p : JSON.stringify(p))}`;
 
 // ================================================================ round trip
-eq(LINK_V, 1, 'version 1');
+eq(LINK_V, 2, 'the newest version: 2');
 const plot = {
   kind: 'plot',
   name: 'pbmc3k',
@@ -101,7 +101,18 @@ eq(decodeFragment(encodeFragment({ kind: 'plot', name: 'a', fp: '', plot: {} }))
 eq(decodeFragment(encodeFragment({ kind: 'plot', name: 'a', fp: '0123456789abcdef', plot: {} })).link.fp, '01234567', 'the fingerprint: 8 hex characters');
 
 // ================================================================ the version
-eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {} }, 2)), { ok: false, why: 'newer' }, 'v=2: newer');
+eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {} }, 3)), { ok: false, why: 'newer' }, 'v=3: newer');
+// "not": the selection left out, nested; version 2, so a reader without it refuses the link; without one, version 1
+const view = (sel) => ({ kind: 'plot', name: 'a', fp: '', plot: {}, sel });
+const lasso = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [[0, 0], [1, 0], [1, 1]] };
+const negated = { filters: {}, shape: null, not: { filters: { leiden: { isin: ['0'] } }, not: { shape: lasso } } };
+eq([encodeFragment(view(negated)).startsWith('v=2&'), encodeFragment(view({ filters: { leiden: { isin: ['0'] } }, shape: null })).startsWith('v=1&')], [true, true], 'the version a link says');
+eq(decodeFragment(encodeFragment(view(negated))).link.sel, negated, '"not" round trip');
+for (const [bad, what] of [[{ not: {} }, 'an empty "not"'], [{ not: 'leiden' }, 'not an object'], [{ not: { f: { a: { nope: 1 } } } }, 'an unknown op inside'], [{ f: { a: { isna: true } }, not: { f: {} } }, 'an empty one beside filters']])
+  eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: bad }, 2)), { ok: false, why: 'bad' }, what);
+let deep = { f: { a: { isna: true } } };
+for (let i = 0; i < 40; i++) deep = { not: deep };
+eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {}, sel: deep }, 2)), { ok: false, why: 'bad' }, 'nested too deep');
 eq(decodeFragment('v=99&view=!!!'), { ok: false, why: 'newer' }, 'a newer version wins over an unreadable payload');
 eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {} }, 0)), { ok: false, why: 'bad' }, 'v=0: unreadable');
 eq(decodeFragment(`view=${b64('{"k":"plot","d":{"n":"a"},"s":{}}')}`), { ok: false, why: 'bad' }, 'no v: unreadable');

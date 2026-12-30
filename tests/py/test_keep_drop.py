@@ -179,7 +179,7 @@ def test_editor_offers_keep_drop_without_a_slot(opened):
     assert [st["name"] for st in extra] == ["filter_rows"]
     kd = extra[0]
     assert (kd["label"], kd["available"], kd["slots"], kd["install"]) == ("Keep / Drop", True, [], None)
-    assert [(p["name"], p["type"]) for p in kd["params"]] == [("filters", "Data"), ("shape", "Data"), ("drop", "Bool")]
+    assert [(p["name"], p["type"]) for p in kd["params"]] == [("filters", "Data"), ("shape", "Data"), ("not", "Data"), ("drop", "Bool")]
     # the defaults form's extras: the schema alone is enough (nothing raises)
     assert isinstance(call("workflow.form", step="filter_rows")["params"], list)
     # an editable draft takes a Keep / Drop slot with filters and Drop as defaults, no issue
