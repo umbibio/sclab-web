@@ -12,6 +12,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
 
 ### Fixed
+- Datasets: Start over… is back in the dataset's ⋯ menu
 - A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so once ("Droplet QC needs scbamqc · using Standard"), and its History stays as it was. The choice is kept and applies again where the plugin is installed.
 - Workflows page with no dataset open: steps show their names and parameters instead of their keys and "Parameters unknown" (which now shows only for a step that isn't installed).
 - The workflow picker shows a plugin's workflow as "Droplet QC · scbamqc" again (the space before the dot was missing).

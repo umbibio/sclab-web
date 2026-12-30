@@ -7,8 +7,9 @@ ui/history/HistoryTab.svelte. Tests: tests/py/test_start_over.py, scripts/test-s
 test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, the browser's Python).
 
 ## 1. Where
-- "Start over…" in the dataset menu, right after Close (current dataset only); a quiet text button "Start over…" in the
-  History tab's header. Both open the same dialog.
+- "Start over…" in the dataset's ⋯ on the Datasets page (the row's and the dataset view's), after Duplicate (current
+  dataset only; docs/contracts/datasets-page.md); a quiet text button "Start over…" in the History tab's header. Both
+  open the same dialog.
 - Off (with the reason as tooltip) while a job runs, for a merge ("The original file isn't available"), and in view only ("Load into
   memory first").
 

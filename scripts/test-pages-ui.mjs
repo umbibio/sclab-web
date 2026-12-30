@@ -653,7 +653,7 @@ class FakeServer {
   const row = dp.rows.find((r) => r.r === A);
   eq([row.section, row.current, dp.action(row).label], ['open', true, 'Analyze'], 'the current row: Open, Analyze');
   has(h, `data-dsp-row="${row.id}"`, 'its row');
-  eq(dp.menuItems(row).filter((m) => m !== 'sep').map((m) => m.label), ['Download .h5ad', 'Duplicate', 'Unload', 'Remove from list…'], 'the row ⋯');
+  eq(dp.menuItems(row).filter((m) => m !== 'sep').map((m) => m.label), ['Download .h5ad', 'Duplicate', 'Start over…', 'Unload', 'Remove from list…'], 'the row ⋯');
   section('Datasets');
 }
 

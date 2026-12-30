@@ -90,7 +90,9 @@ stored: the rest, incl. "Not stored · source available", "No data · record onl
 segments All · Open · Stored · Not stored filter them; the filter text matches name, source, species, reference.
 Actions by status: Analyze (current), Switch to, Load, Open source again (row button "Open source"), Locate file…,
 Open… (a record: the file opened next is linked to it, then its Add on open columns are attached). ⋯: Download
-.h5ad, Duplicate, Unload, Remove from list…. List ⋯: Merge…, Export list…, Export records…, Import records….
+.h5ad, Duplicate, Start over…, divider, Unload, Remove from list…. Start over… is on for the current dataset only
+(docs/contracts/start-over.md; off as History's button is, with its reason); another open one: "Open it first"; one not
+loaded: "Load it first". List ⋯: Merge…, Export list…, Export records…, Import records….
 
 With nothing open (docs/contracts/start-page.md): the Open section reads "No datasets open" + "Open…" (the start page
 spec; the segment's empty text too), and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, then Analyze;
