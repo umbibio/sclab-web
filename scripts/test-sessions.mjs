@@ -56,7 +56,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_6
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, sessions, dataset, datasets, datasetsPage: dp, records, runtime, steps, toasts, ui, plots, selection, plotData } = U;
-const { SESSION_TEXT: T, SESSION_TIMING, SESSION_V, RESTORED_FILTERS_SELECT, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED } = U;
+const { SESSION_TEXT: T, SESSION_TIMING, SESSION_V, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -104,7 +104,6 @@ const rec = (over = {}) => ({
       tabs: [{ k: 'plot', s: { color: 'leiden' } }],
       tab: 0,
       main: { s: { data_key: 'X_umap', marker_size: 2 }, followData: true, followColor: false, handEdited: false },
-      filters: [],
       inspector: 'plot',
       step: 'umap',
       workflow: 'Standard',
@@ -132,7 +131,7 @@ const rec = (over = {}) => ({
   eq(U.readSession({ ...r, front: 'zz' }).record.front, 'e1', 'a front not in the list: the first dataset');
   eq(SESSION_TIMING.COPY_IDLE_MS, 20000, 'a copy after 20 s idle');
   eq(SESSION_TIMING.COPY_GAP_MS, 180000, 'at most every 3 min');
-  eq([RESTORED_FILTERS_SELECT, DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED], [false, false, false], "the user's answers to the three open questions");
+  eq([DELETE_COPIES_DEFAULT, UNSAVED_BESIDE_SAVED], [false, false], "the user's answers to the open questions");
   section('1. the record');
 }
 
@@ -1010,14 +1009,14 @@ let firstId = '';
 
   // c) restored settings the data lacks fall back quietly (no warning toast)
   const t0 = toasts.msgs.length;
-  await sessions['applyUi']({ values: {}, step: null, inspector: '', main: null, tabs: [], tab: null, filters: [{ t: 'cat', column: 'no_such_column', values: ['a'] }] }, true);
+  await sessions['applyUi']({ values: {}, step: null, inspector: '', main: null, tabs: [{ k: 'plot', s: { color: 'no_such_column' } }], tab: 0 }, true);
   ok(!toasts.msgs.slice(t0).some((m) => m.kind === 'warning' || /Not in this dataset/.test(m.text)), 'no "Not in this dataset" warning');
   datasets.pickFile = pick0;
   await closeAll();
   section('15. a copy at once after Discard or a dropped from-source offer; missing restored columns quiet');
 }
 
-// ================================================================ 16. filters come back switched off; "Unsaved changes" not beside "Session saved"
+// ================================================================ 16. filter cards not kept; "Unsaved changes" not beside "Session saved"
 {
   const closeAll = async () => {
     if (datasets.current) {
@@ -1042,24 +1041,26 @@ let firstId = '';
 
   const cat = selection.columns.find((c) => c.t === 'cat').name;
   const num = selection.columns.find((c) => c.t === 'num').name;
-  const values = async () => {
-    selection.fetch(plotData.dataId(), [cat, num]);
-    await until(() => selection.dataOf(cat) && selection.dataOf(num), 'the columns read');
-  };
-  await values();
+  selection.fetch(plotData.dataId(), [cat, num]);
+  await until(() => selection.dataOf(cat) && selection.dataOf(num), 'the columns read');
   const value = selection.dataOf(cat).categories[0];
-  const [lo, top] = selection.dataOf(num).range;
-  const hi = (lo + top) / 2;
-  // a ticked category card and a number card as a drag makes it (bounds and their start)
-  selection.replace([{ column: cat, t: 'cat', values: [value], open: true }, { column: num, t: 'num', lo, hi, open: false, init: [lo, hi] }], []);
+  const [lo, hi] = selection.dataOf(num).range;
+  const cards = [{ column: cat, t: 'cat', values: [value], open: true }, { column: num, t: 'num', lo, hi, open: false, init: [lo, hi] }];
+  selection.replace(cards, []);
   ok(selection.current?.count > 0, 'cells selected before closing');
   await sessions.saveRecord();
+  const raw = () => sessions['mockMem'].getItem(`sclab.session.${sid}`);
+  ok(!raw().includes('"filters":'), 'no filter cards written');
   await closeAll();
+  // a record from before: it holds filter cards. A new page has no selection.
+  selection.clear();
+  const old = (await sessions.store.get(sid)).record;
+  await sessions.store.put({ ...old, ui: { ...old.ui, [entry]: { ...old.ui[entry], filters: cards } } });
+  ok(raw().includes('"filters":'), 'a stored record with filter cards');
   await sessions.resume(sid);
-  await until(() => idle() && !sessions.resuming && datasets.current?.entry === entry && selection.live?.cards.length, 'resumed with its cards');
-  await values();
-  eq(selection.live.cards, [{ column: cat, t: 'cat', values: [], open: true }, { column: num, t: 'num', lo: null, hi: null, open: false, init: [lo, hi] }], 'the cards back, switched off (the drawn range behind Reset)');
-  eq([selection.current, selection.live.shapes], [null, []], 'nothing selected');
+  await until(() => idle() && !sessions.resuming && datasets.current?.entry === entry, 'resumed');
+  eq([selection.live, selection.current, sessions.failure], [null, null, null], 'an empty selection, no cards, no error');
+  ok(!raw().includes('"filters":'), 'gone at the next save');
 
   // the export state: "Unsaved changes" not while the session is saved
   sessions.watch();
@@ -1084,7 +1085,7 @@ let firstId = '';
   sessions.saveError = null;
   ui.section = 'analyze';
   await closeAll();
-  section('16. filters restored switched off; "Unsaved changes" not beside "Session saved"');
+  section('16. filter cards not kept; "Unsaved changes" not beside "Session saved"');
 }
 
 console.log(`sessions: ${n} checks passed`);

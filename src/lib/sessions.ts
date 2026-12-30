@@ -14,7 +14,6 @@ import { DS_TEXT } from './pages';
 import { dayText, scrub } from './storage/records';
 import { genesIn, plotIn, type LinkGenes } from './state/viewLink';
 import type { PlotControls } from './state/plots.svelte';
-import type { FilterCard } from './plot/select';
 import { STARTED_OVER } from './state/startOver';
 import { OUTSIDE_STEP } from './state/labStrings';
 
@@ -34,10 +33,6 @@ export const SESSION_TIMING = {
   /** a write that lasts longer shows "Saving session…" */
   SAVING_SHOW_MS: 2_000,
 } as const;
-
-/** Filters on Resume (the user's answer): restored filter cards come back switched off (nothing ticked, no bounds)
- *  until touched, so nothing is selected. true: they would select their cells again. */
-export const RESTORED_FILTERS_SELECT = false;
 
 /** Delete a session (the user's answer): "Delete its stored copies too" starts off. */
 export const DELETE_COPIES_DEFAULT = false;
@@ -237,9 +232,6 @@ export type SessionTab =
 export const RESULT_TAB_KINDS = ['volcano', 'dot', 'enrichment', 'profile', 'peaks', 'pca', 'variance', 'expr', 'fitpreview', 'start'] as const;
 export type ResultTabKind = (typeof RESULT_TAB_KINDS)[number];
 
-/** A Select tab filter card as kept (its open state too). */
-export type SessionFilter = FilterCard;
-
 /** One dataset's UI state. */
 export interface SessionUi {
   tabs: SessionTab[];
@@ -247,7 +239,6 @@ export interface SessionUi {
   tab: 'main' | number;
   /** the main plot: `s` (its controls), and whether it follows the data and the color, and was edited by hand */
   main: { s: Partial<PlotControls>; followData: boolean; followColor: boolean; handEdited: boolean } | null;
-  filters: SessionFilter[];
   /** the inspector tab, the step panel open, the workflow chosen (its name) */
   inspector: string;
   step: string;
@@ -319,18 +310,6 @@ function tabIn(v: unknown): SessionTab | null {
   return null;
 }
 
-function filterIn(v: unknown): SessionFilter | null {
-  if (!isObj(v) || !isStr(v.column)) return null;
-  const open = v.open === true;
-  if (v.t === 'cat' || v.t === 'bool') return { column: v.column, t: v.t, values: strList(v.values), open };
-  if (v.t === 'num') {
-    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-    const init = Array.isArray(v.init) && v.init.length === 2 ? ([n(v.init[0]), n(v.init[1])] as [number | null, number | null]) : undefined;
-    return { column: v.column, t: 'num', lo: n(v.lo), hi: n(v.hi), open, ...(init ? { init } : {}) };
-  }
-  return null;
-}
-
 function uiIn(v: unknown): SessionUi | null {
   if (!isObj(v)) return null;
   const tabs = (Array.isArray(v.tabs) ? v.tabs : []).map(tabIn).filter((t): t is SessionTab => !!t);
@@ -346,7 +325,6 @@ function uiIn(v: unknown): SessionUi | null {
     tabs,
     tab,
     main,
-    filters: (Array.isArray(v.filters) ? v.filters : []).map(filterIn).filter((f): f is SessionFilter => !!f),
     inspector: isStr(v.inspector) ? v.inspector : 'step',
     step: isStr(v.step) ? v.step : '',
     workflow: isStr(v.workflow) ? v.workflow : '',

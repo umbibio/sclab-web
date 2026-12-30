@@ -19,8 +19,9 @@ Tests: `npm run test:sessions` (`scripts/test-sessions.mjs`).
 ## 1. What a session is
 
 The datasets open together in one tab, the one in front, and per dataset its plot tabs and settings, the main plot,
-the Select tab's filter cards, the inspector tab, the open step, the workflow and the step panels' values the user
-touched. Not the selection itself (drawn shapes, masks). A session begins when a dataset opens in the workspace with
+the inspector tab, the open step, the workflow and the step panels' values the user touched. Not the selection: neither
+drawn shapes and masks nor the Select tab's filter cards (the user's decision, 2026-12-29), so a resumed session starts
+with an empty selection. A session begins when a dataset opens in the workspace with
 none open (Open on Start, a view link's dataset, `?open=`); it closes when the last dataset is unloaded (the record
 stays listed). Loads from Start never add to an old session. Sessions are kept until deleted; no automatic cleanup.
 
@@ -44,7 +45,7 @@ One JSON document per session, written whole (`writeSession`, fixed key order), 
   "front": "<entry id>",
   "refs": { "<entry id>": { "name": "...", "fp": "<lineage content_signature>|null", "source": { "kind": "file", "label": "pbmc-12k.h5ad" } | null } },
   "last_step": { "label": "UMAP", "dataset": "<entry id>", "at": "<ISO>" } | null,
-  "ui": { "<entry id>": { "tabs": [...], "tab": "main"|<n>, "main": {...}|null, "filters": [...], "inspector": "plot", "step": "umap", "workflow": "Standard", "values": {...} } },
+  "ui": { "<entry id>": { "tabs": [...], "tab": "main"|<n>, "main": {...}|null, "inspector": "plot", "step": "umap", "workflow": "Standard", "values": {...} } },
   "sync": null,
   "local": { "places": { "<entry id>": "browser"|"folder" }, "folder": "<folder key>|null" }
 }
@@ -117,8 +118,8 @@ A failed copy is retried after the next 20 s idle; one warning toast per failure
 
 Resume (a Start row, the Sessions table, `?session=<id>`): this tab's session is saved and closed; the datasets with
 stored copies become switcher rows; the front one loads (Datasets page Load: its progress on the row, on the boot
-screen for `?session=`); its UI applies (filter cards switched off, §9); the address gets `?session=<id>` (`history.replaceState`, the rest kept). The
-address loses it on close, on delete and when not found; Copy link drops it.
+screen for `?session=`); its UI (the view: plot settings, tabs and panels) applies, with nothing selected; the address
+gets `?session=<id>` (`history.replaceState`, the rest kept). The address loses it on close, on delete and when not found; Copy link drops it.
 
 Steps in the entry but not in the data: the banner `N steps since the last save · …` (with `Recorded with sclab X · now
 Y · results can differ` when sclab changed), Replay (one job `Replaying steps`, `session.replay` per step with the files
@@ -171,13 +172,13 @@ popover. Manage storage opens Datasets › Sessions by Size.
 
 | Question | Answer | Constant |
 | --- | --- | --- |
-| restored filter cards select their cells again | no | `RESTORED_FILTERS_SELECT` (false) |
 | Delete's "stored copies too" checkbox | off | `DELETE_COPIES_DEFAULT` (false) |
 | "Unsaved changes" beside "Session saved" | not shown | `UNSAVED_BESIDE_SAVED` (false) |
 
-**Filter cards on Resume** come back switched off: the same columns, open or folded as left, nothing ticked, no bounds,
-so nothing is selected. A card made by a drag keeps the drawn range behind its Reset. A card with no bounds is no range
-for Shift / Alt drags on its axes. The next save writes the cards as they are then.
+**Filter cards are not part of a session** (the user's decision, 2026-12-29; it replaces the earlier answer, cards
+restored switched off). Like drawn shapes they are neither saved nor restored. Records written before may still hold
+`ui.<entry>.filters`: the field is dropped on read like any unknown field (no schema version change) and is gone at the
+next save.
 
 **"Unsaved changes"** (changed since opened or exported) is left out while the top bar says the session is saved (also
 while a save runs): the switcher row shows the shape alone, the Datasets rows and dataset view drop the tag, the

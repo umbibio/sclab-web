@@ -26,7 +26,6 @@ import {
   newSessionId,
   nonReplayable,
   pendingFrom,
-  RESTORED_FILTERS_SELECT,
   RESULT_TAB_KINDS,
   SESSION_NAME_MAX,
   SESSION_TEXT as T,
@@ -64,7 +63,6 @@ import { records } from './records.svelte';
 import { results } from './results.svelte';
 import { isUsesR, R_TEXT } from './rMethods.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { selection, type FilterCard } from './selection.svelte';
 import { steps } from './steps.svelte';
 import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { toasts } from './toasts.svelte';
@@ -470,12 +468,10 @@ class Sessions {
     const tabs = plots.tabs.map(tabOut).filter((t): t is SessionTab => !!t);
     const at = plots.tabs.findIndex((t) => t.id === plots.current);
     const shownAt = at < 0 ? -1 : plots.tabs.slice(0, at + 1).filter((t) => !!tabOut(t)).length - 1;
-    const cards = selection.live?.cards ?? [];
     return {
       tabs,
       tab: plots.current === MAIN || shownAt < 0 ? 'main' : shownAt,
       main: { s: plotDiff(plots.main, freshControls()), followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited },
-      filters: JSON.parse(JSON.stringify(cards)) as FilterCard[],
       inspector: ui.itab,
       step: steps.sel,
       workflow: workflows.active?.name ?? '',
@@ -1099,17 +1095,6 @@ class Sessions {
       tabs.push(t);
     }
     if (tabs.length) plots.restoreTabs(tabs, current);
-    // the filter cards come back switched off (RESTORED_FILTERS_SELECT), a column the data lacks is named; a drawn
-    // range stays behind the card's Reset
-    const cards: FilterCard[] = [];
-    for (const c of u.filters) {
-      if (!selection.column(c.column)) {
-        missing(c.column);
-        continue;
-      }
-      cards.push(RESTORED_FILTERS_SELECT ? c : c.t === 'num' ? { ...c, lo: null, hi: null } : { ...c, values: [] });
-    }
-    if (cards.length) selection.replace(cards, []);
     // a restore: what the data lacks falls back to the defaults quietly (the log says what)
     if (note && miss.length) log.event(T.notInDataset(miss));
   }
