@@ -182,7 +182,7 @@ selection.foldRanges('X_umap', [0, 1], part, boxCells);
 selection.apply({ op: 'sub', shape: nb, on: 'UMAP', exact: true }, inBox(umap.x, umap.y, nb.x[0], nb.x[1], nb.y[0], nb.y[1]));
 eq(maskReason(selection.current), 'subtraction', 'Alt: subtraction');
 selection.clear();
-// a card with no bounds (just added, or restored switched off on Resume) is no range: Shift and Alt don't fold it
+// a card with no bounds (just added) is no range: Shift and Alt don't fold it
 selection.addFilter(C0);
 eq(selection.rangeBox('X_umap', [0, 1], ext), null, 'a card with no bounds: no box');
 selection.clear();

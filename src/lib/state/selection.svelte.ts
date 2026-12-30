@@ -284,7 +284,7 @@ class SelectionStore {
   }
 
   /** The ranges on this plot's two axes as the box they make (a missing side spans the axis: `ext`); null: none. A
-   *  card with no bounds (just added, or restored switched off) is no range. */
+   *  card with no bounds (just added) is no range. */
   rangeBox(basis: string, dims: [number, number], ext: { x: [number, number] | null; y: [number, number] | null }): { x: [number, number]; y: [number, number] } | null {
     const cards = this.live?.cards ?? [];
     const side = (dim: number, e: [number, number] | null): [number, number] | null | undefined => {
