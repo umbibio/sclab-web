@@ -417,7 +417,10 @@ class Records {
     const p = e.pendingSteps;
     const recipe = p?.from === 'source' ? p.steps : [...(e.sourceSteps?.steps ?? []), ...(p?.steps ?? [])];
     const sourceSteps = recipe.length ? { steps: recipe, sclab: p?.sclab || e.sourceSteps?.sclab || '' } : undefined;
-    this.update(e.id, { copy: copy ? { id: copy.id, bytes: copy.bytes, saved_at: new Date().toISOString(), ...at } : null, copyLost: undefined, ...(copy ? { pendingSteps: undefined, sourceSteps } : {}) });
+    // the shape the copy holds (the open data's): what the start page and Sessions show of it until it is open again
+    const s = dataset.summary;
+    const shape: [number, number] | undefined = copy && s ? [s.n_obs, s.n_vars] : undefined;
+    this.update(e.id, { copy: copy ? { id: copy.id, bytes: copy.bytes, saved_at: new Date().toISOString(), ...at } : null, copyLost: undefined, ...(copy ? { pendingSteps: undefined, sourceSteps } : {}), ...(shape ? { shape } : {}) });
   }
 
   /** Saved as a file (Save…, Export…). Under the entry's own name: the same entry. Under a new one: a new entry made
