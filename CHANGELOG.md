@@ -27,6 +27,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - All · None buttons and an "n of m" count on longer checkbox groups.
 - Integration's Genes offers periodic genes and other gene tags.
 - With a Jupyter kernel, the Open page has a This computer tab: a file from this computer is uploaded to the kernel, then size-checked.
+- Datasets › Info › Alignment has a Gene info row: per genome, the release the data was aligned to, the gene info and alias table attached, and how many IDs were renamed, ambiguous or unknown, with when it was attached and a link to Attach gene info.
+- About this dataset (viewer) names the attached gene info releases, e.g. "Gene info · Ensembl 116 · PlasmoDB 72".
+- A replay stopped by a hosted gene info table missing from Files says so ("Replay stopped at Attach gene info · Ensembl 116 isn't in Files") with Download, which fetches it and goes on with the replay.
+- Glossary hovers for Same, Renamed, Ambiguous, Unknown, Aligned to and alias table.
 
 ### Changed
 - Inverted lassos, boxes and multi-column selections stay reproducible as code, also after another Invert. History and Keep / Drop slots show what is left out as `not (…)`; a view link of such a selection needs this version or newer.
@@ -41,6 +45,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Links to Hugging Face, figshare, Zenodo and GitHub now follow redirects, in `?open` and in embed and viewer links. The final address must be https and not blocked, and it is never shown or recorded. Links to other hosts still refuse redirects.
 - Files dropped into a storage folder by hand show "Added to <folder> outside sclab". This stays across moves, copies and reloads.
 - Embeds on phones no longer show "Open on a computer" when no viewer is set.
+- History shows Attach gene info with an alias table as one line per genome (release, fingerprint, aligned release, columns, renamed, ambiguous and unknown IDs); the genomes of one run are grouped as "Attach gene info · GRCh38, 3D7". Earlier entries read as before.
+- The Columns panel names Attach gene info as the writer of the gene columns it added, gene_id_current and gene_id_status included.
+- Citations list each hosted gene info release a run read, its alias table's too, once per release.
+- A replay refused because a recorded gene alias table can't be read or has changed reads "Replay stopped at Attach gene info · <file> missing" (or "changed").
 
 ### Fixed
 - With a Jupyter kernel, Load of a dataset stored in this browser now works: its stored copy is uploaded to the kernel ("Uploading to the kernel · …") and opens there with its History. A picked file uploads the same way; when this page no longer has it, the row offers Locate file…. A folder from this computer, which a kernel can't open, says so and offers Use Python in this browser.

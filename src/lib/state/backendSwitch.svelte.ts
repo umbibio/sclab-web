@@ -37,6 +37,7 @@ import { s3conn } from './s3conn.svelte';
 import { serverFiles } from './serverFiles.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
+import { offerDownload, REPLAY_DL_TEXT, replayDownloadFor, replayGoOn, type ReplayDownload } from './replayDownload';
 import { toErrorInfo } from './runtime.svelte';
 import { ui } from './ui.svelte';
 import { workflows } from './workflows.svelte';
@@ -102,6 +103,9 @@ interface ReplayStop {
   landed: boolean;
   /** an entry recorded with an R backend while R is off (sclab dev76 UsesR): goes on from it once R is on */
   resumeR?: () => Promise<void>;
+  /** a hosted file not in Files (gene info, specs gene-aliases.md §6): Download, then the rest replays (`resumeDl`) */
+  dl?: ReplayDownload;
+  resumeDl?: () => Promise<void>;
 }
 
 interface Ctx {
@@ -683,8 +687,25 @@ class BackendSwitch {
         if (fc.problem) {
           const last = summary.history.at(-1);
           const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
-          const toast = FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status);
-          stop = { entry: e, label, prev, error: toast, toast, landed: false };
+          // a hosted file not in Files: Download fetches it, then the rest replays on the backend switched to
+          const dl = await replayDownloadFor(e, fc.problem);
+          const toast = dl ? REPLAY_DL_TEXT.notInFiles(label, dl.what) : FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status);
+          const rest = entries.slice(i);
+          const resumeDl = dl
+            ? () =>
+                replayGoOn(to, rest, {
+                  label: (x) => steps.historyLabel(x.step, x.slot, x.slot_label),
+                  map: async (x) => {
+                    for (const id of maskIds(x.params)) if (!ids[id] && masks[id]) ids[id] = (await to.call('selection.store', { indices: masks[id] })).id;
+                    return remapMasks(x, ids);
+                  },
+                  done: async (s) => {
+                    if (s) dataset.summary = s;
+                    await steps.load();
+                  },
+                })
+            : undefined;
+          stop = { entry: e, label, prev, error: toast, toast, landed: false, ...(dl && resumeDl ? { dl, resumeDl } : {}) };
           break;
         }
         try {
@@ -734,7 +755,8 @@ class BackendSwitch {
       this.landing = { kind: 'replayed', to, from, summary, stop };
       const toWhere = toK ? 'Jupyter kernel' : 'the browser';
       log.event(`Switched to ${toWhere} · ${c.name} reopened${stop ? ` · replay stopped at ${stop.label}` : ''}`);
-      if (stop && !stop.resumeR) toasts.push('warning', stop.toast ?? `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      if (stop?.dl && stop.resumeDl) offerDownload(stop.label, stop.dl, stop.resumeDl);
+      else if (stop && !stop.resumeR) toasts.push('warning', stop.toast ?? `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
       else if (!stop) toasts.push('success', `Switched to ${toWhere}`);
       this.finish('switch');
       if (stop?.resumeR) rMethods.replayStopped(stop.label, stop.resumeR);

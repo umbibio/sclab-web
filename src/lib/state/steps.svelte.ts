@@ -60,6 +60,7 @@ import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
 import { geneInfoGroupLabel, isGeneInfoPair } from './geneInfoRecords';
 import { genomeShort } from '../geneInfoGenomes';
 import { genomeStore } from './genomes.svelte';
+import { offerDownload, replayDownloadFor, replayGoOn } from './replayDownload';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 import { MAKE_LABEL, STEP_MAKE } from './columns';
@@ -2322,7 +2323,12 @@ class Steps {
             // the library files it names: this library's copies, or the replay stops here ("changed", "missing")
             const fc = await checkEntryFiles(runtime.backend, entries[i]);
             if (fc.problem) {
-              toasts.push('warning', FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status));
+              // a hosted file not in Files (gene info): Download fetches it, then the replay goes on from here
+              const dl = await replayDownloadFor(entries[i], fc.problem);
+              if (dl) {
+                const rest = entries.slice(i);
+                offerDownload(label, dl, () => this.replayOnAfterDownload(rest));
+              } else toasts.push('warning', FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status));
               lostFrom = i;
               break;
             }
@@ -2386,6 +2392,20 @@ class Steps {
     const summary = await replayRest(runtime.backend, todo, { label: (e) => this.historyLabel(e.step, e.slot, e.slot_label), line: (t) => log.event(t) });
     if (summary) dataset.summary = summary;
     await this.load();
+  }
+
+  /** A restore's replay stopped by a hosted file not in Files: once Download has it, the rest replays (up to a change
+   *  made outside the app); another missing file offers Download again. */
+  private async replayOnAfterDownload(rest: HistoryEntry[]) {
+    const upto = rest.findIndex((e) => e.step === OUTSIDE_STEP);
+    const todo = upto >= 0 ? rest.slice(0, upto) : rest;
+    await replayGoOn(runtime.backend, todo, {
+      label: (e) => this.historyLabel(e.step, e.slot, e.slot_label),
+      done: async (summary) => {
+        if (summary) dataset.summary = summary;
+        await this.load();
+      },
+    });
   }
 
   /** The source can't be read again: the data is not trustworthy until the user reopens it. */
