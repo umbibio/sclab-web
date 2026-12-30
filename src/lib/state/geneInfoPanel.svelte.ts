@@ -20,6 +20,7 @@ import { LOAD_KERNEL_TEXT } from './datasets.svelte';
 import { files } from './files.svelte';
 import { geneInfoUi } from './geneInfo.svelte';
 import { GENE_INFO_STEP, GI_TEXT as T } from './geneInfoStep';
+import { replayDownloaders, type ReplayMissing } from './replayDownload';
 import { latestByGenome, releaseLabel, runRelease, stemParts, type GeneInfoRun, type IdStatus, ID_CHANGED } from './geneInfoRecords';
 import { genomeStore } from './genomes.svelte';
 import { datasetOrg } from './organism.svelte';
@@ -662,6 +663,23 @@ class GeneInfoPanel {
     return null;
   }
 
+  /** A replay stopped by a hosted table missing from Files (replayDownload.ts): its release in the index, by the file
+   *  name's stem, with the same sha256 as recorded; null when not hosted (any more). */
+  async replayDownload(m: ReplayMissing): Promise<(() => Promise<void>) | null> {
+    const hit = /^(.+)\.(genes|aliases)\.tsv\.gz$/.exec(m.name);
+    if (!hit) return null;
+    if (this.index.st !== 'ok') await this.loadIndex();
+    const r = this.index.data?.genomes.flatMap((g) => g.releases).find((x) => x.stem === hit[1]);
+    const f = hit[2] === 'genes' ? r?.genes : r?.aliases;
+    if (!r || !f || (m.sha256 && f.sha256 && f.sha256 !== m.sha256)) return null;
+    const role = hit[2] === 'genes' ? 'gene_info' : 'aliases';
+    return async () => {
+      const g = genomeForCode(genomeStore.reg, r.genome);
+      const block = { key: g?.id ?? '', genome: g } as Block;
+      await this.download(block, r, role, { line: () => {}, signal: new AbortController().signal });
+    };
+  }
+
   private async download(b: Block, r: HostedRelease, role: 'gene_info' | 'aliases', job: { line: (t: string) => void; signal: AbortSignal }): Promise<LibraryFile> {
     const f = role === 'gene_info' ? r.genes : r.aliases!;
     const name = `${r.stem}.${role === 'gene_info' ? 'genes' : 'aliases'}.tsv.gz`;
@@ -774,3 +792,4 @@ steps.blockers[GENE_INFO_STEP] = () => geneInfoPanel.reason();
 steps.prepares[GENE_INFO_STEP] = (key, job) => geneInfoPanel.prepare(key, job);
 steps.plans[GENE_INFO_STEP] = (key) => geneInfoPanel.plan(key);
 steps.doneToasts[GENE_INFO_STEP] = (_key, landed) => geneInfoPanel.doneToast(landed);
+replayDownloaders[GENE_INFO_STEP] = (m) => geneInfoPanel.replayDownload(m);

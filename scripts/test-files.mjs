@@ -385,8 +385,8 @@ eq(saved.at(-1), 'pbmc_markers.csv', 'Download');
 const entry = (path) => ({ step: 'attach_metadata', params: { path, on: 'barcode' }, status: 'success' });
 const okE = await checkEntryFiles(mock, entry(`/srv/root/.sclab/files/${mk.sha256}/markers.csv`));
 eq([okE.problem, okE.entry.params.path], [null, `/files/${mk.sha256}/pbmc_markers.csv`], 'replay: a moved and renamed file resolves by fingerprint');
-eq((await checkEntryFiles(mock, entry(stale))).problem, { name: 'cells.csv', status: 'changed' }, 'replay: changed');
-eq((await checkEntryFiles(mock, entry(gone))).problem, { name: 'old_markers.csv', status: 'missing' }, 'replay: missing');
+eq((await checkEntryFiles(mock, entry(stale))).problem, { name: 'cells.csv', status: 'changed', sha256: '1'.repeat(64) }, 'replay: changed (with the recorded fingerprint)');
+eq((await checkEntryFiles(mock, entry(gone))).problem, { name: 'old_markers.csv', status: 'missing', sha256: '0'.repeat(64) }, 'replay: missing (with the recorded fingerprint)');
 eq(F.FILES_TEXT.replayStopped('scType', 'markers.csv', 'changed'), 'Replay stopped at scType · markers.csv changed', 'replay stop text');
 eq(rowParams('Attach Metadata', { path: mk.path, on: 'barcode' }), `pbmc_markers.csv · ${mk.sha256.slice(0, 8)}, on=barcode`, 'History params');
 

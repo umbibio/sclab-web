@@ -57,6 +57,10 @@ import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 import { QUEUE_TEXT, widthParam } from './queueModel';
 import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
+import { geneInfoGroupLabel, isGeneInfoPair } from './geneInfoRecords';
+import { genomeShort } from '../geneInfoGenomes';
+import { genomeStore } from './genomes.svelte';
+import { offerDownload, replayDownloadFor, replayGoOn } from './replayDownload';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 import { MAKE_LABEL, STEP_MAKE } from './columns';
@@ -867,20 +871,26 @@ class Steps {
     if (this.runs[key]?.st === 'failed') delete this.runs[key];
   }
 
-  /** History entry `i` is a later run of a job of several runs (UMAP 2D, then 3D; Doublet detection's methods): drawn as a
-   *  pair under the one before. */
+  /** History entry `i` is a later run of a job of several runs (UMAP 2D, then 3D; Doublet detection's methods; Attach
+   *  gene info's genomes): drawn as a pair under the one before. */
   paired(i: number): boolean {
     const h = dataset.summary?.history;
-    return !!this.pairs[i] && (isUmapPair(h?.[i - 1], h?.[i]) || isDetPair(h ?? [], i, (j) => !!this.pairs[j]));
+    const marked = (j: number) => !!this.pairs[j];
+    return !!this.pairs[i] && (isUmapPair(h?.[i - 1], h?.[i]) || isDetPair(h ?? [], i, marked) || isGeneInfoPair(h ?? [], i, marked));
   }
 
   /** The group label of History entry `i`: "Doublet detection · scrublet, doubletdetection" for the entries of a job of
-   *  several methods, '' for any other. */
+   *  several methods, "Attach gene info · GRCh38, 3D7" for a job of several genomes, '' for any other. */
   groupOf(i: number): string {
     const h = dataset.summary?.history ?? [];
-    const g = detGroup(h, i, (j) => !!this.pairs[j]);
-    return g.length ? DET_TEXT.group(this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), g) : '';
+    const marked = (j: number) => !!this.pairs[j];
+    const g = detGroup(h, i, marked);
+    if (g.length) return DET_TEXT.group(this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), g);
+    return h[i] ? geneInfoGroupLabel(h, i, marked, this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), this.genomeShort) : '';
   }
+
+  /** A recorded genome's short label ("GRCh38"; History's gene info group label) */
+  private genomeShort = (code: string) => genomeShort(genomeStore.reg, code);
 
   // ---------------------------------------------------------------- Doublet detection: Methods (doubletMulti.ts)
 
@@ -2345,7 +2355,12 @@ class Steps {
             // the library files it names: this library's copies, or the replay stops here ("changed", "missing")
             const fc = await checkEntryFiles(runtime.backend, entries[i]);
             if (fc.problem) {
-              toasts.push('warning', FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status));
+              // a hosted file not in Files (gene info): Download fetches it, then the replay goes on from here
+              const dl = await replayDownloadFor(entries[i], fc.problem);
+              if (dl) {
+                const rest = entries.slice(i);
+                offerDownload(label, dl, () => this.replayOnAfterDownload(rest));
+              } else toasts.push('warning', FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status));
               lostFrom = i;
               break;
             }
@@ -2409,6 +2424,20 @@ class Steps {
     const summary = await replayRest(runtime.backend, todo, { label: (e) => this.historyLabel(e.step, e.slot, e.slot_label), line: (t) => log.event(t) });
     if (summary) dataset.summary = summary;
     await this.load();
+  }
+
+  /** A restore's replay stopped by a hosted file not in Files: once Download has it, the rest replays (up to a change
+   *  made outside the app); another missing file offers Download again. */
+  private async replayOnAfterDownload(rest: HistoryEntry[]) {
+    const upto = rest.findIndex((e) => e.step === OUTSIDE_STEP);
+    const todo = upto >= 0 ? rest.slice(0, upto) : rest;
+    await replayGoOn(runtime.backend, todo, {
+      label: (e) => this.historyLabel(e.step, e.slot, e.slot_label),
+      done: async (summary) => {
+        if (summary) dataset.summary = summary;
+        await this.load();
+      },
+    });
   }
 
   /** The source can't be read again: the data is not trustworthy until the user reopens it. */

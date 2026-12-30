@@ -501,7 +501,7 @@ export function historyFiles(p: Record<string, unknown> | null | undefined, name
 
 /** A replay's check of an entry's files on backend `b`: the entry with each library path as `b`'s copy (by fingerprint),
  *  or the first file that is "changed" or "missing" there. */
-export async function checkEntryFiles(b: Backend, e: HistoryEntry): Promise<{ entry: HistoryEntry; problem: { name: string; status: 'changed' | 'missing' } | null }> {
+export async function checkEntryFiles(b: Backend, e: HistoryEntry): Promise<{ entry: HistoryEntry; problem: { name: string; status: 'changed' | 'missing'; sha256?: string } | null }> {
   // the files plugins offer that it used (sclab dev76 `<prefix>_resource`): fetched on `b` first (the browser can't
   // fetch them from Python), the replay reads `b`'s copy (rpc resource_local)
   for (const name of resourcesIn(e.params)) {
@@ -519,9 +519,9 @@ export async function checkEntryFiles(b: Backend, e: HistoryEntry): Promise<{ en
     try {
       got = await b.call('files.resolve', { name: r.name, sha256: r.sha256 });
     } catch {
-      return { entry: e, problem: { name: r.name, status: 'missing' } };
+      return { entry: e, problem: { name: r.name, status: 'missing', sha256: r.sha256 } };
     }
-    if (got.status !== 'ok' || !got.path) return { entry: e, problem: { name: got.file?.name ?? r.name, status: got.status === 'changed' ? 'changed' : 'missing' } };
+    if (got.status !== 'ok' || !got.path) return { entry: e, problem: { name: got.file?.name ?? r.name, status: got.status === 'changed' ? 'changed' : 'missing', sha256: r.sha256 } };
     paths.set(r.sha256, got.path);
   }
   return { entry: { ...e, params: mapRefs(e.params, (r) => paths.get(r.sha256)) as HistoryEntry['params'] }, problem: null };

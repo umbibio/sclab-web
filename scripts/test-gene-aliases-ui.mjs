@@ -271,6 +271,15 @@ try {
     has(h2, 'ToxoDB 68 · latest · in Files</option>', 'the option: in Files');
     eq(gp.estimateText, T.under5, 'in Files: "Under 5 s"');
     eq(valueText(GENE_INFO_STEP, { type: 'File', name: 'path' }, gf.path, {}), 'Hosted · latest', 'Workflows editor: "Hosted · latest"');
+    // a replay missing the hosted table: Download fetches it again (replayDownload.ts' downloader)
+    const dl = await gp.replayDownload({ entry: e, name: gf.name, sha256: gf.sha256, what: 'ToxoDB 68' });
+    ok(typeof dl === 'function', 'replay: the hosted table can be downloaded again');
+    eq(await gp.replayDownload({ entry: e, name: gf.name, sha256: '0'.repeat(64), what: 'ToxoDB 68' }), null, 'replay: another sha256 than the index\'s: not offered');
+    eq(await gp.replayDownload({ entry: e, name: 'mine.tsv', sha256: null, what: '' }), null, 'replay: a file of the user\'s: not offered');
+    await files.call('files.remove', { sha256: gf.sha256, force: true });
+    await files.load();
+    await dl();
+    ok(files.list.some((f) => f.sha256 === gf.sha256 && f.name === gf.name), 'replay: Download puts it back in Files');
     section('one genome, hosted: block, select, downloads, toast, status columns, Gene IDs');
   }
 

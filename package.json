@@ -71,6 +71,7 @@
     "test:gene-table": "node scripts/test-gene-table-ui.mjs",
     "test:gene-info": "node scripts/test-gene-info-ui.mjs",
     "test:gene-aliases": "node scripts/test-gene-aliases-ui.mjs",
+    "test:gene-info-records": "node scripts/test-gene-info-records.mjs",
     "test:gene-find": "node scripts/test-gene-find.mjs",
     "test:gene-catalog": "node scripts/test-gene-catalog.mjs && node scripts/test-gene-offer-ui.mjs",
     "test:umap-dims": "node scripts/test-umap-dims.mjs",

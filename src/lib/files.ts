@@ -435,13 +435,25 @@ export function fileRefusal(message: string | null | undefined): string | null {
   return m ? FILES_TEXT.fileRefused(m[1], m[2]) : null;
 }
 
+/** sclab dev113's refusal of an Attach gene info entry whose alias table (its provenance record) can't be read or
+ *  changed ("The gene alias table '/files/…/PlasmoDB-72_Pfalciparum3D7_GeneAliases.txt' (1204 rows) cannot be read:
+ *  …", "… changed: sha …, recorded …") in the replay family's words (specs gene-aliases.md §6): "<file> missing",
+ *  "<file> changed"; null for any other error. */
+export function aliasRefusal(message: string | null | undefined): string | null {
+  const m = /The gene alias table (['"])(.+?)\1 \(\d+ rows\) (cannot be read|changed)/.exec(message ?? '');
+  if (!m) return null;
+  const src = m[2];
+  const name = src.slice(Math.max(src.lastIndexOf('/'), src.lastIndexOf('\\')) + 1) || src;
+  return `${name} ${m[3] === 'changed' ? 'changed' : 'missing'}`;
+}
+
 const REPLAY_REFUSED = 'Cannot replay the loaded history here, nothing was applied:';
 
 /** sclab's refusal to replay an entry, before anything was applied ("Cannot replay the loaded history here, nothing was
  *  applied:\nstep 1 (Gene set scores): The gene table of 'builtin:GRCh38' (62700 rows, sha256:…) was recorded without
  *  its source: …"): the reason as sclab gives it (a file's: fileRefusal's words); null for any other error. */
 export function replayRefusal(message: string | null | undefined): string | null {
-  const file = fileRefusal(message);
+  const file = fileRefusal(message) ?? aliasRefusal(message);
   if (file) return file;
   const text = message ?? '';
   const at = text.indexOf(REPLAY_REFUSED);
