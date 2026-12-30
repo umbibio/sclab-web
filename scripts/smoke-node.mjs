@@ -37,6 +37,12 @@ const mb = () => `${(py._module.HEAPU8.buffer.byteLength / 2 ** 20).toFixed(0)} 
 await call('packages.offer', { optional: manifest.optional ?? {} });
 console.log('env.info', await call('env.info'));
 console.log('debug.sleep', await call('debug.sleep', { seconds: 0.2 }));
+// no dataset open yet: the app reads which workflows this Python has before it sends one (a choice it lacks: Standard)
+{
+  const wl = await call('workflow.list');
+  if (wl.active !== null || !wl.builtin.some((w) => w.key === 'standard')) throw new Error(`workflow.list without a dataset: ${JSON.stringify({ active: wl.active, keys: wl.builtin.map((w) => w.key) })}`);
+  console.log('workflow.list without a dataset:', wl.builtin.map((w) => w.key).join(', '));
+}
 
 const data = process.argv[2];
 if (data) {

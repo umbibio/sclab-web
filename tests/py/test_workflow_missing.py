@@ -122,3 +122,13 @@ def test_activate_on_a_kernel(h5ad):
     finally:
         call("dataset.unload", ids=list(rpc.S.datasets))
         rpc.S.environment = env
+
+
+def test_list_without_a_dataset():
+    """No dataset open: the built-ins (sclab's and the plugins'), none active, nothing missing. The app reads them
+    before it sends a workflow, so a choice this backend lacks goes as Standard."""
+    wl = call("workflow.list")
+    keys = [w["key"] for w in wl["builtin"]]
+    assert "standard" in keys and FAKE not in keys
+    assert (wl["active"], wl["missing"]) == (None, None)
+    assert all(w["toml"] and w["name"] for w in wl["builtin"])

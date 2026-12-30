@@ -1262,9 +1262,10 @@ export class MockBackend implements Backend {
   }
 
   /** The key the host sent last that names no workflow here (rpc `_host_workflow`: Standard instead); workflow.list's
-   *  `missing`. A test sets `mock.wfGone` to a built-in's key to see one of the mock's own go missing. */
+   *  `missing`. A test sets `mock.wfGone` to a built-in's key to see one of the mock's own go missing; in the browser,
+   *  `?backend=mock&wfgone=droplet_qc` (a plugin's workflow chosen before, its plugin not in this backend). */
   private wfMissing: string | null = null;
-  wfGone: string | null = null;
+  wfGone: string | null = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('wfgone') : null;
 
   /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). A key
    *  of no workflow here (a plugin's, picked where it is installed): Standard, the key noted as missing. */

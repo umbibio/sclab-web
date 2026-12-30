@@ -3,8 +3,9 @@
 // components use. No DOM, no Python. Checks: a merge's parents are the app's own record (dataset ids and names, not
 // the label values), Remove of a merge's parent says so, loading a not-loaded dataset (a click: the size check
 // passes) is the "Loading dataset" job (chip "Loading pbmc-12k") with Cancel and Stop back to the dataset left, Export… of a dataset in browser storage is the .h5ad export job on its copy (snapshot.export), Stop is off for a
-// merged dataset only without a restore point. A workflow chosen that isn't installed here (a plugin's) opens the
-// dataset with Standard and says so once, on a switch and on a removed dataset's file opened again.
+// merged dataset only without a restore point. A workflow chosen that a backend lacks (a plugin's): Standard is sent
+// there and said once per backend switch, the choice kept (stored with its name and plugin) and sent again where the
+// plugin is back.
 //
 //   node scripts/test-datasets-state.mjs
 import { mkdtempSync } from 'node:fs';
@@ -164,38 +165,65 @@ await until(() => !!steps.job.export, 'export job on the second merge');
 eq(steps.stopBlock, 'No source · export to keep it', 'Stop off: no source, no restore point');
 await exp2;
 
-// ---------- a workflow not installed here: Standard instead, said once; a removed dataset's open doesn't bring it back ----------
-// a plugin's workflow picked where the plugin is installed (a kernel), then the plugin missing (the browser's Python)
+// ---------- a workflow this backend lacks: Standard sent, said once per backend switch; the choice kept, used again where it is ----------
+// a plugin's workflow picked where the plugin is installed (a kernel), then a backend without it (the browser's Python).
+// A backend switch, as the mock plays it: `wfGone` (its list lacks the key) and runtime.gen (the list is read again).
 const REF = 'sclab-web.workflows.ref';
-const MISSING = 'Workflow droplet_qc not installed here · opened with Standard';
+const MISSING = 'Droplet QC needs scbamqc · using Standard';
 let nSaid = 0;
 const push = toasts.push.bind(toasts);
-toasts.push = (kind, text, ...rest) => (kind === 'warning' && text === MISSING && nSaid++, push(kind, text, ...rest));
+toasts.push = (kind, text, ...rest) => (kind === 'warning' && /needs|isn't installed here/.test(text) && (eq(text, MISSING, 'the toast names the workflow and its plugin'), nSaid++), push(kind, text, ...rest));
 const said = () => nSaid;
 const mock = runtime.backend;
-const pickPlugin = async () => {
-  mock.wfGone = null;
-  await steps.load();
-  await workflows.pick(workflows.builtin.find((w) => w.key === 'droplet_qc'));
-  eq([workflows.ref, store.get(REF)], ['droplet_qc', 'droplet_qc'], "the plugin's workflow chosen, and remembered");
-  mock.wfGone = 'droplet_qc';
+// what each open, restore or activation sent as the workflow
+const sent = [];
+const call0 = mock.call.bind(mock);
+mock.call = (m, p, o) => {
+  if (p && typeof p === 'object' && 'workflow' in p && /^(dataset\.(open|view|activate|load)|snapshot\.restore)$/.test(m)) sent.push(p.workflow);
+  return call0(m, p, o);
 };
-await pickPlugin();
+const sentSince = (k) => [...new Set(sent.slice(k))];
+const switchBackend = (gone) => {
+  mock.wfGone = gone;
+  runtime.gen++;
+};
+const stored = () => JSON.parse(store.get(REF));
+await steps.load();
+await workflows.pick(workflows.builtin.find((w) => w.key === 'droplet_qc'));
+eq([workflows.ref, workflows.choice.ref], ['droplet_qc', 'droplet_qc'], "the plugin's workflow chosen");
+eq([stored().key, stored().name, stored().plugin], ['droplet_qc', 'Droplet QC', 'scbamqc'], 'stored with its name and plugin');
+
+switchBackend('droplet_qc');
+let k = sent.length;
 await datasets.switchTo(b.id, false);
 eq([datasets.current?.name, said()], ['bladder', 1], 'a switch opens it: no failure, the toast says Standard');
-eq([workflows.ref, store.get(REF), workflows.active?.key], ['standard', 'standard', 'standard'], 'the choice follows: Standard, stored');
+eq(sentSince(k), ['standard'], 'Standard sent to the backend lacking it, never the plugin\'s key');
+eq([workflows.choice.ref, stored().key, workflows.ref, workflows.active?.key], ['droplet_qc', 'droplet_qc', 'standard', 'standard'], 'the choice kept (stored); Standard in use');
+k = sent.length;
 await datasets.switchTo(a.id, false);
-eq([datasets.current?.name, said()], ['pbmc-12k', 1], 'the next switch: nothing missing, nothing said');
+eq([datasets.current?.name, said()], ['pbmc-12k', 1], 'the next switch: said once only');
+eq(sentSince(k), ['standard'], 'Standard sent again');
 
-// the dataset removed, its file opened again
-await pickPlugin();
+// back on a backend that has it: the plugin's workflow again, nothing said
+switchBackend(null);
+k = sent.length;
+await datasets.switchTo(b.id, false);
+eq(sentSince(k), ['droplet_qc'], 'the plugin is back: its workflow sent');
+eq([datasets.current?.name, workflows.active?.key, workflows.ref, said()], ['bladder', 'droplet_qc', 'droplet_qc', 1], 'in use again');
+
+// lacking again after another switch: said again (once); the dataset removed, its file opened again: Standard, not said
+switchBackend('droplet_qc');
+await datasets.switchTo(a.id, false);
+eq([said(), workflows.active?.key], [2, 'standard'], 'another switch: said once more');
 await datasets.doRemove([b.id]);
 eq(datasets.list.some((d) => d.name === 'bladder'), false, 'bladder removed');
+k = sent.length;
 await open('http://example.test/bladder.h5ad');
-eq([datasets.current?.name, dataset.pending, said()], ['bladder', null, 2], 'its file opens again: Standard, said');
-await open('http://example.test/bladder.h5ad');
-eq([workflows.ref, said()], ['standard', 2], 'opened once more: the missing workflow is not asked for again');
-mock.wfGone = null;
+eq([datasets.current?.name, dataset.pending, said()], ['bladder', null, 2], 'its file opens again: Standard, not said again');
+eq(sentSince(k), ['standard'], 'Standard sent for the file');
+eq(workflows.choice.ref, 'droplet_qc', 'the choice still kept');
+switchBackend(null);
+mock.call = call0;
 
 console.log(`ok · ${n} checks on the dataset switcher state (mock backend)`);
 process.exit(0);

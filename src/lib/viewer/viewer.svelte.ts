@@ -161,8 +161,8 @@ class Viewer {
       await dataset.prepare(c ? pySource(c, this.meta) : { kind: 'url', url, name: datasetFileName(d) });
       const p = dataset.pending;
       if (!p) throw new Error('nothing staged');
-      if (p.info.format === 'zarr') await dataset.openView(workflows.ref);
-      else await dataset.openPending(null, workflows.ref, undefined, { source: c ? c.shown : (d.code_url ?? url), max_barcodes: null });
+      if (p.info.format === 'zarr') await dataset.openView(await workflows.refFor());
+      else await dataset.openPending(null, await workflows.refFor(), undefined, { source: c ? c.shown : (d.code_url ?? url), max_barcodes: null });
       code.reset();
       results.reset();
       tables.reset();
@@ -270,7 +270,7 @@ class Viewer {
     try {
       await runtime.boot(); // at once: nothing to start
       await dataset.prepare(pySource(c, this.meta));
-      await dataset.openView(workflows.ref);
+      await dataset.openView(await workflows.refFor());
       code.reset();
       results.reset();
       tables.reset();

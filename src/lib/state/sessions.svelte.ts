@@ -1054,15 +1054,18 @@ class Sessions {
     if (datasets.rowError) datasets.rowError = null;
   }
 
-  /** The workflow a session used, chosen before its data opens (a built-in or a custom one of this browser). */
+  /** The workflow a session used, chosen before its data opens (a built-in or a custom one of this browser; one this
+   *  backend doesn't list, a plugin's: the choice stays as it is). */
   private async useWorkflow(name: string | undefined) {
-    if (!name || workflows.active?.name === name) return;
+    if (!name) return;
+    await workflows.ensureListed(); // no dataset opened on this backend yet: its list
     const w = [...workflows.builtin, ...workflows.custom].find((x) => x.name === name);
     if (!w) return;
     if (!dataset.summary) {
-      workflows.active = w; // the choice: dataset.open reads workflows.ref
+      workflows.choose(w); // the choice: dataset.open sends it (workflows.refFor)
       return;
     }
+    if (workflows.active?.name === name) return;
     await workflows.pick(w);
   }
 

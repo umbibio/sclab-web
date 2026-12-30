@@ -2160,9 +2160,10 @@ export interface Methods {
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
-  /** Built-in workflows, the custom ones the app sent this Python session, the active one. `missing`: the key the app
-   *  sent for the open dataset that names no workflow here (a plugin's, not installed), the active one (Standard)
-   *  standing in for it; null or absent otherwise. */
+  /** Built-in workflows, the custom ones the app sent this Python session, the active one (null with no dataset open:
+   *  the list works without one, so the app knows which workflows a backend has before it sends one). `missing`: the
+   *  key the app sent for the open dataset that names no workflow here (a plugin's, not installed), the active one
+   *  (Standard) standing in for it; null or absent otherwise. */
   'workflow.list': { params: Record<string, never>; result: { active: WorkflowInfo | null; builtin: WorkflowInfo[]; custom: WorkflowInfo[]; missing?: string | null } };
   /** Switch workflow: a built-in by `key`, or a workflow file's `toml` text (import). Values the user changed stay,
    *  untouched ones take the new defaults. ValueError (nothing changes) for a file that isn't a valid workflow. */

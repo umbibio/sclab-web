@@ -1,8 +1,10 @@
 <!-- Workflows page (WorkflowEditor.dc.html, HANDOFF "Workflow editor"): the workflow list (built-ins read-only with a
-     lock, "Default" on Standard, a dot for unsaved changes; the Custom group always shown, even empty, with a quiet "+ New"
+     lock, "In use" on the workflow in use (HANDOFF "Workflows page: use a workflow without data"; was "Default" on
+     Standard), a dot for unsaved changes; the Custom group always shown, even empty, with a quiet "+ New"
      right of its header (user, 2026-12-17; was a primary "New workflow" right of the title); Import… below; none at all: "No workflows yet" with the same button
      centred), and the open workflow: name and
-     description, Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
+     description, "Use this workflow" first (off with its reason as the tooltip; the one in use: a muted "In use" with
+     a check), Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
      count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). The slot strip reorders from the
      keyboard (a chip focused: Space, ← →, Space). Python runs one call at a time, so the page is locked while a step
      runs. -->
@@ -10,7 +12,7 @@
   import { fmtCount } from '../../nb';
   import { untrack } from 'svelte';
   import { editor } from '../../state/editor.svelte';
-  import { NEW_WF_TEXT, tomlFileName, WF_TEXT } from '../../state/workflows.svelte';
+  import { NEW_WF_TEXT, tomlFileName, WF_TEXT, WF_USE_TEXT } from '../../state/workflows.svelte';
   import { keysText } from '../../util/shortcuts';
 
   /** the slot strip's hint: the keys as the shortcuts list draws them */
@@ -45,6 +47,7 @@
   const nameErr = $derived(editor.issues.find((q) => q.slot === null && q.field === 'name' && q.level === 'error')?.message ?? '');
   const stripNotes = $derived(editor.issues.filter((q) => q.slot === null && q.field !== 'name'));
   const sel = $derived(d ? Math.max(0, Math.min(editor.sel, d.steps.length - 1)) : 0);
+  const useTip = $derived(editor.useTip);
   const saveTip = $derived(editor.locked ? editor.lockText : nErr ? errText : !editor.dirty ? 'No changes' : '');
   const toml = $derived(editor.current?.toml ?? '');
 
@@ -141,10 +144,10 @@
                 {#if w.builtin}<span class="lock" role="img" aria-label="Built-in"><Icon name="lock" size={14} /></span>{/if}
                 {#if w.name.trim()}<span class="wname">{w.name}</span>{:else}<span class="wname untitled">Untitled</span>{/if}
                 {#if w.dirty}<span class="dot" role="img" aria-label="Unsaved changes"></span>{/if}
-                {#if w.isDefault}<span class="tag">Default</span>{/if}
+                {#if w.inUse}<span class="tag">{WF_USE_TEXT.inUse}</span>{/if}
                 {#if w.info.plugin}<span class="wplug">{w.info.plugin}</span>{/if}
               </span>
-              <span class="wmeta sc-num">{plural(w.nSteps, 'step')}{w.inUse ? ' · in use' : ''}</span>
+              <span class="wmeta sc-num">{plural(w.nSteps, 'step')}</span>
             </button>
           {/each}
         </div>
@@ -204,6 +207,11 @@
           {/key}
         </div>
         <div class="acts">
+          {#if editor.row?.inUse}
+            <span class="inuse" role="status"><Icon name="check" size={16} />{WF_USE_TEXT.inUse}</span>
+          {:else}
+            <button type="button" class="btn" data-sc="btn-secondary" disabled={!!useTip} title={useTip || undefined} onclick={() => editor.use()}>{WF_USE_TEXT.use}</button>
+          {/if}
           {#if editable}
             {#if editor.dirty}
               <button type="button" class="btn" data-sc="btn-ghost" disabled={editor.locked} onclick={() => editor.discard()}>Discard changes</button>
@@ -430,6 +438,9 @@
     font-weight: var(--sc-fw-medium);
     line-height: 18px;
   }
+  .tag ~ .wplug {
+    margin-left: 0;
+  }
   .wmeta {
     display: block;
     font-size: var(--sc-fs-sm);
@@ -533,6 +544,14 @@
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
+  }
+  .inuse {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    color: var(--sc-muted);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
   }
   .del:not(:disabled) {
     color: var(--sc-danger-ink);

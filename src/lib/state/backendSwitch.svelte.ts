@@ -506,7 +506,8 @@ class BackendSwitch {
         const k = to as KernelBackend;
         if (dataset.lazy) {
           this.line(t, 'Loading into memory');
-          const s = await this.call(run, from, () => from.call('dataset.load', { workflow: workflows.ref }));
+          const wf = await workflows.refFor(from);
+          const s = await this.call(run, from, () => from.call('dataset.load', { workflow: wf }));
           dataset.loaded(s);
         }
         this.line(t, `Saving ${c.name}`);
@@ -522,8 +523,10 @@ class BackendSwitch {
         });
         await this.carry(run, t, from, to, summary.history);
         this.line(t, 'Opening in the kernel');
+        // the workflow chosen, or Standard where the kernel lacks it (the choice is kept)
+        const wf = await workflows.refFor(to);
         res = await this.call(run, to, () =>
-          to.call('dataset.open', { staged: { path, name: summary.name, bytes: blob.size }, max_barcodes: null, workflow: workflows.ref, origin: { source: origin.source, max_barcodes: origin.max_barcodes, source_format: origin.source_format ?? null } }),
+          to.call('dataset.open', { staged: { path, name: summary.name, bytes: blob.size }, max_barcodes: null, workflow: wf, origin: { source: origin.source, max_barcodes: origin.max_barcodes, source_format: origin.source_format ?? null } }),
         );
         opened = true;
       } else {
@@ -568,8 +571,9 @@ class BackendSwitch {
         this.line(t, 'Opening in the browser');
         const file = new File([blob], `${summary.name.replace(/\.h5ad$/i, '')}.h5ad`, { type: 'application/x-hdf5' });
         const staged = await this.call(run, to, () => to.call('dataset.stage', { source: { kind: 'file', file } }));
+        const wf = await workflows.refFor(to); // Standard where the browser lacks the choice (a kernel plugin's)
         res = await this.call(run, to, () =>
-          to.call('dataset.open', { staged: { path: staged.path, name: summary.name, bytes: staged.bytes }, max_barcodes: null, workflow: workflows.ref, origin: sv.origin }),
+          to.call('dataset.open', { staged: { path: staged.path, name: summary.name, bytes: staged.bytes }, max_barcodes: null, workflow: wf, origin: sv.origin }),
         );
         opened = true;
       }
@@ -662,10 +666,11 @@ class BackendSwitch {
       if (!staged) staged = await this.call(run, to, () => to.call('dataset.stage', { source: plainSource(src) }));
       const st = staged;
       const lazy = !!dataset.lazy;
+      const wf = await workflows.refFor(to);
       let summary = await this.call(run, to, () =>
         lazy
-          ? to.call('dataset.view', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, workflow: workflows.ref })
-          : to.call('dataset.open', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, max_barcodes: dataset.maxBarcodes, workflow: workflows.ref }),
+          ? to.call('dataset.view', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, workflow: wf })
+          : to.call('dataset.open', { staged: { path: st.path, name: st.name, bytes: st.bytes, ...(st.format ? { format: st.format } : {}) }, max_barcodes: dataset.maxBarcodes, workflow: wf }),
       );
       opened = true;
       const ids: Record<string, string> = {};

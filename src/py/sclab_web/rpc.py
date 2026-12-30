@@ -1794,8 +1794,16 @@ def _wf_info(wf, key: str | None = None, plugin: str | None = None) -> dict:
 
 def _listed() -> list[dict]:
     """The workflows a picker lists (sclab dev75 ``Session.workflows()``: sclab's, then those plugins registered), each
-    ``Workflow.to_dict()`` plus ``key`` and ``plugin`` (None for sclab's own)."""
-    return _session().workflows()
+    ``Workflow.to_dict()`` plus ``key`` and ``plugin`` (None for sclab's own). No dataset open: the same list from
+    ``sclab.workflows.builtin()``, the plugins imported first (the app asks before an open which keys are here)."""
+    if S.session is not None:
+        return S.session.workflows()
+    from sclab.workflows import builtin
+
+    from . import plugins
+
+    plugins.load()  # plugins register their workflows on import (once per process)
+    return [{"key": key, "plugin": wf.plugin, **wf.to_dict()} for key, wf in builtin().items()]
 
 
 def _listed_info(d: dict) -> dict:
@@ -1806,7 +1814,9 @@ def _listed_info(d: dict) -> dict:
 
 
 def _active_info() -> dict | None:
-    wf = _session().workflow
+    if S.session is None:
+        return None
+    wf = S.session.workflow
     if wf is None:
         return None
     key = _builtin_key(wf)
@@ -1817,14 +1827,15 @@ def _active_info() -> dict | None:
 @method("workflow.list")
 def workflow_list():
     """The built-in workflows (sclab's, then those plugins registered: ``plugin`` names the plugin), the custom ones
-    the app sent this session, and the active one (None: none). Workflows live in the app, never in the dataset.
-    ``missing``: the key the host sent for this dataset that names no workflow here (a plugin not installed), the
-    active one standing in for it (_host_workflow); None otherwise."""
+    the app sent this session, and the active one (None: none, or no dataset open). Workflows live in the app, never in
+    the dataset. ``missing``: the key the host sent for this dataset that names no workflow here (a plugin not
+    installed), the active one standing in for it (_host_workflow); None otherwise. Works with no dataset open: the
+    app reads which workflows this backend has before it sends one (a choice it lacks goes as Standard)."""
     return {
         "active": _active_info(),
         "builtin": [_listed_info(d) for d in _listed()],
         "custom": [_wf_info(_parse_workflow(t)) for t in S.custom.values()],
-        "missing": getattr(_session(), "_web_wf_missing", None),
+        "missing": getattr(S.session, "_web_wf_missing", None),
     }
 
 

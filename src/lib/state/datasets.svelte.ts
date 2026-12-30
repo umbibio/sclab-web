@@ -1463,7 +1463,7 @@ class Datasets {
   private async enter(r: DsRecord, from: 'copy' | 'source' | 'live', onLoad?: OnLoad): Promise<void> {
     let summary: DatasetSummary;
     if (from === 'live') {
-      summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
+      summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: await workflows.refFor() });
     } else if (from === 'copy') {
       // a copy in the folder: its folder allowed first (in the click that loads it), else nothing is read
       if (this.copyPlace(r) === 'folder' && !(await storagePlace.ensure('folder')))
@@ -1475,7 +1475,7 @@ class Datasets {
         summary = await runtime.backend.call('dataset.open', {
           staged: { ...staged, name: r.name },
           max_barcodes: null,
-          workflow: workflows.ref,
+          workflow: await workflows.refFor(),
           origin: { source: this.codeSource(r), max_barcodes: r.maxBarcodes, source_format: this.codeFormat(r) },
         });
       } else {
@@ -1487,7 +1487,7 @@ class Datasets {
             id: copyId(r),
             dir: COPY_DIR,
             place: this.copyPlace(r),
-            workflow: workflows.ref,
+            workflow: await workflows.refFor(),
             name: r.name,
             source: this.codeSource(r),
             source_format: this.codeFormat(r),
@@ -1536,8 +1536,8 @@ class Datasets {
     const staged = await runtime.backend.call('dataset.stage', { source: plainSource(r.source) }, { onEvent: uploading(r.name, onLoad) });
     const quiet = { ...(activate ? {} : { activate: false }), ...choiceParams(r.expression ?? {}) };
     return r.lazy
-      ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref, ...quiet })
-      : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref, ...quiet });
+      ? await runtime.backend.call('dataset.view', { staged, workflow: await workflows.refFor(), ...quiet })
+      : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: await workflows.refFor(), ...quiet });
   }
 
   /** The workspace on the current dataset: steps, results, tables, views; its plot as it was left. */
@@ -1804,9 +1804,9 @@ class Datasets {
     if (save) t = beginLoad(); // the dataset left is safe: opening can be canceled or stopped now
     try {
       line(loading());
-      if (o.view) await dataset.openView(workflows.ref);
+      if (o.view) await dataset.openView(await workflows.refFor());
       else
-        await dataset.openPending(o.maxBarcodes, workflows.ref, (dl) =>
+        await dataset.openPending(o.maxBarcodes, await workflows.refFor(), (dl) =>
           line(dl ? (kernel ? `Downloading to the kernel · ${dl.total ? sizePair(dl.done, dl.total) : fmtSize(dl.done)}` : loading()) : reading()),
         );
       if (!steps.datasetJobIs(t)) return;
@@ -2304,7 +2304,7 @@ class Datasets {
     };
     try {
       if (this.noStore) {
-        const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
+        const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: await workflows.refFor() });
         Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
       } else if (cur) {
         const place = storagePlace.active;
@@ -2586,7 +2586,7 @@ class Datasets {
       // each input's merge_input entry names its entry in the records (its record up to date: captured above)
       await records.idle();
       const lineage_ids = records.mergeIds(recs.map((d) => ({ rec: d, value: (m.vals[d.id] ?? d.name).trim() })));
-      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: workflows.ref, lineage_ids });
+      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: await workflows.refFor(), lineage_ids });
       this.read.clear();
       if (cur) {
         this.currentId = null;

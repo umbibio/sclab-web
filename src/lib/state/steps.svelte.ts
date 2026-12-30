@@ -2097,7 +2097,7 @@ class Steps {
       this.job.lastLine = bytesPair(e.done ?? 0, e.total);
     };
     try {
-      const summary = await runtime.backend.call('dataset.load', { workflow: workflows.ref }, { onEvent });
+      const summary = await runtime.backend.call('dataset.load', { workflow: await workflows.refFor() }, { onEvent });
       if (!mine()) return; // stopped, or the dataset was closed
       dataset.loaded(summary);
       this.endJob();
@@ -2151,7 +2151,7 @@ class Steps {
         this.sourceLost(ctx, restart);
         return;
       }
-      await dataset.reopenView(staged, workflows.ref);
+      await dataset.reopenView(staged, await workflows.refFor());
       this.stale = false;
       await this.load();
       this.endJob();
@@ -2275,7 +2275,7 @@ class Steps {
         r.stage = 'snapshot';
         try {
           // the app's workflow, never the one stored in the restore point
-          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId!, workflow: workflows.ref, ...(this.snapOwn ?? {}) });
+          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId!, workflow: await workflows.refFor(), ...(this.snapOwn ?? {}) });
           from = this.replayFrom(ctx, true);
         } catch (e) {
           if (toErrorInfo(e).type === 'Stopped') throw e;
@@ -2292,7 +2292,7 @@ class Steps {
           this.sourceLost(ctx, o.stop);
           return;
         }
-        summary = await dataset.reopen(staged, workflows.ref);
+        summary = await dataset.reopen(staged, await workflows.refFor());
       }
       // replay forward to just before the step (from the restore point, or from the source)
       const entries = ctx.before.slice(from).filter(replayable);
