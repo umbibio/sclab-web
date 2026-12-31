@@ -63,9 +63,6 @@ export const URL_ARGS_TEXT = {
   ignored: (params: string[]) => `Ignored from the link: ${params.join(', ')}`,
 };
 
-/** The dialog's title line: a title longer than this is cut, the whole text in its tooltip (designer's spec). */
-export const TITLE_SHOWN = 80;
-
 // ---------------------------------------------------------------- hosts
 
 /** A hostname without IPv6 brackets, lower case. */

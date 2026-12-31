@@ -139,6 +139,12 @@ const html = (C, props) =>
       .replace(/ svelte-[a-z0-9]+/g, ''),
   );
 const NB = '\u00a0';
+/** "Open this dataset?"'s name lines (LinkName.svelte): the link's title (null: none), the file name, its host. */
+const nameLines = (h) => ({
+  title: h.match(/data-link-title="" title="[^"]*">(.*?)<\/span>/)?.[1] ?? null,
+  name: h.match(/<span class="start">([^<]*)<\/span><span class="end">([^<]*)<\/span>/)?.slice(1).join(''),
+  host: h.match(/data-link-host="">([^<]*)</)?.[1],
+});
 /** the dialog's buttons: [data-sc, text] */
 const buttons = (h) => [...h.matchAll(/<button type="button" class="btn" data-sc="([^"]+)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2]]);
 /** a fresh page's ?server state */
@@ -414,11 +420,11 @@ await runtime.boot();
   const h = html(UrlArgsDialog);
   has(h, 'role="dialog" aria-modal="true"', 'a modal dialog');
   has(h, '<h2 id="sc-urlarg-title">Open this dataset?</h2>', 'the title');
-  has(h, '<span class="mono name" data-url-arg-name="">atlas.h5ad</span>', 'the file name in monospace');
+  eq(nameLines(h), { title: null, name: 'atlas.h5ad', host: ' · sub.data.example.org:8443' }, 'the file name · its host');
   has(h, `<span data-url-arg-size="">1.2${NB}GB</span>`, 'its size');
   has(h, `<span data-url-arg-from="" title="${URL1}">From <span class="mono">sub.data.example.org:8443</span></span>`, 'From the full host (subdomains, port) in monospace, the address in its tooltip');
   eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'Cancel / Open (primary)');
-  ok(h.indexOf('data-url-arg-name') < h.indexOf('data-url-arg-size') && h.indexOf('data-url-arg-size') < h.indexOf('data-url-arg-from'), 'three lines: name, size, from');
+  ok(h.indexOf('data-link-name') < h.indexOf('data-url-arg-size') && h.indexOf('data-url-arg-size') < h.indexOf('data-url-arg-from'), 'three lines: name, size, from');
   eq([dataset.opening, dataset.pending], [null, null], 'nothing opens by itself');
   urlArgs.dismiss();
   section('?open: the dialog (name, size or "Size unknown", from), Cancel');
@@ -524,7 +530,7 @@ await runtime.boot();
   eq(a, { kind: 'open', url: 'https://data.example.org/stores/lung.zarr/', name: 'lung.zarr', host: 'data.example.org', size: 'Size unknown', format: 'zarr' }, 'a .zarr: its name, "Size unknown", the query dropped');
   let h = zhtml(Z.UrlArgsDialog);
   has(h, '<h2 id="sc-urlarg-title">Open this dataset?</h2>', 'the title');
-  has(h, '<span class="mono name" data-url-arg-name="">lung.zarr</span>', 'the store name in monospace');
+  eq(nameLines(h).name, 'lung.zarr', 'the store name');
   has(h, '<span data-url-arg-size="">Size unknown</span>', 'Size unknown');
   has(h, '<span data-url-arg-from="" title="https://data.example.org/stores/lung.zarr/">From <span class="mono">data.example.org</span></span>', 'From the host');
   eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'Cancel / Open');
@@ -774,11 +780,11 @@ await runtime.boot();
   const raw = render(UrlArgsDialog).body;
   ok(raw.includes('Bone marrow · &lt;i>Triana&lt;/i> &amp; co') && !raw.includes('<i>Triana'), 'the title is text, never markup');
   let h = html(UrlArgsDialog);
-  has(h, `<span class="title" data-url-arg-title="">${TITLE}</span>`, 'the title, first');
-  has(h, '<span class="mono muted" data-url-arg-name="">linkroles.h5ad</span>', 'the file name under it, muted, monospace');
+  eq(nameLines(h), { title: TITLE, name: 'linkroles.h5ad', host: ' · data.example.org' }, 'the title, the file name · its host under it');
+  has(h, '<span class="file under" data-link-file="">', 'muted under a title');
   has(h, '<span class="muted" data-url-arg-roles="">Layer roles · <span class="mono">X</span>: log-normalized · <span class="mono">raw</span>: raw counts</span>', "the roles line: the step's names, lower case");
   ok(!h.includes('lognorm') && !h.includes('data-url-arg-opens'), "the link's codes stay out; one dataset: no line about others");
-  ok(h.indexOf('data-url-arg-title') < h.indexOf('data-url-arg-name') && h.indexOf('data-url-arg-from') < h.indexOf('data-url-arg-roles'), 'title, name, size, from, roles');
+  ok(h.indexOf('data-link-title') < h.indexOf('data-link-name') && h.indexOf('data-url-arg-from') < h.indexOf('data-url-arg-roles'), 'title, name, size, from, roles');
   ok(!h.includes('X_pca') && !h.includes('stage'), 'basis and color not shown');
   eq(buttons(h), [['btn-secondary', 'Cancel'], ['btn-primary', 'Open']], 'buttons unchanged');
 
@@ -802,7 +808,7 @@ await runtime.boot();
   // a role the data contradicts: the Layer roles section prefilled with the rest, the refused row unset with its note
   a = await linkTo(`open=${enc(URL2)}&roles=X:scaled,raw:counts&basis=X_tsne&color=celltype`);
   eq(a.title, undefined, 'no title: the file name as before');
-  has(html(UrlArgsDialog), '<span class="mono name" data-url-arg-name="">linkroles.h5ad</span>', 'the file name, as before');
+  eq(nameLines(html(UrlArgsDialog)), { title: null, name: 'linkroles.h5ad', host: ' · data.example.org' }, 'the file name · its host, alone');
   const n1 = toasts.msgs.length;
   prev = datasets.currentId;
   await urlArgs.open();
@@ -851,13 +857,40 @@ await runtime.boot();
   eq(toasts.msgs.slice(n3).filter((m) => m.kind === 'warning').map((m) => m.text), ['Ignored from the link: roles, color'], 'one note naming what was dropped');
   eq(datasets.current.name.startsWith('linkroles'), true, "the later datasets' titles not used");
 
-  // a long title: cut at 80 characters in the dialog, the whole in its tooltip
+  // a long title: whole in the page, one line by the layout (CSS), the whole text in its tooltip
   const LONG = `${'Atlas '.repeat(18)}end`;
   await linkTo(`open=${enc(URL2)}&title=${enc(LONG)}`);
   h = html(UrlArgsDialog);
-  const shown = h.match(/data-url-arg-title=""[^>]*>([^<]*)</)?.[1] ?? '';
-  eq([[...shown].length, shown.endsWith('…'), h.includes(`title="${LONG.trim()}"`)], [80, true, true], 'cut at 80, the whole title in its tooltip');
+  eq([nameLines(h).title, h.includes(`title="${LONG}"`)], [LONG, true], 'the string not cut');
+  const css = readFileSync(new URL('../src/lib/ui/common/LinkName.svelte', import.meta.url), 'utf8');
+  const rule = (sel) => css.match(new RegExp(`\\n  \\${sel} \\{([^}]*)\\}`))?.[1] ?? '';
+  has(rule('.title'), 'white-space: nowrap;', 'one line');
+  has(rule('.title'), 'overflow: hidden;', 'cut');
+  has(rule('.title'), 'text-overflow: ellipsis;', 'with "…"');
   urlArgs.dismiss();
+  // a long file name: cut in its middle, the host whole
+  const FILE = `${'pbmc_multiome_'.repeat(8)}filtered_v3.h5ad`;
+  const DEEP = `https://data.example.org/cxg/${FILE}`;
+  answers.set(DEEP, { status: 200, text: 'OK', len: 20_000_000 });
+  await linkTo(`open=${enc(DEEP)}&title=Atlas`);
+  h = html(UrlArgsDialog);
+  eq(nameLines(h), { title: 'Atlas', name: FILE, host: ' · data.example.org' }, 'the name whole in the page, the host after it');
+  has(h, `<span class="end">${FILE.slice(-10)}</span>`, 'its end kept in view');
+  has(rule('.start'), 'text-overflow: ellipsis;', 'the name cut before its end');
+  has(rule('.host'), 'flex: none;', 'the host not shrunk');
+  ok(!/ellipsis|hidden|nowrap/.test(rule('.host')), 'the host never cut');
+  urlArgs.dismiss();
+  // a title that reads like a host and path stays in its own line: the address's host is still under it
+  // a Zarr store: asked at once, nothing fetched
+  const ELSE = 'https://files.example.org/pub/x.zarr';
+  const FAKE = 'pbmc.zarr · data.example.org';
+  for (const title of ['data.example.org/pbmc.zarr', FAKE]) {
+    await linkTo(`open=${enc(ELSE)}&title=${enc(title)}`);
+    h = html(UrlArgsDialog);
+    eq(nameLines(h), { title, name: 'x.zarr', host: ' · files.example.org' }, `${title}: the real file and host under it`);
+    ok(h.indexOf('data-link-title') < h.indexOf('data-link-file'), 'the title first, never in its place');
+    urlArgs.dismiss();
+  }
   eq((await linkTo(`open=${enc(URL2)}&title=${'y'.repeat(200)}`)).title, `${'y'.repeat(119)}…`, 'the title itself: at most 120, "…" the last');
   urlArgs.dismiss();
   // a title the data records in its dataset info wins over the link's

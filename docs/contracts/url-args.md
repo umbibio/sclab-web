@@ -151,8 +151,10 @@ same `open` too). `then` (e.g. `then=merge`) is read for later. For now only the
 `roles` and `title`; the dialog says so in one muted line, `Only the first of 3 datasets opens for now` (the count of
 `open`s).
 
-**The dialog.** With a title: the title first (body text, cut at 80 characters, the whole in its tooltip), the file
-name under it, muted and in monospace; without one, the file name as before. Then the size and `From <host>`, and with
+**The dialog** (the viewer's `.h5ad` ask shows the same first lines). With a title: the title first (body text, one
+line, cut with "…" by the layout, the whole in its tooltip), under it `<file name> · <host>`, muted and in monospace;
+without one, that line alone. The title is whatever the link's writer chose, so the host is never cut (a long file
+name is cut in its middle) and the line is always there. Then the size and `From <host>`, and with
 roles one muted line: `Layer roles · X: log-normalized · raw: raw counts` (layer names in monospace, the step's role
 names in lower case; the link's codes stay out of the page). Basis and color aren't shown.
 

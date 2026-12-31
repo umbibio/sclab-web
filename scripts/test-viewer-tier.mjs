@@ -1088,7 +1088,13 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   eq([viewer.ask.title, viewer.ask.name], ['My <b>cells</b>', 'synthetic_3k.h5ad'], 'the question carries both');
   const ask = html(ViewerApp, { start: false });
   has(ask, 'My &lt;b>cells&lt;/b>', 'the title as text');
-  has(ask, 'synthetic_3k.h5ad', 'the file name');
+  /** the name lines (ui/common/LinkName.svelte): the title, then the file name · its host */
+  const lines = (h) => [h.match(/data-link-title[^\n]*?">(.*?)<\/span>/)?.[1], h.match(/<span class="start[^>]*>([^<]*)<\/span><span class="end[^>]*>([^<]*)<\/span>/)?.slice(1).join(''), h.match(/data-link-host[^>]*>([^<]*)</)?.[1]];
+  eq(lines(ask), ['My &lt;b>cells&lt;/b>', 'synthetic_3k.h5ad', ` · ${new URL(H5).host}`], 'the title, the file name · its host under it');
+  await viewer.answer(false);
+  // a title that reads like a host and path: the address's own file and host are still under it
+  await fresh(`#src=${H5}&title=${enc('other.example.org/pbmc.zarr')}`);
+  eq(lines(html(ViewerApp, { start: false })), ['other.example.org/pbmc.zarr', 'synthetic_3k.h5ad', ` · ${new URL(H5).host}`], 'the real file and host');
   await viewer.answer(false);
   Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
   section('title=');
