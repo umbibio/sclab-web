@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Install sclab as an app (Chrome, Edge): Settings › General
 - Attach gene info: when gene IDs have genome prefixes (GRCh38_, mm10___, Pf_), Split genomes… gives each gene its genome and an ID without the prefix (gene_id, gene_genome; the dataset's gene IDs stay as they are). Each prefix gets a suggested genome to check, or extra sequences, or no genome; the split is in History and replays.
 - Split genomes also writes gene names without the prefix (gene_name; a name column the dataset has is kept) and "Names from" is preset to it.
 - After a split, or on a file with gene_id and gene_genome, gene sets, pasted gene lists and scType markers match on gene_id; their match lines say "matched on gene_id".

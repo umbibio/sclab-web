@@ -82,11 +82,15 @@ function reachWorker(): Plugin {
   }
 }
 
-/** The kernel build's page: without the cross-origin-isolation service worker, with the favicon from public/. */
+// the installable-app tags of index.html: the manifest and its icons are public/ files, and the app they name is at "/"
+const INSTALL_TAGS = /\s*<(?:link rel="(?:manifest|apple-touch-icon)"|meta name="apple-mobile-web-app-title")[^>]*>/g
+
+/** The kernel build's page: without the cross-origin-isolation service worker and the installable-app tags (under
+ *  {base_url}sclab/ there is no app at "/"), with the favicon from public/. */
 function kernelPage(): Plugin {
   return {
     name: 'sclab-kernel-page',
-    transformIndexHtml: (html) => html.replace(COI_SCRIPT, ''),
+    transformIndexHtml: (html) => html.replace(COI_SCRIPT, '').replace(INSTALL_TAGS, ''),
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'favicon.svg', source: readFileSync(new URL('./public/favicon.svg', import.meta.url)) })
     },
