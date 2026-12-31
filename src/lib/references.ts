@@ -800,10 +800,11 @@ export const REF_TEXT = {
   colTerm: 'Term',
   statusWord: { unknown: 'Unknown', renamed: 'Renamed', ambiguous: 'Ambiguous' } as const,
   markName: { renamed: 'Renamed ID', ambiguous: 'Ambiguous ID' } as const,
-  /** a status word's hover (the glossary's: "<term> · <expansion>", then the meaning; gene-aliases.md §8) */
+  /** a status word's hover (the glossary's: "<term> · <expansion>", then the meaning; gene-aliases.md §8), the set-page
+   *  variant: "this list" for "the dataset" */
   statusTip: {
     unknown: 'Unknown · unknown ID\nThe ID is not in the gene info release or its alias table',
-    renamed: 'Renamed · renamed ID\nThe gene has another ID in the gene info release · the dataset keeps its own',
+    renamed: 'Renamed · renamed ID\nThe gene has another ID in the gene info release · this list keeps its own',
     ambiguous: 'Ambiguous · ambiguous ID\nThe old ID maps to several current genes · left without a name',
   } as const,
   /** the ID cell's tooltip status line (gene-aliases.md §4) */

@@ -461,7 +461,7 @@ let v;
   const stCells = (w) => [...p.matchAll(/<span role="cell" class="([^"]*)"([^>]*)>([A-Za-z]+)<\/span>/g)].filter((m) => m[3] === w);
   const stTip = (w) => stCells(w).map((m) => /title="([^"]*)"/.exec(m[2])?.[1]);
   eq([stCells('Renamed')[0][1], stCells('Ambiguous')[0][1], stCells('Unknown')[0][1]], ['cell muted', 'cell warn', 'cell warn'], 'Renamed muted, Ambiguous and Unknown amber');
-  eq(stTip('Renamed')[0], 'Renamed · renamed ID\nThe gene has another ID in the gene info release · the dataset keeps its own', "Renamed: the glossary's hover");
+  eq(stTip('Renamed')[0], 'Renamed · renamed ID\nThe gene has another ID in the gene info release · this list keeps its own', "Renamed: the glossary's hover, set-page variant");
   eq(stTip('Ambiguous')[0], 'Ambiguous · ambiguous ID\nThe old ID maps to several current genes · left without a name', "Ambiguous: the glossary's hover");
   eq(stTip('Unknown')[0], 'Unknown · unknown ID\nThe ID is not in the gene info release or its alias table', "Unknown: the glossary's hover");
   ok(stTip('Unknown').length === 3 && stTip('Renamed').length === 4, 'every status cell has it');
@@ -503,9 +503,12 @@ let v;
   // Escape: the menu, then the search, never the view
   e.menu = true;
   e.search.set('x');
+  const moreAsked = e.focusMore;
   eq([pg.escape(), e.menu, e.search.text], [true, false, 'x'], 'Escape: the menu first');
+  eq(e.focusMore, moreAsked + 1, 'Escape closing the menu asks for the focus on ⋯');
   eq([pg.escape(), e.search.text], [true, ''], 'then the search');
   eq([pg.escape(), pg.level === e], [false, true], 'then nothing: it never leaves the view');
+  eq(e.focusMore, moreAsked + 1, 'only the menu asks for ⋯');
   // Cancel keeps the selection; Delete leaves the view
   e.toggle(e.shown[0]);
   pg.editSet(MARKERS);
@@ -556,6 +559,8 @@ let v;
     pg.openSet('gene_set:empty');
     p = page();
     has(p, '>No genes<', 'No genes');
+    ok(!/\b0 genes/.test(count(p)), 'no "0 genes" beside No genes');
+    ok(/\{:else if query === 'quote'\}\{T\.unclosedQuote\}\s*\{:else if !total\}/.test(src('src/lib/ui/genomes/GenesView.svelte')), 'the count line: empty when there are no rows (after Reading and Unclosed quote)');
     ok(/disabled=""[^>]*data-gv-copy="">Copy gene IDs</.test(p), 'copy off');
   } else console.log(`  (an empty set refused by validate: ${empty})`);
   section("the gene table's states");
@@ -598,7 +603,10 @@ let v;
   ok(/\.ck input:focus-visible \{\s*outline: none !important;/.test(dg), "the box's own ring off");
   // the title: as wide as its text (its ring hugs it); Edit stays right
   const gvs = src('src/lib/ui/genomes/GenesView.svelte');
-  ok(/\.title \{\s*flex: 0 1 auto;\s*width: fit-content;/.test(gvs), 'the title: fit-content');
+  ok(/\.title \{\s*flex: 0 1 auto;\s*width: fit-content;\s*min-width: 0;\s*margin: calc\(-1 \* var\(--sc-s-half\)\);\s*padding: var\(--sc-s-half\);/.test(gvs), 'the title: fit-content, 2 px around its text');
+  ok(/\.title:focus,\s*\.title:focus-visible \{\s*outline: none !important;/.test(gvs) && /\.title\.ring:focus-visible \{\s*outline: 2px solid var\(--sc-focus\) !important;\s*outline-offset: 0;/.test(gvs), "the title's ring: only with .ring");
+  ok(/async function focusTitle\(\) \{\s*titleRing = byKey;/.test(gvs) && /addEventListener\('keydown', \(\) => \(byKey = true\), true\)/.test(gvs) && /addEventListener\('pointerdown', \(\) => \(byKey = false\), true\)/.test(gvs), '.ring on a keyboard open, not a pointer one');
+  hasnt(viewPage, 'class="title ring"', 'rendered without the ring (no key pressed)');
   ok(/\.edit \{\s*flex: none;\s*margin-left: auto;/.test(gvs), 'Edit: right of the title row');
   has(p, 'class="btn btn-sm edit" data-sc="btn-secondary" data-gv-edit', 'Edit carries it');
   // ⋯: every menu item acts through act() (menu closed, focus back to ⋯); Escape inside the menu does the same
@@ -609,8 +617,12 @@ let v;
   ok(/data-gv-menu bind:this=\{moreEl\}/.test(gvs), '⋯ is moreEl');
   ok(/data-gv-menu-items onkeydown=\{menuKey\}/.test(gvs), 'the menu handles its keys');
   ok(/function menuKey\(e: KeyboardEvent\) \{\s*if \(e\.key !== 'Escape'\) return;[\s\S]*?e\.stopPropagation\(\);\s*v\.menu = false;\s*moreEl\?\.focus\(\);/.test(gvs), 'Escape on an item: the menu closes, the focus to ⋯');
+  // Escape through the page's capture handler (it runs before menuKey): the view focuses ⋯ when asked
+  ok(/const n = v\.focusMore;\s*if \(n === moreAsked\) return;\s*moreAsked = n;\s*void tick\(\)\.then\(\(\) => moreEl\?\.focus\(\)\);/.test(gvs), 'the view focuses ⋯ when asked');
+  ok(/else if \(lv\?\.menu\) \{[^}]*lv\.menu = false;\s*lv\.focusMore\+\+;/.test(src('src/lib/state/genomesPage.svelte.ts')), 'escape() asks for it when it closes the menu');
+  ok(/<svelte:window onkeydowncapture=\{esc\} \/>/.test(src('src/lib/ui/genomes/GenomesPage.svelte')), '(the page handles Escape in the capture phase)');
   // Save from Edit: the view's title takes the focus
-  ok(/const n = gv\?\.focusTitle \?\? 0;\s*if \(n === titleAsked\) return;\s*titleAsked = n;\s*void tick\(\)\.then\(\(\) => titleEl\?\.focus\(\)\);/.test(gvs), 'the view focuses its title when asked');
+  ok(/const n = gv\?\.focusTitle \?\? 0;\s*if \(n === titleAsked\) return;\s*titleAsked = n;\s*void tick\(\)\.then\(focusTitle\);/.test(gvs) && /async function focusTitle\(\) \{[^}]*titleEl\?\.focus\(\);/.test(gvs), 'the view focuses its title when asked');
   ok(/lv\.clearSelection\(\);\s*lv\.focusTitle\+\+;/.test(src('src/lib/state/genomesPage.svelte.ts')), 'saveSet asks for it');
   section('check rows and focus moves');
 }

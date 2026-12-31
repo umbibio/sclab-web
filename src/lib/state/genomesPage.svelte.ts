@@ -761,7 +761,11 @@ class GenomesPage {
     else if (this.importing) this.importing = null;
     else if (this.wiz) this.wiz = null;
     // the genes view: its menu, then its search's text; it never leaves the view
-    else if (lv?.menu) lv.menu = false;
+    else if (lv?.menu) {
+      // the window's capture handler runs before the menu's own: the view puts the focus back on ⋯
+      lv.menu = false;
+      lv.focusMore++;
+    }
     else if (lv && lv.search.clear()) return true;
     else return false;
     return true;

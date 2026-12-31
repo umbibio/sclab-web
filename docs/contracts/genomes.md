@@ -370,10 +370,12 @@ The Components table's Genes count is a link (`Show 8,322 genes of ME49`) to the
   typing, highlights. Selection: a checkbox column (`DataGrid`'s `check`, 32 px), a row click toggles (not at the end of
   a text drag; a Shift+click is a range whatever the browser selected), Shift extends, All · None over the shown rows;
   it is cleared on leaving the view and after Save; search and sort are kept per set while the reference stays open.
-  The focused row is ringed across its width. Status cells carry the glossary's hover (`REF_TEXT.statusTip`, a plain
-  title until the shared glossary component).
-- Focus: opening a view, and Save from Edit, put it on the title (as wide as its text); a ⋯ menu action, or Escape
-  inside the menu, puts it back on ⋯.
+  The focused row is ringed across its width. Status cells carry the glossary's hover, set-page variant ("this list" for "the
+  dataset"; `REF_TEXT.statusTip`, a plain title until the shared glossary component). No rows: `No genes` under the
+  header, the count line empty.
+- Focus: opening a view, and Save from Edit, put it on the title (as wide as its text, 2 px around; its ring only when
+  the last input was a key); a ⋯ menu action, or Escape while the menu is open (`genomesPage.escape()`, the view's
+  `focusMore`), puts it back on ⋯.
 - Copy and Download take the selected rows when any are shown, else every row the search leaves, in table order.
   `Copy N gene IDs` (one per line), ⋯ `Copy names`, `Copy current IDs` (with a Current ID column), `Copy table` (TSV),
   `Download CSV · N rows` (`resultViews.tableCsv`). Headers `gene_id`, `symbol`, `gene_id_current`, `gene_id_status`,

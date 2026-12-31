@@ -4,6 +4,15 @@
      (DataGrid: a checkbox column, ID with its mark, Name, Description, Status and Current ID when a row needs them;
      highlights; only the rows in view drawn). A GO collection's terms: Term, ID, Genes; a row opens the term's genes.
      State: pg.level (state/genesView.svelte.ts); rules: src/lib/genesView.ts. -->
+<script lang="ts" module>
+  // the last input: a key or a pointer (the title's ring shows on a keyboard open only; set before the view mounts)
+  let byKey = false;
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', () => (byKey = true), true);
+    window.addEventListener('pointerdown', () => (byKey = false), true);
+  }
+</script>
+
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { REF_TEXT as T } from '../../references';
@@ -59,6 +68,13 @@
 
   // ---- opening: the focus to the title; back at the terms, to the term's row (and its scroll)
   let titleEl = $state<HTMLElement>();
+  /** the title's focus ring: on a keyboard open (or Save) only */
+  let titleRing = $state(false);
+  async function focusTitle() {
+    titleRing = byKey;
+    await tick();
+    titleEl?.focus();
+  }
   $effect(() => {
     const key = v.key;
     void key;
@@ -72,7 +88,8 @@
         }
         await tick();
         const row = back ? scroller?.querySelector<HTMLElement>(`[data-row="${CSS.escape(back)}"]`) : null;
-        (row ?? titleEl)?.focus();
+        if (row) row.focus();
+        else await focusTitle();
       })();
     });
   });
@@ -197,13 +214,22 @@
     moreEl?.focus();
   }
 
+  // Escape through the page (genomesPage.escape(), the window's capture handler): the focus to ⋯ too
+  let moreAsked = untrack(() => v.focusMore);
+  $effect(() => {
+    const n = v.focusMore;
+    if (n === moreAsked) return;
+    moreAsked = n;
+    void tick().then(() => moreEl?.focus());
+  });
+
   // ---- after Save from Edit: the focus to the title
   let titleAsked = untrack(() => (gv ? gv.focusTitle : 0));
   $effect(() => {
     const n = gv?.focusTitle ?? 0;
     if (n === titleAsked) return;
     titleAsked = n;
-    void tick().then(() => titleEl?.focus());
+    void tick().then(focusTitle);
   });
 
   // ---- back
@@ -228,7 +254,7 @@
   <header class="vhead">
     <button type="button" class="link" data-sc="link" data-gv-back onclick={() => void back()}>{v.back}</button>
     <div class="titlerow">
-      <h2 class="title" tabindex="-1" title={v.title} bind:this={titleEl} data-gv-title>{v.title}</h2>
+      <h2 class="title" class:ring={titleRing} tabindex="-1" title={v.title} bind:this={titleEl} data-gv-title>{v.title}</h2>
       {#if gv?.editable}
         <button type="button" class="btn btn-sm edit" data-sc="btn-secondary" data-gv-edit onclick={() => gv.set && pg.editSet(gv.set.id)}>{T.editView}</button>
       {/if}
@@ -249,6 +275,7 @@
     <span class="count" role="status" data-gv-count>
       {#if gv && gv.tableState === 'reading'}{T.reading}
       {:else if query === 'quote'}{T.unclosedQuote}
+      {:else if !total}<!-- "No genes" under the header says it -->
       {:else}{gv ? (searching ? T.ofGenes(shown.length, total) : T.genesCount(total)) : searching ? T.ofTerms(shown.length, total) : T.termsCount(total)}{#if gv}{#each ['renamed', 'ambiguous', 'unknown'] as const as k (k)}{#if gv.counts[k]}<span class="tail" class:warn={k !== 'renamed'} data-gv-tail={k}>{` · ${T.statusCount[k](gv.counts[k])}`}</span>{/if}{/each}{/if}{/if}
     </span>
     {#if gv}
@@ -354,24 +381,28 @@
     align-self: stretch;
     min-width: 0;
   }
-  /* as wide as its text (its focus ring hugs it), cut with an ellipsis when the row is too narrow */
+  /* as wide as its text (its focus ring hugs it, 2 px around), cut with an ellipsis when the row is too narrow */
   .title {
     flex: 0 1 auto;
     width: fit-content;
     min-width: 0;
-    margin: 0;
+    margin: calc(-1 * var(--sc-s-half));
+    padding: var(--sc-s-half);
+    border-radius: var(--sc-r-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
   }
-  .title:focus {
-    outline: none;
-  }
+  /* the ring on a keyboard open only: a mouse open focuses the title without one */
+  .title:focus,
   .title:focus-visible {
-    outline: 2px solid var(--sc-focus, var(--sc-accent));
-    outline-offset: 2px;
+    outline: none !important;
+  }
+  .title.ring:focus-visible {
+    outline: 2px solid var(--sc-focus) !important;
+    outline-offset: 0;
   }
   .btn-sm {
     font-size: var(--sc-fs-sm);

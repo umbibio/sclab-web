@@ -131,6 +131,8 @@ export class GenesView {
   /** row indexes ticked (by hand); the shown ones count */
   selected = $state.raw<ReadonlySet<number>>(new Set());
   menu = $state(false);
+  /** bumped to put the focus on ⋯ (Escape closed the menu) */
+  focusMore = $state(0);
   /** the last toggled row (Shift+click's anchor), -1 none */
   anchor = -1;
   /** the list's tab stop (a position in `shown`) */
@@ -423,6 +425,8 @@ export class TermsView {
   readonly search = new Search();
   sort = $state.raw<SortState>(null);
   menu = $state(false);
+  /** bumped to put the focus on ⋯ (Escape closed the menu) */
+  focusMore = $state(0);
   /** kept when a term opens, restored on the way back */
   scrollTop = 0;
   /** the term that was opened (the focus comes back to its row) */
