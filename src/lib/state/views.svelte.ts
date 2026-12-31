@@ -11,7 +11,6 @@
 // A Genes view (source "genes", HANDOFF "Genes plot tab" Pin) saves a Genes tab's gene, layer, X, Split by and display
 // options; its thumbnail and PNG are drawn from Python's summaries as the tab draws them, its Code is the sclab call
 // (genes.code); Restore opens a Genes tab bound to it. Gene plots have no History step: Pin and Code are their record.
-import { SPLIT_OPTIONS } from '../splitGenomes';
 import type { DatasetSummary, HistoryEntry, PlotColor, ViewSpec } from '../backend';
 import { readTheme } from '../plot/colormaps';
 import { fileSafe, savePng } from '../plot/exportFigure';
@@ -110,7 +109,8 @@ export interface PinState {
  *  (sclab's step `name`). Neighbors and the result steps (DE, GO, …: uns only) write nothing a view reads. */
 const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[])> = {
   load: ['*'],
-  split_genomes: ['var:gene_id', 'var:gene_genome', ...(SPLIT_OPTIONS.nameColumn ? ['var:gene_name'] : [])],
+  // the var columns it wrote (`added`: gene_name only when sclab wrote it, not over a name column the dataset had)
+  split_genomes: (p) => (Array.isArray(p.added) ? p.added : ['gene_id', 'gene_genome']).map((c) => `var:${c}`),
   qc: ['obs:total_counts', 'obs:n_genes_by_counts', 'obs:n_genes', 'obs:barcode_rank', 'obs:pct_counts_*', 'var:n_cells*', 'var:mean_counts', 'var:total_counts', 'var:pct_dropout_by_counts'],
   preprocess: ['X', 'layers:*', 'var:highly_variable*', 'var:means', 'var:dispersions*', 'var:variances*'],
   pca: ['obsm:X_pca'],

@@ -1863,7 +1863,7 @@ def workflow_set(key: str | None = None, toml: str | None = None, keep: bool = T
     if wf is not None:
         schemas = session.steps()
         labels = {st["name"]: st["label"] for st in schemas}
-        warnings = [_problem_text(wf, p, labels) for p in _validate(wf, schemas) if p["level"] == "warning"]
+        warnings = [_problem_text(wf, p, labels) for p in wf.validate(schemas) if p["level"] == "warning"]
         if toml is not None and keep:
             S.custom[wf.name] = toml
     return {"workflow": _active_info(), "steps": steps_list(), "warnings": warnings}
@@ -1909,16 +1909,6 @@ def workflow_export(name: str, values: dict | None = None):
         labels = {st["name"]: st["label"] for st in schemas}
         raise ValueError(" · ".join(_problem_text(wf, p, labels) for p in errors))
     return {"toml": wf.to_toml()}
-
-
-def _validate(wf, schemas) -> list:
-    """``wf.validate(schemas)`` without the false "not installed" warning for a hidden step (Split genomes):
-    ``Session.steps()`` leaves hidden steps out, yet they are registered and run (sclab fixes this after dev119)."""
-    hidden = _hidden_steps()
-    return [
-        p for p in wf.validate(schemas)
-        if not (p["slot"] is not None and wf.steps[p["slot"]].step in hidden and "not installed" in p["message"])
-    ]
 
 
 def _problem_text(wf, p: dict, labels: dict) -> str:
@@ -2007,7 +1997,7 @@ def _checked(wf, schemas: list | None = None) -> dict:
     issues = [
         {"slot": p["slot"], "field": p["field"], "level": p["level"],
          "message": p["message"].replace(": ignored", " · ignored")}
-        for p in _validate(wf, schemas)
+        for p in wf.validate(schemas)
     ]
     return {"draft": wf.to_dict(), "issues": issues, "toml": wf.to_toml()}
 
@@ -3196,8 +3186,10 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
 
 @method("genomes.detect_prefixes")
 def genomes_detect_prefixes(registry: dict | None = None, reference: str | None = None):
-    """The genome prefixes of the open dataset's gene names (sclab_web.genomes.detect_prefixes): ``{"rows"}``."""
-    return {"rows": genomes.detect_prefixes(registry, S.adata, reference)}
+    """The genome prefixes of the open dataset's gene names (sclab_web.genomes.detect_prefixes), and what a split would
+    do about a name column (split_name_column): ``{"rows", "name_column"}``."""
+    rows = genomes.detect_prefixes(registry, S.adata, reference)
+    return {"rows": rows, "name_column": genomes.split_name_column(S.adata) if rows else None}
 
 
 @method("genomes.summary")
@@ -3233,12 +3225,18 @@ def gene_sets_parse(text: str):
 
 
 @method("gene_sets.match")
-def gene_sets_match(genes: list, var_names: list | None = None):
+def gene_sets_match(genes: list, var_names: list | None = None, by_gene_id: bool = True):
     """Which ``var_names`` (None: the open dataset's) a gene list names (``sclab.gene_sets.match``):
-    ``{"matched", "unmatched"}``."""
+    ``{"matched", "unmatched"}``. The open dataset's genes are matched as the steps match them: on ``var[key]`` where
+    sclab's ``match_key`` says so (``by_gene_id`` False: on the var_names), and then ``"key"`` names that column;
+    ``matched`` are var_names either way."""
+    key = ids = None
     if var_names is None:
-        var_names = [str(v) for v in _adata().var_names]
-    return genomes.match_list(genes, var_names)
+        adata = _adata()
+        var_names = [str(v) for v in adata.var_names]
+        if by_gene_id and (key := genomes.match_key(adata)):
+            ids = genomes.match_ids(adata, key)
+    return {**genomes.match_list(genes, var_names, ids), **({"key": key} if key else {})}
 
 
 @method("gene_sets.go")
@@ -4032,10 +4030,15 @@ def periodic_peaks(group: str = "periodic", query: str | None = None, label_cols
 
 @method("genes.tagged")
 def genes_tagged(column: str):
-    """The genes a true/false var column tags (Enrichment's Lists › Tags)."""
+    """The genes a true/false var column tags (Enrichment's Lists › Tags), as the step matches a list: their var_names,
+    else their ids in ``var[key]`` where sclab's ``match_key`` says so."""
     if S.adata is None:
         raise KeyError(f"No gene tag {column!r}")
-    return {"genes": periodic.tagged_genes(S.adata, column)}
+    genes = periodic.tagged_genes(S.adata, column)
+    if key := genomes.match_key(S.adata):
+        ids = dict(zip(map(str, S.adata.var_names), genomes.match_ids(S.adata, key)))
+        genes = [ids[g] for g in genes]
+    return {"genes": genes}
 
 
 @method("result.volcano")
@@ -6282,6 +6285,8 @@ def _sctype_info(values: dict) -> tuple[dict | None, int | None, str]:
     kw = {k: values.get(k) for k in ("tissue", *SCTYPE_COLUMNS)}
     fmt = values.get("markers_format") or "auto"
     try:
+        if key := genomes.match_key(S.adata):  # the markers' matches as the run makes them
+            kw["ids"] = genomes.match_ids(S.adata, key)
         info = sctype.describe_markers(path, fmt, var_names=S.adata.var_names,
                                        match_case=bool(values.get("match_case")), **kw)
     except ImportError:
@@ -6331,6 +6336,8 @@ def _adapt_sctype(state: dict) -> None:
             low = found < genes / 2
             out["match"] = (f"Only {found:,} of {genes:,} marker genes found · check symbols vs Ensembl IDs" if low
                             else f"{found:,} of {genes:,} marker genes found")
+            if key := genomes.match_key(S.adata):
+                out["match"] += f" · matched on {key}"
             out["match_low"] = low
     elif error:
         what = SCTYPE_FORMATS.get(values.get("markers_format") or "", "a marker file")

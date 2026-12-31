@@ -120,13 +120,17 @@ export interface LabelChoice {
 
 /** The label columns: the saved choice where it names a column that's there (or None), else auto-detected. Names only
  *  when var_names aren't symbols (`kind`); the other id only when no names column is in use and var_names are symbols,
- *  except after Split genomes (`split`): the ID without its genome prefix (gene_id), so a search matches it. */
-export function pickLabelCols(kind: GeneIdKind, cols: readonly VarColStat[], saved?: LabelChoice | null, split = false): LabelCols {
+ *  except after Split genomes (`split`): the ID without its genome prefix (gene_id), so a search matches it.
+ *  `preset`: the name column a split wrote (gene_name), the names unless one is saved, also when the prefixed
+ *  var_names read as symbols; the symbols Attach gene info wrote come first. */
+export function pickLabelCols(kind: GeneIdKind, cols: readonly VarColStat[], saved?: LabelChoice | null, split = false, preset: string | null = null): LabelCols {
   const byName = new Map(cols.map((c) => [c.name, c]));
   const auto = (list: string[]) => list.find((c) => colCounts(byName.get(c))) ?? null;
   const take = (v: string | null | undefined, list: string[], on: boolean) =>
     v === null ? null : v !== undefined && byName.has(v) ? v : on ? auto(list) : null;
-  const names = take(saved?.names, NAME_COLS, kind !== 'symbol');
+  const written = preset && byName.has(preset) ? (colCounts(byName.get('symbol')) ? 'symbol' : preset) : null;
+  const chosen = saved?.names === null || (saved?.names !== undefined && byName.has(saved.names));
+  const names = written && !chosen ? written : take(saved?.names, NAME_COLS, kind !== 'symbol');
   const descs = take(saved?.descs, DESC_COLS, true);
   const alt = split && byName.has('gene_id') ? 'gene_id' : !names && kind === 'symbol' ? auto(ID_COLS) : null;
   return { names, descs, alt };

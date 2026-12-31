@@ -10,6 +10,7 @@ import {
   DETECT_PREFIXES,
   EXTRA,
   GENE_ID_COL,
+  GENE_NAME_COL,
   GENOME_COL,
   lastSplit,
   needsSplit,
@@ -28,6 +29,7 @@ import {
   splitParams,
   tableRows,
   isGenomeChoice,
+  wroteNameColumn,
   type PrefixRow,
   type SplitParams,
 } from '../splitGenomes';
@@ -56,6 +58,9 @@ export interface Holding {
 class SplitGenomesPanel {
   /** the detection's rows ([]: nothing to split, not asked yet, or a backend without it) */
   rows = $state.raw<PrefixRow[]>([]);
+  /** what the run would do about a name column, as sclab says (detect_prefixes' `name_column`): "gene_name" (it
+   *  writes it), "kept existing <column>"; null: not asked yet */
+  nameColumn = $state.raw<string | null>(null);
   open = $state(false);
   /** the user's choice per prefix */
   picked = $state<Record<string, string>>({});
@@ -102,7 +107,8 @@ class SplitGenomesPanel {
     }
     const kind = this.kind;
     const reference = typeof dsInfo.info.reference === 'string' && dsInfo.info.reference ? dsInfo.info.reference : null;
-    const detect = JSON.stringify([data, kind, reference, genomeStore.user.genomes, genomeStore.user.references ?? []]);
+    // var_columns: a name column since (Attach gene info's symbol) changes what the split would write
+    const detect = JSON.stringify([data, kind, reference, genomeStore.user.genomes, genomeStore.user.references ?? [], s.var_columns]);
     if (detect !== this.detectKey) {
       this.detectKey = detect;
       // a file with its genomes in gene_genome (sclab-reads) has nothing to split
@@ -125,13 +131,22 @@ class SplitGenomesPanel {
   private async detect(reference: string | null) {
     const seq = ++this.seq;
     let rows: PrefixRow[] = [];
+    let nameColumn: string | null = null;
     try {
       const r = await runtime.backend.call(DETECT_PREFIXES, { registry: genomeStore.forBackend, reference });
       rows = r.rows ?? [];
+      nameColumn = r.name_column ?? null;
     } catch {
       rows = []; // a backend without the detection: nothing shows
     }
-    if (seq === this.seq) this.rows = rows;
+    if (seq !== this.seq) return;
+    this.rows = rows;
+    this.nameColumn = nameColumn;
+  }
+
+  /** the var columns the run writes (the line under the table) */
+  get adds(): string[] {
+    return [GENE_ID_COL, GENOME_COL, ...(SPLIT_OPTIONS.nameColumn && this.nameColumn === GENE_NAME_COL ? [GENE_NAME_COL] : [])];
   }
 
   /** adata.var's `names` (none: any one), a row per gene: its ID, then the columns */
@@ -279,14 +294,6 @@ class SplitGenomesPanel {
     }
   }
 
-  /** SPLIT_OPTIONS.setsByGeneId: what a pasted gene list matches once split (var gene_id); null: the dataset's IDs */
-  async setNames(): Promise<string[] | null> {
-    if (!SPLIT_OPTIONS.setsByGeneId || !this.kind) return null;
-    const t = await this.column(GENE_ID_COL);
-    const at = t.columns.findIndex((c) => c.name === GENE_ID_COL);
-    return t.rows.map((r) => String(r[at] ?? r[0]));
-  }
-
   toggle() {
     if (this.open) this.cancel();
     else {
@@ -314,7 +321,9 @@ class SplitGenomesPanel {
     const out: SplitParams = { ...splitParams(this.table, this.choice, value), registry: genomeStore.forBackend };
     const reference = dsInfo.info.reference;
     if (typeof reference === 'string' && reference) out.reference = reference;
-    if ([GENE_ID_COL, GENOME_COL].some((c) => (s?.var_columns ?? []).includes(c))) out.on_conflict = 'replace';
+    // an earlier split's gene_name is replaced too (a file's own is kept by sclab)
+    const ours = [GENE_ID_COL, GENOME_COL, ...(wroteNameColumn(s?.history) ? [GENE_NAME_COL] : [])];
+    if (ours.some((c) => (s?.var_columns ?? []).includes(c))) out.on_conflict = 'replace';
     if (SPLIT_OPTIONS.nameColumn) out.name_column = true;
     return out;
   }
@@ -333,6 +342,7 @@ class SplitGenomesPanel {
   reset() {
     this.cancel();
     this.rows = [];
+    this.nameColumn = null;
     this.held = null;
     this.ids = null;
     this.focus = null;

@@ -33,7 +33,7 @@ import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
 import { results } from './results.svelte';
 import { runtime } from './runtime.svelte';
-import { splitGenomes } from './splitGenomes.svelte';
+import { SPLIT_OPTIONS, splitMark } from '../splitGenomes';
 import { steps } from './steps.svelte';
 
 export const GS_STEP = 'gene_set_scores';
@@ -297,7 +297,8 @@ interface EnState {
   tags: Record<string, string[] | null>;
   paste: string;
   pasted: string[];
-  found: { found: number; n: number } | null;
+  /** `key`: the var column they were matched on (null: the dataset's IDs) */
+  found: { found: number; n: number; key: string | null } | null;
   /** null: the defaults (GO BP) */
   coll: Record<string, boolean> | null;
   /** contrasts unticked */
@@ -312,6 +313,7 @@ class EnrichUi {
   st = $state<Record<string, EnState>>({});
   private staged = new Set<string>();
   private pasteTimer: ReturnType<typeof setTimeout> | undefined;
+  private matched: Record<string, string> = {};
   private sentColl: Record<string, string> = {};
 
   /** the panel's state, made from sclab's values the first time */
@@ -483,22 +485,32 @@ class EnrichUi {
   setPaste(key: string, text: string) {
     this.put(key, { paste: text });
     clearTimeout(this.pasteTimer);
-    this.pasteTimer = setTimeout(async () => {
-      try {
-        const genes = text.trim() ? await library.parse(text) : [];
-        let found: EnState['found'] = null;
-        if (genes.length) {
-          const names = await splitGenomes.setNames();
-          const r = await runtime.backend.call('gene_sets.match', { genes, ...(names ? { var_names: names } : {}) });
-          found = { found: genes.length - r.unmatched.length, n: genes.length };
-        }
-        if (this.of(key).paste !== text) return;
-        this.put(key, { pasted: genes, found });
-        this.applyLists(key);
-      } catch {
-        /* the field stays as typed */
+    this.pasteTimer = setTimeout(() => void this.countPaste(key, text), 300);
+  }
+  /** the pasted genes, and how many the dataset has (on var gene_id where the steps match it) */
+  private async countPaste(key: string, text: string) {
+    try {
+      const genes = text.trim() ? await library.parse(text) : [];
+      let found: EnState['found'] = null;
+      if (genes.length) {
+        const r = await runtime.backend.call('gene_sets.match', { genes, ...(SPLIT_OPTIONS.setsByGeneId ? {} : { by_gene_id: false }) });
+        found = { found: genes.length - r.unmatched.length, n: genes.length, key: r.key ?? null };
       }
-    }, 300);
+      if (this.of(key).paste !== text) return;
+      this.put(key, { pasted: genes, found });
+      this.applyLists(key);
+    } catch {
+      /* the field stays as typed */
+    }
+  }
+  /** counted and read again once the dataset's genes are matched on another column (a split since): the pasted
+   *  genes' count, and the ticked tags' genes (sent as the steps match them) */
+  async rematch(key: string) {
+    const mark = `${splitMark(dataset.summary?.history)}|${dataset.summary?.name ?? ''}`;
+    const s = this.st[key];
+    if (!s || this.matched[key] === mark) return this.refreshTags(key);
+    this.matched[key] = mark;
+    await Promise.all([s.paste ? this.countPaste(key, s.paste) : null, this.refreshTags(key)]);
   }
   /** how many lists Run tests: the contrasts ticked, or the lists ticked and the pasted genes */
   nLists(key: string): number {
@@ -609,6 +621,7 @@ class EnrichUi {
 
   reset() {
     this.st = {};
+    this.matched = {};
     this.sentColl = {};
   }
 }

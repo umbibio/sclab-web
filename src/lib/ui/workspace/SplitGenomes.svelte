@@ -18,14 +18,10 @@
     ADD_GENOME,
     AS_EXTRA,
     evidence,
-    GENE_ID_COL,
-    GENE_NAME_COL,
-    GENOME_COL,
     infoAttached,
     NO_GENOME,
     NOT_PREFIX,
     opensSelect,
-    SPLIT_OPTIONS,
     SPLIT_TEXT as T,
     splitGenomeLabel,
     stripPrefix,
@@ -71,7 +67,6 @@
   const same = $derived(sg.shown ? sg.same : []);
   const off = $derived(locked || steps.busy);
   const attached = $derived(sg.changing && infoAttached(dataset.summary));
-  const cols = [GENE_ID_COL, GENOME_COL, ...(SPLIT_OPTIONS.nameColumn ? [GENE_NAME_COL] : [])];
   const reference = $derived(typeof dsInfo.info.reference === 'string' && dsInfo.info.reference ? library.get(dsInfo.info.reference) : null);
 
   const fmt = (x: number) => x.toLocaleString('en-US');
@@ -195,7 +190,7 @@
     {#each same as s (s.genome)}
       <p class="sub" class:warn={s.repeats > 0} role={s.repeats ? 'status' : undefined} data-sg="same">{T.both(s.prefixes, splitGenomeLabel(genomeStore.reg, s.genome))}{s.repeats ? T.repeats(s.repeats) : ''}</p>
     {/each}
-    <p class="sub" data-sg="adds">{T.adds(cols)}</p>
+    <p class="sub" data-sg="adds">{T.adds(sg.adds)}</p>
     {#if sg.replacesFileId}<p class="sub warn" role="status" data-sg="replaces-gene-id">{T.replacesFileId}</p>{/if}
     {#if attached}<p class="sub warn" role="status" data-sg="info-attached">{T.infoAttached}</p>{/if}
     <div class="acts">

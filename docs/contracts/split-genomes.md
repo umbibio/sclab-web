@@ -7,36 +7,59 @@ Code: rules, strings (`SPLIT_TEXT`) and sclab's names `lib/splitGenomes.ts`; sta
 panel `ui/workspace/SplitGenomes.svelte`; blocks after a split `state/geneInfoPanel.svelte.ts`; mock
 `backend/mockSplitGenomes.ts`. Test: `npm run test:split-genomes-ui`.
 
-## What the app asks of sclab (0.5.0.dev117)
+## What the app asks of sclab (0.5.0.dev120)
 
 The names are in `lib/splitGenomes.ts` (`DETECT_PREFIXES`, `SPLIT_STEP`, the columns, the params). With an sclab
 without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: `tests/py/test_split_genomes.py`,
 `npm run smoke:split-genomes`.
 
-- **Detection** `genomes.detect_prefixes {registry, reference}` → `{rows}`: rpc (`sclab_web.genomes.detect_prefixes`)
+- **Detection** `genomes.detect_prefixes {registry, reference}` → `{rows, name_column}`: rpc (`sclab_web.genomes.detect_prefixes`)
   calls `sclab.genomes.detect_prefixes(adata.var_names, registry, var=adata.var, reference=)`. A row:
   `{prefix, genome, n, examples, how, needs_split, column}`, by `n`, then one for the genes without a prefix
   (`prefix` ''); that one alone: nothing to split; no genes: `[]`. `prefix` includes its separator. `genome` is a
   registry id or null. `how`: `genome column`, `id pattern`, `common prefix` or `none`; `column`: the var column
-  (`genome`) behind a `genome column` row.
+  (`genome`) behind a `genome column` row. `name_column`: what a split would do about a name column, `gene_name` or
+  `kept existing <column>`, from `split_genomes(adata, {}, inplace=False, on_conflict="replace")`.
 - **Step** `split_genomes` (recorded; hidden by sclab, the catalog's `hidden` key, so not in the step list, the
   workflow editor or the catalog; it runs with `step.run` and replays): `prefixes {prefix: code | "extra" | null}` (a
   "Not a prefix" row is left out), `genome_column` (a `genome column` row's `column`), `reference`, `registry`,
-  `on_conflict: "replace"` (gene_id or gene_genome exist). A genome is sent as the code of its hosted tables
+  `name_column: true`, `on_conflict: "replace"` (gene_id, gene_genome or an earlier split's gene_name exist). A genome is sent as the code of its hosted tables
   (`genomeCodes(g)[0]`: `Homo_sapiens.GRCh38`, `Pfalciparum3D7`; a species-wide entry: its id).
 - It writes `var["gene_id"]` (prefix removed) and the categorical `var["gene_genome"]` (the code, `extra`; NA none).
   A gene tagged `extra` keeps its tag and gene_id; on replace, an extra an earlier split made (no
   `var["gene_extra_flag"]`, which sclab-reads sets on a file's extras; its prefix mapped to `extra` by that run) follows
   the new mapping. A split never writes `gene_extra_flag`.
+- **Name column**: `var["gene_name"]`, each name without its mapped prefix. sclab writes none over a `gene_name`,
+  `symbol`, `gene_symbols`, `Name` or `feature_name` the dataset has (a `gene_name` an earlier split wrote is replaced).
 - **History entry** (description `Split Genomes`) and `uns["sclab"]["split_genomes"]`: `prefixes {prefix:
   {genome, code} | "extra" | null}` (sclab normalises the codes sent), `genome_column`, `rows [{prefix, target, n}]`,
   `counts {code: genes}`, `n_unmapped`, `n_extra`, `duplicates {n, examples}` (n: genes whose gene_id repeats, the whole
-  split); History also has `genome_entries {id: registry entry}` and `added`. History lines take `rows`; `duplicates.n`
-  goes on the last line of a genome two prefixes share.
+  split), `name_column` (the parameter), `added` (the var columns written); History also has `genome_entries
+  {id: registry entry}`. An entry without `name_column` (dev117 / dev118) replays writing no name column. History lines
+  take `rows`; `duplicates.n` goes on the last line of a genome two prefixes share.
 - **Attach gene info** over an existing gene_genome: with `genome=`, the genes so tagged, found or not; the provenance
   has `n_selected`, `selected_by: "tag"`, `n_extra` (History's "5,720 tagged" reads n_selected); `extra` and NA genes
   skipped. `key` defaults to `gene_id` after a split and is recorded.
 - **gene_info.members** with `key="gene_id"`: each block's count of found genes is its match line.
+
+## The name column in the app
+
+- The line under the table: `Adds gene_id, gene_genome, gene_name · …`; without `gene_name` when sclab keeps the
+  dataset's own (the spec has no words for that case).
+- `Names from` is preset to `gene_name` when a split in History wrote it (`added`), unless a column or None is saved;
+  a `symbol` column covering more than half the genes (Attach gene info) comes first.
+- History ends with the line `Adds gene_name`; the Columns panel says `Written by Split genomes` for each `added` column.
+
+## Gene lists on gene_id
+
+`sclab.gene_sets.match_key(adata)` is `gene_id` with var gene_id and gene_genome (sclab-reads' or a split's). Gene Set
+Scores, Enrichment, PCA enrichment and scType then match on it and record History's `gene_key` (not shown; an entry
+without it replays on var_names). The app's own matching asks Python:
+
+- `gene_sets.match {genes, var_names?, by_gene_id?}` → `{matched, unmatched, key?}`: without `var_names`, on the open
+  dataset's `key` (absent: its var_names); `matched` are var_names.
+- `genes.tagged {column}`: the tagged genes' `var[key]` values (the steps match lists on it only).
+- The pasted list's `N of M genes found` and scType's marker line end `· matched on gene_id`.
 
 ## When it shows
 
@@ -94,12 +117,12 @@ var `gene_id` with no `gene_genome`: under the table, amber, `Replaces the file'
 - A split's `gene_genome` value the library doesn't know is its own block, titled with the value.
 - With a `genes` column set, a block's count and match line are within it.
 
-## Open questions (switches: `SPLIT_OPTIONS`, each at the spec's text)
+## Switches (`SPLIT_OPTIONS`, as the user answered the spec's questions)
 
-| Switch | Default | On |
+| Switch | Value | Other value |
 | --- | --- | --- |
-| `nameColumn` | off | the step also gets `name_column: true`, writes `var["gene_name"]` without the prefix (dev117's step has no such param: sclab needs it first) |
-| `setsByGeneId` | off | a pasted gene list's "found" count matches gene_id once split (the steps need sclab) |
+| `nameColumn` | on | off: the run sends no `name_column` and the line leaves `gene_name` out |
+| `setsByGeneId` | on | off: a pasted list's count matches the dataset's IDs (the steps still match gene_id) |
 | `lackingGene` | `unknown` | `no_genome`: a gene its release lacks is counted in the genes in no genome |
 
 ## Mock

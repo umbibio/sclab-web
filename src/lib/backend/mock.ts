@@ -59,8 +59,8 @@ import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged
 import { merge as mergeGenomes, PRESETS, readDoc as readGenomesDoc } from '../genomes';
 import { genomeCodes } from '../geneInfoGenomes';
 import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes, urlMockPrefixes, type MockPrefixLayout } from './mockGeneSwitch';
-import { detectPrefixes, prefixGenes, splitRun } from './mockSplitGenomes';
-import { GENOME_COL, isSplit, SPLIT_STEP_TITLE, suggestion, tagsGiven, type SplitParams } from '../splitGenomes';
+import { detectPrefixes, nameColumn, prefixGenes, splitRun } from './mockSplitGenomes';
+import { GENE_ID_COL, GENOME_COL, isSplit, SPLIT_STEP_TITLE, splitKind, suggestion, tagsGiven, type SplitParams } from '../splitGenomes';
 import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import { geneIdLabels } from './mockGeneIdLabels';
@@ -1755,7 +1755,30 @@ export class MockBackend implements Backend {
     const v = this.vf();
     const column = v.cols.find((c) => c.name === 'genome');
     const reference = user?.references?.find((r) => r.id === p.reference)?.components.map((c) => c.genome) ?? [];
-    return { rows: detectPrefixes(v.index.map(String), reg, column ? column.values.map((x) => (x == null ? null : String(x))) : null, reference) };
+    const rows = detectPrefixes(v.index.map(String), reg, column ? column.values.map((x) => (x == null ? null : String(x))) : null, reference);
+    return { rows, name_column: nameColumn(v as never, this.lastSplitParams()) };
+  }
+
+  private lastSplitParams() {
+    return MOCK_SUMMARY.history.findLast((e) => isSplit(e.step) && (e.status ?? 'success') === 'success')?.params ?? null;
+  }
+
+  /** sclab.gene_sets.match_key: var gene_id when it and gene_genome came with the file or a split */
+  private matchKey(): string | null {
+    return splitKind(MOCK_SUMMARY) ? GENE_ID_COL : null;
+  }
+
+  /** gene_sets.match: of `var_names` (a gene table's), else of the dataset's genes, on var gene_id where the steps
+   *  match it (the names returned stay var_names) */
+  private matchSets(p: { genes: string[]; var_names?: string[] | null; by_gene_id?: boolean }) {
+    if (p.var_names) return matchGenes(p.genes, p.var_names);
+    const f = this.vf();
+    const index = f.index.map(String);
+    const key = p.by_gene_id === false ? null : this.matchKey();
+    const ids = key ? f.cols.find((c) => c.name === key)!.values.map((x, i) => (x == null ? index[i] : String(x))) : index;
+    const r = matchGenes(p.genes, ids);
+    const hit = new Set(r.matched);
+    return { matched: index.filter((_, i) => hit.has(ids[i])), unmatched: r.unmatched, ...(key ? { key } : {}) };
   }
 
   /** the step split_genomes (mockSplitGenomes): var gene_id and gene_genome, and the History entry */
@@ -1764,8 +1787,7 @@ export class MockBackend implements Backend {
     let recorded: Record<string, unknown>;
     try {
       const user = params.registry ? readGenomesDoc(params.registry) : null;
-      const before = MOCK_SUMMARY.history.findLast((e) => isSplit(e.step) && (e.status ?? 'success') === 'success');
-      recorded = splitRun(v as never, params, user ? mergeGenomes(user, PRESETS) : PRESETS, before?.params ?? null);
+      recorded = splitRun(v as never, params, user ? mergeGenomes(user, PRESETS) : PRESETS, this.lastSplitParams());
     } catch (e) {
       throw valueError(e instanceof Error ? e.message : String(e));
     }
@@ -3569,6 +3591,8 @@ export class MockBackend implements Backend {
           if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
         }
         params = this.dev76.recorded(p.step, params); // a resource's file: `path_resource` (sclab dev76)
+        // sclab dev120: the column the gene lists matched on (a replay passes the recorded one)
+        if (p.step === 'gene_set_scores' || p.step === 'enrichment') params = { ...params, gene_key: params?.gene_key !== undefined ? params.gene_key : this.matchKey() };
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, time: new Date().toISOString(), shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
@@ -3719,7 +3743,7 @@ export class MockBackend implements Backend {
         result = { genes: parseGeneList(String(p.text ?? '')) };
         break;
       case 'gene_sets.match':
-        result = matchGenes(p.genes as string[], (p.var_names as string[] | null | undefined) ?? this.vf().index);
+        result = this.matchSets(p as ParamsOf<'gene_sets.match'>);
         break;
       case 'gene_sets.stage':
         result = this.staged.stage(String(p.key), p.item);

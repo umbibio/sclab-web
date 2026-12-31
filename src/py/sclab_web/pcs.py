@@ -360,6 +360,11 @@ def _step_classes():
     from sclab.dataset.processor.codegen import ADATA, call
     from sclab.dataset.processor.step import Step
 
+    try:  # sclab dev120: the column gene lists match on, recorded as History's gene_key (as sclab's own steps)
+        from sclab.dataset.processor.step._step import gene_key as match_column
+    except ImportError:
+        match_column = None
+
     def check_pcs(adata, pcs) -> str | None:
         k = width(adata)
         if not k:
@@ -502,20 +507,27 @@ def _step_classes():
             resolved = super().resolved_params(params)
             resolved["collections"] = list(resolved["collections"])
             resolved["pcs"] = None if resolved.get("pcs") is None else sorted(set(resolved["pcs"]))
+            if match_column is not None:
+                resolved["gene_key"] = self._gene_key = match_column(self, params)
             return resolved
 
-        def function(self, collections=None, pcs=None, n=100, alpha=0.05, key_added=None):
+        def function(self, collections=None, pcs=None, n=100, alpha=0.05, key_added=None, gene_key=None):
             from sclab.tools.pca import pc_enrichment
 
-            yield from self.compute(pc_enrichment, list(collections), n=n, pcs=pcs, alpha=alpha, key_added=key_added)
+            key = getattr(self, "_gene_key", gene_key)  # as resolved_params recorded
+            yield from self.compute(pc_enrichment, list(collections), n=n, pcs=pcs, alpha=alpha, key_added=key_added,
+                                    **({} if key is None else {"key": key}))
 
         def to_code(self, params):
             kwargs = {k: params[k] for k in ("n", "pcs", "alpha", "key_added")}
+            if params.get("gene_key") is not None:
+                kwargs["key"] = params["gene_key"]
             return call("sclab.tools.pca.pc_enrichment", ADATA, params["collections"], **kwargs)
 
         @staticmethod
         def inputs(params, adata):
-            return [{"location": {"varm": ["PCs"]}}]
+            var = {"var": [params["gene_key"]]} if params.get("gene_key") else {}
+            return [{"location": {"varm": ["PCs"], **var}}]
 
         @staticmethod
         def outputs(params, adata):

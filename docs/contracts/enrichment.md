@@ -77,7 +77,7 @@ Then sclab's own.
 | --- | --- |
 | Method | `method` (ora \| gsea). Switching resets the set sizes: ORA 3 with no maximum (`max_size` 0), GSEA 15–500 |
 | Genes from: DE result | `de_key` (options labelled "DE · leiden · 3 groups vs rest"); `contrasts`: `[]` when all are ticked (sclab: all), else the ticked ones; `direction` (ORA) |
-| Genes from: Gene lists | Off under GSEA. `gene_lists {name: genes}`: the reference's custom sets ticked, and "Pasted genes" (parsed by `gene_sets.parse`, counted by `gene_sets.match` without `var_names`, against the open dataset) |
+| Genes from: Gene lists | Off under GSEA. `gene_lists {name: genes}`: the reference's custom sets ticked, and "Pasted genes" (parsed by `gene_sets.parse`, counted by `gene_sets.match` without `var_names`, against the open dataset; on var gene_id where the steps match it, split-genomes.md) |
 | Collections | The reference's GO collections (BP, MF, CC), then its custom enrichment sets, each as a collection of one. Default: the GO BP collections |
 | Cut-offs | `padj`, `logfc` (ORA from DE), `alternative`, `rank_by`, `nperm`, `seed`, `min_size`, `max_size`, `alpha`. Each value is sent once it reads right; while one doesn't, Run is blocked |
 | More options | `ontology_path` (Files picker), `name` (its placeholder is the automatic name) |

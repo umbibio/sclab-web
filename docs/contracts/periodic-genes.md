@@ -81,7 +81,7 @@ With no periodic genes and Periodic chosen, Profile draws no gene.
 | `result.table` | `peak: [lo, hi]` limits the rows to that peak time range; `lo > hi` wraps over the cycle's end |
 | `periodic.profile` `{gene}` | binned values, their times, the fit at 101 points, peak time, peak value (Harmonics above 1), amplitude, adj. p |
 | `periodic.peaks` `{group, query}` | histogram of peak times, 50 bins |
-| `genes.tagged` `{column}` | the genes a tag marks, in var order |
+| `genes.tagged` `{column}` | the genes a tag marks, in var order (their var gene_id where the steps match on it) |
 | `var.table`, `table.export_info`, `table.export_csv` | `tag`: only the genes that tag marks |
 
 All read only; the published viewer allows `periodic.profile` and `periodic.peaks`.

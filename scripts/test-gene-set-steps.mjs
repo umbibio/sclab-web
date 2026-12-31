@@ -319,7 +319,7 @@ eq([steps.reasons(EN).blocked, Object.keys(steps.values[EN].gene_lists)], [null,
 }
 enrichUi.setPaste(EN, 'CD3E\nLYZ\nNOPE1');
 await until(() => enrichUi.of(EN).found, 'found');
-eq(enrichUi.of(EN).found, { found: 2, n: 3 }, 'pasted: found');
+eq(enrichUi.of(EN).found, { found: 2, n: 3, key: null }, 'pasted: found');
 has(panelText(), '2 of 3 genes found', 'found line');
 eq(Object.keys(steps.values[EN].gene_lists), ['Apicoplast', 'Pasted genes'], 'gene lists sent');
 enrichUi.setFrom(EN, 'de');
