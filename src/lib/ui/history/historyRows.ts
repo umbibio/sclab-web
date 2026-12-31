@@ -3,7 +3,9 @@
 import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { selectionEntryText } from '../../plot/select';
-import { columnEntryText, STEP_MAKE } from '../../state/columns';
+import { columnEntryText, STEP_DROP_EMBEDDINGS, STEP_MAKE } from '../../state/columns';
+import { UMAP_STEP } from '../../state/umapDims';
+import { UMAP_HIDDEN, umapHistory } from '../../state/umapPresets';
 import { columns } from '../../state/columns.svelte';
 import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
@@ -24,7 +26,7 @@ import { genomeStore } from '../../state/genomes.svelte';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
-import { geneSetHistoryParams } from '../../geneSetSteps';
+import { geneSetHistoryParams, skippedLines } from '../../geneSetSteps';
 import { historyParams, PERIODIC_ENTRY, PERIODIC_STEP } from '../../periodic';
 import { genomeName } from '../../state/geneSetSteps.svelte';
 import { burstText, bursts, INFO_STEP, INFO_TEXT, INFO_TITLE } from '../../datasetInfo';
@@ -145,12 +147,20 @@ const plain = (text: string | null): Segment[] | null => (text === null ? null :
 function gsSegments(step: string, p: Record<string, unknown> | null | undefined): Segment[] | null {
   const name = steps.list.find((x) => x.name === step || x.description === step || x.label === step)?.name ?? step;
   const short = geneSetHistoryParams(name, p, genomeName);
-  return short ? fmtParamSegments(short) : null;
+  if (!short) return null;
+  const skipped = skippedLines(p, (id) => genomeShort(genomeStore.reg, id));
+  return [...fmtParamSegments(short), ...skipped.flatMap((text): Segment[] => [{ text: ', ', br: true }, { text }])];
 }
 
+/** An embedding's name in an entry's text: the one recorded when it ran, else as it reads now. */
+const namer = (names: Record<string, string> | undefined) => (key: string): string => names?.[key] ?? basisName(key);
+
 /** Any other step's params, one by one (a PC subset's key named: pcRowParams). */
-const restSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): Segment[] =>
-  fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
+const restSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, name = namer(undefined)): Segment[] =>
+  fmtParamSegments(gpHistoryParams(p, name) ?? tablePath(step, historyFiles(p), root));
+
+/** What a row's text reads of its entry. */
+type RowEntry = { slot?: string | null; shape_before?: [number, number] | null; names?: Record<string, string> };
 
 /** A row's params in parts (rowParams as text): the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on
  *  UMAP"; a Keep / Drop slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and
@@ -158,19 +168,34 @@ const restSegments = (step: string, p: Record<string, unknown> | null | undefine
  *  Attach gene info ("TGME49_genes.tsv · 3f2a9c1d · 3 columns · 18,204 of 20,113 matched"), else
  *  fmtParams (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's
  *  files, a library file or a run's sclab dev74 file record, as "meta.csv · 3f2a9c1d": historyFiles). */
-export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): Segment[] =>
+export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: RowEntry): Segment[] => {
+  const name = namer(e?.names);
+  return (
   plain(step === INFO_TITLE || step === INFO_STEP ? burstText([{ params: p }]) : null) ??
-  plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
+  plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], name) : null) ??
   plain(outsideText(step, p)) ??
   plain(startOverText(step, p)) ??
   plain((step === PERIODIC_ENTRY || step === PERIODIC_STEP) && p ? historyParams(p) : null) ??
-  plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
+  plain(selectionEntryText(step, p, name) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoRowSegments(p) : null) ??
   (isSplit(step) && p ? splitRowSegments(p) : null) ??
+  plain(step === STEP_DROP_EMBEDDINGS && Array.isArray(p?.keys) ? (p.keys as string[]).map(name).join(', ') : null) ??
+  umapSegments(step, p, root) ??
   gsSegments(step, p) ??
   plain(pcHistory(step, p, widthOf(dataset.summary, 'X_pca'))) ??
-  restSegments(step, pcRowParams(p) ?? p, root);
+  restSegments(step, pcRowParams(p) ?? p, root, name)
+  );
+};
+
+/** UMAP's presets (sclab dev123): "tight · min. distance 0.2", or "3 presets · default, tight, loose" with a line per
+ *  preset. Default and Custom show their params as any step's, without the preset's record. */
+function umapSegments(step: string, p: Record<string, unknown> | null | undefined, root?: string | null): Segment[] | null {
+  if (key(step) !== UMAP_STEP || !p || !('preset' in p)) return null;
+  const h = umapHistory(p);
+  if (!h) return restSegments(step, Object.fromEntries(Object.entries(p).filter(([k]) => !UMAP_HIDDEN.includes(k))), root);
+  return [{ text: h.head }, ...h.lines.flatMap((text): Segment[] => [{ text: ', ', br: true }, { text }])];
+}
 
 /** Attach gene info's params (specs gene-aliases.md §7): a run with provenance (sclab dev113+, an alias table or a
  *  genome) as one line for its genome ("GRCh38 · Ensembl 116 3f2a9c1d (aligned to Ensembl 110) · 3 columns · 5,720
@@ -189,11 +214,11 @@ const splitRowSegments = (p: Record<string, unknown>): Segment[] =>
   historyLines(genomeStore.reg, splitRecord(p)).flatMap((l, i): Segment[] => [...(i ? [{ text: ', ', br: true }] : []), ...(l.prefix ? [{ text: l.prefix, mono: true }] : []), { text: l.text }]);
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
-export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
+export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: RowEntry): string =>
   segmentsText(rowParamSegments(step, p, root, e));
 
 /** A row's `params` and `parts`. */
-const paramsOf = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }) => {
+const paramsOf = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: RowEntry) => {
   const parts = rowParamSegments(step, p, root, e);
   return { params: segmentsText(parts), parts };
 };

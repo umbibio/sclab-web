@@ -169,7 +169,6 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     S.session._web_wf_missing = missing
     expression.add_steps(S.session)
     pcs.add_steps(S.session)
-    match_on.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -567,13 +566,16 @@ def summary(adata=None, name=None) -> dict:
         # "slot": the workflow slot it ran from, present only when not the step's first slot (a Keep / Drop slot's
         # filter_rows always: the selection controls' Keep / Drop has none); "slot_label": that slot's label when it ran
         # (newer sclab)
+        # "names": the embedding names as they read when the step ran (citations' note)
+        recorded = read_step_history(adata)
         hist = [
             {
                 **{k: e.get(k) for k in keys},
                 **({"slot": e["slot"]} if e.get("slot") else {}),
                 **({"slot_label": e["slot_label"]} if e.get("slot_label") else {}),
+                **({"names": names} if names else {}),
             }
-            for e in read_step_history(adata)
+            for e, names in zip(recorded, citations.history_names(adata, recorded))
         ]
     except Exception as e:  # a malformed history must not block opening the dataset
         print(f"Could not read the step history: {type(e).__name__}: {e}", file=sys.stderr)
@@ -2218,7 +2220,6 @@ def _rebuild_steps(session) -> None:
     session.refresh_steps()
     expression.add_steps(session)
     pcs.add_steps(session)
-    match_on.add_steps(session)
 
 
 @method("packages.offer")
@@ -2525,6 +2526,7 @@ def _match_panel(step: str, slot: str | None, state: dict) -> None:
     none = None
     if skips is not None:
         state["genome_skips"] = skips["skipped"]
+        state["genome_no_tables"] = skips["no_tables"]
         if skips["blocked"]:
             none = (match_on.no_match(S.adata, step, values, skips["listed"], key, len(options)) if skips["listed"]
                     else match_on.NO_GENOME_GENES)
@@ -3098,12 +3100,12 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
             raise ValueError(QC_NO_CELLS)
     _hold_match(step, params, slot)
     _refuse_no_match(session, step, params, slot)
-    match_on.forget_skipped(session)
     n = len(session.processor.step_history)
     attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
     scores_before = set(S.adata.obs.columns) if step == "gene_set_scores" and S.adata is not None else set()
     n_obs_before = None if S.adata is None else S.adata.n_obs
-    with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
+    # which references this step recorded (the Citations tab's Used by); UMAP's presets one at a time, for progress
+    with citations.tracking(session), _umap_presets_progress(session) if step == "umap" else contextlib.nullcontext():
         entry, plot = _ran(session.run(step, params, **kw))
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
     # calls) returns that one: answer with this step's own entry, the first new one
@@ -3112,7 +3114,6 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
-    skipped = match_on.drop_skipped(session)  # a genome with zero matches gets no column
     if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
         raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     if step == "qc" and qc_filters:
@@ -3127,7 +3128,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         out["done"] = done
     elif step == "qc" and qc_filters:
         out["done"] = f"QC · {_n(n_obs_before - S.adata.n_obs, 'cell')} removed"
-    elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry, skipped)):
+    elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry)):
         out["done"] = done
     elif step == "enrichment" and (done := _enrichment_done(entry)):
         out["done"] = done
@@ -3150,17 +3151,20 @@ def _qc_filter(session, qc_filters: dict) -> None:
     _raise_if_failed(entry)
 
 
-def _scores_done(before: set, entry: dict | None, skipped: set = frozenset()) -> str | None:
-    """Gene Set Scores' toast: "Gene sets · 5 columns added · 2 replaced" (``before``: the obs columns before it;
-    ``skipped``: those of its columns not kept)."""
-    columns = [c for c in ((entry or {}).get("params") or {}).get("columns") or () if c not in skipped]
+def _scores_done(before: set, entry: dict | None) -> str | None:
+    """Gene Set Scores' toast: "Gene sets · 5 columns added · 2 replaced · 1 genome · 2 sets skipped" (``before``: the obs
+    columns before it)."""
+    params = (entry or {}).get("params") or {}
+    columns = list(params.get("columns") or ())
     if not columns:
         return None
     replaced = sum(c in before for c in columns)
     added = len(columns) - replaced
+    skipped = " · ".join(_n(n, what) for n, what in zip(match_on.skip_counts(params), ("genome", "set")) if n)
+    tail = f" · {skipped} skipped" if skipped else ""
     if not added:
-        return f"Gene sets · {_n(replaced, 'column')} replaced"
-    return f"Gene sets · {_n(added, 'column')} added" + (f" · {replaced:,} replaced" if replaced else "")
+        return f"Gene sets · {_n(replaced, 'column')} replaced{tail}"
+    return f"Gene sets · {_n(added, 'column')} added" + (f" · {replaced:,} replaced" if replaced else "") + tail
 
 
 def _attached(before: set, entry: dict | None) -> set:
@@ -3197,6 +3201,40 @@ def _step_progress(label: str):
             print(f"progress hook: {type(e).__name__}: {e}", file=sys.stderr)
 
     return progress
+
+
+# the job card's line per UMAP preset ("UMAP · tight · 2 of 3"): made at import, as _STEP_PROGRESS
+_UMAP_LABELS = {n: f"UMAP · {n}" for n in ("tightest", "tight", "default", "loose", "loosest", "custom")}
+
+
+@contextlib.contextmanager
+def _umap_presets_progress(session):
+    """sclab's UMAP computes every preset of Keep alt-preset UMAPs in one ``compute`` call (dev123, no progress
+    callback): here that call's work runs once per preset, each reported before it starts."""
+    try:
+        step = expression.find_step(session, "umap")
+        compute = step.compute
+    except (KeyError, AttributeError):
+        yield
+        return
+
+    def each(fn, *args, **kwargs):
+        runs = args[0] if args else None
+        if S.progress is None or not isinstance(runs, list) or len(runs) < 2:
+            return (yield from compute(fn, *args, **kwargs))
+
+        def one_by_one(adata, runs, **kw):
+            for i, run in enumerate(runs):
+                _step_progress(_UMAP_LABELS.get(run["name"], "UMAP"))(i + 1, len(runs))
+                fn(adata, [run], **kw)
+
+        return (yield from compute(one_by_one, *args, **kwargs))
+
+    step.compute = each  # this run's only
+    try:
+        yield
+    finally:
+        del step.compute
 
 
 def _ran(result: dict | None) -> tuple[dict | None, dict | None]:
@@ -3490,12 +3528,8 @@ def session_replay(entries: list):
     # the earlier Attach gene info (this app's own step, before sclab's): its entries to apply as sclab's
     entries = entries[: len(done)] + [resource_local(_file_renamed(gene_info.legacy(e))) for e in entries[len(done):]]
     t0 = time.perf_counter()
-    match_on.forget_skipped(session)
     if any(e.get("step") == _START_OVER for e in entries[len(done):]):
-        try:
-            _replay_start_over(session, entries[len(done):])
-        finally:  # also the steps applied before one that stopped it
-            match_on.drop_skipped(session)
+        _replay_start_over(session, entries[len(done):])
         _hold_replayed(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
@@ -3506,8 +3540,6 @@ def session_replay(entries: list):
             if SCLAB_R_OFF in str(e):
                 raise UsesR(_r_text(str(e))) from e
             raise
-        finally:  # a genome with zero matches gets no column, as when it ran
-            match_on.drop_skipped(session)
     _hold_replayed(session, entries[len(done):])
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
@@ -3583,14 +3615,16 @@ def _file_renamed(entry: Any) -> Any:
 _MATCH_COUNTS = ("n_listed", "n_matched")
 
 
-def _compared(params) -> dict:
+def _compared(step, params) -> dict:
     """A History entry's params without the match counts, and without a None ``gene_key`` (the var_names, as an entry
-    recorded before it)."""
-    return {k: v for k, v in (params or {}).items() if k not in _MATCH_COUNTS and not (k == match_on.KEY and v is None)}
+    recorded before it). Gene Set Scores' ``columns`` and ``skipped`` also depend on the data (sclab dev126)."""
+    scores = str(step or "").lower().replace(" ", "_") == "gene_set_scores"
+    drop = (*_MATCH_COUNTS, "columns", "skipped") if scores else _MATCH_COUNTS
+    return {k: v for k, v in (params or {}).items() if k not in drop and not (k == match_on.KEY and v is None)}
 
 
 def _starts_with(entries: list, done: list) -> bool:
-    key = lambda e: (e.get("step"), json.dumps(_compared(e.get("params")), sort_keys=True, default=str))  # noqa: E731
+    key = lambda e: (e.get("step"), json.dumps(_compared(e.get("step"), e.get("params")), sort_keys=True, default=str))  # noqa: E731
     return len(entries) >= len(done) and all(key(a) == key(b) for a, b in zip(entries, done))
 
 
@@ -5036,7 +5070,7 @@ def obs_describe():
 # Reads for the panel. The edits are sclab's basic steps, run through step.run like filter_rows (drop_columns,
 # add_column, set_categories; sclab 0.5.0.dev57, and to_categorical, dev86): this is the seam, nothing here writes.
 
-_COLUMN_STEPS = ("drop_columns", "add_column", "set_categories", "to_categorical")
+_COLUMN_STEPS = ("drop_columns", "add_column", "set_categories", "to_categorical", "drop_embeddings")
 
 
 def _column_support() -> dict:
@@ -5103,6 +5137,14 @@ def columns_list(axis: str):
         cols.append(item)
     key = getattr(_session().processor, "batch_key", None) if axis == "obs" else None
     return {"axis": axis, "columns": cols, "total": int(len(df)), "batch_key": key or None, "support": _column_support()}
+
+
+@method("embeddings.dependants")
+def embeddings_dependants(keys: list):
+    """For the Drop embeddings dialog's warning: per obsm key, the steps built on it (their titles, in run order;
+    sclab dev123 ``embedding_dependants``). Empty for an sclab without it."""
+    of = getattr(_session().processor, "embedding_dependants", None)
+    return {str(k): [str(t) for t in of(k)] if of else [] for k in keys}
 
 
 @method("columns.categories")
@@ -6330,7 +6372,8 @@ def gene_info_check(path: str, aliases: str | None = None, key: str | None = Non
 
 
 def _adapt_panel(step: str, state: dict) -> dict:
-    """App wording and options for the panels of Gene Expression and Attach Metadata; Preprocess's batch count."""
+    """App wording and options for the panels of Gene Expression and Attach Metadata; Preprocess's batch count; UMAP's
+    graph neighbors."""
     p = state.get("params") or {}
     if step == "gene_expression":
         # the app searches the genes itself (var.table): not all of them on every refresh
@@ -6376,6 +6419,12 @@ def _adapt_panel(step: str, state: dict) -> dict:
         # "Group by" shows only with more than 1 batch: the values of sclab's batch key (processor.batch_values, set
         # with processor.batch_key; condition("has_batches") is the same test)
         state["n_batches"] = len(getattr(_session().processor, "batch_values", None) or ())
+    elif step == "umap" and S.adata is not None:
+        # the neighbors hint: the graph UMAP lays out (none without one)
+        neighbors = S.adata.uns.get("neighbors")
+        n = ((neighbors or {}).get("params") or {}).get("n_neighbors") if "connectivities" in S.adata.obsp else None
+        if n is not None:
+            state["n_neighbors"] = int(n)
     return state
 
 

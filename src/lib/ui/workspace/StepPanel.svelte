@@ -36,6 +36,9 @@
   import { gbNum, memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
   import { UMAP_DIMS } from '../../state/umapDims';
+  import { umapPanel } from '../../state/umapPanel.svelte';
+  import { UMAP_TEXT } from '../../state/umapPresets';
+  import UmapFields from './UmapFields.svelte';
   import { ui } from '../../state/ui.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { hostLock } from '../../state/kernelLock.svelte';
@@ -285,6 +288,8 @@
   const dims = $derived(steps.dims(name));
   const dimsParam = { type: 'Choice', name: 'dims', label: 'Dimensions', help: '', multiple: true, visible: true, enabled: true, omit_hidden: false, default: ['2D'] } as unknown as ParamSchema;
   const dimsState = { value: null, visible: true, enabled: true, options: UMAP_DIMS.map((d): [string, unknown] => [d, d]) } satisfies ParamState;
+  /** sclab dev123's presets: the Layout control leads the panel (UmapFields) */
+  const presetPanel = $derived(umap && !!panel?.params.preset);
   /** Enrichment: its own line above Run (ORA "Under 5 s"; GSEA's contrasts × permutations, amber over 2 min) */
   const enStep = $derived(schema?.name === EN_STEP);
   const enEst = $derived(
@@ -366,12 +371,14 @@
   const kernel = () => kernelUi.useKernel();
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
-  const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
+  /** UMAP with Keep alt-preset UMAPs and several presets: "Run 3 presets" */
+  const several = $derived(presetPanel && umapPanel.count(name) > 1 ? UMAP_TEXT.run(umapPanel.count(name)) : '');
+  const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : several || (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
   /** Run off because the listed genes aren't there: the reason is its tooltip too */
   const noMatch = $derived(panel?.no_match && reasons.blocked === panel.no_match ? panel.no_match : '');
   /** "Run · ⌘↵" (the shortcuts list's keys); while a step runs "Runs after PCA · ⌘↵" */
   const runTip = $derived(
-    hostLocked || gpBlock || noMatch || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
+    hostLocked || gpBlock || noMatch || (presetPanel && reasons.blocked === UMAP_TEXT.choose ? UMAP_TEXT.choose : '') || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
   );
   /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
@@ -602,9 +609,13 @@
         {:else}
         <div class="fields">
           {#if graphReader}<PcStepNotes at="top" />{/if}
-          {#each mainShown as p (p.name)}
-            {@render field(p)}
-          {/each}
+          {#if presetPanel}
+            <UmapFields {name} params={mainShown} panel={panel!} locked={ctlOff} {field} open={moreIsOpen} ontoggle={() => (moreOpen = { ...moreOpen, [name]: !moreIsOpen })} />
+          {:else}
+            {#each mainShown as p (p.name)}
+              {@render field(p)}
+            {/each}
+          {/if}
           {#if moreShown.length}
             <div class="more" role="group" aria-label={PREPROCESS_TEXT.more}>
               <button type="button" class="morebtn" aria-expanded={moreIsOpen} onclick={() => (moreOpen = { ...moreOpen, [name]: !moreIsOpen })}>

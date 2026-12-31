@@ -150,6 +150,7 @@
         value={value ?? ''}
         placeholder={typeof p.placeholder === 'string' ? p.placeholder : ''}
         disabled={dis}
+        title={tip || undefined}
         onchange={(e) => onchange(toNum(e.currentTarget.value, true))}
       />
     {:else if p.type === 'Float'}
@@ -181,6 +182,7 @@
           step={step_}
           value={value ?? ''}
           disabled={dis}
+          title={tip || undefined}
           onchange={(e) => onchange(toNum(e.currentTarget.value, false))}
         />
       {/if}

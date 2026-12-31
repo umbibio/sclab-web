@@ -5,7 +5,7 @@
 // de_key, their contrasts). Synthetic values only.
 import { scoreColumns } from '../geneSetSteps';
 
-import { BackendError, type PanelState, type QcFilterStat } from './protocol';
+import { BackendError, type GenomeSkip, type PanelState, type QcFilterStat } from './protocol';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -69,17 +69,25 @@ export function pctValues(n: number, name: string): number[] {
   return Array.from({ length: n }, () => Math.round(Math.min(100, scale * -Math.log(1 - rnd() * 0.999)) * 100) / 100);
 }
 
-/** The run's columns ({column: id}), those written (`off`: the ids of a genome with zero matches aren't) and its
- *  toast; `existing` the obs columns before */
-export function gsRun(params: Record<string, unknown>, existing: ReadonlySet<string>, off: ReadonlySet<string> = new Set()): { columns: Record<string, string>; written: string[]; done: string } {
+/** The run's columns written ({column: id}; sclab dev126: none of the ids `skips` names), what History records as
+ *  skipped and the columns skipped, and its toast; `existing` the obs columns before */
+export function gsRun(params: Record<string, unknown>, existing: ReadonlySet<string>, skips: readonly GenomeSkip[] = []): { columns: Record<string, string>; skipped: { genome: string; set: string | null }[]; empty: string[]; done: string } {
   const ids = scoredIds(params);
   const cols = scoreColumns(ids);
-  const columns = Object.fromEntries(cols.map((c, i) => [c, ids[i]]));
-  const written = cols.filter((_, i) => !off.has(ids[i]));
+  const off = new Set(skips.flatMap((s) => [...s.sets, ...(s.column ? [s.genome] : [])]));
+  const columns = Object.fromEntries(cols.map((c, i) => [c, ids[i]]).filter(([, id]) => !off.has(id)));
+  const written = Object.keys(columns);
+  const skipped = [
+    ...skips.flatMap((s) => s.sets.map((set) => ({ genome: s.genome, set: set as string | null }))),
+    ...skips.filter((s) => s.column).map((s) => ({ genome: s.genome, set: null })),
+  ];
   const rep = written.filter((c) => existing.has(c)).length;
   const added = written.length - rep;
-  const parts = [added ? `${plural(added, 'column')} added` : '', rep ? (added ? `${fmt(rep)} replaced` : `${plural(rep, 'column')} replaced`) : ''].filter(Boolean);
-  return { columns, written, done: `Gene sets · ${parts.join(' · ')}` };
+  const genomes = skips.filter((s) => !s.partial).length;
+  const sets = skips.filter((s) => s.partial).reduce((n, s) => n + s.sets.length, 0);
+  const gone = [genomes ? plural(genomes, 'genome') : '', sets ? plural(sets, 'set') : ''].filter(Boolean).join(' · ');
+  const parts = [added ? `${plural(added, 'column')} added` : '', rep ? (added ? `${fmt(rep)} replaced` : `${plural(rep, 'column')} replaced`) : '', gone ? `${gone} skipped` : ''].filter(Boolean);
+  return { columns, skipped, empty: cols.filter((_, i) => off.has(ids[i])), done: `Gene sets · ${parts.join(' · ')}` };
 }
 
 // ---------------------------------------------------------------- QC filters

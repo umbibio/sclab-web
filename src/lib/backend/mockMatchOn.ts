@@ -35,33 +35,44 @@ export function listedGenes(step: string, values: Record<string, unknown>): stri
   return [...new Set(genes.map(strip))];
 }
 
-/** Score each genome (a `reference`), as rpc's match_on.genome_skips: the genomes with zero matches, whether nothing
- *  matches anywhere, and the sets' genes listed; null without a reference */
-export function genomeSkips(f: MatchFrame, values: Record<string, unknown>, key: string | null): { skipped: GenomeSkip[]; blocked: boolean; listed: number } | null {
+/** What a run with Score each genome (a `reference`) will skip, as rpc's match_on.genome_skips (sclab dev126's rules),
+ *  whether nothing matches anywhere, and the sets' genes listed; null without a reference */
+export function genomeSkips(f: MatchFrame, values: Record<string, unknown>, key: string | null): { skipped: GenomeSkip[]; blocked: boolean; listed: number; noTables: boolean } | null {
   if (typeof values.reference !== 'string' || !values.registry) return null;
+  const sets = (Array.isArray(values.sets) ? values.sets : []) as { id: string; component?: string | null; genes?: unknown[] }[];
+  const listed = (of: typeof sets) => [...new Set(setGenes(of).map(strip))];
+  const col = key === null ? null : f.cols.find((c) => c.name === key);
+  const ids = f.index.map((x, i) => String(col?.values[i] ?? x));
+  const matched = sets.map((s) => {
+    const hit = new Set(matchGenes(listed([s]), ids).matched);
+    return f.index.filter((_, i) => hit.has(ids[i])).map(String);
+  });
   let rows: ReturnType<typeof assignSummary>;
+  const skipped: GenomeSkip[] = [];
   try {
-    rows = assignSummary(merge(readDoc(values.registry)), values.reference, f.index.map(String), (values.gene_tables ?? null) as never);
+    const reg = merge(readDoc(values.registry));
+    const assign = (names: string[]) => assignSummary(reg, values.reference as string, names, (values.gene_tables ?? null) as never);
+    rows = assign(f.index.map(String));
+    for (const r of rows) {
+      if (r.kind !== 'genome') continue;
+      const genome = r.component!;
+      const mine = sets.map((s, i) => ({ s, found: matched[i] })).filter((x) => x.s.component === genome);
+      const assigned = r.n_genes > 0;
+      const empty = mine.filter((x) => (assigned ? !assign(x.found).some((y) => y.component === genome && y.n_genes) : !x.found.length)).map((x) => x.s);
+      if (empty.length === mine.length && (mine.length || !assigned)) {
+        skipped.push({ genome, total: listed(empty).length || (r.n_table ?? null), sets: empty.map((s) => s.id), column: !assigned });
+        continue;
+      }
+      skipped.push(...empty.map((s) => ({ genome, total: listed([s]).length, sets: [s.id], column: false, partial: true })));
+      if (!assigned) skipped.push({ genome, total: null, sets: [], column: true, partial: true });
+    }
   } catch {
     return null;
   }
-  const sets = (Array.isArray(values.sets) ? values.sets : []) as { id: string; component?: string | null; genes?: unknown[] }[];
-  const listed = (of: typeof sets) => [...new Set(setGenes(of).map(strip))];
-  const components = new Set(rows.filter((r) => r.kind === 'genome').map((r) => r.component));
-  let matched = countOn(f, listed(sets.filter((s) => !components.has(s.component ?? null))), key) > 0;
-  const skipped: GenomeSkip[] = [];
-  for (const r of rows) {
-    if (r.kind === 'extra') matched ||= r.n_genes > 0;
-    if (r.kind !== 'genome') continue;
-    const mine = sets.filter((s) => s.component === r.component);
-    const genes = listed(mine);
-    const found = countOn(f, genes, key);
-    const dropped = genes.length && !found ? mine.map((s) => s.id) : [];
-    const column = !r.n_genes && !found;
-    matched ||= !!(found || r.n_genes);
-    if (dropped.length || column) skipped.push({ genome: r.component!, total: genes.length || (r.n_table ?? null), sets: dropped, column });
-  }
-  return { skipped, blocked: !matched, listed: listed(sets).length };
+  const found = matched.some((m) => m.length) || rows.some((r) => r.kind !== null && r.n_genes > 0);
+  const assigned = rows.filter((r) => r.kind === 'genome').map((r) => r.n_genes);
+  const tables = Object.values((values.gene_tables ?? {}) as Record<string, unknown>).some((t) => t != null);
+  return { skipped, blocked: !found, listed: listed(sets).length, noTables: !tables && !!assigned.length && assigned.every((n) => !n) };
 }
 
 /** how many of `genes` name a gene of var[key] (null: the var_names; a missing value: the var_name) */
@@ -111,7 +122,11 @@ export function matchPanel(f: MatchFrame, step: string, panel: PanelState, value
   panel.params[MATCH_PARAM] = { value: held ? held.value : bestKey(f, genes, split), visible: true, enabled: true, options };
   panel.match_on = { set: !!held, auto, total: genes.length, counts: genes.length ? options.map(([, v]) => [v as string | null, countOn(f, genes, v as string | null)]) : [] };
   const key = panel.params[MATCH_PARAM].value as string | null;
-  if (step === 'gene_set_scores') panel.genome_skips = genomeSkips(f, values, key)?.skipped;
+  if (step === 'gene_set_scores') {
+    const skips = genomeSkips(f, values, key);
+    panel.genome_skips = skips?.skipped;
+    panel.genome_no_tables = skips?.noTables;
+  }
   const none = noMatch(f, step, values, key, options.length);
   if (none) {
     panel.no_match = none;

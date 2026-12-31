@@ -10,7 +10,9 @@ import anndata as ad
 import numpy as np
 import pandas as pd
 import pytest
+import sclab
 import scipy.sparse as sp
+from packaging.version import Version
 
 from sclab_web import rpc
 
@@ -138,8 +140,21 @@ def test_scores_done_texts():
     assert rpc._scores_done(set(), {"params": {"columns": {"a": 1, "b": 2, "c": 3}}}) == "Gene sets · 3 columns added"
     assert rpc._scores_done(set(entry["params"]["columns"]), entry) == "Gene sets · 7 columns replaced"
     assert rpc._scores_done({"c0"}, {"params": {"columns": {"c0": 1}}}) == "Gene sets · 1 column replaced"
+    # a genome counts as skipped when none of its sets got a column (without sets: its "%" didn't)
+    sets = [{"id": "h", "component": "genome:H"}, {"id": "x", "component": "genome:H"}, {"id": "t", "component": "genome:T"}]
+    params = {"columns": {"a": 1}, "sets": sets,
+              "skipped": [{"genome": "genome:H", "set": "x"}, {"genome": "genome:T", "set": "t"},
+                          {"genome": "genome:T", "set": None}, {"genome": "genome:U", "set": None}]}
+    assert rpc._scores_done(set(), {"params": params}) == "Gene sets · 1 column added · 2 genomes · 1 set skipped"
+    # sets skipped of genomes that are written; a skipped "%" alone counts as neither
+    params["skipped"] = [{"genome": "genome:H", "set": "x"}, {"genome": "genome:H", "set": None}]
+    assert rpc._scores_done(set(), {"params": params}) == "Gene sets · 1 column added · 1 set skipped"
+    params["sets"] = sets + [{"id": "y", "component": "genome:H"}]
+    params["skipped"] = [{"genome": "genome:H", "set": "x"}, {"genome": "genome:H", "set": "y"}]
+    assert rpc._scores_done(set(), {"params": params}) == "Gene sets · 1 column added · 2 sets skipped"
 
 
+@pytest.mark.skipif(Version(sclab.__version__) < Version("0.5.0.dev126"), reason="needs sclab >= 0.5.0.dev126")
 def test_scores_per_genome(opened, prepared):
     """``reference`` + ``registry`` (the Genomes page's document, one entry of it refused): a column per component"""
     lab = {"id": "genome:LAB", "name": "LAB1", "organism": "organism:Tg", "id_patterns": [{"prefix": "gene1"}]}
@@ -155,7 +170,7 @@ def test_scores_per_genome(opened, prepared):
     r = call("step.run", step="gene_set_scores", params=params)
     # none of these gene names is a human ID: that genome has zero matches and gets no column
     assert state["genome_skips"] == [{"genome": "builtin:GRCh38", "total": None, "sets": [], "column": True}]
-    assert r["done"] == "Gene sets · 2 columns added"
+    assert r["done"] == "Gene sets · 2 columns added · 1 genome skipped"
     assert r["summary"]["gene_set_columns"] == {"pct_counts_genome_LAB": "genome:LAB",
                                                 "pct_counts_extra_GFP": "extra:GFP"}
     assert "pct_counts_builtin_GRCh38" not in rpc.S.adata.obs

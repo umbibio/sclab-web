@@ -3,12 +3,15 @@
 //   genes=ids      ME49-like ids (TGME49_…): the genome guessed from them
 //   genes=aliases  ids, with gene_id_current / gene_id_status / gene_id_targets as an alias table run leaves them
 //   genes=mixed    made-up human ids (ENSG9…) then ME49-like ones, with the reference "Human + T. gondii (mock)" set
+//   genes=mixed-skip    mixed's ids with a four-genome reference and gene sets whose Gene sets run skips a set, a genome
+//                       and a "%" column (genesViewMock.seedSkipSets)
+//   genes=symbols-skip  symbols with mixed's reference and sets: no gene table and no gene in a genome, so no "%" column
 // `prefixes=` (below) takes over: gene IDs with genome prefixes.
 // The ids match the fake gene info host's tables (scripts/gene-host-fixtures.mjs; npm run dev:gene-info).
 import type { ReferenceEntry } from '../genomes';
 
-export type MockGenes = 'symbols' | 'ids' | 'aliases' | 'mixed';
-const LAYOUTS: readonly MockGenes[] = ['symbols', 'ids', 'aliases', 'mixed'];
+export type MockGenes = 'symbols' | 'ids' | 'aliases' | 'mixed' | 'mixed-skip' | 'symbols-skip';
+const LAYOUTS: readonly MockGenes[] = ['symbols', 'ids', 'aliases', 'mixed', 'mixed-skip', 'symbols-skip'];
 
 /** `genes=` of a mock URL's query (null: not given, another backend, or not one of LAYOUTS) */
 export function parseMockGenes(search: string): MockGenes | null {
@@ -58,3 +61,14 @@ export const MOCK_HOST_PARASITE: ReferenceEntry = {
   ],
   extras: [],
 };
+
+/** genes=mixed-skip: mixed's genomes and two with no gene in the data */
+export const MOCK_SKIPS_REFERENCE: ReferenceEntry = {
+  id: 'reference:mock-skips',
+  name: 'Four genomes (mock)',
+  components: ['GRCh38', 'ME49', '3D7', 'GRCm39'].map((g) => ({ genome: `builtin:${g}`, annotation: null })),
+  extras: [],
+};
+
+/** The reference a layout's dataset has in its info (null: none) */
+export const mockReference = (g: MockGenes | null): ReferenceEntry | null => (g === 'mixed' || g === 'symbols-skip' ? MOCK_HOST_PARASITE : g === 'mixed-skip' ? MOCK_SKIPS_REFERENCE : null);

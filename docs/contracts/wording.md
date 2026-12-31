@@ -524,7 +524,13 @@ The `gene_key` param of Gene sets, Enrichment, scType and PCA enrichment (sclab 
 | a run that finds none of its genes: Run is off with this as its tooltip and in the panel; a queued run's step error and job card | `0 of 120 genes found · matched on symbol · try another Match on column` (no `matched on` for the var names) |
 | the same, scType with "Match case" on (comes first) | `0 of 120 genes found · matched on symbol · 96 found with Match case off`; `… · try Match case off` when none is found with it off either |
 | the same, with no other column to choose | `0 of 120 genes found` |
-| Score each genome, under Match on: a genome with zero matches | `T. gondii · 0 of 40 genes found · skipped` (its sets' genes, else its gene table's size; `T. gondii · 0 genes found · skipped` with neither) |
+| Score each genome, under Match on: a genome that will be skipped | `T. gondii · 0 of 40 genes found · skipped` (its sets' genes, else its gene table's size; `T. gondii · 0 genes found · skipped` with neither) |
+| the same, one of a genome's sets (its others are written) | `T. gondii · Apicoplast · 0 of 12 genes found · skipped` |
+| the same, a genome's "%" column while its sets are written | `ME49 · % column skipped · none of its genes found` (the genome named as in the lines above) |
+| under Writes, no gene table and no gene in any genome (no line per genome for "%" then) | `No % columns · they need a gene table per genome` |
+| History of a run that skipped, a line per genome (the genome's short label) | `ME49 skipped · 0 of 40 genes found` (`ME49 skipped` when the count isn't known); a set alone: `ME49 · Apicoplast skipped · 0 of 12 genes found`; a "%" alone: `ME49 · % column skipped` |
+| History of a run without any gene table and no "%" written: one line instead of the "%" ones | `No % columns · no gene tables` |
+| the run's toast, after its column counts | `Gene sets · 3 columns added · 1 genome skipped` · `· 2 sets skipped` (sets of genomes that are written) · `· 1 genome · 2 sets skipped` |
 | Score each genome, nothing in any genome and no gene set | `No genes found in any genome · check the gene IDs or the reference` |
 
 ## Split genomes: gene IDs from a column
@@ -538,3 +544,44 @@ sclab dev122 takes `gene_id` from a prefixed var column (`gene_ids`) when the ge
 | the line under the prefix table | `Adds gene_id, gene_genome, gene_name · IDs from gene_ids · the dataset's gene IDs stay as they are` |
 | History's head line | `2 genomes · 4,399 + 3,105 genes · adds gene_name · IDs from gene_ids` |
 | some genes have no usable ID there (both lines) | `… · IDs from gene_ids · 3 IDs from gene names` (`1 ID from gene names`) |
+
+## UMAP step: presets and Keep alt-preset UMAPs
+
+sclab dev123's `preset` and `keep_alt_presets`. `UMAP_TEXT` in `src/lib/state/umapPresets.ts`.
+
+| When | Text |
+| --- | --- |
+| the control's label | `Layout` |
+| its segments | `Tightest` · `Tight` · `Default` · `Loose` · `Loosest`; `Custom` (a state, after an edit) |
+| a segment's tooltip | `Min. distance 0.2 · spread 1.0` |
+| under it, with a neighbor graph | `Built on 15 neighbors · fewer: finer local detail · more: broader layout · set in Neighbors` (`Neighbors` opens that step) |
+| the toggle and its help line | `Keep alt-preset UMAPs` · `Default writes UMAP · other presets write their own (UMAP · tight) · a rerun replaces its own` |
+| Min. distance and Spread with the toggle on (tooltip) | `Set by the presets · turn off Keep alt-preset UMAPs to edit` |
+| no preset selected: Run is off with this | `Choose a preset` |
+| Run with several | `Run 3 presets` |
+| job card while they run | `UMAP · tight · 2 of 3`; 2D and 3D, one counter over both: `UMAP 2D · tight · 2 of 6`; 3D alone: `UMAP 3D · tight · 1 of 3` |
+| a copy's name in plots and pickers | `UMAP · tight` (3D: `UMAP 3D · tight`; a 2D copy beside a 3D UMAP: `UMAP 2D · tight`; axes `UMAP 1 · tight`) |
+| the 3D axis selects (Plot tab) | the embedding named over them (`UMAP 3D · tight`), `X axis` · `Y axis` · `Z axis`, options `1` · `2` · `3` (PCA: `PC1`…) |
+| the list under the toggle, its rows and × | `Kept copies` · a row per copy, named as plots name it · `Drop UMAP · tight` |
+| the order of UMAPs with copies (picker, Kept copies, Columns) | the 2D UMAP, its copies in preset order, the 3D UMAP, its copies |
+| the folded params | `More options` |
+| History, one preset | `UMAP` · `tight · min. distance 0.2` (3D: `… · 3D`; Default and Custom as any step) |
+| History, several | `UMAP` · `3 presets · default, tight, loose`, then a line per preset `tight · min. distance 0.2` |
+
+## Drop embeddings
+
+sclab dev123's `drop_embeddings`, in the Columns panel of Cells and UMAP's Kept copies. `EMB_TEXT` in
+`src/lib/state/columns.ts`.
+
+| When | Text |
+| --- | --- |
+| the section under the obs columns; without embeddings | `Embeddings` · `No embeddings yet` |
+| a row | the name as plots show it · `X_2Dumap_tight · 2D` · `Written by UMAP` |
+| the panel's Drop button | `Drop 1 embedding` · `Drop 2 columns · 1 embedding` |
+| the footer under both lists | `12 columns · 4 embeddings` (the embeddings part only when there are any) |
+| the confirm's title | `Drop 1 embedding?` · `Drop 2 columns and 1 embedding?` |
+| an embedding's usage line | `shown in the plot` · `selection filter` · `UMAP output` |
+| the same, other steps built on it (amber; warns only) | `Neighbors was built on it · it stays as it is` · `Neighbors and UMAP were built on it · they stay as they are` |
+| toast | `Dropped UMAP · tight` · `Dropped 2 embeddings`, then `· plot now shows UMAP` when a plot switched |
+| History | `Drop embeddings` · `UMAP · tight, UMAP · loose` |
+| the names in a History line, for copies | as they read when the step ran, kept when the 3D UMAP comes or goes: `UMAP 2D · tight, UMAP 3D · tight` (recorded beside the entry, not in its params; an entry without them: as the data reads now) |

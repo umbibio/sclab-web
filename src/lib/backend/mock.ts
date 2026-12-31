@@ -46,7 +46,9 @@ import { countMask, inBox, inPolygon } from '../plot/select';
 import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { QC_NO_CELLS } from '../state/qcGuard';
-import { COLUMN_STEPS, looksCategorical, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
+import { COLUMN_STEPS, looksCategorical, MockColumns, pyRepr, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
+import { mockDependants, mockEntryNames, mockUmapCoords, mockUmapPanel, mockUmapRecord, type UmapRun } from './mockUmap';
+import { STEP_DROP_EMBEDDINGS } from '../state/columns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
@@ -60,7 +62,7 @@ import { bestKey, genomeSkips, matchColumns, matchPanel, matchRun, noMatch } fro
 import { MATCH_PARAM, MATCH_STEPS, MATCH_TEXT } from '../matchOn';
 import { merge as mergeGenomes, PRESETS, readDoc as readGenomesDoc } from '../genomes';
 import { genomeCodes } from '../geneInfoGenomes';
-import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes, urlMockPrefixes, type MockPrefixLayout } from './mockGeneSwitch';
+import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, mockReference, urlMockGenes, urlMockPrefixes, type MockPrefixLayout } from './mockGeneSwitch';
 import { detectPrefixes, splitPreview, prefixGenes, splitRun } from './mockSplitGenomes';
 import { GENE_ID_COL, GENOME_COL, isSplit, SPLIT_STEP_TITLE, splitKind, suggestion, tagsGiven, type SplitParams } from '../splitGenomes';
 import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
@@ -167,6 +169,8 @@ export const MOCK_SUMMARY: DatasetSummary = {
 /** the file's columns, restored on the next open after the column steps */
 const BASE_OBS = JSON.parse(JSON.stringify(MOCK_SUMMARY.obs)) as typeof MOCK_SUMMARY.obs;
 const BASE_VAR = [...MOCK_SUMMARY.var_columns];
+/** the file's embeddings, restored on the next open after a UMAP's copies or Drop embeddings */
+const BASE_OBSM = MOCK_SUMMARY.obsm.map((o) => ({ ...o }));
 /** the file's History, a new dataset's in the kernel's live mode */
 const BASE_HISTORY = JSON.parse(JSON.stringify(MOCK_SUMMARY.history)) as HistoryEntry[];
 
@@ -283,10 +287,10 @@ export function setMockGeneLayout(ids: boolean, names = true, aliases = false, m
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
 }
 
-// the layout from the URL (?backend=mock&genes=ids|aliases|mixed; mockGeneSwitch.ts)
+// the layout from the URL (?backend=mock&genes=ids|aliases|mixed|mixed-skip; mockGeneSwitch.ts)
 {
   const g = urlMockGenes();
-  if (g && g !== 'symbols') setMockGeneLayout(true, true, g === 'aliases', g === 'mixed');
+  if (g && g !== 'symbols' && g !== 'symbols-skip') setMockGeneLayout(true, true, g === 'aliases', g === 'mixed' || g === 'mixed-skip');
 }
 
 /** Split genomes' layouts (mockSplitGenomes.prefixGenes; null: back to the default): gene IDs with genome prefixes, the
@@ -585,6 +589,9 @@ export const MOCK_STEPS: StepSchema[] = [
   STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n_components', label: 'N components', default: 2, min: 2, max: 3 }), // the panel shows Dimensions (2D, 3D) instead
+      // sclab dev123: the presets (the panel's Layout control)
+      P({ type: 'Choice', name: 'preset', label: 'Layout', multiple: true, default: ['default'], options: ['tightest', 'tight', 'default', 'loose', 'loosest', 'custom'] }),
+      P({ type: 'Bool', name: 'keep_alt_presets', label: 'Keep alt-preset UMAPs', default: false }),
       P({ type: 'Float', name: 'min_dist', label: 'Min. distance', default: 0.5, min: 0, help: 'How tightly points pack: smaller, tighter clusters' }),
       P({ type: 'Float', name: 'spread', label: 'Spread', default: 1.0, min: 0, help: 'Scale of the embedded points, with Min. distance' }),
       P({ type: 'Choice', name: 'init', label: 'Initialization', default: 'spectral', options: [['Spectral', 'spectral'], ['Random', 'random'], ['PCA', 'pca']] }),
@@ -823,7 +830,7 @@ function mockPanel(
       // ObsValues follows its column param (resolved above)
       options = mockSource(p.options, Object.fromEntries(Object.entries(params).map(([k, x]) => [k, x.value])), batches);
     } else if (Array.isArray(p.options)) {
-      options = (p.options as string[]).map((o): [string, unknown] => [o, o]);
+      options = (p.options as unknown[]).map((o): [string, unknown] => (Array.isArray(o) ? [String(o[0]), o[1]] : [String(o), o]));
     }
     // sclab dev32: a value the caller set that is not offered becomes None and gives the param a reason, which blocks
     let unknown: string | undefined;
@@ -1876,19 +1883,23 @@ export class MockBackend implements Backend {
   /** Gene Set Scores' run: its % columns in obs (gene_set_columns), the History params' `columns`, the toast */
   private geneSetScores(params: Record<string, unknown>, entry: HistoryEntry): string {
     const obs = (this.obsFrame ??= mockObs());
-    // a genome with zero matches gets no column (rpc takes sclab's zeros out); History keeps sclab's columns
+    // sclab dev126: empty genome columns are skipped, and one an earlier run wrote is removed
     const skips = genomeSkips(this.vf(), params, (entry.params?.gene_key ?? null) as string | null)?.skipped ?? [];
-    const off = new Set(skips.flatMap((s) => [...s.sets, ...(s.column ? [s.genome] : [])]));
-    const r = gsRun(params, new Set(MOCK_SUMMARY.obs.map((o) => o.name)), off);
-    for (const col of r.written) {
+    const r = gsRun(params, new Set(MOCK_SUMMARY.obs.map((o) => o.name)), skips);
+    const stored = { ...(MOCK_SUMMARY.gene_set_columns ?? {}) };
+    const stale = new Set(r.empty.filter((c) => c in stored));
+    for (const col of stale) delete stored[col];
+    obs.cols = obs.cols.filter((c) => !stale.has(c.name));
+    MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !stale.has(c.name));
+    for (const col of Object.keys(r.columns)) {
       obs.cols = obs.cols.filter((c) => c.name !== col);
       obs.cols.push({ name: col, kind: 'number', dtype: 'float32', values: pctValues(obs.index.length, col) });
       MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'numeric', dtype: 'float32' }];
     }
-    MOCK_SUMMARY.gene_set_columns = { ...(MOCK_SUMMARY.gene_set_columns ?? {}), ...Object.fromEntries(r.written.map((c) => [c, r.columns[c]])) };
+    MOCK_SUMMARY.gene_set_columns = { ...stored, ...r.columns };
     this.framesDirty = true;
     // sclab dev97: the gene tables by reference ({source, n, sha}), gene_table_sources not recorded
-    entry.params = { ...Object.fromEntries(Object.entries(recordTables(entry.params ?? {})).filter(([k]) => k !== 'registry')), columns: r.columns };
+    entry.params = { ...Object.fromEntries(Object.entries(recordTables(entry.params ?? {})).filter(([k]) => k !== 'registry')), columns: r.columns, skipped: r.skipped };
     return r.done;
   }
 
@@ -2309,6 +2320,10 @@ export class MockBackend implements Backend {
       this.framesDirty = true;
     }
     this.columns.reset();
+    if (this.obsmDirty) {
+      MOCK_SUMMARY.obsm = BASE_OBSM.map((o) => ({ ...o }));
+      this.obsmDirty = false;
+    }
     if (this.framesDirty) {
       this.obsFrame = null;
       this.plotFrame = null;
@@ -2391,11 +2406,56 @@ export class MockBackend implements Backend {
     );
   }
 
+  /** a UMAP wrote a key, or Drop embeddings removed one: the next open restores the file's */
+  private obsmDirty = false;
+
+  /** An obsm key's synthetic coordinates, whether the dataset has it or not (embedCoords checks); null: none for it. */
+  private coordsOf(key: string): Float32Array[] | null {
+    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
+    if (key === 'X_umap') return pl.umap;
+    if (key === 'X_pca') return pl.pca;
+    return (MOCK_SUMMARY.obsm.some((o) => o.key === key) ? mockUmapCoords(key, pl.umap, pl.pca[0]) : null) ?? this.gp.coords(key);
+  }
+
+  /** What a UMAP run writes: each preset's copy; the main UMAP where the file has none (the file's X_umap stands for
+   *  the 2D one). */
+  private umapKeys(runs: UmapRun[], n: number) {
+    for (const r of runs) {
+      if (MOCK_SUMMARY.obsm.some((o) => o.key === r.key || (r.key === 'X_2Dumap' && o.key === 'X_umap'))) continue;
+      MOCK_SUMMARY.obsm = [...MOCK_SUMMARY.obsm, { key: r.key, width: n }];
+      this.obsmDirty = true;
+    }
+  }
+
+  /** UMAP's presets one at a time, each reported ("UMAP · tight · 2 of 3"), as rpc. */
+  private async umapWork(runs: UmapRun[], ms: number, opts?: CallOptions) {
+    this.cancelled = false;
+    for (const [i, r] of runs.entries()) {
+      opts?.onEvent?.({ type: 'progress', label: `UMAP · ${r.name}`, done: i + 1, total: runs.length });
+      for (let t = 0; t < 5; t++) {
+        if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+        await sleep(ms / runs.length / 5);
+      }
+    }
+  }
+
+  /** sclab's drop_embeddings: the obsm keys removed, one History entry; ValueError before anything changes. */
+  private dropEmbeddings(keys: unknown): HistoryEntry {
+    if (!Array.isArray(keys) || !keys.length || !keys.every((k) => typeof k === 'string')) throw valueError('keys must be a list of embedding names');
+    const unknown = (keys as string[]).filter((k) => !MOCK_SUMMARY.obsm.some((o) => o.key === k));
+    if (unknown.length) throw valueError(`unknown embeddings: ${pyRepr(unknown)}`);
+    MOCK_SUMMARY.obsm = MOCK_SUMMARY.obsm.filter((o) => !(keys as string[]).includes(o.key));
+    this.obsmDirty = true;
+    const shape: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+    const entry: HistoryEntry = { step: 'drop_embeddings', params: { keys: [...(keys as string[])] }, status: 'success', time: new Date().toISOString(), shape_before: shape, shape_after: shape };
+    MOCK_SUMMARY.history.push(entry);
+    return entry;
+  }
+
   /** An embedding's coordinates (one array per dimension); null when the dataset has no such key (the mock's obsm). */
   private embedCoords(key: string): Float32Array[] | null {
     if (!MOCK_SUMMARY.obsm.some((o) => o.key === key)) return null;
-    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
-    return key === 'X_umap' ? pl.umap : key === 'X_pca' ? pl.pca : this.gp.coords(key);
+    return this.coordsOf(key);
   }
 
   /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask AND NOT "not" (a selection of
@@ -2446,7 +2506,7 @@ export class MockBackend implements Backend {
       let x: ArrayLike<number>;
       let y: ArrayLike<number>;
       if (sh.basis) {
-        const e = sh.basis === 'X_umap' ? pl.umap : sh.basis === 'X_pca' ? pl.pca : this.gp.coords(sh.basis);
+        const e = this.coordsOf(sh.basis);
         if (!e) throw new BackendError({ type: 'KeyError', message: `'${sh.basis}' not in adata.obsm` });
         [x, y] = [e[sh.dims[0]], e[sh.dims[1]]];
       } else {
@@ -3002,7 +3062,11 @@ export class MockBackend implements Backend {
       this.emit({ type: 'memory', used: this.used, limit: 4 * GB, live: this.live });
       return { freed } as ResultOf<M>;
     }
+    // the History entries a step adds get their embedding names (rpc's note)
+    const at = MOCK_SUMMARY.history.length;
+    const three = MOCK_SUMMARY.obsm.some((o) => o.key.startsWith('X_3Dumap'));
     const r = await this.callMem(method, params, opts);
+    if (method === 'step.run') for (const e of MOCK_SUMMARY.history.slice(at)) mockEntryNames(e, three);
     if (method === 'dataset.close') this.memOpen = this.liveMode && this.liveKept.size > 0;
     else if (MEM_OPENS.has(method)) {
       this.memOpen = true;
@@ -3304,8 +3368,11 @@ export class MockBackend implements Backend {
         // a file with no X or no counts layer (mockExpression): the choice sent, else the backend's defaults (then the
         // old warning toast, for "nox")
         this.openExpression(name, p);
-        // genes=mixed (mockGeneSwitch): the host + parasite reference set in the dataset's info
-        if (mockGeneLayout.mixed) this.dsInfo.write({ reference: MOCK_HOST_PARASITE.id });
+        // genes=mixed and the skip layouts (mockGeneSwitch): their reference set in the dataset's info
+        {
+          const ref = mockReference(urlMockGenes()) ?? (mockGeneLayout.mixed ? MOCK_HOST_PARASITE : null);
+          if (ref) this.dsInfo.write({ reference: ref.id });
+        }
         this.openPrefixes();
         result = { ...MOCK_SUMMARY, name, ...this.exprSummary() };
         break;
@@ -3495,6 +3562,7 @@ export class MockBackend implements Backend {
           if (p.params && MATCH_PARAM in p.params) this.matchHeld.set(own, { value: p.params[MATCH_PARAM] as string | null });
         }
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
+        if (step.name === 'umap') mockUmapPanel(panel, p.params ?? {}, MOCK_SUMMARY.obsp ?? [], MOCK_SUMMARY.history);
         if (step.name === 'gene_set_scores') panel.reason = gsReason(p.params ?? {}) ?? panel.reason;
         if (step.name === 'enrichment') adaptEnrichment(panel, p.params ?? {}, this.deList());
         if (MATCH_STEPS.includes(step.name)) matchPanel(this.vf(), step.name, panel, p.params ?? {}, this.matchHeld.get(own), !!splitKind(MOCK_SUMMARY));
@@ -3541,6 +3609,14 @@ export class MockBackend implements Backend {
           result = { summary: this.summary(), entry, plot: null };
           break;
         }
+        // the Columns panel's Embeddings (and UMAP's Kept copies): sclab's drop_embeddings
+        if (p.step === STEP_DROP_EMBEDDINGS) {
+          if (!this.columns.supported.drop_embeddings) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
+          await this.work(300, 'Drop embeddings', opts);
+          const entry = this.dropEmbeddings(p.params?.keys);
+          result = { summary: this.summary(), entry, plot: null };
+          break;
+        }
         // the Columns panel's basic steps
         if ((COLUMN_STEPS as readonly string[]).includes(p.step)) {
           result = await this.columnStep(p as never, opts);
@@ -3582,6 +3658,14 @@ export class MockBackend implements Backend {
           const panel = adaptEnrichment(mockPanel(MOCK_STEPS.find((s) => s.name === 'enrichment')!, p.params), p.params ?? {}, this.deList());
           if (panel.reason) throw valueError(panel.reason);
         }
+        // UMAP (sclab dev123): validated first, then one run per preset
+        let umap: ReturnType<typeof mockUmapRecord> | null = null;
+        if (p.step === 'umap') {
+          const st = MOCK_STEPS.find((s) => s.name === 'umap')!;
+          const why = mockUmapPanel(mockPanel(st, p.params), p.params ?? {}, MOCK_SUMMARY.obsp ?? [], MOCK_SUMMARY.history).reason;
+          if (why) throw valueError(why);
+          umap = mockUmapRecord(p.params ?? {});
+        }
         const nObs0 = MOCK_SUMMARY.n_obs;
         // rpc refuses QC filters that would leave no cells, before anything changes
         if (p.step === 'qc') {
@@ -3590,7 +3674,8 @@ export class MockBackend implements Backend {
         }
         // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
         const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === GENE_INFO_STEP || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
-        await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
+        if (umap && umap.runs.length > 1) await this.umapWork(umap.runs, this.hang ? 20000 : (this.runMs ?? 4000), opts);
+        else await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         // tests: a step that fails (sclab records the failed run; rpc raises StepFailed)
         if (this.failSteps.has(p.step)) throw new BackendError({ type: 'StepFailed', message: `RuntimeError: ${p.step} failed (mock)` });
         if (p.step === 'doublet_detection') {
@@ -3621,6 +3706,10 @@ export class MockBackend implements Backend {
           if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
         }
         params = this.dev76.recorded(p.step, params); // a resource's file: `path_resource` (sclab dev76)
+        if (umap) {
+          params = umap.params;
+          this.umapKeys(umap.runs, Number(umap.params.n_components));
+        }
         // sclab dev121: the column "Match on" resolves to, the genes listed and found; none found: refused, as rpc
         if (MATCH_STEPS.includes(p.step)) params = { ...params, ...this.matchStep(p.step, p.params ?? {}, p.slot && p.slot !== first ? `slot:${p.slot}` : p.step) };
         // sclab records the step's description ("QC") in the history
@@ -3712,6 +3801,10 @@ export class MockBackend implements Backend {
       case 'columns.list':
         await sleep(30);
         result = this.columns.list(p.axis, this.columnsHost());
+        break;
+      case 'embeddings.dependants':
+        await sleep(30);
+        result = Object.fromEntries((p.keys as string[]).map((k) => [k, mockDependants(MOCK_SUMMARY.history, k)]));
         break;
       case 'columns.categories':
         await sleep(30);
@@ -4024,7 +4117,7 @@ export class MockBackend implements Backend {
           // the Gene Expression step's plot: a gene on y
           y = p.gene_y ? mockGene(pl, p.y) : col(p.y);
         } else {
-          const m = p.data_key === 'X_umap' ? pl.umap : p.data_key === 'X_pca' ? pl.pca : this.gp.coords(p.data_key);
+          const m = this.coordsOf(p.data_key);
           if (!m) throw new BackendError({ type: 'LookupError', message: `data '${p.data_key}' missing` });
           x = m[p.x].slice();
           y = m[p.y].slice();
@@ -4333,6 +4426,14 @@ export class MockBackend implements Backend {
           // Split genomes applies its recorded rows as they are (nothing detected again)
           // (recorded before id_column: from var_names, as sclab's replay_params)
           if (isSplit(e.step)) this.splitStep({ id_column: null, ...(e.params ?? {}) } as unknown as SplitParams);
+          if (e.step === STEP_DROP_EMBEDDINGS) {
+            const keys = ((e.params?.keys ?? []) as string[]).filter((k) => MOCK_SUMMARY.obsm.some((o) => o.key === k));
+            if (keys.length) {
+              MOCK_SUMMARY.obsm = MOCK_SUMMARY.obsm.filter((o) => !keys.includes(o.key));
+              this.obsmDirty = true;
+            }
+          }
+          if (e.step === 'UMAP' && e.params?.presets) this.umapKeys(e.params.presets as UmapRun[], Number(e.params.n_components) || 2);
           // Edit Dataset Info writes its fields again
           if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);
           // a gene list step's panel then holds the column its entry recorded

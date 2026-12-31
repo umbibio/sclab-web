@@ -1,6 +1,7 @@
-<!-- Drop columns confirm (LayoutB.dc.html dialog coldrop): "Drop 2 columns?", each name with one muted line where it is
-     used, then "Recorded in History"; Cancel / Drop (the danger button). Escape, the close button or Cancel change
-     nothing. State: state/columns.svelte.ts. -->
+<!-- Drop columns and embeddings confirm (LayoutB.dc.html dialog coldrop): "Drop 2 columns?", "Drop 1 embedding?" or
+     "Drop 2 columns and 1 embedding?", each name with one muted line where it is used (an embedding other steps were
+     built on: an amber line, which warns only), then "Recorded in History"; Cancel / Drop (the danger button). Escape,
+     the close button or Cancel change nothing. State: state/columns.svelte.ts. -->
 <script lang="ts">
   import { columns } from '../../state/columns.svelte';
   import Icon from '../Icon.svelte';
@@ -30,11 +31,17 @@
           <Icon name="x" size={16} />
         </button>
       </div>
-      <ul class="names" aria-label="Columns to drop">
+      <ul class="names" aria-label={a.embeddings.length ? 'To drop' : 'Columns to drop'}>
         {#each a.names as name, i (name)}
           <li>
             <span class="col">{name}</span>
             {#if a.uses[i]?.length}<span class="use">{a.uses[i].join(' · ')}</span>{/if}
+          </li>
+        {/each}
+        {#each a.embeddings as e (e.key)}
+          <li>
+            <span class="col">{e.name}</span>
+            {#if e.builtOn}<span class="use amber">{e.builtOn}</span>{:else if e.uses.length}<span class="use">{e.uses.join(' · ')}</span>{/if}
           </li>
         {/each}
       </ul>
@@ -117,6 +124,9 @@
     font-size: var(--sc-fs-sm);
     line-height: 16px;
     color: var(--sc-muted);
+  }
+  .use.amber {
+    color: var(--sc-warn-ink);
   }
   .note {
     margin: 0;

@@ -4,7 +4,8 @@
      value, the category editor for a categorical. Edit categories: rename inline, reorder (drag or arrows), remove (the
      cells become empty), add, Ordered. Locked while a job runs and in view only; the batch key can't be dropped or
      edited; a step sclab lacks is disabled. A number column has Make categorical (a tag icon; whole numbers with 50 or fewer
-     distinct values also carry the tag "looks like categories"). State: state/columns.svelte.ts. -->
+     distinct values also carry the tag "looks like categories"). Cells also list the embeddings (obsm) under the
+     columns, selected and dropped with the same Drop button. State: state/columns.svelte.ts. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { GS_TEXT } from '../../geneSetSteps';
@@ -12,7 +13,7 @@
   import { gapSlot, slotAt, slotTarget } from '../../util/reorder';
   import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
-  import { BATCH_TIP, DT_OPTS, dtTag, LOOKS_TAG, MAKE_LABEL, NEED_SCLAB } from '../../state/columns';
+  import { BATCH_TIP, DT_OPTS, dtTag, EMB_TEXT, LOOKS_TAG, MAKE_LABEL, NEED_SCLAB } from '../../state/columns';
   import { columns } from '../../state/columns.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { GENES_TEXT } from '../../timeGenes';
@@ -33,6 +34,14 @@
   const rows = $derived(columns.rows(frame));
   const nSel = $derived(p.sel.length);
   const dropOff = $derived(columns.off(frame, 'drop_columns'));
+  /** Cells' Embeddings section; none where sclab can't drop them */
+  const embedded = $derived(frame === 'obs' && !!list?.support.drop_embeddings);
+  const embRows = $derived(embedded ? columns.embeddingRows() : []);
+  const nEmb = $derived(embRows.filter((r) => r.selected).length);
+  const embOff = $derived(columns.off(frame, 'drop_embeddings'));
+  /** why the one Drop button is off for what is selected ('' = on) */
+  const pressOff = $derived((nSel ? dropOff : '') || (nEmb ? embOff : '') || (!nSel && !nEmb ? dropOff : ''));
+  const picked = $derived(nSel + nEmb);
   const addOff = $derived(columns.off(frame, 'add_column'));
   const setOff = $derived(columns.off(frame, 'set_categories'));
   const noSclab = $derived(!!list && !list.support.drop_columns && !list.support.add_column && !list.support.set_categories);
@@ -128,11 +137,12 @@
           <button
             type="button"
             class="btn"
-            data-sc={dropOff || !nSel ? '' : 'btn-danger'}
-            class:danger={!dropOff && !!nSel}
-            disabled={!!dropOff || !nSel}
-            title={dropOff || (nSel ? undefined : 'Select columns first')}
-            onclick={() => columns.askDrop(frame)}>{nSel ? `Drop ${nSel}\u00a0${nSel === 1 ? 'column' : 'columns'}` : 'Drop'}</button
+            data-sc={pressOff || !picked ? '' : 'btn-danger'}
+            class:danger={!pressOff && !!picked}
+            disabled={!!pressOff || !picked}
+            data-drop
+            title={pressOff || (picked ? undefined : 'Select columns first')}
+            onclick={() => void columns.askDrop(frame)}>{EMB_TEXT.button(nSel, nEmb)}</button
           >
         </div>
         <div role="list" aria-label="Columns" class="list">
@@ -208,8 +218,36 @@
             </div>
           {/each}
         </div>
+        {#if embedded}
+          <h4 class="label section" id="sc-cols-embeddings">{EMB_TEXT.section}</h4>
+          {#if embRows.length}
+            <div role="list" aria-labelledby="sc-cols-embeddings" class="list">
+              {#each embRows as e, i (e.key)}
+                <div role="listitem" data-sc="row" class="item" class:first={i === 0} class:sel={e.selected} data-embedding={e.key}>
+                  <input
+                    name="emb-select-{e.key}"
+                    type="checkbox"
+                    class="cb"
+                    checked={e.selected}
+                    disabled={!!embOff}
+                    aria-label="Select {e.name}"
+                    title={embOff || undefined}
+                    onchange={(ev) => columns.selectEmbedding(e.key, ev.currentTarget.checked)}
+                  />
+                  <div class="what">
+                    <div class="line"><span class="name" title={e.name}>{e.name}</span></div>
+                    <span class="sub mono">{e.key} · {e.dims}D</span>
+                    {#if e.by}<span class="sub">{EMB_TEXT.writtenBy(e.by)}</span>{/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <span class="muted">{EMB_TEXT.none}</span>
+          {/if}
+        {/if}
         {#if list}
-          <span class="muted sc-num">{fmtCount(rows.length, 'column')}{nSel ? ` · ${nSel}\u00a0selected` : ''}{nHidden ? ` · ${nHidden}\u00a0hidden` : ''}</span>
+          <span class="muted sc-num">{fmtCount(rows.length, 'column')}{embRows.length ? ` · ${fmtCount(embRows.length, 'embedding')}` : ''}{nSel ? ` · ${nSel}\u00a0selected` : ''}{nHidden ? ` · ${nHidden}\u00a0hidden` : ''}</span>
         {/if}
       {/if}
 
@@ -461,6 +499,12 @@
     flex-direction: column;
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);
+  }
+  .section {
+    margin: var(--sc-s-2) 0 0;
+  }
+  .sub.mono {
+    font-family: var(--sc-font-mono);
   }
   .item {
     display: flex;

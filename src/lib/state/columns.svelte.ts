@@ -20,7 +20,9 @@ import {
   droppedToast,
   dropParams,
   dropTitle,
+  dropEmbeddingParams,
   editChanged,
+  EMB_TEXT,
   freshAdd,
   goneText,
   HINT_LINES,
@@ -38,6 +40,7 @@ import {
   setParams,
   STEP_ADD,
   STEP_DROP,
+  STEP_DROP_EMBEDDINGS,
   STEP_MAKE,
   STEP_SET,
   updatedToast,
@@ -46,7 +49,8 @@ import {
 } from './columns';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
-import { plots } from './plots.svelte';
+import { basisName, plots } from './plots.svelte';
+import { orderEmbeddings } from './umapPresets';
 import { selection } from './selection.svelte';
 import { steps } from './steps.svelte';
 import { tables } from './tables.svelte';
@@ -69,17 +73,31 @@ export interface Panel {
   open: boolean;
   mode: 'list' | 'add' | 'edit';
   sel: string[];
+  /** the selected embeddings (obsm keys; Cells only) */
+  emb: string[];
   add: AddForm | null;
   edit: EditForm | null;
 }
 
-const fresh = (): Panel => ({ open: false, mode: 'list', sel: [], add: null, edit: null });
+const fresh = (): Panel => ({ open: false, mode: 'list', sel: [], emb: [], add: null, edit: null });
 
-/** The drop confirm: the columns, each with where it is used (muted lines). */
+/** The drop confirm: the columns and the embeddings, each with where it is used (muted lines; an embedding other steps
+ *  were built on: the amber line instead). */
 export interface DropAsk {
   axis: Axis;
   names: string[];
   uses: string[][];
+  embeddings: { key: string; name: string; uses: string[]; builtOn: string }[];
+}
+
+/** A row of the panel's Embeddings section. */
+export interface EmbeddingRow {
+  key: string;
+  /** as plots name it ("UMAP · tight") */
+  name: string;
+  dims: number;
+  by: string | null;
+  selected: boolean;
 }
 
 /** A row of the panel's list. */
@@ -107,7 +125,7 @@ export interface MakeAsk {
   n: number;
 }
 
-type ColumnStepKey = 'drop_columns' | 'add_column' | 'set_categories' | 'to_categorical';
+type ColumnStepKey = 'drop_columns' | 'add_column' | 'set_categories' | 'to_categorical' | 'drop_embeddings';
 
 let rowId = 0;
 export const newRow = (name = '', from: string | null = null): CatRow => ({ id: ++rowId, name, from });
@@ -495,11 +513,72 @@ class ColumnEditor {
     return out;
   }
 
-  /** Drop pressed: the confirm lists the columns with their uses. */
-  askDrop(axis: Axis) {
-    const names = this.panels[axis].sel;
-    if (!names.length || this.off(axis, STEP_DROP)) return;
-    this.ask = { axis, names: [...names], uses: names.map((n) => this.usesOf(axis, n)) };
+  /** The Embeddings section's rows: every obsm key, named and ordered as the plot's pickers have them. */
+  embeddingRows(): EmbeddingRow[] {
+    const history = dataset.summary?.history ?? [];
+    const label = (h: (typeof history)[number]) => steps.historyLabel(h.step, h.slot, h.slot_label);
+    const sel = this.panels.obs.emb;
+    return orderEmbeddings(dataset.summary?.obsm ?? []).map((e) => ({
+      key: e.key,
+      name: basisName(e.key),
+      dims: e.width,
+      by: writtenBy(history, 'obsm', e.key, writesOf, label),
+      selected: sel.includes(e.key),
+    }));
+  }
+
+  selectEmbedding(key: string, on: boolean) {
+    const p = this.panels.obs;
+    if (this.off('obs', STEP_DROP_EMBEDDINGS)) return;
+    p.emb = on ? [...p.emb.filter((k) => k !== key), key] : p.emb.filter((k) => k !== key);
+  }
+
+  /** Where an embedding is used, for the confirm. */
+  private embeddingUses(key: string): string[] {
+    const out: string[] = [];
+    if (plots.mainControls.data_key === key) out.push(EMB_TEXT.onPlot);
+    if (selection.live?.cards.some((c) => c.column.startsWith(`obsm:${key}:`))) out.push(EMB_TEXT.filter);
+    const by = this.embeddingRows().find((r) => r.key === key)?.by;
+    if (by) out.push(EMB_TEXT.output(by));
+    return out;
+  }
+
+  /** The confirm for `names` columns and `keys` embeddings; the steps built on each embedding are asked first. */
+  private async openAsk(axis: Axis, names: string[], keys: string[]): Promise<void> {
+    const uses = names.map((n) => this.usesOf(axis, n));
+    if (!keys.length) {
+      this.ask = { axis, names, uses, embeddings: [] };
+      return;
+    }
+    const id = tables.dataId();
+    let built: Record<string, string[]> = {};
+    try {
+      built = await runtime.backend.call('embeddings.dependants', { keys });
+    } catch {
+      // the warning only: the confirm opens without it
+    }
+    if (tables.dataId() !== id || this.lock) return;
+    this.ask = {
+      axis,
+      names,
+      uses,
+      embeddings: keys.map((key) => ({ key, name: basisName(key), uses: this.embeddingUses(key), builtOn: built[key]?.length ? EMB_TEXT.builtOn(built[key]) : '' })),
+    };
+  }
+
+  /** Drop pressed: the confirm lists the columns and embeddings with their uses. */
+  askDrop(axis: Axis): Promise<void> | void {
+    const names = [...this.panels[axis].sel];
+    const keys = axis === 'obs' ? this.embeddingRows().filter((r) => r.selected).map((r) => r.key) : [];
+    if (!names.length && !keys.length) return;
+    if ((names.length && this.off(axis, STEP_DROP)) || (keys.length && this.off(axis, STEP_DROP_EMBEDDINGS))) return;
+    return this.openAsk(axis, names, keys);
+  }
+
+  /** The × of one of UMAP's kept copies: the same confirm for it alone. */
+  async askDropEmbedding(key: string): Promise<void> {
+    if (this.lock) return;
+    await this.openAsk('obs', [], [key]);
   }
 
   closeAsk() {
@@ -507,30 +586,48 @@ class ColumnEditor {
   }
 
   askTitle(a: DropAsk): string {
-    return dropTitle(a.names);
+    return a.embeddings.length ? EMB_TEXT.title(a.names.length, a.embeddings.length) : dropTitle(a.names);
   }
 
-  /** Confirmed: the job "Drop columns", then the toast. A plot colored by a dropped column moves to total_counts. */
+  /** Confirmed: the job "Drop columns", then "Drop embeddings" (each its own History entry), each with its toast. A plot
+   *  colored by a dropped column moves to total_counts; one showing a dropped embedding to the main UMAP (else PCA). */
   async confirmDrop(): Promise<boolean> {
     const a = this.ask;
     if (!a || this.working) return false;
     this.ask = null;
-    const mainColor = plots.mainControls.gene ? null : plots.mainControls.color;
-    const tabColors = plots.tabs.map((t) => (t.kind === 'color' && !t.controls.gene ? t.controls.color : null));
     this.working = true;
     try {
-      const ok = await steps.runBasic(STEP_DROP, dropParams(a.axis, a.names), 'Drop columns');
-      if (!ok) return false;
-      this.panels[a.axis] = { ...this.panels[a.axis], sel: [] };
-      if (a.axis === 'obs') {
-        const fallback = dataset.summary?.obs.some((o) => o.name === 'total_counts') ? 'total_counts' : null;
-        plots.columnsGone(a.names, fallback, mainColor, tabColors);
-      }
-      toasts.push('success', droppedToast(a.names));
-      return true;
+      if (a.names.length && !(await this.dropColumns(a))) return false;
+      return a.embeddings.length ? await this.dropEmbeddings(a, a.names.length > 0) : true;
     } finally {
       this.working = false;
     }
+  }
+
+  private async dropColumns(a: DropAsk): Promise<boolean> {
+    const mainColor = plots.mainControls.gene ? null : plots.mainControls.color;
+    const tabColors = plots.tabs.map((t) => (t.kind === 'color' && !t.controls.gene ? t.controls.color : null));
+    const ok = await steps.runBasic(STEP_DROP, dropParams(a.axis, a.names), 'Drop columns');
+    if (!ok) return false;
+    this.panels[a.axis] = { ...this.panels[a.axis], sel: [] };
+    if (a.axis === 'obs') {
+      const fallback = dataset.summary?.obs.some((o) => o.name === 'total_counts') ? 'total_counts' : null;
+      plots.columnsGone(a.names, fallback, mainColor, tabColors);
+    }
+    toasts.push('success', droppedToast(a.names));
+    return true;
+  }
+
+  private async dropEmbeddings(a: DropAsk, follows: boolean): Promise<boolean> {
+    const keys = a.embeddings.map((e) => e.key);
+    const main = plots.mainControls.data_key;
+    const tabKeys = plots.tabs.map((t) => (t.kind === 'color' ? t.controls.data_key : null));
+    const ok = await steps.runBasic(STEP_DROP_EMBEDDINGS, dropEmbeddingParams(keys), EMB_TEXT.step, { follows });
+    if (!ok) return false;
+    this.panels.obs = { ...this.panels.obs, emb: this.panels.obs.emb.filter((k) => !keys.includes(k)) };
+    const to = plots.embeddingsGone(keys, main, tabKeys);
+    toasts.push('success', EMB_TEXT.toast(a.embeddings.map((e) => e.name)) + (to ? EMB_TEXT.switched(to) : ''));
+    return true;
   }
 
   /** a dataset switch: panels and the confirm close */

@@ -142,6 +142,20 @@ await until(() => dataset.summary && !dataset.pending && !steps.busy, 'open');
   plots.setDims('3D');
   h = pc();
   ok(at(h, 'name="plot-data"') < at(h, 'name="plot-axis3-0"') && h.includes('name="plot-axis3-2"'), '3D: Basis, then X, Y and Z');
+  ok(h.includes('role="group" aria-label="PCA"'), '3D: the embedding named over the three selects');
+  eq(optionsOf(h, 'plot-axis3-0').slice(0, 3), ['PC1', 'PC2', 'PC3'], '3D: PCA keeps its PC numbers');
+  {
+    const was = dataset.summary;
+    dataset.summary = { ...was, obsm: [...was.obsm, { key: 'X_3Dumap', width: 3 }] };
+    plots.update({ data_key: 'X_3Dumap' });
+    plots.setDims('3D');
+    const u = pc();
+    ok(u.includes('role="group" aria-label="UMAP 3D"'), '3D UMAP: named over the selects');
+    eq(optionsOf(u, 'plot-axis3-2'), ['1', '2', '3'], '3D UMAP: its component numbers alone, without the name again');
+    dataset.summary = was;
+    plots.update({ data_key: 'X_pca' });
+    plots.setDims('3D');
+  }
   // metadata: X and Y columns, each with its scale beside it
   axesTo('metadata');
   h = pc();

@@ -325,7 +325,7 @@ export class JsReader {
       columns: cols,
       total: axis === 'var' ? this.s.nVars : this.s.nObs,
       batch_key: null,
-      support: { drop_columns: false, add_column: false, set_categories: false, to_categorical: false },
+      support: { drop_columns: false, add_column: false, set_categories: false, to_categorical: false, drop_embeddings: false },
     };
   }
 

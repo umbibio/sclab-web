@@ -7,7 +7,7 @@
   import type { PanelState, ParamSchema } from '../../backend';
   import { GS_TEXT as T } from '../../geneSetSteps';
   import { dsInfo } from '../../state/datasetInfo.svelte';
-  import { geneSetsUi, genomeName, refContext } from '../../state/geneSetSteps.svelte';
+  import { geneSetsUi, refContext } from '../../state/geneSetSteps.svelte';
   import { library } from '../../state/references.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -24,7 +24,8 @@
   const all = $derived(groups.flatMap((g) => g.sets));
   const nOn = $derived(all.filter((s) => geneSetsUi.ticked(key, s.id)).length);
   const writes = $derived(geneSetsUi.written(key, ctx));
-  const skips = $derived(geneSetsUi.skips(key));
+  const skips = $derived(geneSetsUi.skipLines(key));
+  const noTables = $derived(geneSetsUi.noTables(key));
   const genomeOn = $derived(!!ctx && geneSetsUi.genomeOn(key));
   // the values follow the reference and the library (a set edited on the Genomes page)
   $effect(() => {
@@ -67,7 +68,7 @@
 
   {#if skips.length}
     <div role="status">
-      {#each skips as k (k.genome)}<p class="hint skip" data-gs="skipped">{T.skipped(genomeName(k.genome), k.total)}</p>{/each}
+      {#each skips as k (k.id)}<p class="hint skip" data-gs="skipped">{k.text}</p>{/each}
     </div>
   {/if}
 
@@ -86,6 +87,7 @@
         <span class="wline">{ctx ? T.noneSet : T.noneRef}</span>
       {/each}
     </div>
+    {#if noTables}<p class="hint" data-gs="no-tables">{T.noTables}</p>{/if}
   </div>
 </div>
 

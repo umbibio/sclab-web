@@ -4,7 +4,8 @@
 // scripts/check-plot-effects.mjs.
 //
 //   PCA        obsm["X_pca"]                       (re-run: overwritten in place)
-//   UMAP       obsm["X_{n_components}Dumap"]       ("X_2Dumap", "X_3Dumap"; never "X_umap")
+//   UMAP       obsm["X_{n_components}Dumap"]       ("X_2Dumap", "X_3Dumap"; never "X_umap"), an alt preset's run
+//                                                  "X_2Dumap_tight" (params.presets, sclab dev123)
 //   Integration obsm["{use_rep}_{flavor}"]
 //   Cluster    obs["leiden"]
 //   Doublets   obs["{flavor}_label"] (also _score, _cluster)
@@ -20,7 +21,10 @@ export function embeddingKeys(step: string, params: Params): string[] {
   if (step === 'umap') {
     const n = Number(p.n_components);
     const own = Number.isInteger(n) && n >= 2 ? n : 2; // the params of an entry may not carry the default
-    return [`X_${own}Dumap`, ...[2, 3].filter((d) => d !== own).map((d) => `X_${d}Dumap`), 'X_umap'];
+    // the presets a run wrote: the main one (Default) when chosen, else the last one's copy
+    const runs = (Array.isArray(p.presets) ? p.presets : []) as { name?: string; key?: string }[];
+    const written = (runs.find((r) => r.name === 'default') ?? runs.at(-1))?.key;
+    return [...(written ? [written] : []), `X_${own}Dumap`, ...[2, 3].filter((d) => d !== own).map((d) => `X_${d}Dumap`), 'X_umap'];
   }
   if (step === 'integration' && typeof p.flavor === 'string' && p.flavor) return [`${typeof p.use_rep === 'string' && p.use_rep ? p.use_rep : 'X_pca'}_${p.flavor}`];
   return [];

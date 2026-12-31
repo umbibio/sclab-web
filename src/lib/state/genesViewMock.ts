@@ -3,6 +3,8 @@
 // the human `Mitochondrial` rule set, `GO · biological process`'s terms, ME49's Genes); `unknown=0|3` entries not in
 // the gene table; `aliases=0|1` an alias table (4 renamed, 1 ambiguous); `table=ok|reading|missing|error` the gene
 // table's state. Every value is generated (a seeded random), nothing real.
+// `genes=mixed-skip|symbols-skip` (mockGeneSwitch) only seeds gene sets for the Gene sets step's skip lines.
+import { mixedHumanId, MIXED_HUMAN } from '../backend/mockGeneSwitch';
 import { files } from './files.svelte';
 import { geneAliases } from './genesView.svelte';
 import { genomeStore } from './genomes.svelte';
@@ -148,13 +150,33 @@ export async function seedGenesView(o: GenesSeed): Promise<void> {
   } else genomesPage.openComponent('builtin:ME49');
 }
 
+/** Gene sets of the skip layouts. mixed-skip: a matching set each for Human and T. gondii, a Human set and the P.
+ *  falciparum one that match nothing, and a mouse set of the data's own ids (written, while mouse has no gene: no "%").
+ *  symbols-skip: a matching set each and a Human one that matches nothing. */
+export async function seedSkipSets(layout: 'mixed-skip' | 'symbols-skip'): Promise<void> {
+  // sets an earlier mock page left in this browser would add lines of their own
+  for (const s of library.sets.filter((x) => x.id.startsWith('gene_set:mock-'))) await library.removeSet(s.id);
+  const human = (from: number, n: number) => Array.from({ length: n }, (_, i) => mixedHumanId(from + i));
+  const toxo = (n: number) => Array.from({ length: n }, (_, i) => `TGME49_${200000 + (MIXED_HUMAN + i) * 7}`);
+  const symbols = layout === 'symbols-skip';
+  const sets: [name: string, genome: string, genes: string[]][] = [
+    ['Mitochondrial', 'GRCh38', symbols ? ['CD14', 'PPBP'] : human(0, 13)],
+    ['Hemoglobin', 'GRCh38', ['HBG1', 'HBG2']],
+    ['Apicoplast', 'ME49', symbols ? ['CD3E', 'LYZ', 'NKG7'] : toxo(12)],
+  ];
+  if (!symbols) sets.push(['Food vacuole', '3D7', ['PF3D7_0000100', 'PF3D7_0000200', 'PF3D7_0000300']], ['Ortholog markers', 'GRCm39', human(20, 5)]);
+  for (const [name, genome, genes] of sets) await library.putSet({ id: `gene_set:mock-${name.replace(/ /g, '-')}`, name, kind: 'qc', component: `builtin:${genome}`, genes, source: { kind: 'custom' } });
+}
+
 /** `?backend=mock&genes=…`: read once at start, once the runtime is up. */
 export async function startGenesViewMock(search: string): Promise<void> {
   const q = new URLSearchParams(search);
   const genes = q.get('genes');
-  if (runtime.backend.kind !== 'mock' || !genes || !['set', 'rule', 'term', 'component'].includes(genes)) return;
+  const skips = genes === 'mixed-skip' || genes === 'symbols-skip' ? genes : null;
+  if (runtime.backend.kind !== 'mock' || !genes || (!skips && !['set', 'rule', 'term', 'component'].includes(genes))) return;
   for (let i = 0; i < 600 && runtime.status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 100));
   if (runtime.status !== 'ready') return;
+  if (skips) return seedSkipSets(skips);
   const table = q.get('table');
   await seedGenesView({
     genes: genes as GenesSeed['genes'],

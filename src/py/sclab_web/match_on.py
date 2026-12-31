@@ -1,13 +1,11 @@
 """The "Match on" param (``gene_key``, sclab dev121) of the steps that look genes up: Gene Set Scores, Enrichment,
 scType and the app's PCA enrichment. For the panel: the genes a run lists and how many of them each column matches;
 the zero-match message; and which steps hold a value (the user's, or a replayed entry's) rather than following sclab's
-default ("Auto" in the app). And Gene Set Scores' "Score each genome": a genome with zero matches is skipped, though
-sclab writes its columns as zeros. docs/contracts/enrichment.md, "Match on" and "A genome with zero matches"."""
+default ("Auto" in the app). And Gene Set Scores' "Score each genome": what a run will skip as empty (sclab does the
+skipping, dev126). docs/contracts/enrichment.md, "Match on" and "Empty genome columns"."""
 
 from __future__ import annotations
 
-import functools
-import json
 import re
 
 from . import genomes
@@ -15,7 +13,6 @@ from . import genomes
 KEY = "gene_key"
 STEPS = ("gene_set_scores", "enrichment", "sctype", "pc_enrichment")
 _SCTYPE_COLUMNS = ("tissue", "gene_col", "celltype_col", "weight_col")
-_SCORES_STEP = "Gene Set Scores"  # its description: the Session's steps are keyed by it
 NO_GENOME_GENES = "No genes found in any genome · check the gene IDs or the reference"
 # as sclab strips versions before it matches (GENCODE: ENSG….15_PAR_Y)
 _VERSION = re.compile(r"\.\d+(_PAR_Y)?$")
@@ -167,13 +164,17 @@ def _gene_table(table):
 
 
 def genome_skips(adata, values: dict, key) -> dict | None:
-    """Gene Set Scores with "Score each genome" (a ``reference``): ``{"skipped", "blocked", "listed"}``.
+    """What a run of Gene Set Scores with "Score each genome" (a ``reference``) will skip, by sclab's rules (dev126):
+    ``{"skipped", "blocked", "listed"}``. A genome's set is skipped when none of the genes it matches (on ``key``) is in
+    that genome, or, with no gene assigned to the genome, when it matches none; the genome's "%" column when no gene is
+    assigned to it. Extras are written.
 
-    A genome's sets are skipped when none of their genes is found (on ``key``), its own "%" column when the data has
-    none of its genes (by gene table, else ID patterns) and its sets find none either. ``skipped``: per such genome
-    ``{"genome", "total" (its sets' genes, else its table's size, else None), "sets" (the ids dropped), "column"}``;
-    ``blocked``: nothing matches in any genome (nor extra sequence, nor set of none); ``listed``: the sets' genes.
-    None without a reference, or one sclab refuses (the run says why)."""
+    ``skipped``: a genome none of whose columns would be its sets' (else, without sets, its "%"): ``{"genome", "total"
+    (those sets' genes, else its gene table's size, else None), "sets" (their ids), "column" (its "%" too)}``; else an
+    entry with ``"partial": True`` per skipped set, and one with no sets for a skipped "%". ``blocked``: nothing matches
+    in any genome (nor extra sequence, nor set of none); ``listed``: the sets' genes; ``no_tables``: no gene table was
+    given and no gene is assigned to any genome, so none can get a "%" column. None without a reference, or one sclab
+    refuses (the run says why)."""
     if values.get("reference") is None:
         return None
     from sclab import gene_sets
@@ -181,110 +182,56 @@ def genome_skips(adata, values: dict, key) -> dict | None:
 
     try:
         tables = {g: _gene_table(t) for g, t in (values.get("gene_tables") or {}).items()}
-        rows = assign_summary(adata.var_names, values["reference"], values.get("registry"), gene_tables=tables or None)
+        args = (values["reference"], values.get("registry"))
+        rows = assign_summary(adata.var_names, *args, gene_tables=tables or None)
+        sets = [s for s in values.get("sets") or () if isinstance(s, dict)]
+        names = list(adata.var_names)
+        ids = None if key is None or key not in adata.var.columns else genomes.match_ids(adata, key)
+        matched = [gene_sets.match(s["genes"], names, ids=ids)["matched"] if s.get("genes") else [] for s in sets]
+
+        def in_genome(found: list, genome: str) -> bool:
+            return bool(found) and any(r["component"] == genome and r["n_genes"]
+                                       for r in assign_summary(found, *args, gene_tables=tables or None))
+
+        skipped = []
+        for r in rows:
+            if r["kind"] != "genome":
+                continue
+            genome, assigned = r["component"], bool(r["n_genes"])
+            mine = [(s, m) for s, m in zip(sets, matched) if s.get("component") == genome]
+            empty = [s for s, m in mine if not (in_genome(m, genome) if assigned else m)]
+            column = not assigned
+            if len(empty) == len(mine) and (mine or column):
+                genes = _distinct(_set_genes(empty))
+                skipped.append({"genome": genome, "total": len(genes) or r.get("n_table"),
+                                "sets": [s.get("id") for s in empty], "column": column})
+                continue
+            skipped += [{"genome": genome, "total": len(_distinct(_set_genes([s]))), "sets": [s.get("id")],
+                         "column": False, "partial": True} for s in empty]
+            if column:
+                skipped.append({"genome": genome, "total": None, "sets": [], "column": True, "partial": True})
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         return None
-    sets = [s for s in values.get("sets") or () if isinstance(s, dict)]
-    names = list(adata.var_names)
-    ids = None if key is None or key not in adata.var.columns else genomes.match_ids(adata, key)
-
-    def found(genes: list) -> int:
-        return len(genes) - len(set(gene_sets.match(genes, names, ids=ids)["unmatched"])) if genes else 0
-
-    components = {r["component"] for r in rows if r["kind"] == "genome"}
-    matched = found(_distinct(_set_genes([s for s in sets if s.get("component") not in components]))) > 0
-    skipped = []
-    for r in rows:
-        if r["kind"] == "extra":
-            matched = matched or r["n_genes"] > 0
-        if r["kind"] != "genome":
-            continue
-        mine = [s for s in sets if s.get("component") == r["component"]]
-        genes = _distinct(_set_genes(mine))
-        n = found(genes)
-        dropped = [s.get("id") for s in mine] if genes and not n else []
-        column = not r["n_genes"] and not n
-        matched = matched or bool(n or r["n_genes"])
-        if dropped or column:
-            skipped.append({"genome": r["component"], "total": len(genes) or r.get("n_table"), "sets": dropped,
-                            "column": column})
-    return {"skipped": skipped, "blocked": not matched, "listed": len(_distinct(_set_genes(sets)))}
+    found = any(matched) or any(r["n_genes"] for r in rows if r["kind"] in ("genome", "extra"))
+    assigned = [r["n_genes"] for r in rows if r["kind"] == "genome"]
+    return {"skipped": skipped, "blocked": not found, "listed": len(_distinct(_set_genes(sets))),
+            "no_tables": not tables and bool(assigned) and not any(assigned)}
 
 
-def _score_map(adata) -> dict:
-    """sclab's ``{column: id}`` of the score columns written."""
-    try:
-        return json.loads((adata.uns.get("sclab") or {}).get("gene_set_scores") or "{}")
-    except (AttributeError, TypeError, ValueError):
-        return {}
-
-
-def add_steps(session) -> None:
-    """Gene Set Scores notes, as it runs, the columns of a genome with zero matches; ``drop_skipped`` takes them out
-    once the run, or the whole replay, is over (so a later step of a replay that reads one still finds it). The entry
-    keeps sclab's params and columns, so it replays on other data as it is."""
-    step = session.processor.steps.get(_SCORES_STEP)
-    if step is None or getattr(step, "_web_skips", False) or not hasattr(step, "function"):
-        return
-    function = step.function
-
-    @functools.wraps(function)
-    def noting(**params):
-        obs = session.dataset.adata.obs
-        before = {c: obs[c].copy() for c in obs.columns if str(c).startswith("pct_counts_")}
-        result = function(**params)
-        _note_skipped(session, params, before)
-        return result
-
-    step.function = noting  # an instance attribute, as pcs widens Neighbors: runs and replay alike
-    step._web_skips = True
-
-
-def _pending(session) -> dict:
-    pending = getattr(session, "_web_skipped_scores", None)
-    if pending is None:
-        pending = session._web_skipped_scores = {}
-    return pending
-
-
-def _note_skipped(session, params: dict, before: dict) -> None:
-    adata = session.dataset.adata
-    skips = genome_skips(adata, params, params.get(KEY))
-    dropped = {i for s in skips["skipped"] for i in (*s["sets"], *([s["genome"]] if s["column"] else []))} \
-        if skips else set()
-    written = {s.get("id") for s in params.get("sets") or ()} | ({s["genome"] for s in skips["skipped"]} if skips else set())
-    pending = _pending(session)
-    for column, i in _score_map(adata).items():
-        if i in dropped:
-            pending.setdefault(column, before.get(column))  # as it was before this run (or replay)
-        elif i in written:
-            pending.pop(column, None)
-
-
-def forget_skipped(session) -> None:
-    _pending(session).clear()
-
-
-def drop_skipped(session) -> set:
-    """Takes the noted columns out of obs and sclab's map (one an earlier run wrote gets its values back). Returns
-    their names."""
-    pending = _pending(session)
-    if not pending:
-        return set()
-    adata = session.dataset.adata
-    scores = _score_map(adata)
-    for column, old in pending.items():
-        if column not in adata.obs:
-            continue
-        if old is None:
-            del adata.obs[column]
-            scores.pop(column, None)
+def skip_counts(params: dict) -> tuple[int, int]:
+    """``(genomes, sets)`` a Gene Set Scores entry skipped (its ``skipped``, sclab dev126): the genomes none of whose
+    sets got a column (without sets: whose "%" didn't), and the sets skipped of the other genomes."""
+    gone: dict = {}
+    for s in params.get("skipped") or ():
+        gone.setdefault(s.get("genome"), set()).add(s.get("set"))
+    genomes_ = sets = 0
+    for genome, ids in gone.items():
+        mine = {s.get("id") for s in params.get("sets") or () if isinstance(s, dict) and s.get("component") == genome}
+        if mine <= ids if mine else None in ids:
+            genomes_ += 1
         else:
-            adata.obs[column] = old
-    adata.uns["sclab"] = {**adata.uns.get("sclab", {}), "gene_set_scores": json.dumps(scores)}
-    names = set(pending)
-    pending.clear()
-    return names
+            sets += len(ids - {None})
+    return genomes_, sets
 
 
 # ---------------------------------------------------------------- held values

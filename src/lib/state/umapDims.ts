@@ -26,6 +26,17 @@ export const defaultDims = (n: unknown): UmapDim[] => [dimOf(n) ?? '2D'];
 /** Job card line while several run: "UMAP 2D · 1 of 2". */
 export const umapPart = (label: string, d: UmapDim, i: number, of: number): string => `${label} ${d} · ${i + 1} of ${of}`;
 
+/** The job card's line with several presets, from a run's preset progress ("UMAP · tight", i of n): one counter over
+ *  every dimension and preset, "UMAP 2D · tight · 2 of 6" (one dimension: "UMAP · tight · 2 of 3", 3D alone "UMAP 3D ·
+ *  tight"). `dims`: the job's, `d` the one running. Null for other progress. */
+export function umapProgress(label: string, done: number, total: number, dims: UmapDim[], d: UmapDim): { label: string; done: number; total: number } | null {
+  const head = 'UMAP · ';
+  const at = dims.indexOf(d);
+  if (!label.startsWith(head) || at < 0) return null;
+  const name = dims.length > 1 ? `UMAP ${d}` : d === '3D' ? 'UMAP 3D' : 'UMAP';
+  return { label: `${name} · ${label.slice(head.length)}`, done: at * total + done, total: dims.length * total };
+}
+
 /** Toast tail: "" for 2D alone (as any step), " · 3D", " · 2D and 3D". */
 export const doneTag = (dims: UmapDim[]): string => (dims.length === 2 ? ' · 2D and 3D' : dims[0] === '3D' ? ' · 3D' : '');
 

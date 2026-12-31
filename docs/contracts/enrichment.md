@@ -134,22 +134,24 @@ the first name column and the var_names). Strings: wording.md, "Match on"; form:
 - PCA enrichment (the app's step, `sclab_web.pcs`) declares the param as sclab's steps do; the PCA view's block asks
   `step.panel_state` for it. It records no match counts.
 
-## A genome with zero matches
+## Empty genome columns
 
-Gene sets with "Score each genome" (a `reference`): sclab writes every set's and component genome's column, zeros
-included. The app skips what matches nothing in a genome:
+Gene sets with "Score each genome" (a `reference`): sclab (dev126) writes no empty genome column.
 
-- its sets' columns, when none of their genes is found (on the Match on column);
-- its own "%" column, when the data has none of its genes (by its gene table, else its ID patterns) and its sets find
-  none either. Extra sequences and sets of no component are left as sclab writes them.
-- Run is off only when nothing matches in any genome (nor extra sequence). A genome that has genes still gets its
-  column when the sets find none.
-- The panel (`genome_skips`, `sclab_web.match_on.genome_skips`) shows a muted line per genome, and Writes leaves the
-  columns out.
-- The columns are taken out after the run, or after a whole replay (`match_on.drop_skipped`), so a later step that
-  reads one still replays; one an earlier run wrote keeps its values. History keeps sclab's params and `columns` as
-  recorded, so an entry replays on other data as it is; the toast counts what was kept. The generated code writes
-  sclab's columns, zeros included.
+- A genome's set is skipped when none of the genes it matches is in that genome (with no gene assigned to the genome:
+  when it matches none). A genome's "%" column is skipped when the data has none of its genes (by its gene table, else
+  its ID patterns). Extras, and sets of no component, are always written.
+- A column skipped this way that an earlier run wrote is removed. The run message names what was skipped, History
+  records `skipped: [{genome, set}]` (`set` null: the "%" column) and `columns` (those written); both depend on the
+  data, so a replay of what already ran is not run again for them. Older entries replay with skipping too.
+- The app only predicts it for the panel (`genome_skips`, `sclab_web.match_on.genome_skips`): a muted line per genome
+  none of whose sets will be written (without sets: whose "%" won't), else one per skipped set and one for a skipped
+  "%"; Writes leaves the skipped columns out. With no gene table and no gene in any genome (`genome_no_tables`), one
+  line under Writes stands for the "%" lines. History does the same
+  for a run with no gene table and no "%" written: "No % columns · no gene tables". Run is off only when nothing matches in any genome (nor extra sequence,
+  nor set of none).
+- History has a line per skipped genome, set and "%" column, and the toast counts genomes and sets; wording.md,
+  "Match on".
 
 ## Results
 

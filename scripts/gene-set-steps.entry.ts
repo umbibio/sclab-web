@@ -20,3 +20,4 @@ export { genomeStore } from '../src/lib/state/genomes.svelte';
 export { geneTableSha } from '../src/lib/backend/mockGeneSets';
 export { replayRefusal, FILES_TEXT } from '../src/lib/files';
 export { MATCH_TEXT } from '../src/lib/matchOn';
+export { seedSkipSets } from '../src/lib/state/genesViewMock';

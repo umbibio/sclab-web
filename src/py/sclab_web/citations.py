@@ -15,6 +15,9 @@ parents' attributions under their names (``parents``).
 
 If an entry of sclab's History carries ``citations`` itself (a later sclab), those are used for it instead.
 
+The same record holds the names History shows for the alt-preset UMAPs the entry's params name (``names``: {obsm key:
+name}), as they read when it ran: a 2D copy is "UMAP 2D · tight" only while there is a 3D UMAP beside it.
+
 An example dataset of the deploy (the app's ``?demo=`` and Example datasets) is marked in
 ``adata.uns["sclab"]["web_example"]`` (a JSON string: id, name, source, source_url, license, license_url, citation):
 the dataset's Example tag and its credit, and the Data reference listed first. Marking it again replaces the mark (one
@@ -36,6 +39,7 @@ EXAMPLE_FIELDS = ("id", "name", "source", "source_url", "license", "license_url"
 # recorded by sclab for any dataset (sclab, anndata) or by nearly every step (scanpy): no Used by, always listed
 DEFAULTS = ("sclab", "anndata", "scanpy")
 FORMATS = ("bibtex", "ris", "text")
+_UMAP_COPY = re.compile(r"X_([23])Dumap_(tightest|tight|default|loose|loosest|custom)(?![A-Za-z])")
 # Keys a step cites beyond what sclab records for it, by step (sclab's name, e.g. "guided_pseudotime"). Guided
 # Pseudotime is sclab's own method: until its paper is out it cites sclab's Zenodo record. Replace "sclab" with the
 # paper's key once sclab knows it. A default key here gets a Used by line with these steps.
@@ -96,6 +100,32 @@ def write_note(adata, note: dict) -> None:
 
 def has_note(adata) -> bool:
     return isinstance(_uns(adata).get(NOTE_KEY), str)
+
+
+# ---------------------------------------------------------------- embedding names
+
+
+def embedding_names(params, three: bool) -> dict:
+    """The names of the alt-preset UMAPs ``params`` names, by key (``three``: the data has a 3D UMAP), as the app's
+    basisName writes them."""
+    text = json.dumps(params or {}, default=str)
+    return {m[0]: f"UMAP{' 3D' if m[1] == '3' else ' 2D' if three else ''} · {m[2]}" for m in _UMAP_COPY.finditer(text)}
+
+
+def _record(steps: dict, i: int, entry: dict) -> dict | None:
+    """The note's record of History entry ``i`` (None: none, or one that describes another run)."""
+    s = steps.get(str(i))
+    if not isinstance(s, dict) or s.get("step") != entry.get("step"):
+        return None
+    if s.get("time") and entry.get("time") and s["time"] != entry["time"]:
+        return None
+    return s
+
+
+def history_names(adata, history: list) -> list[dict | None]:
+    """Per History entry, the names recorded when it ran (None: none, the app derives them)."""
+    steps = read_note(adata)["steps"]
+    return [(_record(steps, i, e) or {}).get("names") for i, e in enumerate(history)]
 
 
 # ---------------------------------------------------------------- example dataset
@@ -170,6 +200,7 @@ class Tracker:
         self.session = session
         self.saved: list[str] | None = None
         self.start: int | None = None
+        self.three = False  # a 3D UMAP in the data before the step
 
     def _adata(self):
         return self.session.adata
@@ -182,6 +213,7 @@ class Tracker:
             adata = self._adata()
             self.saved = _keys(adata)
             self.start = len(self._history())
+            self.three = any(str(k).startswith("X_3Dumap") for k in getattr(adata, "obsm", {}))
             # the first step with a note: keys already recorded by steps run before (an older file) have no step
             had_steps = any(_ok(e) and e.get("step") != "load" for e in self._history())
             self.legacy = None if has_note(adata) else (list(self.saved or []) if had_steps else [])
@@ -211,7 +243,8 @@ class Tracker:
             del steps[k]
         if len(hist) > self.start and _ok(hist[self.start]):
             e = hist[self.start]
-            steps[str(self.start)] = {"step": e.get("step"), "time": e.get("time"), "keys": got}
+            names = embedding_names(e.get("params"), self.three)
+            steps[str(self.start)] = {"step": e.get("step"), "time": e.get("time"), "keys": got, **({"names": names} if names else {})}
         if self.legacy is not None and "legacy" not in note:
             note["legacy"] = self.legacy
         write_note(adata, note)
@@ -288,10 +321,8 @@ def _own_uses(adata) -> list[tuple[int, dict, list[str]]]:
         if isinstance(native, (list, tuple)):  # sclab records them with the entry: prefer those
             keys = [str(k) for k in native]
         else:
-            s = steps.get(str(i))
-            if not isinstance(s, dict) or s.get("step") != e.get("step"):
-                continue
-            if s.get("time") and e.get("time") and s["time"] != e["time"]:
+            s = _record(steps, i, e)
+            if s is None:
                 continue
             keys = [str(k) for k in s.get("keys") or []]
         keys = _add([k for k in keys if k not in DEFAULTS], EXTRA.get(_step_key(e.get("step")), ()))

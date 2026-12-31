@@ -139,7 +139,15 @@ has(t, 'Reference · Human + T. gondii', 'the lead');
 has(t, 'Gene sets 2 of 2', 'the count');
 has(t, 'Mitochondrial Names start with MT- · 2 genes', 'a set row');
 has(t, '% Mitochondrial · pct_counts_gene_set_Mitochondrial', 'Writes');
-has(t, '% T. gondii · pct_counts_builtin_ME49', 'Writes: a genome');
+// sclab dev126: symbol names and no gene tables, so no gene is either genome's: no "%" columns; their sets, which
+// match genes, are written
+eq([t.includes('pct_counts_builtin_GRCh38'), t.includes('pct_counts_builtin_ME49')], [false, false], 'Writes: no % of a genome the data has no gene of');
+has(t, '% Apicoplast · pct_counts_gene_set_Apicoplast', 'Writes: its set');
+eq(t.includes('genes found · skipped'), false, 'no line: its set is written');
+// no gene table for any genome, so none can get a "%": one line under Writes, none per genome
+has(t, 'No % columns · they need a gene table per genome', 'the line');
+eq(t.indexOf('No % columns ·') > t.indexOf('pct_counts_gene_set_Mitochondrial'), true, 'under Writes');
+eq(t.includes('% column skipped'), false, 'no line per genome then');
 has(t, '% GFP · pct_counts_extra_GFP', 'Writes: an extra');
 eq(steps.values[GS].reference, 'reference:hp', 'reference sent');
 eq(steps.reasons(GS).blocked, null, 'Run on');
@@ -164,46 +172,89 @@ geneSetsUi.toggle(GS, 'gene_set:Apicoplast');
 geneSetsUi.setGenome(GS, true);
 await settle(GS);
 eq(await steps.run(GS), true, 'Gene sets run');
-eq(lastToast(), 'Gene sets · 5 columns added', 'its toast');
-eq(scoreColumns().map((c) => c.label), ['% Mitochondrial', '% Apicoplast', '% Human', '% T. gondii', '% GFP'], 'gene set columns, labelled');
+eq(lastToast(), 'Gene sets · 3 columns added', 'its toast');
+eq(scoreColumns().map((c) => c.label), ['% Mitochondrial', '% Apicoplast', '% GFP'], 'gene set columns, labelled');
+eq(dataset.summary.history.at(-1).params.skipped, [{ genome: 'builtin:GRCh38', set: null }, { genome: 'builtin:ME49', set: null }], 'History: the % columns skipped');
+{
+  const row = rowParams('gene_set_scores', dataset.summary.history.at(-1).params);
+  has(row, 'No % columns · no gene tables', 'History: one line, with no gene table at all');
+  eq([row.includes('% column skipped'), row.split('No % columns').length], [false, 2], 'no line per genome');
+  // gene tables, and a genome none of whose genes the data has: its own line
+  const p = { ...dataset.summary.history.at(-1).params, gene_tables: { 'builtin:GRCh38': { source: 'genes.tsv', n: 3, sha: 'a' } } };
+  has(rowParams('gene_set_scores', p), 'GRCh38 · % column skipped', 'History: Human\'s "%"');
+  has(rowParams('gene_set_scores', p), 'ME49 · % column skipped', 'History: T. gondii\'s "%"');
+  eq(rowParams('gene_set_scores', p).includes('no gene tables'), false, 'not the one line then');
+  eq(row.includes('genes found'), false, 'its sets are written');
+}
 has(panelText(), 'pct_counts_gene_set_Mitochondrial replaces', 'Writes: replaces once there');
 geneSetsUi.setGenome(GS, false);
 await settle(GS);
 eq(await steps.run(GS), true, 'a second run');
 eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
 
-// a genome with zero matches (Score each genome): its muted line, no columns of it, the run goes ahead for the others
+// a genome none of whose sets match (Score each genome, sclab dev126): its muted line, no columns of it, one an
+// earlier run wrote removed, the run goes ahead for the others
 {
   const apico = library.doc.gene_sets.find((x) => x.id === 'gene_set:Apicoplast');
   await library.putSet({ ...apico, genes: ['TG1', 'TG2', 'TG3'] });
   geneSetsUi.setGenome(GS, true);
   geneSetsUi.apply(GS);
   await settle(GS);
-  eq(steps.panels[GS].genome_skips, [{ genome: 'builtin:ME49', total: 3, sets: ['gene_set:Apicoplast'], column: true }], 'the genome skipped');
+  eq(steps.panels[GS].genome_skips, [{ genome: 'builtin:GRCh38', total: null, sets: [], column: true, partial: true }, { genome: 'builtin:ME49', total: 3, sets: ['gene_set:Apicoplast'], column: true }], 'the genome skipped');
+  eq(panelText().includes('Human · 0'), false, 'no line for a genome whose set is written');
+  has(panelText(), 'No % columns · they need a gene table per genome', 'still no tables');
   has(panelText(), 'T. gondii · 0 of 3 genes found · skipped', 'its line');
   eq(panelText().includes('pct_counts_builtin_ME49'), false, 'Writes: without its columns');
-  has(panelText(), 'pct_counts_builtin_GRCh38', 'Writes: the others');
+  eq(panelText().includes('pct_counts_gene_set_Apicoplast'), false, 'Writes: nor its set');
+  has(panelText(), 'pct_counts_gene_set_Mitochondrial', 'Writes: the others');
   eq(steps.reasons(GS).blocked, null, 'Run on');
-  const obs = MOCK_SUMMARY.obs, columns = MOCK_SUMMARY.gene_set_columns;
-  MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !/Apicoplast|ME49/.test(c.name));
-  MOCK_SUMMARY.gene_set_columns = {};
+  eq(scoreColumns().some((c) => c.col === 'pct_counts_gene_set_Apicoplast'), true, 'written by an earlier run');
   eq(await steps.run(GS), true, 'it runs');
-  eq(MOCK_SUMMARY.obs.filter((c) => /Apicoplast|ME49/.test(c.name)), [], 'no column of the skipped genome');
-  eq(Object.keys(dataset.summary.history.at(-1).params.columns).length, 5, 'History keeps what sclab records');
-  eq(lastToast(), 'Gene sets · 3 columns replaced', 'the toast counts what was written');
-  MOCK_SUMMARY.obs = obs; // as they were, for what follows
-  MOCK_SUMMARY.gene_set_columns = columns;
+  eq(scoreColumns().map((c) => c.label), ['% Mitochondrial', '% GFP'], 'the empty column is gone');
+  const { step, params } = dataset.summary.history.at(-1);
+  eq(Object.keys(params.columns).length, 2, 'History: the columns written');
+  eq(params.skipped, [{ genome: 'builtin:ME49', set: 'gene_set:Apicoplast' }, { genome: 'builtin:GRCh38', set: null }, { genome: 'builtin:ME49', set: null }], 'History: skipped');
+  eq(lastToast(), 'Gene sets · 2 columns replaced · 1 genome skipped', 'the toast');
+  has(rowParams(step, params), 'ME49 skipped · 0 of 3 genes found', 'the History line');
+  eq(rowParams(step, params).includes('skipped='), false, 'the raw param left out');
+  const none = { ...params, sets: [], skipped: [{ genome: 'builtin:ME49', set: null }] };
+  eq(rowParams(step, { ...none, gene_tables: { 'builtin:GRCh38': { source: 'g.tsv', n: 3, sha: 'a' } } }).endsWith('ME49 skipped'), true, 'no count known');
+  eq(rowParams(step, none).endsWith('No % columns · no gene tables'), true, 'its "%" alone, no tables: the one line');
+  // one set of two skipped (the genome's other one written): the set is named
+  const two = { ...params, sets: [...params.sets, { id: 'gene_set:H2', name: 'Hemoglobin', component: 'builtin:GRCh38', genes: ['HBB', 'HBA1'] }], skipped: [{ genome: 'builtin:GRCh38', set: 'gene_set:H2' }] };
+  has(rowParams(step, two), 'GRCh38 · Hemoglobin skipped · 0 of 2 genes found', 'a skipped set of a written genome');
+  // the toast counts sets skipped in genomes that are written too: alone, then beside a whole genome
+  await library.putSet({ id: 'gene_set:H2', name: 'Hemoglobin', kind: 'qc', component: 'builtin:GRCh38', genes: ['NOPE1', 'NOPE2'], source: { kind: 'custom' } });
   await library.putSet(apico);
   geneSetsUi.apply(GS);
+  geneSetsUi.toggle(GS, apico.id);
+  geneSetsUi.toggle(GS, apico.id);
+  if (!steps.values[GS].sets.some((s) => s.id === 'gene_set:H2')) geneSetsUi.toggle(GS, 'gene_set:H2');
   await settle(GS);
+  has(panelText(), 'Human · Hemoglobin · 0 of 2 genes found · skipped', 'a set\'s line');
+  eq(await steps.run(GS), true, 'it runs');
+  eq(lastToast().replace(/^.*(?= · \d+ set skipped$)/, ''), ' · 1 set skipped', 'the toast: a set');
+  await library.putSet({ ...apico, genes: ['TG1', 'TG2', 'TG3'] });
+  geneSetsUi.toggle(GS, apico.id);
+  geneSetsUi.toggle(GS, apico.id);
+  await settle(GS);
+  eq(await steps.run(GS), true, 'and again');
+  eq(lastToast().endsWith(' · 1 genome · 1 set skipped'), true, `the toast: both (${lastToast()})`);
+  await library.removeSet('gene_set:H2');
+  await library.putSet(apico);
+  geneSetsUi.toggle(GS, apico.id); // a set's genes alone don't resend: off and on
+  geneSetsUi.toggle(GS, apico.id);
+  await settle(GS);
+  eq(await steps.run(GS), true, 'with the set back');
+  eq(scoreColumns().length, 3, 'its column again');
 }
 
 // ---------------------------------------------------------------- sclab dev97+: gene tables by reference, their sources
 {
   // GRCh38's table made from a GTF (Make gene table: the GTF kept in Files, named in the table's meta); ME49's uploaded,
   // its IDs with NCBI's gene- prefix (read without it, as sclab dev98 reads them)
-  const gtf = (await files.call('files.add', { file: new File(['##gtf\n1\tx\tgene\t1\t9\t.\t+\t.\tgene_id "G1"; gene_name "MT-CO1";\n'], 'human.gtf'), name: 'human.gtf', kind: 'gene_table' })).file;
-  let tab = (await files.call('files.add', { file: new File(['gene_id\tgene_name\nG1\tMT-CO1\n'], 'human_genes.tsv'), name: 'human_genes.tsv', kind: 'gene_table' })).file;
+  const gtf = (await files.call('files.add', { file: new File(['##gtf\n1\tx\tgene\t1\t9\t.\t+\t.\tgene_id "G1"; gene_name "CD14";\n'], 'human.gtf'), name: 'human.gtf', kind: 'gene_table' })).file;
+  let tab = (await files.call('files.add', { file: new File(['gene_id\tgene_name\nG1\tCD14\n'], 'human_genes.tsv'), name: 'human_genes.tsv', kind: 'gene_table' })).file;
   tab = (await files.call('files.set_meta', { sha256: tab.sha256, meta: { source: { name: 'human.gtf', sha256: gtf.sha256, feature: 'gene', id_from: 'gene_id', columns: ['gene_name'], location: false } } })).file;
   const up = (await files.call('files.add', { file: new File(['gene_id\ngene-TG1\n'], 'me49.tsv'), name: 'me49.tsv', kind: 'gene_table' })).file;
   await files.load();
@@ -217,10 +268,12 @@ eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
   eq(steps.values[GS].gene_tables['builtin:ME49'], { gene_id: ['TG1'] }, 'the uploaded table sent with its IDs read without gene-');
   eq(Object.keys(steps.values[GS].gene_tables).sort(), ['builtin:GRCh38', 'builtin:ME49'], 'both tables sent');
   eq(steps.values[GS].registry.annotations.filter((a) => 'table' in a), [], 'the registry goes without its gene tables');
+  eq(panelText().includes('No % columns'), false, 'tables: no such line');
   eq(await steps.run(GS), true, 'Gene sets with gene tables');
+  eq(scoreColumns().map((c) => c.label).includes('% Human'), true, 'the table gives Human a gene: its % column');
   const entry = dataset.summary.history.at(-1);
   eq(entry.params.gene_tables, {
-    'builtin:GRCh38': { source: tab.path, n: 1, sha: geneTableSha({ gene_id: ['G1'], gene_name: ['MT-CO1'] }) },
+    'builtin:GRCh38': { source: tab.path, n: 1, sha: geneTableSha({ gene_id: ['G1'], gene_name: ['CD14'] }) },
     'builtin:ME49': { source: up.path, n: 1, sha: geneTableSha({ gene_id: ['gene-TG1'] }) },
   }, 'History: each table by reference, {source, n, sha}, its TSV the source');
   eq('gene_table_sources' in entry.params, false, 'gene_table_sources not recorded');
@@ -236,6 +289,13 @@ eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
   const why = replayRefusal(err?.message);
   eq(!!why?.startsWith("The gene table of 'builtin:ME49' (1 rows, sha256:") && why.includes('was recorded without its source'), true, `the refusal's reason (${why})`);
   eq(FILES_TEXT.replayRefused('Gene sets', why), `Replay stopped at Gene sets · ${why}`, 'the toast: the reason as sclab gives it');
+  // a table for Human alone: T. gondii's set is written, its "%" isn't, and the panel says why
+  await genomeStore.put('annotations', { id: 'annotation:T68', genome: 'builtin:ME49', release: 'ToxoDB 68' });
+  geneSetsUi.apply(GS);
+  await settle(GS);
+  await settle(GS);
+  has(panelText(), 'T. gondii · % column skipped · none of its genes found', 'a skipped "%" column');
+  eq(panelText().includes('No % columns'), false, 'Human has a table');
   geneSetsUi.setGenome(GS, false);
   await settle(GS);
 }
@@ -244,7 +304,7 @@ eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
 steps.sel = QC;
 await until(() => steps.panels[QC], 'qc panel');
 eq(qcFilters.cards(QC).map((c) => c.label), ['% Mitochondrial', '% Apicoplast'], "the sets' cards; the genomes' through + Add filter");
-eq(qcFilters.addable(QC).map((c) => c.label), ['% Human', '% T. gondii', '% GFP'], '+ Add filter');
+eq(qcFilters.addable(QC).map((c) => c.label).sort(), ['% GFP', '% Human'], '+ Add filter (ME49: no gene in the data, no column)');
 qcFilters.set(QC, 'pct_counts_gene_set_Mitochondrial', '20');
 qcFilters.fetch(QC, true);
 await until(() => qcFilters.stats.pct_counts_gene_set_Mitochondrial?.over != null, 'stats');
@@ -420,6 +480,43 @@ for (const [name, sel] of [['gene_set_scores', GS], ['enrichment', EN]]) {
   // the workflow export leaves the column out (it names the data's)
   const { toml } = await runtime.backend.call('workflow.export', { name: 'mine', values: { gene_set_scores: { gene_key: 'symbol' } } });
   eq(toml.includes('gene_key'), false, 'workflow export');
+}
+
+// ---------------------------------------------------------------- the mock's skip layouts (UX shots), each a fresh page
+/** the Gene sets panel's text and the run's toast on ?backend=mock&genes=<layout> */
+async function skipLayout(layout) {
+  store.clear();
+  sess.clear();
+  location.search = `?backend=mock&genes=${layout}`;
+  const P = await import(`${pathToFileURL(join(out, 'ui.js')).href}?${layout}`);
+  await P.runtime.boot();
+  P.runtime.backend.runMs = 50;
+  await P.seedSkipSets(layout);
+  await P.dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+  await P.openPending(null);
+  await until(() => !P.dataset.pending && !P.steps.busy && P.dataset.summary, `open ${layout}`);
+  await P.dsInfo.load();
+  const gs = P.steps.items.find((i) => i.step.name === 'gene_set_scores').key;
+  P.steps.sel = gs;
+  await until(() => P.steps.panels[gs], 'gs panel');
+  P.geneSetsUi.apply(gs);
+  await new Promise((r) => setTimeout(r, 400));
+  await until(() => !P.steps.refreshing[gs], 'panel refreshed');
+  const panel = text(P.render(P.StepPanel, { props: {} }).body).replace(/\u00a0/g, ' ');
+  eq(await P.steps.run(gs), true, `${layout}: it runs`);
+  return { panel, toast: P.toasts.msgs.at(-1).text, lines: P.geneSetsUi.skipLines(gs).map((l) => l.text.replace(/\u00a0/g, ' ')) };
+}
+{
+  const r = await skipLayout('mixed-skip');
+  eq(r.lines, ['Human · Hemoglobin · 0 of 2 genes found · skipped', 'P. falciparum · 0 of 3 genes found · skipped', 'Mouse · % column skipped · none of its genes found'], 'mixed-skip: a set, a genome, a "%"');
+  eq(r.panel.includes('No % columns'), false, 'mixed-skip: IDs say which genes are whose');
+  eq(r.toast, 'Gene sets · 5 columns added · 1 genome · 1 set skipped', 'mixed-skip: toast');
+}
+{
+  const r = await skipLayout('symbols-skip');
+  eq(r.lines, ['Human · Hemoglobin · 0 of 2 genes found · skipped'], 'symbols-skip: the set alone');
+  has(r.panel, 'No % columns · they need a gene table per genome', 'symbols-skip');
+  eq(r.toast, 'Gene sets · 2 columns added · 1 set skipped', 'symbols-skip: toast');
 }
 
 console.log(`test-gene-set-steps: ${n} checks passed`);

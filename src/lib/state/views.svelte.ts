@@ -116,7 +116,9 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   pca: ['obsm:X_pca'],
   integration: (p) => [`obsm:${p.use_rep || 'X_pca'}_${p.flavor ?? ''}${p.flavor ? '' : '*'}`],
   neighbors: [],
-  umap: ['obsm:X_umap', 'obsm:X_2Dumap', 'obsm:X_3Dumap'],
+  // with Keep alt-preset UMAPs on, the keys its presets wrote (sclab dev123)
+  umap: (p) => (Array.isArray(p.presets) ? (p.presets as { key: string }[]).map((r) => `obsm:${r.key}`) : ['obsm:X_umap', 'obsm:X_2Dumap', 'obsm:X_3Dumap']),
+  drop_embeddings: (p) => (Array.isArray(p.keys) ? (p.keys as string[]).map((k) => `obsm:${k}`) : []),
   cluster: ['obs:leiden'],
   transfer_metadata: ['obs:transferred_*'],
   doublet_detection: (p) => (p.flavor ? [`obs:${p.flavor}_*`] : []),

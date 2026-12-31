@@ -104,6 +104,10 @@
     const width = emb.find((o) => o.key === c.data_key)?.width ?? 2;
     return Array.from({ length: width }, (_, i) => ({ v: axisKey(c.data_key, i), label: componentName(c.data_key, i) }));
   });
+  /** the three 3D selects are too narrow for "UMAP 3D 1": the embedding is named once, over them, and their options
+   *  are its component numbers (PCA keeps "PC1") */
+  const embName = $derived(c ? basisName(c.data_key) : '');
+  const axis3Opts = $derived(axisOpts.map((o, i) => ({ v: o.v, label: /^PC\d+$/.test(o.label) ? o.label : String(i + 1) })));
   const dims = $derived(c ? dimsOf(c, s) : '2D');
   /** no 3D option where the data can't show it */
   const dimOpts = $derived(c && has3D(s, c.data_key) ? DIMS : DIMS.filter((d) => d !== '3D'));
@@ -356,15 +360,18 @@
         {/each}
       </div>
       {#if dims === '3D'}
-        <div class="three">
-          {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
-            <label class="lab"
-              >{label}
-              <select name="plot-axis3-{i}" class="field" data-sc="field" value={ax3[i]} onchange={(e) => plots.setAxis3(i as 0 | 1 | 2, e.currentTarget.value)}>
-                {#each withCurrent(axisOpts, ax3[i]) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-              </select>
-            </label>
-          {/each}
+        <div class="lab" role="group" aria-label={embName}>
+          {embName}
+          <div class="three">
+            {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
+              <label class="lab"
+                >{label}
+                <select name="plot-axis3-{i}" class="field" data-sc="field" value={ax3[i]} onchange={(e) => plots.setAxis3(i as 0 | 1 | 2, e.currentTarget.value)}>
+                  {#each withCurrent(axis3Opts, ax3[i]) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+                </select>
+              </label>
+            {/each}
+          </div>
         </div>
       {:else if dims === '1D' && dist}
         <label class="lab"

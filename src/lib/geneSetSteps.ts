@@ -18,8 +18,17 @@ export const GS_TEXT = {
   genomeHint: 'Adds % of counts per genome and extra sequence',
   needsRef: 'Needs a reference',
   writes: 'Writes',
-  /** Score each genome: a genome with zero matches, under Match on */
+  /** Score each genome: what a run will skip as empty, under Match on */
   skipped: (genome: string, total: number | null) => `${genome} · ${total ? `0 of ${fmt(total)}` : '0'} genes found · skipped`,
+  /** a genome's "%" column skipped though its sets are written */
+  percentSkipped: (genome: string) => `${genome} · % column skipped · none of its genes found`,
+  /** under Writes: no gene table, and no gene in any genome */
+  noTables: 'No % columns · they need a gene table per genome',
+  /** History, in place of the "%" lines when there was no gene table at all */
+  noTablesRun: 'No % columns · no gene tables',
+  /** History: what the run skipped */
+  percentSkippedRun: (genome: string) => `${genome} · % column skipped`,
+  skippedRun: (genome: string, total: number | null) => (total ? `${genome} skipped · 0 of ${fmt(total)} genes found` : `${genome} skipped`),
   /** Run is off: nothing matches in any genome and there is no gene set to count */
   noGenomeGenes: 'No genes found in any genome · check the gene IDs or the reference',
   replaces: 'replaces',
@@ -327,6 +336,33 @@ const collText = (c: unknown, all: unknown[], genome: (id: string) => string) =>
   return Array.isArray(o.sets) ? `${name} (${plural(o.sets.length, 'set')})` : name;
 };
 
+/** History's lines for what Score each genome skipped (a Gene Set Scores entry's `skipped`, sclab dev126): a genome
+ *  none of whose sets got a column (without sets: whose "%" didn't) as "ME49 skipped · 0 of 40 genes found" (its sets'
+ *  genes, else its recorded gene table's), else a line per skipped set, and "ME49 · % column skipped". With no gene table
+ *  and no genome's "%" written, one line stands for the "%" ones: "No % columns · no gene tables". */
+export function skippedLines(p: Record<string, unknown> | null | undefined, genome: (id: string) => string = (id) => id): string[] {
+  const skipped = (Array.isArray(p?.skipped) ? p.skipped : []) as { genome: string; set: string | null }[];
+  const sets = (Array.isArray(p?.sets) ? p.sets : []) as { id?: string; name?: string; component?: string | null; genes?: unknown }[];
+  const count = (of: typeof sets) => new Set(of.flatMap((s) => (Array.isArray(s.genes) ? s.genes.map((g) => String(g).replace(/\.\d+(_PAR_Y)?$/, '$1')) : []))).size;
+  const table = (id: string) => (p?.gene_tables as Record<string, { n?: unknown } | null> | undefined)?.[id]?.n;
+  const written = Object.values((p?.columns ?? {}) as Record<string, unknown>).map(String);
+  const noTables =
+    skipped.some((s) => s.set === null) && !Object.values((p?.gene_tables ?? {}) as Record<string, unknown>).some(Boolean) && !written.some((c) => /^(builtin|genome):/.test(c));
+  const byGenome = [...new Set(skipped.map((s) => s.genome))].flatMap((id) => {
+    const gone = new Set(skipped.filter((s) => s.genome === id).map((s) => s.set));
+    const mine = sets.filter((s) => s.component === id);
+    const out = mine.filter((s) => gone.has(s.id ?? null));
+    if (mine.length ? out.length === mine.length : gone.has(null)) {
+      if (noTables && !mine.length) return []; // its "%" alone
+      const n = count(out) || table(id);
+      return [GS_TEXT.skippedRun(genome(id), typeof n === 'number' ? n : null)];
+    }
+    const lines = out.map((s) => GS_TEXT.skippedRun(`${genome(id)} · ${s.name ?? s.id}`, count([s]) || null));
+    return gone.has(null) && !noTables ? [...lines, GS_TEXT.percentSkippedRun(genome(id))] : lines;
+  });
+  return noTables ? [...byGenome, GS_TEXT.noTablesRun] : byGenome;
+}
+
 /** Gene sets' and Enrichment's History params as History shows them (the entry keeps them whole): sets, collections and
  *  gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"; two collections of one name with
  *  their species: "GO · biological process · Human (1,204 sets)"), the written columns by name, the
@@ -338,7 +374,8 @@ export function geneSetHistoryParams(step: string, p: Record<string, unknown> | 
   for (const [key, v] of Object.entries(p)) {
     // gene_key ("Match on"): the column recorded, nothing for the var_names (None); n_listed, n_matched: what the run
     // found, sclab's own record, not a setting
-    if (key === 'registry' || key === 'n_listed' || key === 'n_matched' || (key === 'gene_key' && v == null)) continue;
+    // skipped (sclab dev126) has lines of its own (skippedLines)
+    if (key === 'registry' || key === 'n_listed' || key === 'n_matched' || key === 'skipped' || (key === 'gene_key' && v == null)) continue;
     if (key === 'sets' && Array.isArray(v)) out[key] = v.map(setText);
     else if (key === 'collections' && Array.isArray(v)) out[key] = v.map((c) => collText(c, v, genome));
     else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);

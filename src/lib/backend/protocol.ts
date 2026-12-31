@@ -50,6 +50,8 @@ export interface HistoryEntry {
   slot?: string;
   /** that slot's label when it ran (newer sclab; else looked up in the workflow) */
   slot_label?: string;
+  /** the names of the alt-preset UMAPs the params name, as they read when it ran (app side, sclab_web.citations) */
+  names?: Record<string, string>;
 }
 
 /** A Cell column Start over offers to keep: the user's own ("yours": labels, attached metadata, edited columns) or a
@@ -332,7 +334,7 @@ export interface ColumnList {
   /** rows of the frame (cells or genes) */
   total: number;
   batch_key: string | null;
-  support: { drop_columns: boolean; add_column: boolean; set_categories: boolean; to_categorical: boolean };
+  support: { drop_columns: boolean; add_column: boolean; set_categories: boolean; to_categorical: boolean; drop_embeddings: boolean };
 }
 
 export interface ColumnCategories {
@@ -1190,18 +1192,23 @@ export interface MatchOn {
   counts: [string | null, number][];
 }
 
-/** Gene Set Scores with "Score each genome": a genome with zero matches. `total`: its sets' genes, else its gene
- *  table's size, else null; `sets`: the ids of its sets left out; `column`: its own "%" column left out */
+/** Gene Set Scores with "Score each genome": what a run will skip as empty (sclab dev126). A genome none of whose sets
+ *  would get a column (without sets: whose "%" wouldn't): `total` its sets' genes, else its gene table's size, else
+ *  null; `sets`: their ids; `column`: its "%" column too. `partial`: else one entry per skipped set (and one with no
+ *  sets for a skipped "%") */
 export interface GenomeSkip {
   genome: string;
   total: number | null;
   sets: string[];
   column: boolean;
+  partial?: boolean;
 }
 
 export interface PanelState {
   match_on?: MatchOn;
   genome_skips?: GenomeSkip[];
+  /** Score each genome without a gene table and no gene in any genome: no "%" column can be written */
+  genome_no_tables?: boolean;
   /** a gene list step's run would find none of its genes: Run is off with this as its tooltip (also `reason`, when
    *  nothing else blocks) */
   no_match?: string;
@@ -1266,6 +1273,8 @@ export interface PanelState {
   /** Preprocess (rpc): the values of sclab's batch key (processor.batch_values; 0 without one); "Group by" shows only
    *  above 1 */
   n_batches?: number;
+  /** UMAP (rpc): the neighbors of the graph in the data (uns["neighbors"]["params"]); absent without one */
+  n_neighbors?: number;
   /** QC (rpc): the cells its filters would keep (null: unknown, view only); at 0 `reason` is "No cells left · loosen
    *  the filters" (QC_NO_CELLS) and step.run refuses the run */
   qc_kept?: number | null;
@@ -2406,6 +2415,10 @@ export interface Methods {
   /** The categories of one categorical column in order, each with its cells (genes) and the cells without one. KeyError
    *  for a missing column, ValueError for a column that is not categorical. */
   'columns.categories': { params: { axis: 'obs' | 'var'; column: string }; result: ColumnCategories };
+  /** Per obsm key, the titles of the steps built on it (sclab dev123 `embedding_dependants`; the Drop embeddings dialog's
+   *  warning). The drop itself is step.run `drop_embeddings {keys}`: recorded in History, ValueError before anything
+   *  changes for an unknown key. */
+  'embeddings.dependants': { params: { keys: string[] }; result: Record<string, string[]> };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
   /** Gene labels (docs/contracts/gene-names.md): a sample of var_names (at most 500, evenly spaced), each text var

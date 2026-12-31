@@ -9,9 +9,12 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- UMAP: Layout presets (Tightest to Loosest), and a hint saying how many neighbors the graph was built on.
+- UMAP: Keep alt-preset UMAPs runs several presets at once; each one but Default keeps its own embedding (UMAP · tight) beside the main UMAP.
+- Columns panel (Cells) lists the embeddings; select them to drop them (Drop embeddings, in History). UMAP's kept copies can be dropped from its panel too.
 - Install sclab as an app (Chrome, Edge): Settings › General
 - Gene Set Scores, Enrichment, scType and PCA enrichment have Match on: the column of gene IDs or names the listed genes are looked up in. Auto picks the one most of them are in; each choice shows how many genes it finds. A run that would find none is off and says why.
-- Gene Set Scores with Score each genome: a genome none of whose genes are found is skipped, with a line naming it, and the others are scored.
+- Gene Set Scores with Score each genome: what a run will skip as empty has a line in the panel, History says what was skipped, and the run's toast counts the genomes and sets.
 - Split genomes writes gene names from a prefixed gene_symbols or feature_name column when the gene IDs carry the prefixes.
 - Attach gene info: when gene IDs have genome prefixes (GRCh38_, mm10___, Pf_), Split genomes… gives each gene its genome and an ID without the prefix (gene_id, gene_genome; the dataset's gene IDs stay as they are). Each prefix gets a suggested genome to check, or extra sequences, or no genome; the split is in History and replays.
 - Split genomes also writes gene names without the prefix (gene_name; a name column the dataset has is kept) and "Names from" is preset to it.
@@ -23,13 +26,14 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Add genome: Enter in Name adds the genome.
 
 ### Changed
-- Uses sclab 0.5.0.dev122; kernel backends need that version or newer.
+- Uses sclab 0.5.0.dev126; kernel backends need that version or newer. Files read with gene IDs as the names keep the gene symbols in a gene_symbols column.
+- UMAP's Min. distance, Spread and other settings are under More options.
 - Attach gene info tags an Ensembl genome's genes in gene_genome by its hosted tables' name ("Homo_sapiens.GRCh38", before "HsapiensGRCh38"); VEuPathDB genomes are unchanged ("Pfalciparum3D7"). Earlier runs still read as the same genome.
 
 ### Results may change
 - Attach gene info on a file that brings its own gene_genome column (sclab-reads): each genome's genes are the ones that column tags, not the ones found in its gene table, so a rerun can differ from an earlier one.
 - Gene Set Scores, Enrichment, PCA enrichment and scType now choose the column genes match on by how many of the listed genes each column has (Match on), not always the gene IDs: a list of symbols can now match a symbol column, and one of IDs gene_id. A rerun can differ; replaying an earlier History matches as it did.
-- Gene Set Scores with Score each genome no longer writes a column of zeros for a genome, or its gene sets, that the data has none of; this also applies when an earlier History is replayed.
+- Gene Set Scores with Score each genome no longer writes empty genome columns: a genome's gene set when none of its genes are in that genome, and a genome's % column when the data has none of its genes. A rerun removes such a column an earlier run wrote, and replaying an earlier History skips them too.
 
 ## 0.1.0-dev.66 · 2026-12-31
 

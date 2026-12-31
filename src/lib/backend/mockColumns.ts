@@ -85,10 +85,11 @@ export class MockColumns {
   /** categories of the categorical columns added or edited here, by `axis:name` */
   readonly cats = new Map<string, string[]>();
   readonly ordered = new Set<string>();
-  /** which steps this sclab has (a test or `?backend=mock&columns=0`, a sclab without them, turns them off) */
-  supported: Record<ColumnStep, boolean> = (() => {
+  /** which steps this sclab has (a test or `?backend=mock&columns=0`, a sclab without them, turns them off); the
+   *  Columns panel's Embeddings drop too (mock.ts) */
+  supported: Record<ColumnStep | 'drop_embeddings', boolean> = (() => {
     const off = typeof location !== 'undefined' && new URLSearchParams(location.search).get('columns') === '0';
-    return { drop_columns: !off, add_column: !off, set_categories: !off, to_categorical: !off };
+    return { drop_columns: !off, add_column: !off, set_categories: !off, to_categorical: !off, drop_embeddings: !off };
   })();
   /** a step ran: the next open builds the frames again */
   dirty = false;

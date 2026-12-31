@@ -208,6 +208,7 @@ def obs_scores():
     return [c for c in rpc.S.adata.obs.columns if c.startswith("pct_counts_")]
 
 
+@pytest.mark.skipif(Version(sclab.__version__) < Version("0.5.0.dev126"), reason="needs sclab >= 0.5.0.dev126")
 def test_score_each_genome_skips_a_genome(tmp_path):
     a = ad.AnnData(sp.csr_matrix(np.random.default_rng(0).poisson(2.0, (8, 6)).astype(np.float32)),
                    obs=pd.DataFrame(index=[f"c{i}" for i in range(8)]), var=pd.DataFrame(index=SYMBOLS[:6]))
@@ -218,29 +219,57 @@ def test_score_each_genome_skips_a_genome(tmp_path):
     params = {"sets": [genome_set("h", "H", SYMBOLS[:2]), genome_set("t", "T", ["TG1", "TG2"])], **two_genomes()}
     state = panel("gene_set_scores", params=params)
     assert state["genome_skips"] == [{"genome": "genome:T", "total": 2, "sets": ["gene_set:t"], "column": True}]
-    assert not state["reason"] and "no_match" not in state
+    assert not state["reason"] and "no_match" not in state and not state["genome_no_tables"]
     r = run("gene_set_scores", params)
-    assert r["done"] == "Gene sets · 2 columns added"
+    assert r["done"] == "Gene sets · 2 columns added · 1 genome skipped"
     assert obs_scores() == list(r["summary"]["gene_set_columns"]) == ["pct_counts_gene_set_h", "pct_counts_genome_H"]
-    assert len(r["entry"]["params"]["columns"]) == 4  # sclab's record, the same on any data
+    assert len(r["entry"]["params"]["columns"]) == 2
+    assert r["entry"]["params"]["skipped"] == [{"genome": "genome:T", "set": "gene_set:t"},
+                                               {"genome": "genome:T", "set": None}]
     history = r["summary"]["history"]
     open_data(path)
     replayed = call("session.replay", entries=history)
     assert obs_scores() == list(replayed["gene_set_columns"]) == ["pct_counts_gene_set_h", "pct_counts_genome_H"]
 
-    # a column an earlier run wrote keeps its values
+    # an entry from before the skipping (no "skipped", sclab's four columns) replays without the empty ones
+    old = {**history[-1], "params": {k: v for k, v in history[-1]["params"].items() if k != "skipped"}}
+    open_data(path)
+    replayed = call("session.replay", entries=[*history[:-1], old])
+    assert obs_scores() == ["pct_counts_gene_set_h", "pct_counts_genome_H"]
+    # what already ran differs from the host's record only in what depends on the data: not run twice
+    n = len(rpc.summary()["history"])
+    call("session.replay", entries=[*history[:-1], old])
+    assert len(rpc.summary()["history"]) == n
+
+    # a column of obs that no run wrote stays as it is
     open_data(path)
     rpc.S.adata.obs["pct_counts_genome_T"] = 7.0
     r = run("gene_set_scores", params)
-    assert (rpc.S.adata.obs["pct_counts_genome_T"] == 7.0).all() and r["done"] == "Gene sets · 2 columns added"
+    assert (rpc.S.adata.obs["pct_counts_genome_T"] == 7.0).all()
+    assert r["done"] == "Gene sets · 2 columns added · 1 genome skipped"
+
+    # a set of one genome whose genes are all the other's is skipped; the genome's other set is written
+    open_data(path)
+    two = {"sets": [genome_set("h", "H", SYMBOLS[:1]), genome_set("x", "H", SYMBOLS[4:6]),
+                    genome_set("t", "T", SYMBOLS[4:6])], **two_genomes(),
+           "gene_tables": {"genome:H": SYMBOLS[:1], "genome:T": SYMBOLS[1:6]}}
+    state = panel("gene_set_scores", params=two)
+    assert state["genome_skips"] == [{"genome": "genome:H", "total": 2, "sets": ["gene_set:x"], "column": False,
+                                      "partial": True}]
+    r = run("gene_set_scores", two)
+    assert r["entry"]["params"]["skipped"] == [{"genome": "genome:H", "set": "gene_set:x"}]
+    assert r["done"].endswith(" · 1 set skipped") and "pct_counts_gene_set_x" not in obs_scores()
 
     # the genome has genes but its sets none: the sets are left out, its own column stays
     open_data(path)
     other = {"sets": [genome_set("h", "H", ["NOPE1"]), genome_set("t", "T", SYMBOLS[4:6])],
              **two_genomes("SYN", "SYN5")}
     state = panel("gene_set_scores", params=other)
+    # the other genome has no gene (the first pattern takes them): its "%" is skipped, its set, which matches, is not
     assert state["genome_skips"] == [{"genome": "genome:H", "total": 1, "sets": ["gene_set:h"], "column": False},
-                                     ] and not state["reason"]
+                                     {"genome": "genome:T", "total": None, "sets": [], "column": True,
+                                      "partial": True}]
+    assert not state["reason"]
 
     # nothing in any genome: Run is off
     nowhere = {"sets": [genome_set("t", "T", ["TG1", "TG2"])], **two_genomes("HUM_", "TG_")}
@@ -249,7 +278,10 @@ def test_score_each_genome_skips_a_genome(tmp_path):
     with pytest.raises(ValueError, match="^0 of 2 genes found$"):
         call("step.run", step="gene_set_scores", params=nowhere)
     bare = {"sets": None, **two_genomes("HUM_", "TG_")}
-    assert panel("gene_set_scores", params=bare)["reason"] == "No genes found in any genome · check the gene IDs or the reference"
+    state = panel("gene_set_scores", params=bare)
+    assert state["reason"] == "No genes found in any genome · check the gene IDs or the reference"
+    assert state["genome_no_tables"]  # no gene table and no gene in either genome: no "%" column can be written
+    assert not panel("gene_set_scores", params={**bare, "gene_tables": {"genome:H": ["x"]}})["genome_no_tables"]
     rpc.S.__init__()
 
 

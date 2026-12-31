@@ -7,6 +7,7 @@
 // A cell plot's state is a PlotControls under the control names pinned views store (requirements §4.3 and §4.8; sclab
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
+import { altUmap, orderEmbeddings } from './umapPresets';
 import type { ShortName } from '../enrichmentNames';
 import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
@@ -263,6 +264,12 @@ export const colorscaleOf = (s: unknown): Colorscale | null =>
 /** "X_umap" -> "UMAP", "X_2Dumap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", "metadata" or '' -> "Metadata" */
 export function basisName(basis: string): string {
   if (!basis || basis === 'metadata') return 'Metadata';
+  const alt = altUmap(basis); // an alt preset's copy: "UMAP · tight", "UMAP 3D · tight"
+  if (alt) {
+    // with a 3D UMAP in the dataset too, a 2D copy says which it is: "UMAP 2D · tight"
+    const two = alt.main === 'X_2Dumap' && (dataset.summary?.obsm ?? []).some((o) => o.key.startsWith('X_3Dumap'));
+    return `${basisName(alt.main)}${two ? ' 2D' : ''} · ${alt.preset}`;
+  }
   const pcs = subsetPcs(basis);
   if (pcs) return subsetName(pcs); // "PCA · PCs 1–5, 7"
   const [, of = '', method] = /^(X_pca_pcs_[\d_-]*\d)_([a-z]\w*)$/i.exec(basis) ?? [];
@@ -277,6 +284,8 @@ export function basisName(basis: string): string {
 export function componentName(dataKey: string, i: number): string {
   const pcs = subsetPcs(dataKey);
   if (pcs) return `PC${pcs[i] ?? i + 1}`; // a subset's components keep their PCA numbers
+  const alt = altUmap(dataKey);
+  if (alt) return `${componentName(alt.main, i)} · ${alt.preset}`; // "UMAP 1 · tight"
   const name = basisName(dataKey);
   return name === 'PCA' ? `PC${i + 1}` : `${name} ${i + 1}`;
 }
@@ -494,7 +503,7 @@ const legendKey = (c: PlotControls) =>
 
 /** Embeddings that can be plotted in 2D. */
 export function embeddings(s: DatasetSummary | null): { key: string; width: number }[] {
-  return (s?.obsm ?? []).filter((o) => o.width >= 2);
+  return orderEmbeddings((s?.obsm ?? []).filter((o) => o.width >= 2));
 }
 
 /** Numeric obs columns (metadata axes). */
@@ -1442,6 +1451,34 @@ class Plots {
       t.controls = { ...t.controls, color: fallback };
       t.highlight = [];
     });
+  }
+
+  /** Embeddings `gone` were dropped (Columns panel, UMAP's Kept copies): a plot that showed one (the main plot's `main`,
+   *  each tab's `tabKeys`, read before the drop) shows the main UMAP instead, else PCA, else the first embedding left,
+   *  else the metadata. Returns that one's name when a plot switched, else ''. */
+  embeddingsGone(gone: string[], main: string, tabKeys: (string | null)[]): string {
+    const s = dataset.summary;
+    const left = embeddings(s).map((o) => o.key);
+    const to = ['X_2Dumap', 'X_umap', 'X_3Dumap', 'X_pca'].find((k) => left.includes(k)) ?? left[0] ?? 'metadata';
+    const onto = (c: PlotControls): PlotControls => {
+      const axes = defaultAxes(s, to);
+      return onBasis({ ...c, data_key: to, selected_axes_1: axes[0], selected_axes_2: axes[1], selected_axes_3: '', scale_1: 'linear', scale_2: 'linear' }, c.n_dimensions, undefined, s);
+    };
+    let switched = false;
+    if (gone.includes(main)) {
+      switched = true;
+      this.followData = to === autoDataKey(s);
+      this.mainHighlight = [];
+      this.main = onto(this.mainControls);
+    }
+    this.tabs.forEach((t, i) => {
+      const was = tabKeys[i];
+      if (t.kind !== 'color' || !was || !gone.includes(was)) return;
+      switched = true;
+      t.controls = onto(t.controls);
+      t.highlight = [];
+    });
+    return switched ? basisName(to) : '';
   }
 
   /** Close the tabs the predicate rejects (their result or group is gone). */

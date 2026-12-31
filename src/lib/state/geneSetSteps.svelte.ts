@@ -128,12 +128,31 @@ class GeneSetsUi {
     return writesOf(sets, this.genomeOn(key) ? genomeColumns(ctx.ref) : null, existing);
   }
 
-  /** The genomes with zero matches a run would skip (Score each genome) */
+  /** What a run would skip as empty (Score each genome) */
   skips(key: string): GenomeSkip[] {
     return this.genomeOn(key) ? (steps.panels[key]?.genome_skips ?? []) : [];
   }
 
-  /** Writes as shown: without the columns of a genome with zero matches */
+  /** Their lines: a genome, one of its sets ("T. gondii · Apicoplast") or its "%" column. With no gene table at all
+   *  (noTables) the "%" columns have one line of their own, under Writes. */
+  skipLines(key: string): { id: string; text: string }[] {
+    return this.skips(key)
+      .filter((k) => k.sets.length || !this.noTables(key))
+      .map((k) => {
+        const id = `${k.genome} ${k.sets.join(' ')}`;
+        if (k.partial && !k.sets.length) return { id, text: GS_TEXT.percentSkipped(genomeName(k.genome)) };
+        const set = k.partial ? plainSets().find((s) => s.id === k.sets[0]) : null;
+        const name = k.partial ? `${genomeName(k.genome)} · ${set?.name ?? k.sets[0]}` : genomeName(k.genome);
+        return { id, text: GS_TEXT.skipped(name, k.total) };
+      });
+  }
+
+  /** Score each genome can write no "%" column: no gene table and no gene in any genome */
+  noTables(key: string): boolean {
+    return this.genomeOn(key) && !!steps.panels[key]?.genome_no_tables;
+  }
+
+  /** Writes as shown: without the columns that would be skipped */
   written(key: string, ctx: RefContext | null): WriteLine[] {
     const off = new Set(this.skips(key).flatMap((s) => [...s.sets, ...(s.column ? [s.genome] : [])]));
     return this.writes(key, ctx).filter((w) => !off.has(w.id));

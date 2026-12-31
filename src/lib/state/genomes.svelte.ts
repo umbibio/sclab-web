@@ -38,7 +38,7 @@ import {
 } from '../genomes';
 import { dataset } from './dataset.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { MOCK_HOST_PARASITE, urlMockGenes } from '../backend/mockGeneSwitch';
+import { mockReference, urlMockGenes } from '../backend/mockGeneSwitch';
 import { toasts } from './toasts.svelte';
 
 const KEY = 'sclab.genomes.v2';
@@ -254,8 +254,9 @@ class GenomeStore {
 }
 
 export const genomeStore = new GenomeStore();
-// the mock's genes=mixed (development, UX shots): its host + parasite reference in the library
-if (urlMockGenes() === 'mixed' && !genomeStore.user.references?.some((r) => r.id === MOCK_HOST_PARASITE.id)) void genomeStore.putRefs([MOCK_HOST_PARASITE]);
+// the mock's genes=mixed and skip layouts (development, UX shots): their reference in the library
+const mockRef = mockReference(urlMockGenes());
+if (mockRef && !genomeStore.user.references?.some((r) => r.id === mockRef.id)) void genomeStore.putRefs([mockRef]);
 
 // ---------------------------------------------------------------- live counts
 

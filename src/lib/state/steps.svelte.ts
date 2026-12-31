@@ -50,7 +50,8 @@ import { sizeCheck } from './sizecheck.svelte';
 import { tables } from './tables.svelte';
 import { toasts, type ToastAction } from './toasts.svelte';
 import { ui } from './ui.svelte';
-import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
+import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, umapProgress, type UmapDim } from './umapDims';
+import { normPresets, UMAP_TEXT } from './umapPresets';
 import { detMethods } from './detMethods.svelte';
 import { DET_STEP, DET_TEXT, detGroup, isDetPair, swapMethod, type DetMethod } from './doubletMulti';
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
@@ -64,7 +65,7 @@ import { genomeStore } from './genomes.svelte';
 import { offerDownload, replayDownloadFor, replayGoOn } from './replayDownload';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
-import { MAKE_LABEL, STEP_MAKE } from './columns';
+import { EMB_TEXT, MAKE_LABEL, STEP_DROP_EMBEDDINGS, STEP_MAKE } from './columns';
 import { ROLES_STEP } from './expression';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
@@ -729,6 +730,7 @@ class Steps {
   historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
     if (slotLabel) return slotLabel;
     if (step === STEP_MAKE) return MAKE_LABEL;
+    if (step === STEP_DROP_EMBEDDINGS) return EMB_TEXT.step;
     if (isSplit(step)) return SPLIT_TEXT.title;
     if (PC_STEPS[step]) return PC_STEPS[step]; // hidden steps: not in steps.list
     const s = this.schemaOf(step);
@@ -810,7 +812,9 @@ class Steps {
     // Doublet detection: the checked methods' panels decide (none checked, one that can't run, a layer without counts)
     if (this.isDetection(key)) return { unavailable, blocked: unavailable ? null : this.detBlock(key) };
     if (p?.install) return { unavailable, blocked: p.reason ?? null };
-    const none = this.isUmap(key) && !this.dims(key).length ? UMAP_NONE : null; // Dimensions: none checked
+    // UMAP's Dimensions: none checked; Keep alt-preset UMAPs: no preset chosen (at once, before sclab's answer)
+    const umap = this.isUmap(key);
+    const none = umap && !this.dims(key).length ? UMAP_NONE : umap && this.noPreset(key) ? UMAP_TEXT.choose : null;
     // scType's Clusters with no column to pick: sclab's reason would be the Cells one
     const noClusters = s?.name === SCTYPE_STEP && this.annotateBy(key) === 'clusters' && this.clusterKey(key) == null ? SCTYPE_NO_CLUSTERS : null;
     // a Keep / Drop slot that would change nothing ("Nothing to keep · all 71 cells match")
@@ -860,6 +864,13 @@ class Steps {
   /** The step is UMAP (its panel has Dimensions instead of N components). */
   isUmap(key: string): boolean {
     return this.schema(key)?.name === UMAP_STEP;
+  }
+
+  /** UMAP with Keep alt-preset UMAPs on and no preset chosen. */
+  private noPreset(key: string): boolean {
+    const p = this.panels[key]?.params;
+    const keep = this.values[key]?.keep_alt_presets ?? p?.keep_alt_presets?.value;
+    return !!keep && !!p?.preset && !normPresets(this.values[key]?.preset ?? p.preset.value).length;
   }
 
   /** UMAP's checked dimensions, in run order: the user's, else the one the panel's n_components names (2D). */
@@ -1034,10 +1045,17 @@ class Steps {
     const p = this.panelOf(name);
     let e: StepEstimate | null = null;
     // UMAP 2D and 3D: two runs, the time doubles; Doublet detection's methods likewise
-    const runs = this.isUmap(name) ? Math.max(1, this.dims(name).length) : this.isDetection(name) ? Math.max(1, this.detChecked(name).length) : 1;
+    const runs = this.isUmap(name) ? Math.max(1, this.dims(name).length) * this.presetRuns(name) : this.isDetection(name) ? Math.max(1, this.detChecked(name).length) : 1;
     if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used, runs) : null;
     else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used, runs))) break;
     return e;
+  }
+
+  /** UMAP's runs per dimension: one per preset with Keep alt-preset UMAPs on. */
+  private presetRuns(name: string): number {
+    const p = this.panels[name]?.params;
+    const keep = this.values[name]?.keep_alt_presets ?? p?.keep_alt_presets?.value;
+    return keep ? Math.max(1, normPresets(this.values[name]?.preset ?? p?.preset?.value).length) : 1;
   }
 
   /** Integration's flavor as the panel shows it (the user's value, else the panel's). */
@@ -1200,6 +1218,9 @@ class Steps {
       if (p?.omit_hidden && panel?.params[k] && !panel.params[k].visible) continue;
       out[k] = $state.snapshot(v);
     }
+    // UMAP (sclab dev123): distances set without a preset (a saved session from before the presets) are Custom's, or
+    // sclab would replace them with Default's
+    if (mine && !out.preset && ('min_dist' in out || 'spread' in out) && this.isUmap(name) && panel?.params.preset && !(out.keep_alt_presets ?? vals.keep_alt_presets)) out.preset = ['custom'];
     return out;
   }
 
@@ -1614,12 +1635,16 @@ class Steps {
         const pct = [...e.text.matchAll(/(\d{1,3})%\|/g)].pop();
         if (pct) this.job.progress = Math.min(100, Number(pct[1])) / 100;
       } else if (e.type === 'progress') {
-        if (e.label) this.job.stage = e.label;
+        // UMAP's presets: one counter over the dimensions too, in place of "UMAP 2D · 1 of 2"
+        const all = e.total && part && this.isUmap(name) ? umapProgress(e.label, e.done ?? 0, e.total, plan.map((q) => q.tag as UmapDim), part.tag as UmapDim) : null;
+        if (all) this.job.part = '';
+        const { label: line, done, total } = all ?? e;
+        if (line) this.job.stage = line;
         // a step's own progress (Guided Pseudotime's Open fit: "Fitting path · 2 of 3", one per initialisation)
-        if (e.total) {
-          this.job.lastLine = `${e.label} · ${e.done ?? 0} of ${e.total}`;
-          this.job.progress = (e.done ?? 0) / e.total;
-        } else if (!this.job.lastLine) this.job.lastLine = e.label;
+        if (total) {
+          this.job.lastLine = `${line} · ${done ?? 0} of ${total}`;
+          this.job.progress = (done ?? 0) / total;
+        } else if (!this.job.lastLine) this.job.lastLine = line;
       }
     };
     try {
@@ -1674,7 +1699,8 @@ class Steps {
       } else {
         for (const [i, d] of (plan.length ? plan : [null]).entries()) {
           part = d;
-          if (d && plan.length > 1) Object.assign(this.job, { part: d.line, chipPart: d.chip, lastLine: '', progress: null });
+          // UMAP with several presets counts its runs in one line (umapProgress): no line per dimension
+          if (d && plan.length > 1 && !(this.isUmap(name) && this.presetRuns(name) > 1)) Object.assign(this.job, { part: d.line, chipPart: d.chip, lastLine: '', progress: null });
           const t0 = i ? Date.now() : started; // the first run counts from the job's start, as any step
           partStart = t0;
           const n0 = dataset.summary?.history.length ?? null;

@@ -90,8 +90,8 @@ svg.sc-i *{vector-effect:non-scaling-stroke}
 [data-sc~="chip"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):not(:has(input:checked)):not(:has(input:disabled)):hover{background:var(--sc-surface-2,#F7F8FA)!important;border-color:var(--sc-line-hover,#BABEC4)!important}
 [data-sc~="chip"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="chip"]:has(input:checked):not(:has(input:disabled)):hover{background:var(--sc-ink-hover,#2F3339)!important}
 /* segmented control: on = ink */
-[data-sc~="seg"]:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important}
-[data-sc~="seg"][aria-checked="true"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-ink-hover,#2F3339)!important}
+[data-sc~="seg"]:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]):not([aria-pressed="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important}
+[data-sc~="seg"][aria-checked="true"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="seg"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-ink-hover,#2F3339)!important}
 /* tab: indicator and selected state are inline (accent 9 underline) */
 [data-sc~="tab"]:not([aria-disabled="true"]):not(:disabled):not([aria-selected="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important;color:var(--sc-ink,#1B1E23)!important}
 /* pipeline step and category chip (data-sc=pipe or cat): current = accent 3 fill + accent 9 border */

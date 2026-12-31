@@ -5,6 +5,7 @@
 // from −8.2 to 12.4"). The raw key is for tooltips only.
 
 import { subsetPcs } from '../pcs.ts';
+import { altUmap } from '../state/umapPresets.ts';
 
 export const OBSM_PREFIX = 'obsm:';
 
@@ -22,6 +23,8 @@ export const isEmbedColumn = (column: string): boolean => parseEmbedColumn(colum
 /** An embedding key as the axis names say it: "X_umap" and sclab's "X_2Dumap" → "UMAP", "X_3Dumap" → "UMAP 3D", "X_pca" → "PC",
  *  "X_tsne" → "t-SNE"; any other key: drop "X_" ("X_diffmap" → "diffmap"). */
 export function axisBase(key: string): string {
+  const alt = altUmap(key); // an alt preset's copy: "UMAP · tight"
+  if (alt) return `${axisBase(alt.main)} · ${alt.preset}`;
   const k = key.replace(/^X_/i, '');
   const m = /^(?:(2D|3D))?(umap|tsne|pca)$/i.exec(k);
   if (!m) return k || key;
@@ -33,7 +36,9 @@ export function axisBase(key: string): string {
 /** "UMAP 1": component `dim` (0-based) counted from 1. */
 export function axisLabel(key: string, dim: number): string {
   const pcs = subsetPcs(key); // a PC subset's components keep their PCA numbers
-  return pcs ? `PC ${pcs[dim] ?? dim + 1}` : `${axisBase(key)} ${dim + 1}`;
+  if (pcs) return `PC ${pcs[dim] ?? dim + 1}`;
+  const alt = altUmap(key);
+  return alt ? `${axisBase(alt.main)} ${dim + 1} · ${alt.preset}` : `${axisBase(key)} ${dim + 1}`;
 }
 
 /** The label of a filter key ("obsm:X_umap:0" → "UMAP 1"); an obs column stays as it is. */
@@ -44,6 +49,7 @@ export function columnLabel(column: string): string {
 
 /** The step that makes an embedding, for "Needs UMAP · run it first": "UMAP", "PCA", "t-SNE", else the key. */
 export function stepOf(key: string): string {
+  if (altUmap(key)) return 'UMAP';
   const k = key.replace(/^X_/i, '').replace(/^(2D|3D)/i, '').toLowerCase();
   return k === 'umap' ? 'UMAP' : k === 'pca' ? 'PCA' : k === 'tsne' ? 't-SNE' : key;
 }

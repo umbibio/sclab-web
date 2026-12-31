@@ -84,7 +84,7 @@ const refuse = async (step, params, text, what) => {
 
 // ---------- 1. support, the lists ----------
 const lo = await list('obs');
-same(lo.support, { drop_columns: true, add_column: true, set_categories: true, to_categorical: true }, '1. support is all true');
+same(lo.support, { drop_columns: true, add_column: true, set_categories: true, to_categorical: true, drop_embeddings: true }, '1. support is all true');
 same(lo.axis, 'obs', 'axis');
 assert(lo.total === N && lo.batch_key === 'batch', `obs list: ${lo.total} rows, batch_key ${lo.batch_key}`);
 const lv = await list('var');

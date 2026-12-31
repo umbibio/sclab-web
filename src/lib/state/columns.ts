@@ -10,6 +10,8 @@ export type Axis = 'obs' | 'var';
 // ---------------------------------------------------------------- the API (sclab's step names and params)
 
 export const STEP_DROP = 'drop_columns';
+/** sclab dev123's recorded drop of obsm keys (the Columns panel's Embeddings, UMAP's Kept copies). */
+export const STEP_DROP_EMBEDDINGS = 'drop_embeddings';
 export const STEP_ADD = 'add_column';
 export const STEP_SET = 'set_categories';
 export const STEP_MAKE = 'to_categorical';
@@ -17,6 +19,36 @@ export const COLUMN_STEP_NAMES: readonly string[] = [STEP_DROP, STEP_ADD, STEP_S
 export type ColumnStepName = typeof STEP_DROP | typeof STEP_ADD | typeof STEP_SET | typeof STEP_MAKE;
 
 export const isColumnStep = (step: string) => COLUMN_STEP_NAMES.includes(step);
+
+/** drop_embeddings(keys) */
+export const dropEmbeddingParams = (keys: string[]) => ({ keys });
+
+// ---------------------------------------------------------------- Embeddings (the Columns panel of Cells; HANDOFF "Drop embeddings")
+
+const embeddingCount = (m: number) => `${m}${NB}${m === 1 ? 'embedding' : 'embeddings'}`;
+
+export const EMB_TEXT = {
+  section: 'Embeddings',
+  none: 'No embeddings yet',
+  writtenBy: (step: string) => `Written by ${step}`,
+  /** the panel's one Drop button, both kinds counted */
+  button: (cols: number, embs: number) => {
+    const columns = `${cols}${NB}${cols === 1 ? 'column' : 'columns'}`;
+    return !cols && !embs ? 'Drop' : !embs ? `Drop ${columns}` : !cols ? `Drop ${embeddingCount(embs)}` : `Drop ${columns} · ${embeddingCount(embs)}`;
+  },
+  title: (cols: number, embs: number) => (cols ? `Drop ${cols}${NB}${cols === 1 ? 'column' : 'columns'} and ${embeddingCount(embs)}?` : `Drop ${embeddingCount(embs)}?`),
+  onPlot: 'shown in the plot',
+  filter: 'selection filter',
+  output: (step: string) => `${step} output`,
+  /** the amber line: the steps built on it */
+  builtOn: (steps: string[]) =>
+    steps.length > 1
+      ? `${steps.slice(0, -1).join(', ')} and ${steps.at(-1)} were built on it · they stay as they are`
+      : `${steps[0]} was built on it · it stays as it is`,
+  toast: (names: string[]) => `Dropped ${names.length === 1 ? names[0] : `${names.length}${NB}embeddings`}`,
+  switched: (name: string) => ` · plot now shows ${name}`,
+  step: 'Drop embeddings',
+};
 
 /** drop_columns(axis, columns) */
 export const dropParams = (axis: Axis, columns: string[]) => ({ axis, columns });
@@ -278,14 +310,14 @@ export function columnEntryText(step: string, p: Record<string, unknown> | null 
 /** The step that last wrote `<axis>:<column>`, by what the steps declare they write (views WRITES; a step that writes
  *  "everything" is not named). `writes` lists the keys of a history entry, `label` names its step. A column the column
  *  steps made or edited last is the user's own: no step is named. */
-export function writtenBy(history: readonly HistoryEntry[], axis: Axis, column: string, writes: (h: HistoryEntry) => string[], label: (h: HistoryEntry) => string): string | null {
+export function writtenBy(history: readonly HistoryEntry[], axis: Axis | 'obsm', column: string, writes: (h: HistoryEntry) => string[], label: (h: HistoryEntry) => string): string | null {
   const want = `${axis}:${column}`;
   let by: string | null = null;
   for (const h of history) {
     if (h.status && h.status !== 'success') continue;
     for (const w of writes(h)) {
       const hit = w === want || (w.endsWith('*') && w.length > axis.length + 2 && want.startsWith(w.slice(0, -1)));
-      if (hit) by = isColumnStep(h.step) ? null : label(h);
+      if (hit) by = isColumnStep(h.step) || h.step === STEP_DROP_EMBEDDINGS ? null : label(h);
     }
   }
   return by;

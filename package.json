@@ -81,6 +81,8 @@
     "test:gene-find": "node scripts/test-gene-find.mjs",
     "test:gene-catalog": "node scripts/test-gene-catalog.mjs && node scripts/test-gene-offer-ui.mjs",
     "test:umap-dims": "node scripts/test-umap-dims.mjs",
+    "test:umap-presets-ui": "node scripts/test-umap-presets-ui.mjs",
+    "test:drop-embeddings-ui": "node scripts/test-drop-embeddings-ui.mjs",
     "test:doublet-multi": "node scripts/test-doublet-multi.mjs",
     "test:gp-selection": "node scripts/test-gp-selection.mjs",
     "test:datasets": "node scripts/test-datasets-state.mjs",
