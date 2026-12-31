@@ -3633,7 +3633,9 @@ def citations_list(hosted: dict | None = None):
     """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``.
     ``hosted``: the app's hosted gene tables by file fingerprint ({sha256: {id, name, source, license, citation, url}},
     from Files): the ones Attach gene info read are listed under Data."""
-    return citations.listing(_adata(), hosted)
+    from . import viewer_temp
+
+    return citations.listing(_adata(), hosted, viewer_temp.citations())
 
 
 @method("dataset.example")
@@ -3648,7 +3650,9 @@ def dataset_example(id: str, name: str, source: str, source_url: str, license: s
 @method("citations.export")
 def citations_export(format: str = "bibtex", hosted: dict | None = None):
     """All of them as one ``bibtex``, ``ris`` or ``text`` string, in the tab's order (``hosted`` as citations.list)."""
-    return citations.export(_adata(), format, hosted)
+    from . import viewer_temp
+
+    return citations.export(_adata(), format, hosted, viewer_temp.citations())
 
 
 @method("session.code")
@@ -3966,7 +3970,9 @@ def _find_results() -> list[dict]:
         # contrasts the params asked for but the table lacks (pseudobulk skips groups with too few cells)
         ref = str(p.get("reference_group", "rest"))
         expected = [f"{c}_vs_{ref}" for c in (p.get("condition_group") or []) if str(c) != ref]
-        skipped = [c for c in expected if c not in tested]
+        skipped = [{"group": c, "reason": None} for c in expected if c not in tested]
+        if key in temp and "contrasts" in temp[key]:  # a viewer pseudobulk run: every contrast asked, why left out
+            expected, skipped = temp[key]["contrasts"], temp[key]["skipped"]
         identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
         if key in temp:
             hid, rec = None, {"created": temp[key]["time"]}
@@ -3981,8 +3987,9 @@ def _find_results() -> list[dict]:
             # ISO end time of the history entry that wrote it, when known
             "time": (hist[hid].get("time") if hid is not None else None) or (rec or {}).get("created"),
             # every contrast in params order (tested ones first if params give none)
-            "groups": [c for c in expected if c in tested or c in skipped] + [c for c in tested if c not in expected],
-            "skipped": [{"group": c, "reason": None} for c in skipped],
+            "groups": [c for c in expected if c in tested or any(k["group"] == c for k in skipped)] + [c for c in tested if c not in expected],
+            "skipped": skipped,
+            **({"samples": temp[key]["samples"]} if key in temp and temp[key].get("samples") else {}),
             "identities": identities,
             "n_rows": int(len(t)),
             "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
@@ -4352,7 +4359,8 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     uniq = list(dict.fromkeys(names))
 
     layer = p.get("layer") or "X"
-    if layer != "X" and layer not in _view_layers(adata):  # also the store's while view only
+    raw = None if lazy else _raw_matrix(adata, layer)
+    if layer != "X" and layer not in _view_layers(adata) and raw is None:  # also the store's while view only
         layer = _gene_layer(adata)
     cpm = str(p.get("method", "")).startswith("pseudobulk")
     cik = p.get("cell_identity_key")
@@ -4366,7 +4374,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     mean = np.zeros((len(names), 0), dtype=np.float32)
     frac = mean
     if uniq:
-        if not cpm and not subset:
+        if not cpm and not subset and raw is None:
             try:
                 df = group_summary(adata, uniq, groupby, layer=_view_name(layer) if lazy else layer)
             except KeyError as e:
@@ -4380,7 +4388,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
             if lazy:
                 sub = _lazy_columns(adata, uniq, layer)
             else:
-                X = adata.X if layer == "X" else adata.layers[layer]
+                X = adata.X if layer == "X" else raw if raw is not None else adata.layers[layer]
                 sub = X[:, var.get_indexer(uniq)]
             sub = sp.csr_matrix(sub, dtype=np.float64) if sp.issparse(sub) else np.asarray(sub, dtype=np.float64)
             if cpm:
@@ -5498,15 +5506,25 @@ def _gene_layer(adata) -> str:
         return "X"
 
 
+def _raw_matrix(adata, layer: str):
+    """adata.raw's matrix when ``layer`` is its row (expression.raw_name: the viewer's Layers lists it) and its genes are
+    X's; else None."""
+    if layer == "X" or layer in adata.layers or getattr(adata, "raw", None) is None:
+        return None
+    name, _ = expression.mem_raw(adata)
+    return adata.raw.X if name == layer else None
+
+
 def _gene_values(adata, gene: str, layer: str):
     """One gene's values in every cell, float32. Reads the gene's column without slicing a view."""
     import numpy as np
     import scipy.sparse as sp
 
     j = _gene_index(adata, gene)
-    if layer != "X" and layer not in adata.layers:
+    raw = _raw_matrix(adata, layer)
+    if layer != "X" and layer not in adata.layers and raw is None:
         raise LookupError(f"layer '{layer}' missing")
-    X = adata.X if layer == "X" else adata.layers[layer]
+    X = adata.X if layer == "X" else raw if raw is not None else adata.layers[layer]
     if X is None:
         raise LookupError("X missing")
     if sp.issparse(X):
@@ -5666,7 +5684,7 @@ def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, di
         only = hvg is not None and bool(hvg.all())  # reduced to the HVGs (Keep only HVGs)
         why = f"the data holds the {adata.n_vars:,} HVGs only" if only else None
         return lay, label, None, _genes_miss("gene", f"{gene} not in the data", why, gene=gene, layer=lay, layer_label=label, hvg_only=only)
-    if lay != "X" and lay not in adata.layers and not lazy:
+    if lay != "X" and lay not in adata.layers and not lazy and _raw_matrix(adata, lay) is None:
         return lay, label, None, _genes_miss("layer", f"layer '{lay}' missing", None, gene=gene, layer=lay, layer_label=label)
     if lazy:
         lay, v = _lazy_gene(adata, gene, layer)  # LookupError "Load the data into memory first · ..."

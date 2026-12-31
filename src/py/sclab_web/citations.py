@@ -373,9 +373,10 @@ def _flat_parents(parents: list, prefix: str = "") -> list[tuple[str, dict]]:
     return out
 
 
-def collect(adata) -> list[dict]:
+def collect(adata, temporary=()) -> list[dict]:
     """The references to list, in order: Methods (first use in History; a merge's parents first; then keys with no
-    step) then Software (sclab, anndata, scanpy, then A-Z). Each: key, section, order, used_by, legacy."""
+    step) then Software (sclab, anndata, scanpy, then A-Z). Each: key, section, order, used_by, legacy.
+    ``temporary``: ``(name, keys)`` of the viewer's temporary analyses (in no History; ``used_by`` says so)."""
     from sclab import citation
 
     uses: dict[str, list[dict]] = {}
@@ -392,6 +393,10 @@ def collect(adata) -> list[dict]:
         for k in keys:
             first.setdefault(k, (1, i, 0))
             uses.setdefault(k, []).append({"index": i, "parent": None, "step": e.get("step"), "slot": e.get("slot"), "slot_label": e.get("slot_label"), "option": option(e.get("step"), e.get("params"))})
+    for t, (name, keys) in enumerate(temporary):
+        for k in keys:
+            first.setdefault(k, (1.5, t, 0))
+            uses.setdefault(k, []).append({"index": None, "parent": None, "step": name, "slot": None, "slot_label": None, "option": None, "temporary": True})
     legacy = _legacy(adata)
     for j, k in enumerate(legacy):
         first.setdefault(k, (2, len(parents), j))
@@ -425,11 +430,11 @@ def _dedupe(items: list[dict]) -> list[dict]:
     return out
 
 
-def listing(adata, hosted: dict | None = None) -> dict:
+def listing(adata, hosted: dict | None = None, temporary=()) -> dict:
     from sclab import citation
 
     entries = []
-    for c in collect(adata):
+    for c in collect(adata, temporary):
         d, k = c["dict"], c["key"]
         authors = d.get("authors") or []
         entries.append({
@@ -458,7 +463,7 @@ def listing(adata, hosted: dict | None = None) -> dict:
     return {"entries": entries, "count": len(entries), "steps": len(steps)}
 
 
-def export(adata, format: str, hosted: dict | None = None) -> str:
+def export(adata, format: str, hosted: dict | None = None, temporary=()) -> str:
     if format not in FORMATS:
         raise ValueError(f"format must be one of {FORMATS}, got {format!r}")
     from sclab import citation
@@ -468,4 +473,4 @@ def export(adata, format: str, hosted: dict | None = None) -> str:
     ex = example(adata)
     data = [_data_entry(ex)[format]] if ex else []
     data += [r[format] for r in gene_info.data_refs(adata, hosted)]
-    return "\n\n".join(data + [citation(c["key"], format=format) for c in collect(adata)]) + "\n"
+    return "\n\n".join(data + [citation(c["key"], format=format) for c in collect(adata, temporary)]) + "\n"

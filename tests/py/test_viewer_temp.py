@@ -93,3 +93,94 @@ def test_lazy_zarr_is_loaded_first(tmp_path):
     assert s["lazy"] is True
     r = call("viewer.temp_de", name="sel", indices=list(range(30)))
     assert r["n_cells"] == 30 and call("dataset.summary")["lazy"] is False
+
+
+# ---------------------------------------------------------------- pseudobulk (the ports are installed in the browser build)
+
+METHODS = {"limma": "pylimma", "edger": "edgepython", "deseq2": "pydeseq2"}
+
+
+def _pb_adata():
+    """4 donors; T in all, B in one donor only, Mast under 30 cells, NK in all; 5 cells without a donor; adata.raw the
+    counts too."""
+    rng = np.random.default_rng(0)
+    n, m = 1200, 120
+    counts = rng.poisson(1.0, (n, m)).astype(np.float32)
+    cell = np.array(["T", "B", "NK", "Mast"])[np.r_[np.zeros(500, int), np.ones(400, int), np.full(280, 2), np.full(20, 3)]]
+    donor = np.array([f"d{i % 4}" for i in range(n)], dtype=object)
+    donor[500:900] = "d0"
+    donor[:5] = None
+    a = ad.AnnData(X=sp.csr_matrix(np.log1p(counts)), layers={"counts": sp.csr_matrix(counts)},
+                   obs=pd.DataFrame({"cell_type": pd.Categorical(cell), "donor": pd.Categorical(donor)},
+                                    index=[f"c{i}" for i in range(n)]),
+                   var=pd.DataFrame(index=[f"v{i}" for i in range(m)]))
+    a.raw = ad.AnnData(X=sp.csr_matrix(counts), var=pd.DataFrame(index=a.var_names))
+    return a
+
+
+@pytest.fixture
+def pb(tmp_path):
+    p = str(tmp_path / "pb.h5ad")
+    _pb_adata().write_h5ad(p)
+    call("dataset.open", path=p, name="pb.h5ad")
+    return p
+
+
+def test_layers_facts(pb):
+    r = call("viewer.layers")
+    kinds = {e["name"]: e["kind"] for e in r["layers"]}
+    assert kinds["counts"] == "counts" and kinds["raw"] == "counts"
+    assert next(e for e in r["layers"] if e["name"] == "raw")["raw"] is True
+    assert r["no_matrix"] is None and "counts" in r["roles"]
+    before = set(rpc.S.adata.layers.keys())
+    call("viewer.layers")
+    assert set(rpc.S.adata.layers.keys()) == before
+
+
+def test_raw_row_is_read_for_genes(pb):
+    v = call("plot.color", gene="v1", layer="raw")
+    assert v["layer_label"] == "raw"
+
+
+@pytest.mark.parametrize("method", list(METHODS))
+def test_pseudobulk_contrasts_not_tested(pb, method):
+    pytest.importorskip(METHODS[method])
+    r = call("viewer.temp_de", name="DE", method=method, layer="counts", group_key="cell_type", sample_key="donor",
+             condition_group=["NK", "T"],
+             not_tested=[{"group": "B", "reason": "samples"}, {"group": "Mast", "reason": "cells"}])
+    assert r["samples"] == {"NK_vs_rest": [4, 5], "T_vs_rest": [4, 5]}  # 4 donors, against T/NK and B's (1) pairs
+    (info,) = call("results.list")
+    assert info["temporary"] is True
+    assert info["params"]["method"] == f"pseudobulk_{method}" and info["params"]["sample_key"] == "donor"
+    assert info["params"]["layer"] == "counts"
+    assert info["groups"] == ["B_vs_rest", "Mast_vs_rest", "NK_vs_rest", "T_vs_rest"]
+    assert info["skipped"] == [{"group": "B_vs_rest", "reason": "samples"}, {"group": "Mast_vs_rest", "reason": "cells"}]
+    assert info["samples"] == r["samples"]
+    t = call("result.table", key=r["key"], group="T_vs_rest")
+    assert t["total"] > 0
+    cites = {e["key"]: e for e in call("citations.list")["entries"]}
+    used = [u for e in cites.values() for u in e["used_by"]]
+    assert used and all(u["temporary"] and u["step"] == "DE" for u in used)
+    call("viewer.temp_discard", key=r["key"])
+    assert not any(u for e in call("citations.list")["entries"] for u in e["used_by"])
+    assert "temp" not in rpc.S.adata.uns and "differential_expression" not in rpc.S.adata.uns
+
+
+def test_pseudobulk_selection_and_reference(pb):
+    pytest.importorskip("pylimma")
+    r = call("viewer.temp_de", name="sel", method="limma", layer="raw", indices=list(range(100, 700)), sample_key="donor")
+    assert r["n_cells"] == 600 and list(r["samples"]) == ["Selection_vs_rest"]
+    r = call("viewer.temp_de", name="vs NK", method="limma", layer="counts", group_key="cell_type",
+             reference_group="NK", sample_key="donor")
+    assert r["samples"] == {"T_vs_NK": [4, 4]}
+    assert r["not_tested"] == [{"group": "B_vs_NK", "reason": "samples"}, {"group": "Mast_vs_NK", "reason": "cells"}]
+
+
+def test_pseudobulk_refusals(pb):
+    base = dict(name="DE", method="limma", group_key="cell_type", condition_group="T")
+    assert "raw counts layer" in fail("viewer.temp_de", sample_key="donor", **base)
+    assert "Samples column" in fail("viewer.temp_de", layer="counts", **base)
+    assert "missing" in fail("viewer.temp_de", layer="counts", sample_key="nope", **base)
+    assert "can't be the Group by" in fail("viewer.temp_de", layer="counts", sample_key="cell_type", **base)
+    assert "No contrast" in fail("viewer.temp_de", layer="counts", sample_key="donor", **{**base, "condition_group": "B"})
+    assert call("results.list") == []
