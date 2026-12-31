@@ -16,7 +16,7 @@ KEY = "gene_key"
 STEPS = ("gene_set_scores", "enrichment", "sctype", "pc_enrichment")
 _SCTYPE_COLUMNS = ("tissue", "gene_col", "celltype_col", "weight_col")
 _SCORES_STEP = "Gene Set Scores"  # its description: the Session's steps are keyed by it
-NO_GENOME_GENES = "0 genes found in any genome · check the gene IDs or the reference"
+NO_GENOME_GENES = "No genes found in any genome · check the gene IDs or the reference"
 # as sclab strips versions before it matches (GENCODE: ENSG….15_PAR_Y)
 _VERSION = re.compile(r"\.\d+(_PAR_Y)?$")
 
@@ -143,7 +143,7 @@ def none_found(total: int, key, *, match_case=False, case_found=None, only_colum
     would find with it off), none with no other column to choose (``only_column``), else another column."""
     message = f"0 of {total:,} genes found{matched_on(key)}"
     if match_case:
-        return message + " · try Match case off" + (f" · {case_found:,} found with Match case off" if case_found else "")
+        return message + (f" · {case_found:,} found with Match case off" if case_found else " · try Match case off")
     return message if only_column else message + " · try another Match on column"
 
 

@@ -164,7 +164,7 @@ def test_sctype(data, tmp_path):
     # "Match case" on: that advice first, with what it would find when it is off
     markers.write_text("gene,cell_type\n" + "".join(f"{g.lower()},T\n" for g in LIST))
     case = {**params, "gene_key": "symbol", "match_case": True}
-    none = "0 of 6 genes found · matched on symbol · try Match case off · 5 found with Match case off"
+    none = "0 of 6 genes found · matched on symbol · 5 found with Match case off"
     assert panel("sctype", params=case)["reason"] == none
     with pytest.raises(ValueError, match=f"^{none}$"):
         call("step.run", step="sctype", params=case)
@@ -249,7 +249,7 @@ def test_score_each_genome_skips_a_genome(tmp_path):
     with pytest.raises(ValueError, match="^0 of 2 genes found$"):
         call("step.run", step="gene_set_scores", params=nowhere)
     bare = {"sets": None, **two_genomes("HUM_", "TG_")}
-    assert panel("gene_set_scores", params=bare)["reason"] == "0 genes found in any genome · check the gene IDs or the reference"
+    assert panel("gene_set_scores", params=bare)["reason"] == "No genes found in any genome · check the gene IDs or the reference"
     rpc.S.__init__()
 
 

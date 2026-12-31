@@ -26,7 +26,7 @@ export const MATCH_TEXT = {
    *  it off), none with no other column to choose (`onlyColumn`), else another column */
   none: (total: number, key: unknown, o: { matchCase?: boolean; caseFound?: number; onlyColumn?: boolean } = {}) =>
     `0 of ${n(total)} genes found${on(key)}` +
-    (o.matchCase ? ` · try Match case off${o.caseFound ? ` · ${n(o.caseFound)} found with Match case off` : ''}` : o.onlyColumn ? '' : ' · try another Match on column'),
+    (o.matchCase ? (o.caseFound ? ` · ${n(o.caseFound)} found with Match case off` : ' · try Match case off') : o.onlyColumn ? '' : ' · try another Match on column'),
 };
 
 const countOf = (m: MatchOn, key: unknown): number | undefined => m.counts.find(([k]) => k === key)?.[1];

@@ -81,7 +81,7 @@ def test_panel_columns_gmt_case(opened):
     st = panel(opened, "lower.csv", match_case=True)
     assert st["sctype"]["match"] == "Only 0 of 18 marker genes found" and st["sctype"]["match_low"]
     # the run that would find none says so as every gene list step does; "Match case" on is what to change
-    assert st["reason"] == "0 of 18 genes found · try Match case off · 18 found with Match case off"
+    assert st["reason"] == "0 of 18 genes found · 18 found with Match case off"
     st = panel(opened, "bad.csv", markers_format="sctype_db")
     assert st["reason"] == "Choose the format"
     assert st["sctype"]["unreadable"].startswith("Can't read as scType DB · no column(s) "), st["sctype"]
