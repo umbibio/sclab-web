@@ -62,6 +62,7 @@ import { controlsOf, genesFigOf, views } from './views.svelte';
 import { viewerMode } from '../viewer/mode';
 import { VIEWER_TEXT } from '../viewer/text';
 import {
+  besideSrc,
   cleanAddress,
   decodeFragment,
   encodeFragment,
@@ -518,18 +519,21 @@ class ViewLinks {
     if (!made) return null;
     const { frag, left } = made;
     // an example dataset: "?demo=<id>#…", opening it loads the example first
-    // the viewer tier: the dataset's address beside the payload (`#src=…&v=1&view=…`)
+    // the viewer tier: the dataset's address beside the payload (`#src=…&name=…&v=1&view=…`)
     const src = viewerMode.on ? viewerMode.srcFragment() : '';
-    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, src ? `${src}&${frag}` : frag, viewerMode.on ? null : dataset.summary?.example?.id);
+    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, besideSrc(src, frag), viewerMode.on ? null : dataset.summary?.example?.id);
     return { url, left };
   }
 
-  /** The state as a link's fragment (`v=1&view=…`) and what it leaves out; null with no dataset (or a signed one). */
+  /** The state as a link's fragment (`v=1&name=…&view=…`) and what it leaves out; null with no dataset (or a signed one). */
   encode(state: LinkState, withSel: boolean, fp: string): { frag: string; left: '' | 'mask' | 'long' } | null {
     const rec = datasets.current;
     if (!rec || !dataset.summary || viewerMode.signed) return null;
     const rule = withSel ? selRule() : null;
     const link: ViewLinkData = { kind: state.kind, name: linkName(rec.name), fp, sel: rule && rule !== 'mask' ? rule : null };
+    // the viewer shows a configured or titled dataset under its title: the readable `name=` says that
+    const title = viewerMode.on ? viewerMode.dataset?.title : undefined;
+    if (title) link.label = title;
     if (state.kind === 'plot') link.plot = plotDiff(linkedControls(state.controls), freshControls());
     else {
       const t = state.tab;

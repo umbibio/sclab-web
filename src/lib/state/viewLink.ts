@@ -6,6 +6,7 @@
 // Never in a link: a path, a URL, a server address, a cell mask. The address is the app's own (a pinned one stays
 // pinned) without its fragment and without the query's kernel address or token.
 import type { HistoryEntry } from '../backend';
+import { shortText } from '../urlArgs';
 import type { SclabFilter, SclabSelection, SclabShape } from '../plot/select';
 import { SCALES } from '../plot/scale';
 import type { DistSpec, GeneSpec, PlotControls } from './plots.svelte';
@@ -19,6 +20,9 @@ const NOT_MAX = 16;
 
 /** A link longer than this (characters of the fragment) leaves the selection out. */
 export const LINK_MAX = 32000;
+
+/** Characters of the readable `name=` beside the payload (more are cut with "…"). */
+export const LINK_NAME_MAX = 60;
 
 export const VIEW_LINK_TEXT = {
   copy: 'Copy link to this view',
@@ -67,6 +71,8 @@ export interface ViewLinkData {
   /** the dataset's display name and the first 8 hex characters of its fingerprint ('' unknown) */
   name: string;
   fp: string;
+  /** the name as shown, when it isn't `name` (a title): written in the readable `name=` only, never read back */
+  label?: string;
   /** plot: the controls that differ from a fresh plot's */
   plot?: Partial<PlotControls>;
   genes?: LinkGenes;
@@ -260,14 +266,29 @@ export function linkName(name: string): string {
 /** Whether the dataset `name` (as the switcher lists it) is the one a link names. */
 export const sameName = (name: string, linked: string) => linkName(name) === linked;
 
-/** The fragment (without "#"): "v=1&view=<base64url of the JSON>". */
+/** The readable `name=` before `view=`, for people only (the decoder reads the payload): '' when there is no name, or
+ *  it holds an address (never in a link). */
+function nameParam(name: string): string {
+  const t = notPathLike(name) ? shortText(name, LINK_NAME_MAX) : '';
+  return t ? `&name=${encodeURIComponent(t)}` : '';
+}
+
+/** A view link beside the viewer tier's address: `src` (with its `title`) first, then `name`, `v`, `view`. */
+export function besideSrc(src: string, fragment: string): string {
+  if (!src) return fragment;
+  const parts = fragment.split('&');
+  const isName = (p: string) => p.startsWith('name=');
+  return [src, ...parts.filter(isName), ...parts.filter((p) => !isName(p))].join('&');
+}
+
+/** The fragment (without "#"): "v=1&name=<the dataset's name>&view=<base64url of the JSON>". */
 export function encodeFragment(l: ViewLinkData): string {
   const p: Obj = { k: l.kind, d: { n: linkName(l.name), ...(l.fp ? { f: l.fp.slice(0, 8) } : {}) } };
   if (l.kind === 'plot') p.s = l.plot ?? {};
   else p.s = l.genes;
   const sel = l.sel ? selOut(l.sel) : {};
   if (Object.keys(sel).length) p.sel = sel;
-  return `v=${sel.not ? LINK_V : 1}&view=${b64url(JSON.stringify(p))}`;
+  return `v=${sel.not ? LINK_V : 1}${nameParam(l.label ?? linkName(l.name))}&view=${b64url(JSON.stringify(p))}`;
 }
 
 /** Whether a fragment (with or without "#") is a view link: it has `view=`. */

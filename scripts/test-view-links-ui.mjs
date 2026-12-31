@@ -353,7 +353,7 @@ const settle = async (cols) => {
   plots.focus(MAIN);
   clip = null;
   eq(await viewLinks.copy({ kind: 'plot', controls: plots.mainControls }), true, 'copy the main plot');
-  ok(clip.startsWith(`${ORIGIN}/?backend=mock#v=1&view=`), `the app’s address with the fragment (${clip.slice(0, 60)}…)`);
+  ok(clip.startsWith(`${ORIGIN}/?backend=mock#v=1&name=${encodeURIComponent(NAME)}&view=`), `the app’s address with the fragment, the dataset's name readable (${clip.slice(0, 60)}…)`);
   ok(!clip.includes('example.test') && !clip.includes('/data/'), 'no source URL or path in the link');
   eq([lastText(), last().kind], ['Link copied', 'success'], '"Link copied"');
   let d = fragOf(clip);

@@ -163,8 +163,19 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 
 - `#src=<address>` (the query as a fallback, bounded as the embed reads it): checked before any request with the
   app's `?open` rules (https only) and the embed's address guard (public hosts, the blocked lists). No `src`: the
-  listed datasets as above. The view link rides beside it: `#src=<address>&v=1&view=…`; `?dataset` is dropped.
-- `roles=` beside it (or beside `?dataset=<id>`): `?open`'s grammar ([url-args.md](url-args.md)), see Layers.
+  listed datasets as above. The view link rides beside it: `#src=<address>&name=<dataset name>&v=1&view=…`
+  (`name`: for people, never read; `view-links.md`); `?dataset` is dropped. Once a view link is read, the address bar
+  keeps `src=` (and `title=`, `roles=`), so a reload opens the same dataset.
+- `title=<name>` beside `src` (`#src=<address>&title=PBMC%203k`; the embed's `title` too): the dataset's displayed
+  name in place of the file name (top bar, About, the Boot screen, `Open this dataset?` with `<file name> · <host>` under it, `url-args.md`).
+  Plain text as `?open`'s (`url-args.md`): trimmed, white space collapsed, control characters out, at most 120
+  characters with "…"; never markup. A title the data records in its dataset info wins (read by Python once it is
+  ready; the embed doesn't read it), as does `viewer.json`'s `title` for a listed dataset asked for by its `url`. The
+  name only: the dataset's id, the record's name (what a view link's payload matches), the fingerprint and the pinned
+  views' storage key don't change. Copy link, the address bar and the full-view and Explore links carry `title=` when
+  the name differs from the address's file name (`.zarr` / `.h5ad` aside), in the order `src`, `title`, `roles`, `name`,
+  `v`, `view`.
+- `roles=` beside `src` (or beside `?dataset=<id>`): `?open`'s grammar ([url-args.md](url-args.md)), see Layers.
 - A Zarr store opens at once in JavaScript (the embed's reader, `packages/anndata-zarr`, its limits and validation):
   no Boot screen; the layout is the final one from the first paint (top bar with `Data from <host>`, About with the
   name and address, plot tabs, the inspector with Plot, Select, Views, Results, Analyze); the plot area shows
@@ -200,7 +211,7 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 - A store over the reader's cell cap opens in Python first, staged as what it is: `format: "zarr"` and its `.zarr`
   name, read in place (never downloaded, whatever its address ends in), then `dataset.view`.
 - An `.h5ad` by address: its size from one HEAD request (no cookies, no referrer); over 1 GB `Too large for the viewer
-  · <size> · limit 1 GB`; else `Open this dataset?` (name, size, `From <host>`), then today's flow (Boot screen,
+  · <size> · limit 1 GB`; else `Open this dataset?` (`<name> · <host>`, size, `From <host>`), then today's flow (Boot screen,
   Python reads it). The cap holds on the bytes the download receives, whatever the HEAD said or if it said nothing:
   past 1 GB the worker stops it (`Too large for the viewer · over 1 GB · limit 1 GB`).
 - Refusals and failures by address (blocked, unsupported, not AnnData, can't reach, `Not opened`) show on a plain
@@ -256,7 +267,8 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
   line from the address without its query. Copy link (`Can't link · signed address`) is off (`aria-disabled`, still
   focusable) and no link is built; About shows the address without its query and the muted tag `signed`; the bug
   report cuts any signed address's query and the signature values. The page's own address bar keeps it as pasted
-  (`#src=<address>` written as is: the `&`-parts after it that aren't the viewer's own names belong to it). Given in
+  (`#src=<address>` written as is: the `&`-parts after it that aren't the viewer's own names belong to it; `title`
+  is one of them, `name` only when a view link's `view=` follows). Given in
   the query (`?src=`), it is moved into the fragment (`history.replaceState`) before anything is read, so it is never
   sent again (the first request for the page did carry it: the host's access log); the full-view link drops the
   query of a signed page. A Zarr with a query is staged at the address registered for it (the store's address, on

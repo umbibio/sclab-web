@@ -143,7 +143,7 @@ the dialog and the notes: the designer's spec (HANDOFF "?open= with roles, title
 | Parameter | Value | Checked |
 | --- | --- | --- |
 | `roles` | `layer:role` pairs, comma-separated; `X` is X, `raw` adata.raw (its row in Layer roles); the layer name is what comes before the last colon | roles from the app's list (`counts`, `lognorm`, `scaled`, `ignore`; case ignored); layer names plain text, at most 256 characters; at most 64 pairs; a layer once; one `counts`. Otherwise the whole `roles` is dropped |
-| `title` | the dataset's display name | plain text (format characters dropped: bidi overrides and isolates, zero-width, BOM; control characters and runs of white space made one space), cut at 200 characters; never markup |
+| `title` | the dataset's display name | plain text (format characters dropped: bidi overrides and isolates, zero-width, BOM; control characters and runs of white space made one space; trimmed), at most 120 characters, a longer one cut with "…"; never markup. A title the data records in its dataset info wins over it |
 | `basis` | an `obsm` key of 2 or more components (`X_umap`; the same name without `X_` matches) | plain name, at most 256 characters |
 | `color` | an obs column | plain name, at most 256 characters |
 
@@ -158,8 +158,10 @@ same `open` too). `then` (e.g. `then=merge`) is read for later. For now only the
 `roles` and `title`; the dialog says so in one muted line, `Only the first of 3 datasets opens for now` (the count of
 `open`s).
 
-**The dialog.** With a title: the title first (body text, cut at 80 characters, the whole in its tooltip), the file
-name under it, muted and in monospace; without one, the file name as before. Then the size and `From <host>`, and with
+**The dialog** (the viewer's `.h5ad` ask shows the same first lines). With a title: the title first (body text, one
+line, cut with "…" by the layout, the whole in its tooltip), under it `<file name> · <host>`, muted and in monospace;
+without one, that line alone. The title is whatever the link's writer chose, so the host is never cut (a long file
+name is cut in its middle) and the line is always there. Then the size and `From <host>`, and with
 roles one muted line: `Layer roles · X: log-normalized · raw: raw counts` (layer names in monospace, the step's role
 names in lower case; the link's codes stay out of the page). Basis and color aren't shown.
 
@@ -189,7 +191,12 @@ data lacks keeps the default and is named, with link layers the file lacks, in o
 X_tsne, celltype` (the view links' note; at most 5 names, each cut to 40 characters, then `and 2 more`). A `basis`
 naming the embedding the first plot shows anyway (the default) is held there too. `title` becomes the dataset's name (the record's, as a rename: the switcher,
 the Datasets list, the stored record; `/` and `\` made `-`); a view link in the same address applies first, under the file's
-name.
+name. Data whose dataset info records a title takes that one instead (read once open). The dataset's id, its
+fingerprint and where it is stored don't depend on the name. For a file this browser already knows, the link's title
+wins over the name its record has, and the record takes it; without `title=` the record's name stands.
+
+The app writes no `?open` links of its own: Copy link gives the app's address with the view (`view-links.md`), whose
+readable `name=` carries the title.
 
 The source is marked `linked`: a Jupyter kernel reads it without `trusted` (public addresses only; redirects followed
 only from the listed hosts, every hop checked; `kernel-backends.md`). The address appears where any `?open` address does (the URL tab, the dataset's source); nothing

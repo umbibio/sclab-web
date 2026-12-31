@@ -74,8 +74,8 @@ const plot = {
   },
 };
 let f = encodeFragment(plot);
-ok(f.startsWith('v=1&view='), `the fragment: v=1&view=… (${f.slice(0, 20)})`);
-ok(/^v=1&view=[A-Za-z0-9_-]+$/.test(f), 'URL-safe: base64url, no padding, no "?", "#", "+", "/"');
+ok(f.startsWith('v=1&name=pbmc3k&view='), `the fragment: v=1&name=…&view=… (${f.slice(0, 32)})`);
+ok(/^v=1&name=pbmc3k&view=[A-Za-z0-9_-]+$/.test(f), 'URL-safe: base64url, no padding, no "?", "#", "+", "/"');
 let d = decodeFragment(`#${f}`);
 eq(d.ok, true, 'decodes');
 eq(d.link.kind, 'plot', 'kind');
@@ -99,6 +99,31 @@ eq(d.link, { kind: 'genes', name: 'Ünïcode · 数据', fp: 'deadbeef', genes: 
 eq(decodeFragment(encodeFragment({ ...genes, genes: { ...genes.genes, x: '', cells: 'all', o: { fit: 'none', period: null } } })).link.genes, { gene: 'MS4A1', layer: null, x: '', split: '', cells: 'all', o: { fit: 'none', period: null } }, 'X to choose, no fit');
 eq(decodeFragment(encodeFragment({ kind: 'plot', name: 'a', fp: '', plot: {} })).link, { kind: 'plot', name: 'a', fp: '', plot: {} }, 'a fresh plot: empty state');
 eq(decodeFragment(encodeFragment({ kind: 'plot', name: 'a', fp: '0123456789abcdef', plot: {} })).link.fp, '01234567', 'the fingerprint: 8 hex characters');
+
+// ================================================================ the readable name= (for people: never read back)
+{
+  const link = (name, label) => encodeFragment({ kind: 'plot', name, fp: '', plot: {}, ...(label !== undefined ? { label } : {}) });
+  const named = (fr) => new URLSearchParams(fr).get('name');
+  ok(link('PBMC 3k').startsWith('v=1&name=PBMC%203k&view='), 'URL-encoded, before view=');
+  eq(named(link('a & b=c#d+e/f?g', 'a & b=c#d+e/f?g')), 'a & b=c#d+e/f?g', 'what would end a parameter is encoded');
+  eq(link('pbmc (2)').split('&')[1], 'name=pbmc', 'the name the payload has');
+  const long = 'n'.repeat(100);
+  eq([named(link(long)), payloadOf(link(long)).d.n], [`${'n'.repeat(59)}…`, long], 'capped at 60 (the payload keeps the whole name)');
+  eq([...named(link('🧬'.repeat(80)))].length, 60, 'by characters');
+  const shown = link('pbmc3k', 'PBMC 3k · healthy');
+  eq([named(shown), payloadOf(shown).d.n, decodeFragment(shown).link.name], ['PBMC 3k · healthy', 'pbmc3k', 'pbmc3k'], 'the name as shown in name= only');
+  const xss = link('a', '<img src=x onerror=alert(1)>');
+  ok(!/[<>" ]/.test(xss), 'markup in a title: encoded');
+  eq(decodeFragment(xss).ok, true, 'and the link reads');
+  eq([named(link('a', 'see https://example.test/x')), named(link('a', '  '))], [null, null], 'an address or nothing: no name=');
+  eq(named(link('a', 'x\ud800y\n z')), 'xy z', 'a lone surrogate and control characters: out, no throw');
+  // old links, without name=, decode; a changed name= changes nothing
+  const old = frag({ k: 'plot', d: { n: 'pbmc3k' }, s: { color: 'leiden' } });
+  eq(decodeFragment(old).link, { kind: 'plot', name: 'pbmc3k', fp: '', plot: { color: 'leiden' } }, 'a link without name= decodes');
+  eq(decodeFragment(old.replace('&view=', '&name=Something%20else%E0%A4%A&view=')).link, decodeFragment(old).link, 'name= is ignored, the payload is what counts');
+  eq(L.besideSrc('src=https://d.example.test/a.zarr&title=A', 'v=1&name=A&view=xyz'), 'src=https://d.example.test/a.zarr&title=A&name=A&v=1&view=xyz', 'the viewer tier: src first, then name, v, view');
+  eq([L.besideSrc('src=a', 'v=1&view=x'), L.besideSrc('', 'v=1&name=a&view=x')], ['src=a&v=1&view=x', 'v=1&name=a&view=x'], 'without a name or without src');
+}
 
 // ================================================================ the version
 eq(decodeFragment(frag({ k: 'plot', d: { n: 'a' }, s: {} }, 3)), { ok: false, why: 'newer' }, 'v=3: newer');

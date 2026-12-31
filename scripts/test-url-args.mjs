@@ -204,6 +204,11 @@ eq(parseTitle('  <b>Atlas</b>\n\tof   cells  '), '<b>Atlas</b> of cells', 'plain
 eq(parseTitle('   '), null, 'empty: none');
 eq(parseTitle('é'.repeat(TITLE_MAX + 50)).length, TITLE_MAX, `cut at ${TITLE_MAX} characters`);
 eq([...parseTitle('🧬'.repeat(TITLE_MAX + 1))].length, TITLE_MAX, 'cut by characters, not UTF-16 units');
+eq(TITLE_MAX, 120, 'the cap');
+eq([parseTitle('t'.repeat(TITLE_MAX)), parseTitle('t'.repeat(TITLE_MAX + 1))], ['t'.repeat(120), `${'t'.repeat(119)}…`], '120 kept whole; more: cut, "…" the 120th');
+eq(parseTitle('a\u0000b\u001b[31mc\u202ed\ud800e\r\nf'), 'a b [31mcde f', 'control characters made spaces, bidi overrides and lone surrogates dropped');
+eq(readLinkArgs(`?${O}&title=${enc('x'.repeat(300))}`).opens[0].title, `${'x'.repeat(119)}…`, "?open's title: the same cap");
+eq([A.titleDiffers('atlas', 'atlas.zarr'), A.titleDiffers('atlas.h5ad', 'atlas.h5ad'), A.titleDiffers('atlas', 'atlas'), A.titleDiffers('My atlas', 'atlas.zarr'), A.titleDiffers('Atlas', 'atlas')], [false, false, false, true, true], 'a name that says more than the file name');
 // basis, color
 eq([parseName(' X_umap '), parseName(''), parseName(null), parseName('a\nb'), parseName('c'.repeat(NAME_MAX + 1))], ['X_umap', null, null, null, null], 'basis and color: plain names, else ignored');
 eq(readLinkArgs(`?${O}&color=${enc('a\nb')}`).notes, ['color not valid: dropped'], 'noted');

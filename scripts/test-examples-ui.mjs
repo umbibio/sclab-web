@@ -13,7 +13,7 @@
 //   - ?demo + #view: the example opens first (the link holds, no banner meanwhile), then the view applies;
 //   - the top bar's "Example" tag and its tooltip; none on another dataset;
 //   - the citation: the Data reference added once (reopened, marked again, switched away and back);
-//   - Copy link on an example: "?demo=pbmc3k#v=1&view=…"; on another dataset: no ?demo;
+//   - Copy link on an example: "?demo=pbmc3k#v=1&name=…&view=…"; on another dataset: no ?demo;
 //   - the banner of a link that came with an example: "Open example" (primary) in place of "Open…", and it opens it.
 //
 //   node scripts/test-examples-ui.mjs
@@ -250,7 +250,7 @@ const EX_ID = datasets.current.id;
 {
   clip = null;
   ok(await viewLinks.copy({ kind: 'plot', controls: plots.main }), 'copied');
-  ok(clip.startsWith(`${ORIGIN}/?backend=mock&demo=pbmc3k#v=1&view=`), `the link carries ?demo=pbmc3k (${clip.slice(0, 60)}…)`);
+  ok(clip.startsWith(`${ORIGIN}/?backend=mock&demo=pbmc3k#v=1&name=`) && clip.includes('&view='), `the link carries ?demo=pbmc3k (${clip.slice(0, 60)}…)`);
   eq(last().text, VT.copied, 'Link copied');
   section('a view link copied on an example carries ?demo=');
 }

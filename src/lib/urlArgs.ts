@@ -63,9 +63,6 @@ export const URL_ARGS_TEXT = {
   ignored: (params: string[]) => `Ignored from the link: ${params.join(', ')}`,
 };
 
-/** The dialog's title line: a title longer than this is cut, the whole text in its tooltip (designer's spec). */
-export const TITLE_SHOWN = 80;
-
 // ---------------------------------------------------------------- hosts
 
 /** A hostname without IPv6 brackets, lower case. */
@@ -375,8 +372,8 @@ export function linkHostRefusal(url: string, blocked: readonly string[] = []): s
 
 /** A whole link longer than this is refused (the portal checks its links against it). */
 export const LINK_MAX = 8000;
-/** A title's characters (more are cut). */
-export const TITLE_MAX = 200;
+/** A `title`'s characters (more are cut, "…" the last of them). */
+export const TITLE_MAX = 120;
 /** A layer name's characters in `roles`, a basis's or color's. */
 export const NAME_MAX = 256;
 /** Entries in `roles`. */
@@ -422,10 +419,23 @@ export function parseRoles(value: string): [string, LinkRole][] | null {
   return out;
 }
 
-/** `title`: plain text, cut to TITLE_MAX characters; null when empty. Never markup: shown as text. */
+/** Plain text of at most `max` characters, a longer one cut with "…" (counted in them); '' when empty. */
+export function shortText(value: string, max: number): string {
+  // (a lone surrogate can't be written into an address)
+  const c = [...plain(value.replace(/\p{Cs}+/gu, ''))];
+  return c.length > max ? `${c.slice(0, max - 1).join('').trimEnd()}…` : c.join('');
+}
+
+/** `title`: plain text, at most TITLE_MAX characters; null when empty. Never markup: shown as text. */
 export function parseTitle(value: string): string | null {
-  const t = [...plain(value)].slice(0, TITLE_MAX).join('').trim();
-  return t || null;
+  return shortText(value, TITLE_MAX) || null;
+}
+
+/** Whether a dataset's name says more than the file name of its address (`.zarr` / `.h5ad` aside): a link made for
+ *  it then carries `title=`. */
+export function titleDiffers(title: string, fileName: string): boolean {
+  const bare = (v: string) => v.replace(/\.(zarr|h5ad)$/i, '');
+  return bare(title) !== bare(fileName);
 }
 
 /** `basis`, `color`: a plain name of at most NAME_MAX characters, else null (ignored). */

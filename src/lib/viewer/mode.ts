@@ -8,6 +8,7 @@
 //     `?demo` (state/examples.svelte.ts); `?open` and `?server` are read by the full app's root only (App.svelte), which
 //     the viewer never mounts.
 // No imports from the state modules: they import this one.
+import { titleDiffers } from '../urlArgs';
 import type { ViewerConfig, ViewerDataset } from './config';
 
 /**
@@ -80,6 +81,8 @@ class ViewerMode {
   signed = false;
   /** the address's `roles=…` part as written, which the address and Copy link keep ('' none) */
   roles = '';
+  /** that address's file name, without .zarr / .h5ad */
+  private srcName = '';
 
   get on(): boolean {
     return this.config !== null;
@@ -91,9 +94,10 @@ class ViewerMode {
   }
 
   /** The tier's dataset is `url` (checked by viewer/source.ts): Python may stage it, or `stage` (the address Python
-   *  reads it from). `signed`: nothing shares it. */
-  setSrc(url: string, o: { signed?: boolean; stage?: string[] } = {}) {
+   *  reads it from). `signed`: nothing shares it. `name`: its file name as the app gives it. */
+  setSrc(url: string, o: { signed?: boolean; stage?: string[]; name?: string } = {}) {
     this.src = url;
+    this.srcName = o.name ?? '';
     this.signed = !!o.signed;
     for (const u of [url, ...(o.stage ?? [])]) this.urls.add(u);
   }
@@ -115,6 +119,7 @@ class ViewerMode {
     this.src = '';
     this.signed = false;
     this.roles = '';
+    this.srcName = '';
   }
 
   /** A backend call the viewer lets through: a listed method; a dataset staged only from a configured address. */
@@ -145,10 +150,13 @@ class ViewerMode {
   }
 
   /** What the fragment keeps besides a view link: `src=<address>` in the tier (a link's payload rides beside it,
-   *  SPEC §3.1 "View links"); '' otherwise. */
+   *  SPEC §3.1 "View links"), with `title=` when the dataset is shown under another name than the file's; ''
+   *  otherwise. */
   srcFragment(): string {
+    const shown = this.dataset?.title ?? '';
+    const title = shown && this.srcName && titleDiffers(shown, this.srcName) ? `&title=${srcValue(shown)}` : '';
     // signed: as pasted (only the page's own address bar keeps it; no link is built, SPEC §3.12)
-    const src = this.src ? `src=${this.signed ? this.src : srcValue(this.src)}` : '';
+    const src = this.src ? `src=${this.signed ? this.src : srcValue(this.src)}${title}` : '';
     return [src, this.roles].filter(Boolean).join('&');
   }
 }

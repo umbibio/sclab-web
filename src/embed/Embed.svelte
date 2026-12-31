@@ -9,6 +9,8 @@
   import { EMBED_ICONS as I, type EmbedIcon } from './icons';
   import { BLOCKED_HOSTS, VIEWER_URL, SITE_URL, httpsOrEmpty, STILL_LOADING_MS, LAZY_MARGIN_PX, HELLO_WAIT_MS, PHONE_SHORT_SIDE, LEGEND_MIN_H, PICKER_GENES, GENES_MAX, DOTS_FRESH, LEGEND_COL_PX, LEGEND_COL_WIDE_PX } from './config';
   import { readParams, serialize, shownParams, linkFragment, shortSays, changeOf, hasDimsSwitch, dimsParam, drawnDims, DRAWN, type Params, type Plot, type Shown, type Key } from './params';
+  import { titleDiffers } from '../lib/urlArgs';
+  import { besideSrc } from '../lib/state/viewLink';
   import { resolve, genesAsked, plotsOf, plotsOff, needsFresh, numbers, categories, findBasis, defaultBasis, type Resolved } from './resolve';
   import { checkSrc, openDataset, readFailure, failureOf, exploreSource, Arrays, TooMany, type Failure, type ReadFailure } from './session';
   import { readGroups } from './bounds';
@@ -196,13 +198,16 @@
     // built from an address that passed the same check as src (full, else src)
     const src = exploreSource(params.src, params.full, BLOCKED_HOSTS);
     if (!src) return '';
-    if (!shown) return `${viewerBase}#${serialize({ src })}`;
+    // the link's title goes along when it says more than the linked address's file name
+    const title = params.title && titleDiffers(params.title, storeName(src)) ? params.title : undefined;
+    if (!shown) return `${viewerBase}#${serialize({ src, title })}`;
     const short = shownParams(shown, params);
     delete short.full;
     delete short.title;
+    if (title) short.title = title;
     short.src = src;
     // the payload has no camera (view-links.md): `cam` beside it, read over it
-    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${serialize({ src, cam: short.cam })}&${linkFragment(shown, linkName, link)}`;
+    return shortSays(link) ? `${viewerBase}#${serialize(short)}` : `${viewerBase}#${besideSrc(serialize({ src, cam: short.cam, title }), linkFragment(shown, linkName, link, params.title))}`;
   });
   const exploreOffered = $derived(
     !!exploreHref && (phase === 'ready' || phase === 'loading' || phase === 'waiting' || fail?.code === 'too-large' || (fail?.code === 'not-zarr' && !!fail.h5ad)),
@@ -353,7 +358,7 @@
   }
   function postView() {
     if (!shown) return;
-    post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, linkName, link) });
+    post(window, { type: 'view', params: shownParams(shown, params), view: linkFragment(shown, linkName, link, params.title) });
   }
 
   type Built = { scatter: ScatterModel | null; scatter3?: Scatter3Model; lost2?: ScatterModel; dist: DistData | null; genes?: GenesData; dots?: DotsData; legend: LegendData | null; colorName: string };

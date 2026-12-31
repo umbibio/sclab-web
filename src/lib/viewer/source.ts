@@ -5,7 +5,7 @@
 // download); anything else is refused with the viewer's words. Pure: no page, no network.
 import { checkAddress } from '../../../packages/anndata-zarr/src/index';
 import { cleanValue, KEYS, readParams } from '../../embed/params';
-import { LinkRedirectError, URL_ARGS_TEXT, mayRedirect, parseOpenArg, parseRoles, redirectFetch, type LinkAsk, type LinkRole } from '../urlArgs';
+import { LinkRedirectError, URL_ARGS_TEXT, mayRedirect, parseOpenArg, parseRoles, parseTitle, redirectFetch, type LinkAsk, type LinkRole } from '../urlArgs';
 import { isSigned, queryOf, withoutQuery } from './signed';
 import { VIEWER_TEXT as T } from './text';
 
@@ -25,10 +25,19 @@ interface Shown {
   signed: boolean;
   /** what the app shows and writes for it: without its query when signed */
   shown: string;
+  /** the link's `title=`: the dataset's displayed name in place of its file name (`name` stays the app's own) */
+  title?: string;
 }
 
 /** Names that are the viewer's own after `src` in a fragment (the embed's, a view link's, the app's). */
 const OWN = new Set<string>([...KEYS, 'v', 'view', 'dataset', 'embed', 'py', 'roles']);
+
+/** The `&`-part at `i` is the viewer's own, so an address written as is ends before it. `name` only as a view link's
+ *  (`name=…&v=1&view=…`): an address's own query may have one. */
+const endsSrc = (parts: string[], i: number) => {
+  const key = parts[i].split('=')[0];
+  return OWN.has(key) || (key === 'name' && parts.slice(i + 1).some((p) => p.startsWith('view=')));
+};
 
 /** `src` of a fragment or query whose address is written as is, with a query of its own (`#src=https://h/a.h5ad?
  *  X-Amz-…&X-Amz-Signature=…`): the `&`-parts after it that aren't the viewer's own belong to the address, kept as
@@ -39,10 +48,7 @@ function srcWithQuery(raw: string): string | undefined {
   if (at < 0) return undefined;
   let v = parts[at].slice(4);
   if (!v.includes('?')) return undefined;
-  for (const p of parts.slice(at + 1)) {
-    if (OWN.has(p.split('=')[0])) break;
-    v += `&${p}`;
-  }
+  for (let i = at + 1; i < parts.length && !endsSrc(parts, i); i++) v += `&${parts[i]}`;
   return cleanValue('src', v);
 }
 
@@ -56,7 +62,7 @@ export function signedSearchSrc(hash: string, search: string): { search: string;
   const parts = search.replace(/^\?/, '').split('&');
   const at = parts.findIndex((p) => p.startsWith('src='));
   let end = at + 1;
-  if (parts[at].includes('?')) while (end < parts.length && !OWN.has(parts[end].split('=')[0])) end++;
+  if (parts[at].includes('?')) while (end < parts.length && !endsSrc(parts, end)) end++;
   const rest = [...parts.slice(0, at), ...parts.slice(end)].filter(Boolean);
   const h = hash.replace(/^#/, '');
   return { search: rest.length ? `?${rest.join('&')}` : '', hash: `#src=${src}${h ? `&${h}` : ''}` };
@@ -68,6 +74,9 @@ export function srcOf(hash: string, search: string): string | undefined {
   const own = hash.includes('src=') ? srcWithQuery(hash) : search.includes('src=') ? srcWithQuery(search) : undefined;
   return own ?? readParams(hash, search).params.src;
 }
+
+/** The `title` of an address (fragment first, then the query), as plain text (urlArgs.ts parseTitle). */
+export const titleOf = (hash: string, search: string): string | undefined => readParams(hash, search).params.title;
 
 const shownOf = (url: string): Shown => {
   const signed = isSigned(url);
@@ -89,8 +98,15 @@ export function rolesOf(hash: string, search: string): { pairs: [string, LinkRol
 /** `name` without a trailing `.zarr` / `.h5ad` (the dataset's name as the app gives it). */
 const stem = (name: string) => name.replace(/\.(zarr|h5ad)$/i, '') || name;
 
-/** What `src` is and whether it may be read here (`blocked`: the deploy's hosts besides the reader's own list). */
-export function chooseSrc(src: string | undefined, blocked: readonly string[] = []): SrcChoice {
+/** What `src` is and whether it may be read here (`blocked`: the deploy's hosts besides the reader's own list;
+ *  `title`: the link's `title=`, the displayed name only). */
+export function chooseSrc(src: string | undefined, blocked: readonly string[] = [], title?: string): SrcChoice {
+  const c = chooseAddress(src, blocked);
+  const t = title === undefined ? null : parseTitle(title);
+  return t && (c.kind === 'zarr' || c.kind === 'h5ad') ? { ...c, title: t } : c;
+}
+
+function chooseAddress(src: string | undefined, blocked: readonly string[]): SrcChoice {
   if (src === undefined) return { kind: 'none' };
   const o = parseOpenArg(src);
   if (o.kind === 'refuse') return { kind: 'refused', text: o.text, host: '' };

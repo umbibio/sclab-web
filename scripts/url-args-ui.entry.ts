@@ -6,6 +6,7 @@ export { dataset } from '../src/lib/state/dataset.svelte';
 export { log } from '../src/lib/state/log.svelte';
 export { probeHere } from '../src/lib/state/backendSwitch.svelte';
 export { datasets } from '../src/lib/state/datasets.svelte';
+export { records } from '../src/lib/state/records.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { ui } from '../src/lib/state/ui.svelte';

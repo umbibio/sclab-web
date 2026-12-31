@@ -303,7 +303,7 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   eq(python.why, [], 'no start asked');
   // view links: the dataset's address beside the unchanged payload; the address stays after the link is read
   const built = U.viewLinks.build({ kind: 'plot', controls: { data_key: emb, selected_axes_1: `${emb} 1`, selected_axes_2: `${emb} 2`, color: cat } }, true, '');
-  ok(built && new URL(built.url).hash.startsWith(`#src=${SRC}&v=1&view=`), `Copy link: #src=…&v=1&view=… (${built?.url})`);
+  ok(built && new URL(built.url).hash.startsWith(`#src=${SRC}&name=small-csc&v=1&view=`), `Copy link: #src=…&name=…&v=1&view=… (${built?.url})`);
   eq(U.decodeFragment(new URL(built.url).hash)?.ok, true, 'the payload reads with src beside it');
   ok(location.hash.startsWith(`#src=${SRC}`), 'the address keeps #src');
   console.log(`  first plot data (small-csc, 2,000 × 300, no Python): ${firstMs.toFixed(0)} ms`);
@@ -499,7 +499,7 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   viewer.appUrl = 'https://app.example.org';
   viewer.everDrawn = true;
   const href = viewer.appHref();
-  ok(href.startsWith(`https://app.example.org/?open=${SRC}&roles=X:lognorm,counts:counts#v=1&view=`), `the dataset, the picks and the view: ${href}`);
+  ok(href.startsWith(`https://app.example.org/?open=${SRC}&roles=X:lognorm,counts:counts#v=1&name=small-csc&view=`), `the dataset, the picks and the view: ${href}`);
   has(html(ViewerApp, { start: false }), 'data-open-app="top"', 'the button in the top bar');
   viewerMode.signed = true;
   eq(viewer.appHref(), '', 'a signed address is passed nowhere');
@@ -1099,6 +1099,131 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   globalThis.fetch = base;
   Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
   section('redirects');
+}
+
+// ---------------------------------------------------------------- title=: the displayed name only
+
+{
+  const { titleOf, datasets, viewerPins, encodeFragment, decodeFragment } = U;
+  const enc = encodeURIComponent;
+  const H5 = `${HOST}synthetic_3k.h5ad`;
+  // the address: title= is one of the viewer's own names after src, also after an address written as is
+  eq([srcOf(`#src=${SRC}&title=A&name=B&v=1&view=x`, ''), titleOf(`#src=${SRC}&title=A%20b`, '')], [SRC, 'A b'], 'src and title apart');
+  eq([srcOf(`#src=${H5}?k=1&title=My%20atlas`, ''), titleOf(`#src=${H5}?k=1&title=My%20atlas`, '')], [`${H5}?k=1`, 'My atlas'], 'an address with a query of its own');
+  eq([srcOf(`#src=${H5}?k=1&name=n&sig=s`, ''), srcOf(`#src=${H5}?k=1&name=n&v=1&view=x`, '')], [`${H5}?k=1&name=n&sig=s`, `${H5}?k=1`], 'name= is the address’s own, unless a view link’s');
+  eq(titleOf('', `?src=${SRC}&title=Q`), 'Q', 'the query as a fallback');
+  eq([chooseSrc(SRC, [], 'A\nB').title, chooseSrc(SRC, [], 'A\nB').name, 'title' in chooseSrc(SRC, [], '  '), 'title' in chooseSrc(SRC)], ['A B', 'small-csc', false, false], 'chooseSrc: plain text; the name stays the file’s');
+
+  const fresh = async (hash) => {
+    runtime.backend = new LazyBackend(() => backendFactories.pyodide());
+    python.reset();
+    Object.assign(viewer, { src: null, ds: null, firstPaint: false, phase: 'boot', ask: null, error: null, final: false });
+    Object.assign(location, { search: '', hash, href: `${ORIGIN}/${hash}` });
+    await viewer.start({ hash, search: '' });
+  };
+  viewerMode.signed = false;
+  const state = { kind: 'plot', controls: { color: 'cell_type' } };
+  const hashOf = () => new URL(viewLinks.build(state, false, '').url).hash;
+
+  await fresh(`#src=${SRC}`);
+  eq([viewer.ds.title, viewerMode.srcFragment()], ['small-csc', `src=${SRC}`], 'no title=: the file name, none written');
+  ok(hashOf().startsWith(`#src=${SRC}&name=small-csc&v=1&view=`), 'Copy link: src, name, v, view');
+  /** the record's name (each open here adds a record to the one page: " (2)" aside) */
+  const recName = () => datasets.current.name.replace(/ \(\d+\)$/, '');
+  const before = [viewer.ds.id, recName(), viewer.fp, viewerPins.key()];
+
+  const TITLE = 'PBMC 3k <img src=x onerror=alert(1)>';
+  await fresh(`#src=${SRC}&title=${enc(TITLE)}`);
+  eq([viewer.phase, viewer.ds.title], ['ready', TITLE], 'title=: the displayed name');
+  eq([viewer.ds.id, recName(), viewer.fp, viewerPins.key()], before, 'the id, the record’s name, the fingerprint and the storage key unchanged');
+  const page = html(ViewerApp, { start: false });
+  has(page, 'PBMC 3k &lt;img src=x onerror=alert(1)>', 'shown as text');
+  hasnt(page, '<img src=x', 'never markup');
+  const link = hashOf();
+  ok(link.startsWith(`#src=${SRC}&title=${enc(TITLE)}&name=${enc(TITLE)}&v=1&view=`), `Copy link carries the title (${link.slice(0, 120)})`);
+  eq(decodeFragment(link).link.name, 'small-csc', 'the payload keeps the app’s name: old and new links match the same dataset');
+  await fresh(link);
+  eq([viewer.ds.title, viewLinks.banner], [TITLE, null], 'the copied link opens under its title, no banner (the payload’s name is the file’s)');
+  await viewLinks.maybeApply(); // the effect’s call (effects don’t run here)
+  eq(viewLinks.pending, null, 'and applies');
+
+  await fresh(`#src=${SRC}&title=small-csc.zarr`);
+  eq(viewerMode.srcFragment(), `src=${SRC}`, 'a title that is the file name: not written');
+
+  // a title the data records wins (Python reads the dataset info); without title= nothing changes
+  const call = StubPy.prototype.call;
+  StubPy.prototype.call = function (method, params) {
+    if (method === 'dataset_info.get') {
+      this.calls.push([method, params]);
+      return Promise.resolve({ info: { title: '  Recorded\n atlas ' } });
+    }
+    return call.call(this, method, params);
+  };
+  await fresh(`#src=${SRC}&title=Linked`);
+  await python.need();
+  await until(() => viewer.ds.title === 'Recorded atlas', 'the recorded title');
+  eq([viewerMode.srcFragment(), recName()], [`src=${SRC}&title=Recorded%20atlas`, 'small-csc'], 'shown and written; the record’s name unchanged');
+  await fresh(`#src=${SRC}`);
+  await python.need();
+  await sleep(20);
+  eq(viewer.ds.title, 'small-csc', 'no title=: the file name as before');
+  StubPy.prototype.call = call;
+
+  // viewer.json's title over the link's, for a listed dataset asked for by its address
+  viewerMode.config.datasets.push({ id: 'atlas', title: 'Configured atlas', description_md: '', cells: 1, genes: 1, url: SRC, citation: { short: '', full: '', doi: '' }, data_links: [], figures: [] });
+  await fresh(`#src=${SRC}&title=Linked`);
+  eq([viewer.ds.title, viewer.ds.id], ['Configured atlas', 'src'], 'viewer.json’s title wins');
+  viewerMode.config.datasets.pop();
+
+  // an .h5ad: "Open this dataset?" names it by the title, the file name under it
+  await fresh(`#src=${H5}&title=${enc('My <b>cells</b>')}`);
+  eq([viewer.ask.title, viewer.ask.name], ['My <b>cells</b>', 'synthetic_3k.h5ad'], 'the question carries both');
+  const ask = html(ViewerApp, { start: false });
+  has(ask, 'My &lt;b>cells&lt;/b>', 'the title as text');
+  /** the name lines (ui/common/LinkName.svelte): the title, then the file name · its host */
+  const lines = (h) => [h.match(/data-link-title[^\n]*?">(.*?)<\/span>/)?.[1], h.match(/<span class="start[^>]*>([^<]*)<\/span><span class="end[^>]*>([^<]*)<\/span>/)?.slice(1).join(''), h.match(/data-link-host[^>]*>([^<]*)</)?.[1]];
+  eq(lines(ask), ['My &lt;b>cells&lt;/b>', 'synthetic_3k.h5ad', ` · ${new URL(H5).host}`], 'the title, the file name · its host under it');
+  await viewer.answer(false);
+  // a title that reads like a host and path: the address's own file and host are still under it
+  await fresh(`#src=${H5}&title=${enc('other.example.org/pbmc.zarr')}`);
+  eq(lines(html(ViewerApp, { start: false })), ['other.example.org/pbmc.zarr', 'synthetic_3k.h5ad', ` · ${new URL(H5).host}`], 'the real file and host');
+  await viewer.answer(false);
+  Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
+  section('title=');
+}
+
+// ---------------------------------------------------------------- a view link opened on a new page: src= (and title=) stay
+
+{
+  const H5 = `${HOST}synthetic_3k.h5ad`;
+  /** a new page at `hash`: nothing of the last one (no dataset, no src yet) */
+  const newPage = async (hash) => {
+    viewLinks.dismiss();
+    viewerMode.src = '';
+    viewerMode.dataset = null;
+    runtime.backend = new LazyBackend(() => backendFactories.pyodide());
+    python.reset();
+    Object.assign(viewer, { src: null, ds: null, firstPaint: false, phase: 'boot', ask: null, error: null, final: false });
+    Object.assign(location, { search: '', hash, href: `${ORIGIN}/${hash}` });
+    await viewer.start(location);
+  };
+  viewerMode.signed = false;
+  const view = `v=1&name=x&view=${new URLSearchParams(U.encodeFragment({ kind: 'plot', name: 'small-csc', fp: '', plot: { color: 'cell_type' } })).get('view')}`;
+  for (const [src, kept] of [
+    [`#src=${SRC}`, `#src=${SRC}`],
+    [`#src=${SRC}&title=My%20atlas`, `#src=${SRC}&title=My%20atlas`],
+    [`#src=${H5}&title=My%20cells`, `#src=${H5}&title=My%20cells`],
+  ]) {
+    await newPage(`${src}&${view}`);
+    eq([location.hash, !!viewLinks.pending], [kept, true], `${src}&view=…: the view read, src and title kept in the address`);
+    // the reload: the same dataset under the same name
+    await newPage(location.hash);
+    eq([location.hash, viewer.src?.shown, viewer.ds?.title], [kept, src.includes('synthetic') ? H5 : SRC, src.includes('title=') ? decodeURIComponent(src.split('title=')[1]) : 'small-csc'], `${kept}: reloaded`);
+    if (viewer.ask) await viewer.answer(false);
+  }
+  viewLinks.dismiss();
+  Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
+  section('reload after a view link');
 }
 
 // ---------------------------------------------------------------- the app's path without by_address
