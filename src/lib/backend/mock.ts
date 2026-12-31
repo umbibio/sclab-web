@@ -3173,7 +3173,7 @@ export class MockBackend implements Backend {
         // old warning toast, for "nox")
         this.openExpression(name, p);
         // genes=mixed (mockGeneSwitch): the host + parasite reference set in the dataset's info
-        if (mockGeneLayout.mixed && !this.dsInfo.get(null, []).info?.reference) this.dsInfo.write({ reference: MOCK_HOST_PARASITE.id });
+        if (mockGeneLayout.mixed) this.dsInfo.write({ reference: MOCK_HOST_PARASITE.id });
         result = { ...MOCK_SUMMARY, name, ...this.exprSummary() };
         break;
       }
@@ -3475,7 +3475,7 @@ export class MockBackend implements Backend {
         params = this.dev76.recorded(p.step, params); // a resource's file: `path_resource` (sclab dev76)
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
-        const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
+        const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, time: new Date().toISOString(), shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         if (p.step === GP) {
           try {
             this.addPseudotime(p.params ?? {}); // raises (no history entry) for a path it can't use

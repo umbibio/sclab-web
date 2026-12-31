@@ -5,6 +5,7 @@
 import { untrack } from 'svelte';
 import { runtime } from './runtime.svelte';
 import { dataset } from './dataset.svelte';
+import { geneInfoMark } from './geneInfoStep';
 import {
   LabelIndex,
   geneHistory,
@@ -119,10 +120,11 @@ class GeneLabels {
     return !!this.cols.descs && !!this.index;
   }
 
-  /** Read again when the dataset changed (once per dataset: its name, genes and var columns). */
+  /** Read again when the dataset changed (once per dataset: its name, genes and var columns), and after each Attach gene
+   *  info run (a re-run rewrites gene_id_status / gene_id_current with the same columns). */
   async refresh(force = false) {
     const s = dataset.summary;
-    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${(s.var_columns ?? []).join(',')}` : '';
+    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${(s.var_columns ?? []).join(',')}|${geneInfoMark(s.history)}` : '';
     if (key === this.key && !force) return;
     this.key = key;
     const n = ++this.seq;

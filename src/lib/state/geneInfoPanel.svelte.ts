@@ -20,9 +20,9 @@ import { dsInfo } from './datasetInfo.svelte';
 import { LOAD_KERNEL_TEXT } from './datasets.svelte';
 import { files } from './files.svelte';
 import { geneInfoUi } from './geneInfo.svelte';
-import { GENE_INFO_STEP, GI_TEXT as T, isGeneInfo } from './geneInfoStep';
+import { GENE_INFO_STEP, GI_TEXT as T, geneInfoMark, isGeneInfo } from './geneInfoStep';
 import { replayDownloaders, type ReplayMissing } from './replayDownload';
-import { latestByGenome, releaseLabel, runRelease, stemParts, type GeneInfoRun, type IdStatus, ID_CHANGED } from './geneInfoRecords';
+import { geneInfoRuns, latestByGenome, releaseLabel, runRelease, stemParts, type GeneInfoRun, type IdStatus, ID_CHANGED } from './geneInfoRecords';
 import { genomeStore } from './genomes.svelte';
 import { datasetOrg } from './organism.svelte';
 import { library } from './references.svelte';
@@ -189,10 +189,12 @@ class GeneInfoPanel {
     }
     const s = dataset.summary;
     if (!s) return;
+    // the blocks come from Info › Alignment › Reference: read the dataset's info (once per dataset; the blocks follow)
+    void dsInfo.ensure();
     void datasetOrg.refresh();
     const blocks = this.blocks.filter((b) => b.genome && this.value(b) !== 'none');
     const srcs = blocks.map((b) => this.countSource(b));
-    const key = JSON.stringify([s.name, s.n_vars, s.live_id ?? '', s.var_columns, (steps.values[this.stepKey]?.key as string | null) ?? null, srcs]);
+    const key = JSON.stringify([s.name, s.n_vars, s.live_id ?? '', s.var_columns, geneInfoMark(s.history), (steps.values[this.stepKey]?.key as string | null) ?? null, srcs]);
     if (key === this.asked) return;
     this.asked = key;
     const ready = srcs.filter((x): x is CountSource => !!x);
@@ -337,7 +339,8 @@ class GeneInfoPanel {
       if (out.length) return out;
     }
     const g = this.guessedGenome;
-    if (g) return [make(g, null)];
+    // a guessed genome: no reference, so `Aligned to` is Not set (· Set in Info)
+    if (g) return [make(g, '')];
     return [{ key: '', genome: null, title: T.allGenes, short: T.allGenes, nGenes: dataset.summary?.n_vars ?? null, aligned: null, mask, tag: '', hosted: null, veupath: null }];
   }
 
@@ -420,6 +423,12 @@ class GeneInfoPanel {
 
   private fileLabel(f: LibraryFile): string {
     return f.meta?.gene_info?.release || releaseLabel(f.name) || f.name;
+  }
+
+  /** the chosen option's text (the select's tooltip: a narrow select cuts it) */
+  optionLabel(b: Block, value: string): string {
+    for (const g of this.options(b)) for (const o of g.options) if (o.value === value) return o.label;
+    return '';
   }
 
   options(b: Block): OptionGroup[] {
@@ -546,14 +555,23 @@ class GeneInfoPanel {
     return out;
   }
 
-  /** the Release: typed, else a dropped file's, else the site's latest, else Aligned to */
+  /** the Release: typed, else a dropped file's (when it is of the genome's own source: another source's release
+   *  describes only that file, never this genome's links), else the site's latest, else Aligned to */
   releaseText(b: Block): string {
     const d = this.drop(b);
     if (d.release != null) return d.release;
-    const fromFile = d.gene?.release || d.aliases?.release;
+    const fromFile = [d.gene?.release, d.aliases?.release].find((r) => !!r && this.ownSource(b, r));
     if (fromFile) return fromFile;
     const latest = b.hosted?.releases.find((r) => r.stem === b.hosted?.latest);
     return latest?.label ?? b.aligned ?? '';
+  }
+
+  /** a release ("Ensembl 116") is of the block's genome's source (its VEuPathDB site or hosted source); true when
+   *  either is unknown */
+  private ownSource(b: Block, release: string): boolean {
+    const own = b.veupath?.site || b.hosted?.source || '';
+    const m = /^(\D+?)\s*\d/.exec(release.trim());
+    return !own || !m || m[1].trim().toLowerCase() === own.toLowerCase();
   }
 
   setRelease(b: Block, text: string) {
@@ -687,7 +705,13 @@ class GeneInfoPanel {
       return;
     }
     try {
-      const r = await runtime.backend.call('gene_info.check', { path: gene, aliases, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: table ? this.idColumn(gene) : null });
+      // on the genome's genes (its tables', as the run): "6,100 of 6,105 genes matched", not of the whole dataset
+      const idc = table ? this.idColumn(gene) : null;
+      const args = { path: gene, aliases, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: idc };
+      const genome = this.genomeArg(b, gene, idc, aliases) || null;
+      let r = await runtime.backend.call('gene_info.check', { ...args, genome });
+      // a custom table whose ID column isn't known yet: as its run will (genomeArg), on all genes
+      if (genome && r.error && /genome= needs a gene table/.test(r.error) && this.blocks.length === 1) r = await runtime.backend.call('gene_info.check', { ...args, genome: null });
       if (r.error) {
         this.patch(b, { match: null, error: { text: T.cantRead(gene.split('/').pop() ?? gene, r.error), useFor: null, file: null } });
         return;
@@ -702,12 +726,35 @@ class GeneInfoPanel {
     }
   }
 
+  /** A run's (and dry run's) `genome=`: the block's code; '' for All genes, and for the one block of a custom table
+   *  whose ID column is none of the gene ID columns, without an alias table (sclab: "genome= needs a gene table with a
+   *  gene_id column"; it runs on all genes, as before genome=) */
+  private genomeArg(b: Block, path: string, idColumn: string | null | undefined, aliases: string | null | undefined): string {
+    if (!b.tag || aliases || this.blocks.length > 1) return b.tag;
+    const ids = TABLE_ID_COLUMNS as readonly string[];
+    const d = this.drop(b).gene;
+    const header = d?.path === path && d.format === 'table' ? (d.columns ?? null) : null;
+    const custom = idColumn ? !ids.includes(idColumn) : !!header && !header.some((c) => ids.includes(c));
+    return custom ? '' : b.tag;
+  }
+
   /** "5,691 of 5,720 genes matched", amber under half with "· check the genome and release" */
   matchLine(b: Block): { text: string; warn: boolean } | null {
     const m = this.drop(b).match;
     if (!m || !m.total) return null;
     const warn = m.matched / m.total < 0.5;
     return { text: T.matched(m.matched, m.total) + (warn ? T.checkGenome : ''), warn };
+  }
+
+  /** `Match on`'s choices without what gene info itself wrote (gene_id_current / _status / _targets, gene_genome and
+   *  every column a run attached: biotype, description, …): matching on a run's output is matching on itself */
+  matchOptions<T>(opts: readonly T[]): T[] {
+    const out = new Set([...STATUS_COLS, ...geneInfoRuns(dataset.summary?.history).flatMap((r) => r.added)]);
+    const own = (c: string) => out.has(c) || STATUS_COLS.some((x) => new RegExp(`^${x}_\\d+$`).test(c));
+    return opts.filter((o) => {
+      const v: unknown = Array.isArray(o) ? o[1] : o;
+      return typeof v !== 'string' || !own(v);
+    });
   }
 
   // ---------------------------------------------------------------- columns
@@ -902,7 +949,7 @@ class GeneInfoPanel {
         aliases: r.aliases ?? '',
         alignment_release: b.aligned ?? '',
         genes: b.mask,
-        genome: b.tag,
+        genome: this.genomeArg(b, r.gene, r.idColumn, r.aliases),
         id_column: r.idColumn,
       };
       parts.push({ tag: b.short, over, line: T.attaching(b.short), chip: '', independent: false });

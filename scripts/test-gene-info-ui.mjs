@@ -183,7 +183,7 @@ await pickTable(fBig);
   has(h, 'class="lbl">Match on', 'Match on: the dataset has a names column');
   has(h, '>Gene IDs</option>', 'Match on: Gene IDs');
   eq(p.params.key.value, null, 'Match on: Gene IDs by default');
-  has(h, `data-gi="match">${fmt(M)} of ${fmt(N)} genes matched</p>`, 'the match line');
+  has(h, `data-gi="match">${fmt(M)} of ${fmt(M)} genes matched</p>`, 'the match line: of the genome\'s genes (genome=, its table\'s), not the dataset\'s');
   for (const c of ['Name', 'product', 'symbol']) has(h, `name="p-${key}-columns-${c}" data-sc="check" checked`, `Columns: ${c} checked`);
   hasnt(h, `columns-ID"`, 'Columns: not the ID');
   eq((h.match(/data-gi="exists"/g) ?? []).length, 1, 'one "exists" tag');
@@ -265,6 +265,7 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   await pickTable(fFew);
   eq(panel().params.id_column.value, 'locus', 'another table: its best ID column');
   await until(() => gp.drop(B()).match?.matched === 1000, 'match line of few.tsv');
+  // a custom table without a gene ID column (locus): no genome= (sclab needs one), so of the dataset's genes
   has(fields(), `<p class="sub warn" data-gi="match">1,000 of ${fmt(N)} genes matched${T.checkGenome}</p>`, 'below half: amber');
 
   await pickTable(fNone);

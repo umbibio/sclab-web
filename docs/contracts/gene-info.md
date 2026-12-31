@@ -141,7 +141,9 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
 `state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
 
 - **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
-  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap).
+  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap). The panel reads the
+  dataset's info itself (`dsInfo.ensure()` in `ensure()`), so the reference counts before Info was ever opened. A
+  guessed genome shows `Aligned to · Not set · Set in Info`.
 - **Genes per genome** (spec "Genes per genome"): table membership only. A gene is a genome's when its ID (var_names,
   or `Match on`) is a current ID of its gene info or an alias in its alias table (sclab's public `resolve_gene_ids`;
   a table's gene_id always current; a version on one side matches). `gene_info.members` counts each block in block
@@ -150,7 +152,7 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   (`· within <column>` with `genes`); last block: `312 genes in no genome · skipped`, `4 genes in 2 genomes · first match kept`,
   IDs (at most 10, then `+ N more`) in the tooltip, shown once every block is counted. A genome of 0 genes blocks Run
   (`No genes match <genome>`; `· check the file` under a file). One genome counts the same way. The match line (dry
-  run over all genes) shows with one block only.
+  run with `genome=`: of the genome's genes, `6,100 of 6,105 genes matched`) shows with one block only.
 - **Runs:** `genome=` the block's genome code (VEuPathDB / Ensembl code, e.g. `Pfalciparum3D7`; '' for All genes),
   every param given (a session keeps the last run's values: a block without an alias table passes `aliases: ''`).
   sclab tags the genome's genes in the categorical `var["gene_genome"]` and records `n_tagged` / `n_conflict` in the
@@ -171,7 +173,11 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   saved to Files with `meta.gene_info` {role, genome, release, stem} and `meta.hosted` (Citations).
 - **File…:** a dropped / chosen / server file goes to Files; `gene_info.sniff` reads its role (gene info: GFF / GTF,
   gene table, any table with an ID column picked in the panel; aliases: VEuPathDB `_GeneAliases.txt`, long table);
-  `gene_info.check` is the match line (sclab's dry run, `inplace=False`; one block only).
+  `gene_info.check` is the match line (sclab's dry run, `inplace=False`, with the block's `genome`; one block only).
+  A dropped file's release fills `Release` only when it is of the genome's own source (VEuPathDB site or hosted
+  source): an Ensembl table on a ToxoDB genome leaves Release and the links on ToxoDB's. `Match on` leaves out what
+  gene info wrote (gene_id_current / _status / _targets, gene_genome, every run's `added`). Gene labels (marks, the
+  Genes filter) and the panel's counts read again after each run (`geneInfoMark`: History's gene info runs).
 - **Run:** one sclab run per block with a source (`steps.plans`): `path`, `aliases`, `alignment_release` (the
   reference's annotation release), `genes`, `genome`, `columns`, `id_column`; runs after the first use `on_conflict: replace`.
   One toast for the job (`steps.doneToasts`), with `Show genes` → `showGenesWithStatus`.

@@ -151,3 +151,17 @@ export function geneInfoSegments(p: Record<string, unknown>, file: HistoryFile |
 
 /** A History entry's step is Attach gene info (sclab records the description, "Attach gene info") */
 export const isGeneInfo = (step: string) => step.trim().toLowerCase().replace(/[\s-]+/g, '_') === GENE_INFO_STEP;
+
+/** The History's gene info runs as a key ("<count>:<last index>"): changes with each run, though a re-run leaves the
+ *  name, genes and var columns as they were (the gene labels and the panel's counts read again on it). */
+export function geneInfoMark(history: readonly { step?: string | null; status?: string | null }[] | null | undefined): string {
+  let n = 0;
+  let last = -1;
+  (history ?? []).forEach((e, i) => {
+    if (isGeneInfo(String(e?.step ?? ''))) {
+      n++;
+      last = i;
+    }
+  });
+  return `${n}:${last}`;
+}

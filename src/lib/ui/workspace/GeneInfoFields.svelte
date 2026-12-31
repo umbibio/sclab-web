@@ -36,12 +36,13 @@
   const cols = $derived(gp.columns);
   const exists = $derived(gp.exists);
   const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
-  const matchOpts = $derived(ps.key?.options ?? []);
+  // without gene info's own output columns (gene_id_status, biotype, …)
+  const matchOpts = $derived(gp.matchOptions(ps.key?.options ?? []));
   const rows = $derived(gp.summaryRows);
   const kernel = $derived(runtime.backend.kind === 'kernel');
   let over = $state<string | null>(null);
-  const inputs: Record<string, HTMLInputElement | undefined> = {};
-  const chooseBtns: Record<string, HTMLButtonElement | undefined> = {};
+  const inputs = $state<Record<string, HTMLInputElement | undefined>>({});
+  const chooseBtns = $state<Record<string, HTMLButtonElement | undefined>>({});
 
   const fmt = (x: number) => x.toLocaleString('en-US');
 
@@ -121,12 +122,12 @@
           {#if b.aligned !== null}
             <div class="row">
               <span class="rl">{T.alignedTo}</span>
-              {#if b.aligned}<span data-gi="aligned">{b.aligned}</span>{:else}<span class="muted">{T.notSet}</span> <button type="button" class="link" data-sc="link" onclick={setInInfo}>{T.setInInfo}</button>{/if}
+              {#if b.aligned}<span data-gi="aligned">{b.aligned}</span>{:else}<span class="val"><span class="muted">{T.notSet}</span><span class="muted" aria-hidden="true">&nbsp;·&nbsp;</span><button type="button" class="link" data-sc="link" data-gi="set-in-info" onclick={setInInfo}>{T.setInInfo}</button></span>{/if}
             </div>
           {/if}
-          <div class="row">
+          <div class="row src">
             <label class="rl" for="p-{key}-gi-src-{b.key}">{T.geneInfo}</label>
-            <select id="p-{key}-gi-src-{b.key}" class="field" data-sc="field" data-gi="source" disabled={locked || idx.st === 'loading'} value={idx.st === 'loading' ? '' : v} onchange={(e) => gp.set(b, e.currentTarget.value)}>
+            <select id="p-{key}-gi-src-{b.key}" class="field" data-sc="field" data-gi="source" title={gp.optionLabel(b, v) || undefined} disabled={locked || idx.st === 'loading'} value={idx.st === 'loading' ? '' : v} onchange={(e) => gp.set(b, e.currentTarget.value)}>
               {#if idx.st === 'loading'}
                 <option value="">{GENE_OFFER_TEXT.loading}</option>
               {:else}
@@ -231,7 +232,7 @@
 
   {#if matchOpts.length > 1 && schema?.params.find((p) => p.name === 'key')}
     {@const onP = schema.params.find((p) => p.name === 'key')!}
-    <ParamField step={key} p={onP} ps={{ ...ps.key, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(x) => steps.setValue(key, 'key', x)} />
+    <ParamField step={key} p={onP} ps={{ ...ps.key, options: matchOpts, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(x) => steps.setValue(key, 'key', x)} />
   {/if}
 
   {#if cols.length}
@@ -371,6 +372,42 @@
   }
   .rl {
     color: var(--sc-ink-2);
+  }
+  .val {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  /* a link button (the app's: StepPanel's .link) */
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--sc-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--sc-link-hover);
+  }
+  .link:disabled {
+    color: var(--sc-faint);
+    text-decoration: none;
+    cursor: not-allowed;
+  }
+  /* a narrow block (the docked inspector): the Gene info select under its label, full width, so "ToxoDB 68 · latest ·
+     in Files" isn't cut */
+  .blk {
+    container-type: inline-size;
+  }
+  @container (max-width: 359.98px) {
+    .row.src {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--sc-s-half);
+    }
   }
   .muted,
   .sub {
@@ -545,9 +582,6 @@
   }
   .ids td.zero {
     color: var(--sc-muted);
-  }
-  .ids .link {
-    color: var(--sc-accent-ink, var(--sc-accent));
   }
   .pvwrap {
     overflow-x: auto;

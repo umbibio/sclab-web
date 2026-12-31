@@ -238,6 +238,13 @@ try {
     eq(datasetOrg.genomes[0], 'builtin:ME49', 'the mock guesses ME49 from its gene ids');
     eq(blocks().map((b) => [b.key, b.short, b.tag]), [['builtin:ME49', 'ME49', 'TgondiiME49']], 'one block: the guessed genome; its tag the VEuPathDB code');
     eq(gp.heading.text, T.guessed, 'heading: "guessed from gene IDs"');
+    eq(B().aligned, '', 'a guessed genome: Aligned to Not set');
+    {
+      const h0 = fields();
+      has(h0, `${T.notSet}</span>`, 'guessed: "Not set"');
+      has(h0, `data-gi="set-in-info">${T.setInInfo}</button>`, 'guessed: "Set in Info"');
+      has(h0, 'class="val"', '"Set in Info" inline after "Not set"');
+    }
     const h0 = hits.genes + hits.aliases;
     gp.ensure();
     eq(gp.genesLine(B()), T.counting, '"Counting…"');
@@ -349,6 +356,28 @@ try {
 
     eq(latestByGenome(dataset.summary.history).length, 1, 'one run');
     eq(gp.summaryRows.map((r) => [r.label, r.counts]), [['ME49', { same: SAME, renamed: REN, ambiguous: AMB, unknown: 0 }]], 'Gene IDs: one row, the short label');
+    // Info › Gene info: the run's time ("Attached <date>")
+    ok(latestByGenome(dataset.summary.history)[0]?.time, 'the run has a time (Info: "Attached <date>")');
+    // Match on: not gene info's own output columns
+    await until(() => steps.panels[key]?.params?.key?.options?.length, 'Match on options');
+    const mo = gp.matchOptions(steps.panels[key].params.key.options).map((o) => (Array.isArray(o) ? o[1] : o));
+    ok(mo.includes(null), 'Match on: Gene IDs kept');
+    eq(mo.filter((c) => ['gene_id_status', 'gene_id_current', 'gene_id_targets', 'gene_genome', 'biotype', 'description'].includes(c)), [], `Match on: no gene info output column (${mo.join(', ')})`);
+    // gene id statuses (the marks, the Genes filter): read again after each run, though the columns stay the same
+    await geneLabels.refresh();
+    eq(geneLabels.index?.statusCounts(), { renamed: REN, ambiguous: AMB, unknown: 0 }, 'gene labels: the run\'s statuses');
+    {
+      const f = runtime.backend.vf();
+      const was = f.index.slice(SAME, SAME + 40);
+      for (let i = SAME; i < SAME + 40; i++) f.index[i] = newId(i); // 40 renamed genes now carry their current ids
+      ok(await steps.run(key), 're-run: the same columns');
+      await geneLabels.refresh(); // as steps' geneNames does after a run (not forced)
+      eq(geneLabels.index?.statusCounts(), { renamed: REN - 40, ambiguous: AMB, unknown: 0 }, 'gene labels: re-read after the re-run (Renamed 60, not the stale 100)');
+      was.forEach((id, k) => (f.index[SAME + k] = id));
+      ok(await steps.run(key), 'run again on the original ids');
+      await geneLabels.refresh();
+      eq(geneLabels.index?.statusCounts(), { renamed: REN, ambiguous: AMB, unknown: 0 }, 'gene labels: back');
+    }
     const h2 = fields();
     has(h2, `>${T.idsHeading}</span>`, 'the Gene IDs block');
     has(h2, `aria-label="Show ${REN} renamed IDs in the Genes table"`, 'a count link\'s name');
@@ -410,7 +439,8 @@ try {
     eq(gp.releaseText(b), 'ToxoDB 66', 'Release: filled from the file name');
     eq(d.status, `ToxoDB-66_TgondiiME49.gff · ${T.roleGene(gffIds.length)}`, 'the role line announced');
     await until(() => gp.drop(b).match, 'match line');
-    eq(gp.matchLine(b), { text: `${fmt(4500)} of ${fmt(N)} genes matched`, warn: false }, 'the match line');
+    eq(gp.matchLine(b), { text: `${fmt(4500)} of ${fmt(4500)} genes matched`, warn: false }, 'the match line: of the genome\'s genes (its table\'s), not the dataset\'s');
+    ok(gp.drop(b).match.total < N, 'the match line\'s total: the genome\'s genes, under the dataset\'s');
     h = fields();
     has(h, 'title="ToxoDB-66_TgondiiME49.gff">ToxoDB-66_TgondiiME49.gff</span>', 'the file row');
     has(h, `aria-label="${T.remove('ToxoDB-66_TgondiiME49.gff')}"`, '× Remove <file>');
@@ -435,7 +465,7 @@ try {
     eq([gp.drop(b).error, gp.drop(b).aliases?.n], [null, 50], 'Aliases · 50 old IDs');
     has(fields(), `${T.roleAliases(50)}</span>`, 'the aliases row');
     await until(() => gp.drop(b).match?.matched === 4550, 'match with aliases');
-    eq(gp.matchLine(b)?.text, `${fmt(4550)} of ${fmt(N)} genes matched`, 'the match line counts renamed too');
+    eq(gp.matchLine(b)?.text, `${fmt(4550)} of ${fmt(4550)} genes matched`, 'the match line counts renamed too (the alias table\'s old IDs are the genome\'s)');
     ok(await steps.run(key), 'ran with GFF + aliases');
     e = dataset.summary.history.at(-1);
     eq(e.params.provenance?.status_counts, { same: 4500, renamed: 50, ambiguous: 0, unknown: 0 }, 'status counts (only the genome\'s genes)');
@@ -538,6 +568,7 @@ try {
     ok(toastsSince(before).some((x) => x.text.startsWith('Attached 3 columns to ')), 'one toast for the job');
     eq(gp.summaryRows[0]?.label, '3D7', 'Gene IDs: 3D7 first, in block order');
     ok(!gp.summaryRows.some((r) => r.key === String(n0 + 1)), 'Gene IDs: no row of the run without aliases (no status counts)');
+    eq([steps.paired(n0 + 1), steps.groupOf(n0), steps.groupOf(n0 + 1)], [true, 'Attach gene info · 3D7, ME49', 'Attach gene info · 3D7, ME49'], 'History: the second run a pair row, the group label "Attach gene info · 3D7, ME49"');
     await until(() => (gp.ensure(), gp.counts?.members && gp.counts.key && gp.genes(tg) === nTg), 'genes per genome again');
     eq([gp.genes(pf), gp.genes(tg), gp.multi?.text], [half + 1, nTg, T.multi(1)], 'after the run: the same counts (own tags are no conflict)');
 
@@ -557,11 +588,19 @@ try {
     setMockGeneLayout(true, true, false, true);
     library.putRef(MOCK_HOST_PARASITE);
     await open('mixed.h5ad');
-    await dsInfo.ensure();
-    await until(() => dsInfo.info.reference === MOCK_HOST_PARASITE.id, 'genes=mixed: the reference set on open');
-    await until(() => (gp.ensure(), blocks().length === 2), 'two blocks');
+    // no dsInfo.ensure() here: the panel reads the dataset's info itself (the reference before any Info tab is opened)
+    await until(() => (gp.ensure(), dsInfo.info.reference === MOCK_HOST_PARASITE.id && blocks().length === 2), 'two blocks, the reference read by the panel');
     eq(gp.heading.text, `from ${MOCK_HOST_PARASITE.name}`, 'genes=mixed: the genomes from the reference');
     eq(blocks().map((b) => b.short), ['GRCh38', 'ME49'], 'genes=mixed: a block per genome, human first');
+    // a dropped file of another source (Ensembl, on a ToxoDB genome): its release describes the file only
+    const me = blocks()[1];
+    gp.set(me, 'file');
+    const synRows = [['gene_id', 'name', 'description', 'biotype'], ...Array.from({ length: 5 }, (_, k) => [`SYN1G${String(k).padStart(5, '0')}`, `s${k}`, 'made-up', 'protein_coding'])];
+    await gp.addFiles(me, [blob(tsv(synRows), 'Ensembl-116_Madeup_species.SYN1.genes.tsv')]);
+    ok(gp.drop(me).gene?.release === 'Ensembl 116' || gp.drop(me).error, 'the SYN1 table read (its release Ensembl 116)');
+    ok(gp.releaseText(me) !== 'Ensembl 116', `Release: not the other source's (${gp.releaseText(me)})`);
+    ok(!JSON.stringify(gp.links(me)).includes('116'), 'the links stay on ToxoDB\'s own release');
+    ok(!JSON.stringify(gp.links(me)).includes('Ensembl'), 'no Ensembl release in ToxoDB links');
     setMockGeneLayout(true);
     section('genes=mixed: the host + parasite reference, both genomes');
   }
