@@ -1624,9 +1624,12 @@ def _feature_installed(feature: str) -> bool:
     return bool(hit.iloc[0]) if len(hit) else importlib.util.find_spec(feature) is not None
 
 
-# Steps with their own UI, not in the step list or the catalog: Edit Dataset Info (the Datasets page's Info editor,
-# docs/contracts/dataset-info.md) and Split genomes (inside Attach gene info, docs/contracts/split-genomes.md)
-_NOT_LISTED = (dataset_info.STEP, "split_genomes")
+def _hidden_steps() -> set[str]:
+    """The steps sclab's catalog marks ``hidden`` (Split genomes): registered, so they run and replay from History, but
+    not in the step list, the workflow editor or the app's catalog."""
+    from sclab.methods import list_steps
+
+    return {s["name"] for s in list_steps() if s["hidden"]}
 
 
 @method("steps.list")
@@ -1636,8 +1639,8 @@ def steps_list():
     as an unavailable placeholder ("Not installed")."""
     session = _session()
     out = []
-    for st in session.steps():
-        if st.get("hidden") or st.get("name") in _NOT_LISTED:
+    for st in session.steps():  # hidden ones left out by sclab
+        if st.get("name") == dataset_info.STEP:  # its UI: the Datasets page's Info editor (contracts/dataset-info.md)
             continue
         st["label"] = _STEP_LABELS.get(st.get("name"), st.get("label"))
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
@@ -1654,8 +1657,9 @@ def steps_list():
         out.sort(key=lambda st: st["order"])
         return out
     _slot_plots(session, out)
-    # hidden steps shown inside another step's panel (combine_doublets) are installed, not missing
-    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs}
+    # a workflow's slot of a hidden step gets no placeholder: the step is installed, just never listed (the catalog
+    # does not have those shown inside another step's panel, combine_doublets)
+    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs} | _hidden_steps()
     out += _missing_steps(session, listed)
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
@@ -1957,7 +1961,7 @@ def _registry_steps() -> list[dict]:
                 schema = step_schema(m.load() if isinstance(m, LazyStep) else m)
             except Exception:  # its module won't import here: not installed
                 continue
-            if schema.get("hidden") or schema.get("name") in _NOT_LISTED:
+            if schema.get("hidden") or schema.get("name") == dataset_info.STEP:  # the catalog's ``hidden`` key
                 continue
             schema["label"] = _STEP_LABELS.get(schema.get("name"), schema.get("label"))
             out.append({**schema, "available": True, "unavailable": None, "needs": [], "install": None, "slots": []})

@@ -19,8 +19,8 @@ without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: 
   (`prefix` ''); that one alone: nothing to split; no genes: `[]`. `prefix` includes its separator. `genome` is a
   registry id or null. `how`: `genome column`, `id pattern`, `common prefix` or `none`; `column`: the var column
   (`genome`) behind a `genome column` row.
-- **Step** `split_genomes` (recorded; rpc leaves it out of the step list, the workflow editor and the catalog:
-  `_NOT_LISTED`): `prefixes {prefix: code | "extra" | null}` (a
+- **Step** `split_genomes` (recorded; hidden by sclab, the catalog's `hidden` key, so not in the step list, the
+  workflow editor or the catalog; it runs with `step.run` and replays): `prefixes {prefix: code | "extra" | null}` (a
   "Not a prefix" row is left out), `genome_column` (a `genome column` row's `column`), `reference`, `registry`,
   `on_conflict: "replace"` (gene_id or gene_genome exist). A genome is sent as the code of its hosted tables
   (`genomeCodes(g)[0]`: `Homo_sapiens.GRCh38`, `Pfalciparum3D7`; a species-wide entry: its id).

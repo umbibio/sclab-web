@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import scipy.sparse as sp
+from sclab.methods import list_steps
 
 from sclab_web import rpc
 
@@ -76,10 +77,18 @@ def test_detect(data):
 
 
 def test_not_listed(data):
-    """The app runs it from Attach gene info: not in the step list, the editor's steps or the catalog."""
-    assert "split_genomes" not in [s["name"] for s in call("workflow.extra", all=True)]
+    """sclab's hidden steps (the catalog's ``hidden`` key; the app runs this one from Attach gene info): not in the step
+    list, the editor's steps or the catalog, also when a workflow has a slot of one. Running and replaying it:
+    test_split_attach_replay."""
+    hidden = {s["name"] for s in list_steps() if s["hidden"]}
+    assert "split_genomes" in hidden
+    hidden.add("combine_doublets")  # not in the catalog: Doublet Detection's panel shows it
+    assert not hidden & {s["name"] for s in call("workflow.extra", all=True)}
     open_file(data)
-    assert "split_genomes" not in [s["name"] for s in [*call("steps.list"), *call("workflow.extra")]]
+    assert not hidden & {s["name"] for s in [*call("steps.list"), *call("workflow.extra")]}
+    wf = 'name = "w"\n' + "".join(f'[[steps]]\nstep = "{name}"\n' for name in sorted(hidden))
+    call("workflow.set", toml=wf, keep=False)
+    assert not hidden & {s["name"] for s in call("steps.list")}
 
 
 def test_split_attach_replay(data, tmp_path):
