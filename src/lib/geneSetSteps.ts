@@ -332,7 +332,8 @@ export function geneSetHistoryParams(step: string, p: Record<string, unknown> | 
   if (!p || (k !== 'gene_set_scores' && k !== 'gene_sets' && k !== 'enrichment')) return null;
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(p)) {
-    if (key === 'registry') continue;
+    // gene_key: the var column the lists matched on (sclab dev120), sclab's own record, not a setting
+    if (key === 'registry' || key === 'gene_key') continue;
     if (key === 'sets' && Array.isArray(v)) out[key] = v.map(setText);
     else if (key === 'collections' && Array.isArray(v)) out[key] = v.map((c) => collText(c, v, genome));
     else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);

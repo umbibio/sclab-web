@@ -1,7 +1,7 @@
 // Split genomes on the real backend (Pyodide, the self-hosted bundle, the worker's reply path;
 // docs/contracts/split-genomes.md): a tiny synthetic dataset with prefixed gene IDs (GRCh38_ENSG9…, Pf_PF3D7_99…, two
-// extra sequences), made in the Pyodide FS, is opened; detect, split, Attach gene info per genome (by the gene_genome
-// tag), then the History replayed on the reopened file.
+// extra sequences), made in the Pyodide FS, is opened; detect, split (with gene_name), gene lists matched on gene_id,
+// Attach gene info per genome (by the gene_genome tag), then the History replayed on the reopened file.
 //
 //   node scripts/smoke-split-genomes.mjs
 import { createHash } from 'node:crypto';
@@ -72,17 +72,22 @@ eq((await call('steps.list')).some((x) => x.name === 'split_genomes'), false, 'n
 
 // the Genomes page's document with no user entries
 const registry = { version: 1, organisms: [], genomes: [], annotations: [] };
-const { rows } = await call('genomes.detect_prefixes', { registry, reference: null });
+const { rows, name_column } = await call('genomes.detect_prefixes', { registry, reference: null });
+eq(name_column, 'gene_name', 'detect: the name column a split writes');
 eq(rows.map((r) => [r.prefix, r.n, r.how, r.needs_split]), [['GRCh38_', 20, 'id pattern', true], ['Pf_', 8, 'id pattern', true], ['', 2, 'none', false]], 'detect: two prefixes and the rest');
 eq([!!rows[0].genome, !!rows[1].genome, rows[2].genome], [true, true, null], 'detect: a genome for each prefix');
 
-const run = await call('step.run', { step: 'split_genomes', params: { prefixes: { GRCh38_: HS, Pf_: PF, '': 'extra' }, registry } });
+const run = await call('step.run', { step: 'split_genomes', params: { prefixes: { GRCh38_: HS, Pf_: PF, '': 'extra' }, name_column: true, registry } });
 const p = run.entry.params;
 eq([run.entry.step, run.entry.status], ['Split Genomes', 'success'], 'split: run');
 eq(p.rows.map((r) => [r.prefix, r.n]), [['GRCh38_', 20], ['Pf_', 8], ['', 2]], 'split: rows');
-eq([p.counts, p.n_unmapped, p.n_extra, p.duplicates.n, p.added], [{ [HS]: 20, [PF]: 8, extra: 2 }, 0, 2, 0, ['gene_id', 'gene_genome']], 'split: the recorded counts');
-const split = await var_(['gene_id', 'gene_genome']);
-eq([split[0], split[20], split[28]], [[host[0], HS], [para[0], PF], ['tdTomato', 'extra']], 'var: gene_id, gene_genome');
+eq([p.counts, p.n_unmapped, p.n_extra, p.duplicates.n, p.added], [{ [HS]: 20, [PF]: 8, extra: 2 }, 0, 2, 0, ['gene_id', 'gene_genome', 'gene_name']], 'split: the recorded counts');
+const split = await var_(['gene_id', 'gene_genome', 'gene_name']);
+eq([split[0], split[20], split[28]], [[host[0], HS, host[0]], [para[0], PF, para[0]], ['tdTomato', 'extra', 'tdTomato']], 'var: gene_id, gene_genome, gene_name');
+const found = await call('gene_sets.match', { genes: [host[0], para[0], 'NOPE1'] });
+eq([found.matched, found.unmatched, found.key], [[names[0], names[20]], ['NOPE1'], 'gene_id'], 'a pasted list: on gene_id');
+const scored = await call('step.run', { step: 'gene_set_scores', params: { sets: [{ id: 'gene_set:Syn', name: 'Syn', kind: 'qc', component: null, genes: host.slice(0, 5), source: { kind: 'custom' } }] } });
+eq([scored.entry.status, scored.entry.params.gene_key], ['success', 'gene_id'], 'gene set scores: on gene_id, recorded');
 
 const table = (name, ids, sym) => libFile(name, ['gene_id\tname', ...ids.map((g, i) => `${g}\t${sym}${i}`)].join('\n') + '\n');
 const hs = table('hs.genes.tsv', host.slice(0, 15), 'H');
@@ -100,8 +105,8 @@ eq([symbols[0][0], symbols[19][0], symbols[20][0], symbols[28][0]], ['H0', null,
 
 await open();
 const rep = await call('session.replay', { entries: b.summary.history });
-eq(rep.history.map((h) => [h.step, h.status]), [['Split Genomes', 'success'], ['Attach Gene Info', 'success'], ['Attach Gene Info', 'success']], 'replay: the split and both runs');
-eq(await var_(['gene_id', 'gene_genome']), split, 'replay: gene_id, gene_genome');
+eq(rep.history.map((h) => [h.step, h.status]), ['Split Genomes', scored.entry.step, 'Attach Gene Info', 'Attach Gene Info'].map((s) => [s, 'success']), 'replay: the split, the scores and both runs');
+eq(await var_(['gene_id', 'gene_genome', 'gene_name']), split, 'replay: gene_id, gene_genome, gene_name');
 eq(await var_(['symbol']), symbols, 'replay: the attached values');
 
 console.log(`\nSPLIT GENOMES SMOKE OK · ${n} checks`);

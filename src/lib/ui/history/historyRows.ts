@@ -186,7 +186,7 @@ function geneInfoRowSegments(p: Record<string, unknown>): Segment[] {
 
 /** Split genomes' params (specs split-genomes.md §4): a line per prefix, "GRCh38_ → GRCh38 · 59,886 genes". */
 const splitRowSegments = (p: Record<string, unknown>): Segment[] =>
-  historyLines(genomeStore.reg, splitRecord(p)).flatMap((l, i): Segment[] => [...(i ? [{ text: ', ', br: true }] : []), { text: l.prefix, mono: true }, { text: l.text }]);
+  historyLines(genomeStore.reg, splitRecord(p)).flatMap((l, i): Segment[] => [...(i ? [{ text: ', ', br: true }] : []), ...(l.prefix ? [{ text: l.prefix, mono: true }] : []), { text: l.text }]);
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>

@@ -1,6 +1,7 @@
 """Split genomes (docs/contracts/split-genomes.md) on the rpc path with the app's params: detect the prefixes, the step
 split_genomes, Attach gene info on gene_id by gene_genome tag, Split again, and replay from History; Gene Set Scores'
-sets through History and replay. Synthetic data, made-up IDs (ENSG9..., PF3D7_99...)."""
+sets through History and replay. With sclab dev120: the name column, and gene lists matched on gene_id. Synthetic data,
+made-up IDs (ENSG9..., PF3D7_99...)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,9 @@ import anndata as ad
 import numpy as np
 import pandas as pd
 import pytest
+import sclab
 import scipy.sparse as sp
+from packaging.version import Version
 from sclab.methods import list_steps
 
 from sclab_web import rpc
@@ -24,6 +27,12 @@ HS, PF = "Homo_sapiens.GRCh38", "Pfalciparum3D7"
 DOC = {"version": 1, "organisms": [], "genomes": [], "annotations": []}
 # as state/splitGenomes.svelte.ts params()
 PREFIXES = {"GRCh38_": HS, "Pf_": PF, "": "extra"}
+
+
+# split_genomes' name_column, the matching on gene_id, and validate knowing the hidden steps
+DEV120 = Version(sclab.__version__) >= Version("0.5.0.dev120")
+dev120 = pytest.mark.skipif(not DEV120, reason="needs sclab >= 0.5.0.dev120")
+NAME_COLUMN = ["gene_name"] if DEV120 else []
 
 
 def call(method, **kw):
@@ -51,6 +60,8 @@ def data(tmp_path):
 
 
 def split(prefixes=PREFIXES, **kw):
+    if DEV120:
+        kw.setdefault("name_column", True)  # as the app sends it (an older sclab has no such parameter)
     return call("step.run", step="split_genomes", params={"prefixes": prefixes, "registry": DOC, **kw})
 
 
@@ -89,7 +100,9 @@ def test_not_listed(data):
     wf = 'name = "w"\n' + "".join(f'[[steps]]\nstep = "{name}"\n' for name in sorted(hidden))
     r = call("workflow.set", toml=wf, keep=False)
     assert not hidden & {s["name"] for s in call("steps.list")}
-    # a hidden registered step is no "not installed" step (Session.steps() leaves it out)
+    # a hidden registered step is no "not installed" step (Session.steps() leaves it out; validate adds it, dev120)
+    if not DEV120:
+        pytest.skip("the warning check needs sclab >= 0.5.0.dev120")
     assert not [w for w in r["warnings"] if "split_genomes" in w or "Split genomes" in w], r["warnings"]
 
 
@@ -103,10 +116,12 @@ def test_split_attach_replay(data, tmp_path):
     assert p["prefixes"]["GRCh38_"]["genome"] and p["prefixes"]["Pf_"]["genome"]
     assert [(x["prefix"], x["n"]) for x in p["rows"]] == [("GRCh38_", 20), ("Pf_", 8), ("", 2)]
     assert p["counts"] == {HS: 20, PF: 8, "extra": 2}
-    assert (p["n_unmapped"], p["n_extra"], p["duplicates"], p["added"]) == (0, 2, {"n": 0, "examples": []}, ["gene_id", "gene_genome"])
+    assert (p["n_unmapped"], p["n_extra"], p["duplicates"]) == (0, 2, {"n": 0, "examples": []})
+    assert p["added"] == ["gene_id", "gene_genome", *NAME_COLUMN]
     assert set(p["genome_entries"]) == {t["genome"] for t in (p["prefixes"]["GRCh38_"], p["prefixes"]["Pf_"])}
     record = json.loads(rpc.S.adata.uns["sclab"]["split_genomes"])
-    assert set(record) == {"prefixes", "genome_column", "rows", "counts", "n_unmapped", "n_extra", "duplicates"}
+    assert set(record) == {"prefixes", "genome_column", "rows", "counts", "n_unmapped", "n_extra", "duplicates",
+                           *(["name_column", "added"] if DEV120 else [])}
     assert var_text("gene_id") == HOST + PARA + EXTRAS
     assert var_text("gene_genome") == [HS] * 20 + [PF] * 8 + ["extra"] * 2
     assert list(rpc.S.adata.var_names) == NAMES
@@ -186,3 +201,187 @@ def test_gene_set_scores_replay(tmp_path):
         np.testing.assert_allclose(rpc.S.adata.obs[columns[0]].to_numpy(), first)
     finally:
         rpc.S.__init__()
+
+
+# ---------------------------------------------------------------- sclab dev120: the name column
+
+
+@dev120
+def test_name_column(data):
+    """Written without the prefix, said by detect before the run, written again by Split again, replayed."""
+    open_file(data)
+    assert call("genomes.detect_prefixes", registry=DOC)["name_column"] == "gene_name"
+    assert "gene_name" not in rpc.S.adata.var  # asking wrote nothing
+    p = split()["entry"]["params"]
+    assert (p["name_column"], p["added"]) == (True, ["gene_id", "gene_genome", "gene_name"])  # History: the parameter
+    assert var_text("gene_name") == HOST + PARA + EXTRAS
+    # its own column, not the dataset's: a split again writes it
+    assert call("genomes.detect_prefixes", registry=DOC)["name_column"] == "gene_name"
+    r = split({"GRCh38_": HS, "Pf_": None, "": None}, on_conflict="replace")
+    assert var_text("gene_name") == HOST + NAMES[20:]
+    history = r["summary"]["history"]
+    open_file(data)
+    call("session.replay", entries=history)
+    assert var_text("gene_name") == HOST + NAMES[20:]
+
+
+@dev120
+@pytest.mark.parametrize("column", ["symbol", "gene_name", "feature_name"])
+def test_name_column_kept(tmp_path, column):
+    """A name column the dataset has stays as it is, and detect says so."""
+    mine = [f"mine{i}" for i in range(len(NAMES))]
+    open_file(write(tmp_path / "named.h5ad", NAMES, {column: mine}))
+    try:
+        assert call("genomes.detect_prefixes", registry=DOC)["name_column"] == f"kept existing {column}"
+        p = split()["entry"]["params"]
+        assert p["added"] == ["gene_id", "gene_genome"]
+        assert var_text(column) == mine
+    finally:
+        rpc.S.__init__()
+
+
+@dev120
+def test_replay_without_name_column(data):
+    """An entry recorded before name_column (dev117 / dev118) replays writing none."""
+    open_file(data)
+    history = split()["summary"]["history"]
+    for key in ("name_column", "added"):
+        del history[-1]["params"][key]
+    open_file(data)
+    replayed = call("session.replay", entries=history)
+    assert replayed["history"][-1]["status"] == "success"
+    assert "gene_name" not in rpc.S.adata.var and var_text("gene_id") == HOST + PARA + EXTRAS
+
+
+# ---------------------------------------------------------------- sclab dev120: gene lists matched on gene_id
+
+LIST = [HOST[0], PARA[0], "NOPE1"]
+SOURCE = {"kind": "custom"}
+
+
+def syn_set(i, genes, kind="enrichment"):
+    return {"id": f"gene_set:{i}", "name": i, "kind": kind, "component": None, "genes": genes, "source": SOURCE}
+
+
+def pct_column():
+    (column,) = [c for c in rpc.S.adata.obs.columns if c.startswith("pct_counts_")]
+    return rpc.S.adata.obs[column].to_numpy().copy()
+
+
+@dev120
+def test_match_and_tags_on_gene_id(tmp_path):
+    """The pasted list's count, and a gene tag's genes sent as the enrichment step matches a list."""
+    tag = [True] * 2 + [False] * (len(NAMES) - 2)
+    open_file(write(tmp_path / "tag.h5ad", NAMES, {"mine": tag}))
+    try:
+        r = call("gene_sets.match", genes=LIST)
+        assert r["matched"] == [] and "key" not in r
+        assert call("genes.tagged", column="mine")["genes"] == NAMES[:2]
+        split()
+        r = call("gene_sets.match", genes=LIST)
+        assert (r["matched"], r["unmatched"], r["key"]) == ([NAMES[0], NAMES[20]], ["NOPE1"], "gene_id")
+        assert call("genes.tagged", column="mine")["genes"] == HOST[:2]
+        off = call("gene_sets.match", genes=LIST, by_gene_id=False)
+        assert off["matched"] == [] and "key" not in off
+        # a gene table's names, not the dataset's genes
+        assert "key" not in call("gene_sets.match", genes=["a"], var_names=["a"])
+    finally:
+        rpc.S.__init__()
+
+
+@dev120
+def test_gene_set_scores_on_gene_id(data):
+    """A set of plain IDs after a split: matched on var gene_id, History's gene_key, and its replay."""
+    sets = [syn_set("Syn", HOST[:5], kind="qc")]
+    open_file(data)
+    split()
+    r = call("step.run", step="gene_set_scores", params={"sets": sets})
+    assert r["entry"]["status"] == "success" and r["entry"]["params"]["gene_key"] == "gene_id"
+    first = pct_column()
+    assert first.max() > 0
+    history = r["summary"]["history"]
+    assert 'key="gene_id"' in call("session.code")["code"]
+    open_file(data)
+    replayed = call("session.replay", entries=history)
+    assert replayed["history"][-1]["params"]["gene_key"] == "gene_id"
+    np.testing.assert_allclose(pct_column(), first)
+
+
+@dev120
+def test_gene_set_scores_recorded_without_gene_key(data):
+    """An entry from before gene_key matched the var_names: it still does, after a split."""
+    sets = [syn_set("Syn", NAMES[:5], kind="qc")]
+    open_file(data)
+    split()
+    open_file(data)
+    r = call("step.run", step="gene_set_scores", params={"sets": sets})
+    assert r["entry"]["params"]["gene_key"] is None
+    first = pct_column()
+    history = split()["summary"]["history"]
+    # as an older app recorded it: the scores run without gene_key, after the split
+    scores, the_split = history[-2], history[-1]
+    del scores["params"]["gene_key"]
+    open_file(data)
+    replayed = call("session.replay", entries=[the_split, scores])
+    assert [e["status"] for e in replayed["history"]] == ["success", "success"]
+    np.testing.assert_allclose(pct_column(), first)
+
+
+@dev120
+def test_enrichment_on_gene_id(data):
+    """A pasted list and a collection of plain IDs after a split: matched, gene_key recorded, replayed."""
+    collection = {"id": "collection:syn", "name": "Syn sets", "component": None, "source": SOURCE,
+                  "sets": [syn_set("a", HOST[:6]), syn_set("b", PARA[:6])]}
+    params = {"collections": [collection], "gene_lists": {"mine": HOST[:6]}, "min_size": 1}
+    open_file(data)
+    split()
+    r = call("step.run", step="enrichment", params=params)
+    assert r["entry"]["status"] == "success" and r["entry"]["params"]["gene_key"] == "gene_id"
+    rows = call("enrichment.view", key="enrichment")["rows"]
+    assert rows and any(row["genes"] for row in rows)
+    history = r["summary"]["history"]
+    open_file(data)
+    replayed = call("session.replay", entries=history)
+    assert replayed["history"][-1]["status"] == "success"
+    assert replayed["history"][-1]["params"]["gene_key"] == "gene_id"
+    assert call("enrichment.view", key="enrichment")["rows"] == rows
+
+
+@dev120
+def test_pc_enrichment_on_gene_id(tmp_path):
+    """The app's own PCA enrichment step matches as sclab's steps do."""
+    x = np.log1p(np.random.default_rng(0).poisson(1.0, (12, len(NAMES)))).astype(np.float32)
+    data = tmp_path / "log.h5ad"
+    ad.AnnData(sp.csr_matrix(x), obs=pd.DataFrame(index=[f"c{i}" for i in range(12)]),
+               var=pd.DataFrame(index=NAMES)).write_h5ad(data)
+    collection = {"id": "collection:syn", "name": "Syn sets", "component": None, "source": SOURCE,
+                  "sets": [syn_set("a", HOST[:10]), syn_set("b", PARA)]}
+    call("dataset.open", path=str(data), name=data.name, roles={"X": "lognorm"}, analyze="X")
+    split()
+    call("step.run", step="pca", params={"n_comps": 4})
+    r = call("step.run", step="pc_enrichment", params={"collections": [collection], "n": 10})
+    assert r["entry"]["status"] == "success" and r["entry"]["params"]["gene_key"] == "gene_id"
+    assert 'key="gene_id"' in call("session.code")["code"]
+    rows = call("enrichment.view", key="pc_enrichment")["rows"]
+    assert rows and any(row["genes"] for row in rows)
+    history = r["summary"]["history"]
+    call("dataset.open", path=str(data), name=data.name, roles={"X": "lognorm"}, analyze="X")
+    replayed = call("session.replay", entries=history)
+    assert [e["status"] for e in replayed["history"]] == ["success"] * 3
+    assert replayed["history"][-1]["params"]["gene_key"] == "gene_id"
+    rpc.S.__init__()
+
+
+@dev120
+def test_sctype_match_line(data, tmp_path):
+    """scType's marker match line: found on gene_id after a split, and says so."""
+    markers = tmp_path / "markers.csv"
+    markers.write_text("gene,cell_type\n" + "".join(f"{g},T\n" for g in HOST[:6]))
+    params = {"markers_path": str(markers), "markers_format": "auto", "cluster_key": None, "match_case": False,
+              "key_added": "sctype", "tissue": None, "gene_col": None, "celltype_col": None, "weight_col": None}
+    open_file(data)
+    before = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
+    assert before == "Only 0 of 6 marker genes found · check symbols vs Ensembl IDs"
+    split()
+    after = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
+    assert after == "6 of 6 marker genes found · matched on gene_id"

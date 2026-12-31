@@ -12,6 +12,7 @@
   import { fileParamField } from '../../files';
   import { contrastLabel, deLabel, nonnegErr, permErr, probErr, seedErr, sizeErr, EN_TEXT as T, GS_TEXT } from '../../geneSetSteps';
   import { plural } from '../../references';
+  import { SPLIT_TEXT } from '../../splitGenomes';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import { enrichUi, refContext } from '../../state/geneSetSteps.svelte';
   import { results } from '../../state/results.svelte';
@@ -45,9 +46,11 @@
   const listAll = $derived(listGroups.flatMap((g) => g.sets));
   /** Lists › Tags: the dataset's gene tags ("Periodic genes · 412"), after the reference's sets */
   const tagRows = $derived(enrichUi.tagRows(key));
+  // a split since changes what they match (rematch)
   $effect(() => {
     void dataset.summary?.gene_tags;
-    untrack(() => void enrichUi.refreshTags(key));
+    void dataset.summary?.history.length;
+    untrack(() => void enrichUi.rematch(key));
   });
   const collGroups = $derived(enrichUi.collections(ctx));
   const collAll = $derived(collGroups.flatMap((g) => g.items));
@@ -174,7 +177,7 @@
         disabled={locked}
         oninput={(e) => enrichUi.setPaste(key, e.currentTarget.value)}
       ></textarea>
-      {#if s.found && s.found.n > 0}<span class="hint" class:warnt={s.found.found < s.found.n} role="status">{T.found(s.found.found, s.found.n)}</span>{/if}
+      {#if s.found && s.found.n > 0}<span class="hint" class:warnt={s.found.found < s.found.n} role="status">{T.found(s.found.found, s.found.n) + SPLIT_TEXT.matchedOn(s.found.key)}</span>{/if}
     </div>
   {/if}
 

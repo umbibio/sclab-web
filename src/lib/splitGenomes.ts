@@ -6,7 +6,7 @@ import { findGenome, genomeById, type Registry, type ResolvedGenome } from './ge
 import { genomeCodes, genomeForCode, genomeTag } from './geneInfoGenomes';
 import type { HistoryEntry } from './backend/protocol';
 
-// ---------------------------------------------------------------- the names of sclab's (dev117)
+// ---------------------------------------------------------------- the names of sclab's (dev120)
 
 /** the detection call (sclab.genomes.detect_prefixes over the open dataset) */
 export const DETECT_PREFIXES = 'genomes.detect_prefixes';
@@ -23,15 +23,16 @@ export const EXTRA_FLAG_COL = 'gene_extra_flag';
 /** the prefix-free name column (SPLIT_OPTIONS.nameColumn) */
 export const GENE_NAME_COL = 'gene_name';
 
-/** The open questions (spec "Open questions for the user"; decision 8), each at the spec's current text. */
+/** The spec's questions as the user answered them (spec "User answers"; decision 8). */
 export const SPLIT_OPTIONS: {
-  /** also write a prefix-free name column (GENE_NAME_COL); off: names keep their prefix until gene info is attached */
+  /** also write a prefix-free name column (GENE_NAME_COL; sclab keeps a name column the dataset has); off: names keep
+   *  their prefix until gene info is attached */
   nameColumn: boolean;
-  /** pasted gene lists match on gene_id once it exists (gene set and scType steps need sclab); off: the dataset's IDs */
+  /** a pasted gene list matches on gene_id where sclab's steps do (gene_sets.match_key); off: the dataset's IDs */
   setsByGeneId: boolean;
   /** after a split, a gene its release lacks: 'unknown' in Gene IDs, or counted with the genes in no genome */
   lackingGene: 'unknown' | 'no_genome';
-} = { nameColumn: false, setsByGeneId: false, lackingGene: 'unknown' };
+} = { nameColumn: true, setsByGeneId: true, lackingGene: 'unknown' };
 
 export type PrefixHow = 'genome column' | 'id pattern' | 'common prefix' | 'none';
 
@@ -63,7 +64,7 @@ export interface SplitParams {
   registry?: unknown;
   /** gene_id or gene_genome exist */
   on_conflict?: 'replace';
-  /** SPLIT_OPTIONS.nameColumn: also write GENE_NAME_COL */
+  /** SPLIT_OPTIONS.nameColumn: also write GENE_NAME_COL (sclab's default) */
   name_column?: boolean;
 }
 
@@ -105,6 +106,10 @@ export const SPLIT_TEXT = {
   repeats: (k: number) => ` · ${n(k)} gene ${k === 1 ? 'ID repeats' : 'IDs repeat'}`,
   adds: (cols: readonly string[] = [GENE_ID_COL, GENOME_COL]) => `Adds ${cols.join(', ')} · the dataset's gene IDs stay as they are`,
   replaces: 'Replaces the earlier split',
+  // the tail of a gene list's match line, when it matched var gene_id
+  matchedOn: (key: string | null | undefined) => (key === GENE_ID_COL ? ` · matched on ${GENE_ID_COL}` : ''),
+  // History's line for the name column the split wrote (invented: the spec has none)
+  addsName: `Adds ${GENE_NAME_COL}`,
   replacesFileId: `Replaces the file's ${GENE_ID_COL} column`,
   infoAttached: 'Gene info is attached · rerun Attach gene info after this',
   busy: 'Unavailable while a step runs',
@@ -286,6 +291,8 @@ export interface SplitRecord {
   /** genes per gene_genome value (null: not recorded) */
   counts: Record<string, number> | null;
   nExtra: number | null;
+  /** the var columns the run wrote ([]: not recorded) */
+  added: string[];
 }
 
 export const isSplit = (step: string) => String(step).trim().toLowerCase().replace(/[\s-]+/g, '_') === SPLIT_STEP;
@@ -297,7 +304,7 @@ function targetOf(t: SplitTarget | undefined): { genome: string | null; id: stri
 
 /** A split's recorded params: `rows` [{prefix, target, n}], `counts` {code: genes}, `n_extra` and `duplicates` {n}, as
  *  the step records its run; without `rows` (params not run yet) `prefixes`, with no counts. Rows by gene count, "no
- *  prefix" last. */
+ *  prefix" last. `added`: the var columns written. */
 export function splitRecord(p: Record<string, unknown> | null | undefined): SplitRecord {
   const listed = Array.isArray(p?.rows)
     ? (p.rows as { prefix: string; target: SplitTarget; n?: number }[])
@@ -310,7 +317,8 @@ export function splitRecord(p: Record<string, unknown> | null | undefined): Spli
     if (shared) shared.repeats = repeats;
   }
   const counts = p?.counts && typeof p.counts === 'object' ? (p.counts as Record<string, number>) : null;
-  return { rows, counts, nExtra: typeof p?.n_extra === 'number' ? p.n_extra : null };
+  const added = Array.isArray(p?.added) ? p.added.map(String) : [];
+  return { rows, counts, nExtra: typeof p?.n_extra === 'number' ? p.n_extra : null, added };
 }
 
 const succeeded = (e: HistoryEntry) => (e.status ?? 'success') === 'success';
@@ -320,6 +328,11 @@ export function lastSplit(history: readonly HistoryEntry[] | null | undefined): 
   const h = history ?? [];
   for (let i = h.length - 1; i >= 0; i--) if (isSplit(h[i].step) && succeeded(h[i])) return { index: i, record: splitRecord(h[i].params) };
   return null;
+}
+
+/** A split wrote var gene_name (sclab keeps a name column the dataset already has, and writes none). */
+export function wroteNameColumn(history: readonly HistoryEntry[] | null | undefined): boolean {
+  return (history ?? []).some((e) => isSplit(e.step) && succeeded(e) && splitRecord(e.params).added.includes(GENE_NAME_COL));
 }
 
 /** A change with each split, though the columns stay the same ("Split again"): "<count>:<last index>". */
@@ -339,9 +352,9 @@ const targetLabel = (reg: Registry, r: SplitRecordRow) =>
   r.genome === EXTRA ? 'extra sequences' : splitGenomeLabel(reg, !resolveGenome(reg, r.genome) && resolveGenome(reg, r.id) ? r.id! : r.genome!);
 
 /** A History line per row (spec §4): the prefix, the genome as its short label, the genes; "Not a prefix" rows (not
- *  recorded) and "No prefix" without a genome left out. */
+ *  recorded) and "No prefix" without a genome left out. Then the name column, when the run wrote it (prefix ''). */
 export function historyLines(reg: Registry, record: SplitRecord): { prefix: string; text: string }[] {
-  return record.rows
+  const lines = record.rows
     .filter((r) => r.prefix !== '' || r.genome !== null)
     .map((r) => {
       const count = r.n === null ? '' : ` · ${genes(r.n)}`;
@@ -350,6 +363,7 @@ export function historyLines(reg: Registry, record: SplitRecord): { prefix: stri
       if (r.genome === null) return { prefix: head, text: `${count} · no genome${tail}` };
       return { prefix: head, text: ` → ${targetLabel(reg, r)}${count}${tail}` };
     });
+  return record.added.includes(GENE_NAME_COL) ? [...lines, { prefix: '', text: SPLIT_TEXT.addsName }] : lines;
 }
 
 /** The toast from the recorded counts. */

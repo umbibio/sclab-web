@@ -4,13 +4,15 @@
 //   - the rules: detection (prefixes; "MT-CO1" and whole IDs never one), the offer, proposals and evidence lines, the
 //     params, the History record, lines and toast;
 //   - hidden when not needed: symbols, ids, no prefixes, one row, a backend without the detection;
+//   - the name column (gene_name written, or the dataset's own kept), "Names from" preset to it, gene lists matched on
+//     gene_id and their "· matched on gene_id" tail;
 //   - the offer line; the table's states (suggested, genome column, unassigned, none set, two prefixes on one genome,
 //     repeats, Not a prefix, Add genome, a step running);
 //   - the run: var gene_id / gene_genome, the toast, the History line, the gene search's other ID;
 //   - blocks after a split: per genome of gene_genome, counts, match lines, extras only when there are extras, Match on
 //     gene_id, Aligned to; Attach gene info's run; Change, Split again and the stale line;
-//   - a sclab-reads file; the open questions' switches; replay;
-//   - sclab dev117's shapes (detection rows, the step's record, Attach gene info over an existing gene_genome), genome
+//   - a sclab-reads file; the switches; replay;
+//   - sclab dev117 / dev120's shapes (detection rows, the step's record, Attach gene info over an existing gene_genome), genome
 //     codes by their source, and where focus goes (which keys open a select, Add genome…, Change).
 //   The detection and record shapes are those sclab's source gives (detect_prefixes, split_genomes).
 //
@@ -56,7 +58,7 @@ globalThis.document = {
 };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, dsInfo, steps, openPending, toasts, genomeStore, genomeForm, datasetOrg, geneLabels, geneInfoUi, geneInfoPanel: gp, splitGenomes: sg, columns, enrichUi, SG, setGeneInfoUrl, setMockPrefixes, setMockGeneLayout, parseMockPrefixes, detectPrefixes, PRESETS, glossaryEntry, valueText, rowParams, rowParamSegments, GeneInfoFields, genomeCodes, genomeForCode, geneInfoRuns, latestByGenome } = U;
+const { render, runtime, dataset, dsInfo, steps, openPending, toasts, genomeStore, genomeForm, datasetOrg, geneLabels, geneInfoUi, geneInfoPanel: gp, splitGenomes: sg, columns, enrichUi, SG, setGeneInfoUrl, setMockPrefixes, setMockGeneLayout, parseMockPrefixes, detectPrefixes, nameColumn, splitRun, pickLabelCols, EnrichmentFields, geneSetHistoryParams, PRESETS, glossaryEntry, valueText, rowParams, rowParamSegments, GeneInfoFields, genomeCodes, genomeForCode, geneInfoRuns, latestByGenome } = U;
 const T = SG.SPLIT_TEXT;
 
 let n = 0;
@@ -196,7 +198,48 @@ const toastsSince = (id) => toasts.msgs.filter((m) => m.id > id);
   eq(latestByGenome([run('HsapiensGRCh38', {}), run('Homo_sapiens.GRCh38', {})]).map((r) => r.genome), ['Homo_sapiens.GRCh38'], 'one genome, the latest run');
   eq(parseMockPrefixes('?backend=mock&prefixes=two&split=1&attached=0'), { kind: 'two', split: true, attached: false }, 'mock URL');
   eq(parseMockPrefixes('?backend=mock&prefixes=no'), null, 'mock URL: an unknown layout');
-  eq(SG.SPLIT_OPTIONS, { nameColumn: false, setsByGeneId: false, lackingGene: 'unknown' }, "the open questions' switches at the spec's text");
+  eq(SG.SPLIT_OPTIONS, { nameColumn: true, setsByGeneId: true, lackingGene: 'unknown' }, "the switches as the user answered");
+
+  // the name column (sclab dev120): written without the mapped prefix, or the dataset's own kept
+  const text_ = (name, values) => ({ name, kind: 'text', dtype: 'object', values });
+  const names3 = ['GRCh38_AAA1', 'Pf_BBB1', 'YFP'];
+  const frame = (cols = []) => ({ index: [...names3], cols });
+  const prefixes3 = { GRCh38_: 'Homo_sapiens.GRCh38', Pf_: null, '': 'extra' };
+  const wrote = frame();
+  const splitRec = splitRun(wrote, { prefixes: prefixes3, name_column: true }, PRESETS);
+  eq([nameColumn(frame()), splitRec.added, wrote.cols.find((c) => c.name === 'gene_name').values], ['gene_name', ['gene_id', 'gene_genome', 'gene_name'], ['AAA1', 'Pf_BBB1', 'YFP']], 'gene_name: without a mapped prefix, else the name');
+  for (const col of ['symbol', 'gene_symbols', 'gene_name', 'Name', 'feature_name']) {
+    const kept = frame([text_(col, ['a', 'b', 'c'])]);
+    const r = splitRun(kept, { prefixes: prefixes3, name_column: true }, PRESETS);
+    eq([nameColumn(frame([text_(col, [])])), r.added, kept.cols.find((c) => c.name === col).values], [`kept existing ${col}`, ['gene_id', 'gene_genome'], ['a', 'b', 'c']], `a ${col} the dataset has is kept`);
+  }
+  eq([nameColumn(wrote, splitRec), splitRun(wrote, { prefixes: prefixes3, name_column: true, on_conflict: 'replace' }, PRESETS, splitRec).added], ['gene_name', ['gene_id', 'gene_genome', 'gene_name']], "an earlier split's gene_name is written again");
+  // an entry recorded before name_column (dev117 / dev118) writes none
+  eq(splitRun(frame(), { prefixes: prefixes3 }, PRESETS).added, ['gene_id', 'gene_genome'], 'no name_column: no gene_name');
+
+  // the History line and what wrote gene_name
+  const named_ = { step: 'Split Genomes', status: 'success', params: splitRec };
+  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).at(-1), { prefix: '', text: 'Adds gene_name' }, 'History names the column');
+  eq([SG.wroteNameColumn([named_]), SG.wroteNameColumn([{ ...named_, params: { added: ['gene_id', 'gene_genome'] } }]), SG.wroteNameColumn([])], [true, false, false], 'wroteNameColumn');
+
+  // "Names from": the split's column, also when the prefixed var_names read as symbols; a saved choice and the symbols
+  // Attach gene info wrote come first
+  const filled = (name) => ({ name, filled: 1, differs: 1 });
+  const stats = [filled('gene_id'), filled('gene_name')];
+  const picked = (kind, cols, saved, preset) => pickLabelCols(kind, cols, saved, true, preset).names;
+  eq(picked('symbol', stats, null, 'gene_name'), 'gene_name', 'preset, symbol var_names');
+  eq(picked('symbol', stats, null, null), null, 'no preset: as before');
+  eq(picked('id', stats, { names: null }, 'gene_name'), null, 'a saved None stays');
+  eq(picked('id', stats, { names: 'gene_id' }, 'gene_name'), 'gene_id', 'a saved column stays');
+  eq(picked('id', stats, { names: 'gone' }, 'gene_name'), 'gene_name', 'a saved column no longer there');
+  eq(picked('symbol', [...stats, filled('symbol')], null, 'gene_name'), 'symbol', 'attached symbols first');
+  eq(picked('symbol', [...stats, { name: 'symbol', filled: 0.2, differs: 0.2 }], null, 'gene_name'), 'gene_name', 'a mostly empty symbol: the preset');
+
+  // the match line's tail, only for gene_id; History leaves gene_key out
+  eq([SG.SPLIT_TEXT.matchedOn('gene_id'), SG.SPLIT_TEXT.matchedOn(null)], [' · matched on gene_id', ''], 'the tail');
+  for (const step of ['gene_set_scores', 'enrichment']) {
+    eq([geneSetHistoryParams(step, { alpha: 0.05, gene_key: null }), geneSetHistoryParams(step, { alpha: 0.05, gene_key: 'gene_id' })], [{ alpha: 0.05 }, { alpha: 0.05 }], `${step}: gene_key not shown`);
+  }
   eq(glossaryEntry('genome prefix').meaning, 'Text before each gene ID that names its genome · added when genomes share one reference', 'glossary: genome prefix');
   ok(glossaryEntry('extra sequences'), 'glossary: extra sequences');
   section('rules');
@@ -346,7 +389,11 @@ try {
     hasnt(t, 'Choose a genome<', 'no placeholder');
     has(row(t, 'GRCh38_'), `>${T.addGenome}</option>`, 'Add genome…');
     has(row(t, 'GRCh38_'), '<optgroup label="', "species' groups");
-    has(text(t), "Adds gene_id, gene_genome · the dataset's gene IDs stay as they are", 'what it adds');
+    has(text(t), "Adds gene_id, gene_genome, gene_name · the dataset's gene IDs stay as they are", 'what it adds');
+    // a name column the dataset has (sclab's answer): not listed
+    sg.nameColumn = 'kept existing symbol';
+    has(text(fields()), "Adds gene_id, gene_genome · the dataset's gene IDs stay as they are", 'kept: not listed');
+    sg.nameColumn = 'gene_name';
     has(t, `>${T.split}</button>`, 'Split genomes');
     has(t, `>${T.cancel}</button>`, 'Cancel');
     hasnt(t, 'data-sg="why"', 'on: no reason');
@@ -463,6 +510,7 @@ try {
     sg.set(rowOf(''), SG.AS_EXTRA);
     eq(sg.params().prefixes, { GRCh38_: 'Homo_sapiens.GRCh38', Pf_: 'Pfalciparum3D7', '': 'extra' }, "params: the codes of the genomes' hosted tables");
     ok(!('on_conflict' in sg.params()) && !('genome_column' in sg.params()), 'nothing to replace, no column');
+    eq(sg.params().name_column, true, 'name_column sent');
     const mark = toastMark();
     ok(await sg.run(), 'run');
     eq(toastsSince(mark).map((m) => m.text), [`Split genomes · ${fmt(host + tail)} genes in 2 genomes · 2 extra sequences`], 'the toast');
@@ -474,13 +522,14 @@ try {
     eq(entry.params.counts, { 'Homo_sapiens.GRCh38': host, Pfalciparum3D7: tail, extra: 2 }, 'counts');
     eq([entry.params.n_unmapped, entry.params.n_extra, entry.params.duplicates], [0, 2, { n: 0, examples: [] }], 'n_unmapped, n_extra, duplicates');
     eq(steps.historyLabel(entry.step), 'Split genomes', 'History step');
-    eq(rowParams(entry.step, entry.params), `GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes`, 'History params');
+    eq(rowParams(entry.step, entry.params), `GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes, Adds gene_name`, 'History params');
     const parts = rowParamSegments(entry.step, entry.params);
-    eq(parts.filter((p) => p.br).length, 2, 'a line per row');
+    eq(parts.filter((p) => p.br).length, 3, 'a line per row, then the name column');
     eq(parts.filter((p) => p.mono).map((p) => p.text), ['GRCh38_', 'Pf_', 'no prefix'], 'prefix monospace');
     await columns.ensure('var');
     const by = Object.fromEntries(columns.rows('var').map((r) => [r.name, r.by]));
-    eq([by.gene_id, by.gene_genome], ['Split genomes', 'Split genomes'], 'Columns panel: Written by Split genomes');
+    eq([by.gene_id, by.gene_genome, by.gene_name], ['Split genomes', 'Split genomes', 'Split genomes'], 'Columns panel: Written by Split genomes');
+    eq((await col('gene_name'))[0], 'ENSG90000000000', 'gene_name without the prefix');
     section('the run and History');
 
     await settle();
@@ -505,7 +554,9 @@ try {
     hasnt(h, 'data-gi="multi"', 'never the 2-genomes line');
     eq(gp.matchKey, 'gene_id', 'Match on preset to gene_id');
     await geneLabels.refresh();
-    eq(geneLabels.cols.alt, 'gene_id', "the gene search's other ID");
+    eq([geneLabels.cols.names, geneLabels.cols.alt], ['gene_name', 'gene_id'], '"Names from" preset to gene_name; the search\'s other ID');
+    const first = (await runtime.backend.call('var.table', { offset: 0, limit: 1, columns: ['gene_id'] })).rows[0][0];
+    eq(geneLabels.short(first), 'ENSG90000000000', 'genes show without the prefix');
     section('blocks after a split');
 
     // Attach gene info over the split
@@ -515,6 +566,9 @@ try {
     const runs = dataset.summary.history.filter((e) => /attach/i.test(e.step));
     eq(runs.map((e) => [e.params.genome, e.params.key]), [['Homo_sapiens.GRCh38', 'gene_id'], ['Pfalciparum3D7', 'gene_id']], 'a run per genome, on gene_id');
     eq(runs[1].params.matched, PF_N, 'matched on gene_id');
+    await geneLabels.refresh();
+    // the fixtures' symbols fill under half the genes (colCounts): the split's names stay
+    eq(geneLabels.cols.names, 'gene_name', 'after Attach gene info, sparse symbols: the preset stays');
     eq(runs[1].params.n_extra, 2, 'extras skipped');
     const prov = runs[1].params.provenance;
     eq([prov.n_selected, prov.selected_by, prov.n_extra, 'n_tagged' in prov], [tail, 'tag', 2, false], 'over the split: the genes so tagged, nothing tagged anew');
@@ -675,35 +729,58 @@ try {
     section('all extra sequences');
   }
 
-  // ================================================================ the open questions' switches, each turned on
+  // ================================================================ gene lists matched on gene_id, and the switches off
   {
-    const ids = () => ['ENSG90000000000', 'PF3D7_0100000'];
-    const matchPaste = async () => {
-      enrichUi.setPaste('t', ids().join('\n'));
-      await until(() => enrichUi.of('t').found, 'matched');
-      const found = enrichUi.of('t').found;
-      enrichUi.setPaste('t', '');
-      await until(() => !enrichUi.of('t').found, 'cleared');
-      return found;
+    const EN = 'enrichment';
+    const ids = () => ['ENSG90000000000', 'PF3D7_0100000', 'NOPE1'];
+    const paste = async (genes = ids()) => {
+      enrichUi.setPaste(EN, genes.join('\n'));
+      await until(() => enrichUi.of(EN).found, 'matched');
+      return enrichUi.of(EN).found;
     };
+    const clear = async () => {
+      enrichUi.setPaste(EN, '');
+      await until(() => !enrichUi.of(EN).found, 'cleared');
+    };
+    const panel = () => text(clean(render(EnrichmentFields, { props: { key: EN, panel: steps.panels[EN], values: steps.values[EN] ?? {}, locked: false } }).body));
 
     await open('two');
+    steps.pick(EN);
+    await until(() => steps.panels[EN], 'enrichment panel');
+    enrichUi.reset();
+    eq(await paste(), { found: 0, n: 3, key: null }, "not split: the dataset's IDs");
+    enrichUi.setFrom(EN, 'lists');
+    has(panel(), '0 of 3 genes found', 'found line');
+    hasnt(panel(), 'matched on', 'no tail');
     sg.toggle();
-    await sg.run();
-    eq(await matchPaste(), { found: 0, n: 2 }, "off: a pasted list matches the dataset's IDs");
-    eq(await sg.setNames(), null, 'off');
-    SG.SPLIT_OPTIONS.setsByGeneId = true;
-    eq(await matchPaste(), { found: 2, n: 2 }, 'on: it matches gene_id');
+    ok(await sg.run(), 'split');
+    // the panel's effect (SSR has none): counted again after the split
+    await enrichUi.rematch(EN);
+    eq(enrichUi.of(EN).found, { found: 2, n: 3, key: 'gene_id' }, 'split: matched on gene_id, counted again');
+    has(panel(), '2 of 3 genes found · matched on gene_id', 'the tail');
+    const match = await runtime.backend.call('gene_sets.match', { genes: ids() });
+    eq(match.matched.map((x) => x.split('_')[0]), ['GRCh38', 'Pf'], 'the names matched are still the var_names');
+    ok(!('key' in (await runtime.backend.call('gene_sets.match', { genes: ['AAA1'], var_names: ['AAA1'] }))), "a gene table's names: no key");
+
+    // the steps record the column they matched on
+    const sum = await runtime.backend.call('step.run', { step: 'gene_set_scores', params: { sets: [{ id: 'gene_set:Syn', name: 'Syn', kind: 'qc', component: null, genes: ids(), source: { kind: 'custom' } }] } });
+    eq(sum.entry.params.gene_key, 'gene_id', 'gene_key recorded');
+    hasnt(rowParams(sum.entry.step, sum.entry.params), 'gene_key', 'History: not shown');
+    await clear();
+
     SG.SPLIT_OPTIONS.setsByGeneId = false;
+    eq(await paste(), { found: 0, n: 3, key: null }, "off: the dataset's IDs");
+    SG.SPLIT_OPTIONS.setsByGeneId = true;
+    await clear();
 
-    SG.SPLIT_OPTIONS.nameColumn = true;
+    SG.SPLIT_OPTIONS.nameColumn = false;
     await open('two');
     sg.toggle();
-    has(text(fields()), 'Adds gene_id, gene_genome, gene_name ·', 'name column: listed');
+    has(text(fields()), 'Adds gene_id, gene_genome ·', 'name column off: not listed');
+    ok(!('name_column' in sg.params()), 'not sent');
     await sg.run();
-    ok(dataset.summary.var_columns.includes('gene_name'), 'name column: written');
-    eq((await col('gene_name'))[0], 'ENSG90000000000', 'without the prefix');
-    SG.SPLIT_OPTIONS.nameColumn = false;
+    ok(!dataset.summary.var_columns.includes('gene_name'), 'not written');
+    SG.SPLIT_OPTIONS.nameColumn = true;
 
     SG.SPLIT_OPTIONS.lackingGene = 'no_genome';
     await open('two', { split: true });
@@ -716,7 +793,7 @@ try {
     SG.SPLIT_OPTIONS.lackingGene = 'unknown';
     await settle();
     hasnt(fields(), 'data-gi="no-genome"', 'unknown: not');
-    section('switches');
+    section('gene lists on gene_id, switches');
   }
 
   // ================================================================ replay

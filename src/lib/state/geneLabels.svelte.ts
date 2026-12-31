@@ -6,7 +6,7 @@ import { untrack } from 'svelte';
 import { runtime } from './runtime.svelte';
 import { dataset } from './dataset.svelte';
 import { geneInfoMark } from './geneInfoStep';
-import { splitKind, splitMark } from '../splitGenomes';
+import { GENE_NAME_COL, splitKind, splitMark, wroteNameColumn } from '../splitGenomes';
 import {
   LabelIndex,
   geneHistory,
@@ -138,7 +138,8 @@ class GeneLabels {
       if (n !== this.seq) return;
       const kind = info.id_kind?.kind ?? geneIdKind(info.sample).kind; // sclab's decision; ours only without it (mock, older sclab)
       const saved = info.saved ?? null;
-      const cols = pickLabelCols(kind, info.columns, saved, splitKind(s) === 'split');
+      const split = splitKind(s) === 'split';
+      const cols = pickLabelCols(kind, info.columns, saved, split, split && wroteNameColumn(s.history) ? GENE_NAME_COL : null);
       let index: LabelIndex | null = null;
       // gene id statuses (specs gene-aliases.md §4): read even when no label column is in use
       const status = info.columns.some((c) => c.name === STATUS_COL);

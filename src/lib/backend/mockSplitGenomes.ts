@@ -1,4 +1,4 @@
-// The mock's Split genomes (docs/contracts/split-genomes.md): sclab dev117's detect_prefixes and its step split_genomes
+// The mock's Split genomes (docs/contracts/split-genomes.md): sclab dev120's detect_prefixes and its step split_genomes
 // in their shapes (the detection's rules are simpler), and the URL's synthetic gene IDs with prefixes. Pure: the mock
 // passes its var frame and the registry.
 import { compilePattern, findGenome, type Registry, type ResolvedGenome } from '../genomes';
@@ -11,7 +11,8 @@ const STEMS = /^(MT|RPS|RPL|HLA|mt|MRPS|MRPL|TRAV|TRBV|IGHV|IGKV|IGLV)[-_]$/;
 /** a common prefix no genome explains: at least this many genes and this share */
 const COMMON_MIN = 20;
 const COMMON_SHARE = 0.05;
-const SYMBOL_COLS = ['gene_symbols', 'symbol', 'feature_name'];
+/** sclab's NAME_COLUMNS: split_genomes writes no gene_name over one */
+const NAME_COLUMNS = [GENE_NAME_COL, 'symbol', 'gene_symbols', 'Name', 'feature_name'];
 
 interface Pattern {
   re: RegExp;
@@ -100,6 +101,14 @@ function splitExtras(v: VarFrame, before: Record<string, unknown> | null): boole
   });
 }
 
+/** What the split does about a name column (sclab's summary `name_column`): "gene_name", it writes it; "kept existing
+ *  <column>". A gene_name an earlier split wrote (`before`: its recorded params) is its own, not the file's. */
+export function nameColumn(v: VarFrame, before: Record<string, unknown> | null = null): string {
+  const mine = Array.isArray(before?.added) && before.added.includes(GENE_NAME_COL);
+  const kept = NAME_COLUMNS.find((c) => !(mine && c === GENE_NAME_COL) && colOf(v, c));
+  return kept ? `kept existing ${kept}` : GENE_NAME_COL;
+}
+
 /** The step (sclab split_genomes): var gene_id (the ID without its prefix, for a gene given a genome or "extra"; whole
  *  otherwise) and the categorical gene_genome. A file's extra gene keeps its tag and ID; one the earlier split
  *  (`before`) made follows the new mapping. The recorded params with what the run records: prefixes as {genome, code},
@@ -135,9 +144,14 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
   const times = new Map<string, number>();
   for (const id of ids) times.set(id, (times.get(id) ?? 0) + 1);
   const repeated = ids.filter((id) => times.get(id)! > 1);
-  // the prefix-free name column (off): the file's symbols without the prefix, else the ID without it
-  const symbols = SYMBOL_COLS.map((name) => colOf(v, name)).find((c) => !!c)?.values as (string | null)[] | undefined;
-  const names = p.name_column ? ids.map((id, i) => (symbols?.[i] ? stripPrefix(symbols[i]!, order.find((x) => v.index[i].startsWith(x)) ?? '') : id)) : null;
+  // the prefix-free name column: each name without its mapped prefix (an extra too), not over a name column
+  const names =
+    p.name_column && nameColumn(v, before) === GENE_NAME_COL
+      ? v.index.map((id, i) => {
+          const key = prefixOf(id, i, targets, column);
+          return key !== null && targets[key] ? stripPrefix(id, key) : id;
+        })
+      : null;
   v.cols = v.cols.filter((c) => c.name !== GENE_ID_COL && c.name !== GENOME_COL && !(names && c.name === GENE_NAME_COL));
   v.cols.push({ name: GENE_ID_COL, kind: 'text', dtype: 'object', values: ids });
   v.cols.push({ name: GENOME_COL, kind: 'categorical', dtype: 'category', values: tags });
@@ -152,7 +166,7 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
     n_unmapped: tags.filter((t) => t === null).length,
     n_extra: tags.filter((t) => t === EXTRA).length,
     duplicates: { n: repeated.length, examples: [...new Set(repeated)].slice(0, 5) },
-    added: [GENE_ID_COL, GENOME_COL],
+    added: [GENE_ID_COL, GENOME_COL, ...(names ? [GENE_NAME_COL] : [])],
   };
 }
 

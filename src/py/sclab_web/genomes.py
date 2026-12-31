@@ -39,6 +39,7 @@ import os
 import re
 import shutil
 import tempfile
+import warnings
 from typing import Any, Callable
 
 SIDECAR = ".sclab/genomes.json"
@@ -186,6 +187,22 @@ def detect_prefixes(doc: Any, adata=None, reference: str | None = None) -> list:
         if reference is None:
             raise
         return fn(adata.var_names, reg, var=adata.var)
+
+
+def split_name_column(adata) -> str | None:
+    """What Split genomes would do about a name column on this dataset, as sclab says (dev120's ``split_genomes``, run
+    with no prefix and nothing written): ``"gene_name"`` (it writes it), ``"kept existing <column>"``; None without a
+    dataset, or with an older sclab."""
+    if adata is None:
+        return None
+    try:
+        from sclab.tools.annotate import split_genomes
+
+        with warnings.catch_warnings():  # repeated ids: the real run's to say
+            warnings.simplefilter("ignore")
+            return split_genomes(adata, {}, inplace=False, on_conflict="replace").get("name_column")
+    except (ImportError, ValueError, KeyError):
+        return None
 
 
 def registry(doc: Any):
@@ -370,10 +387,26 @@ def parse_list(text: str) -> list[str]:
     return list(_gs().parse_gene_list(str(text or "")))
 
 
-def match_list(genes: list, var_names: list) -> dict:
-    """Which ``var_names`` a gene list names, versions stripped both ways (``match``): ``{"matched", "unmatched"}``."""
-    r = _gs().match([str(g) for g in genes or []], [str(n) for n in var_names or []])
+def match_list(genes: list, var_names: list, ids: list | None = None) -> dict:
+    """Which ``var_names`` a gene list names, versions stripped both ways (``match``): ``{"matched", "unmatched"}``.
+    ``ids``: one per var_name, to match on instead (:func:`match_ids`)."""
+    kw = {} if ids is None else {"ids": ids}
+    r = _gs().match([str(g) for g in genes or []], [str(n) for n in var_names or []], **kw)
     return {"matched": list(r["matched"]), "unmatched": list(r["unmatched"])}
+
+
+def match_key(adata) -> str | None:
+    """sclab's ``gene_sets.match_key`` (dev120): the ``var`` column the steps match gene lists on, ``"gene_id"`` with
+    sclab-reads' or Split genomes' columns; None (the var_names) without them, a dataset or an sclab with it."""
+    fn = getattr(_gs(), "match_key", None)
+    return fn(adata) if fn is not None and adata is not None else None
+
+
+def match_ids(adata, key: str) -> list[str]:
+    """One value of ``var[key]`` per gene, its var_name where there is none (as sclab matches with ``key=``)."""
+    import pandas as pd
+
+    return [str(v if pd.notna(v) else n) for v, n in zip(adata.var[key].astype(object), adata.var_names)]
 
 
 class _Counted(io.FileIO):
