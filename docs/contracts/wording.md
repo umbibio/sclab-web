@@ -403,10 +403,33 @@ texts are `LOAD_KERNEL_TEXT` in `src/lib/state/datasets.svelte.ts`; `no stored c
 | a folder from this computer (toast; the start page's row too) | `Can't load <name> · folders from this computer don't open on a kernel` with `Use Python in this browser` |
 | a Datasets row with a local folder and no data here | `Use Python in this browser` (its click says the line above, then switches) |
 | a Datasets row with a picked file this page no longer has | `Locate file…` (the file chosen is uploaded) |
-| the Open page's tab | `This computer`: `Drop a file here` · `Files: .h5ad, 10x .h5` · `Uploaded to the kernel · size check first, against kernel memory`; a folder: `Folders from this computer don't open on a kernel · use Server files` |
+| the Open page's tab | `Single dataset`: `Drop a file here` · `Files: .h5ad, 10x .h5` · `Uploaded to the kernel · size check first, against kernel memory`; a folder: `Folders from this computer don't open on a kernel · use Server files` |
+| the Open page's `This computer` (folders added here) | a file's `Open` uploads it (`Uploaded to the kernel · size check first, against kernel memory`); Zarr and 10x mtx rows listed, off, tooltip `Folders from this computer don't open on a kernel · use Server files`; empty state `Add a folder to browse its datasets · files upload to the kernel on Open` |
+| a Datasets row with a file from an added folder, its folder readable | `Open source again` (read from the folder, uploaded; no dialog) |
 
 A page the Jupyter server serves has no Python in the browser: no `Use Python in this browser` (the folder's toast has no
 action, its row keeps `Open…`).
+
+## Open page: This computer
+
+Mockups spec `open-folders.md` (2026-12-30), verbatim; `FOLDERS_TEXT` in `src/lib/state/localFolders.svelte.ts`
+(docs/contracts/open-folders.md). Reused strings (`PLACE_TEXT`, ServerSource's table, LocalSource's notices) are
+unchanged.
+
+| Where | Text |
+| --- | --- |
+| tabs | browser `This computer` · `Single dataset` · `URL` · `S3`; kernel `Server files` · `This computer` · `Single dataset` · `URL` · `S3` |
+| off tab (Firefox, Safari, phones): tooltip (never the tab in view, no panel) | `Browsing folders needs Chrome or Edge on a computer` |
+| list | `Folders` · `Add folder…` · × `Remove from list` (accessible name `Remove <folder> from list`) |
+| toasts | `Removed <folder> from the list` + `Undo` · `<folder> is already in the list` · `<folder> is the storage folder · its datasets are on the Datasets page` |
+| empty state | `No folders yet` · `Add a folder to browse its datasets · not uploaded` (kernel: `… · files upload to the kernel on Open`) |
+| crumb bar | `Files on this computer` · `Datasets only` · filter `Filter this folder` (accessible name) |
+| table | `Folder listing` (accessible name) · `10x mtx · 3 sets` · `Storage folder` (tooltip `Stored datasets are on the Datasets page`) · `.h5ad.gz` tooltip `Gzip files not supported` |
+| listing | `Listing… 12,000 items` · `Reading sizes · 2,400 of 10,000` · `First 50,000 items shown · this folder holds more` · `No matches in this folder` · `No files in this folder` |
+| errors | `<path> isn't found · showing <parent>` · `Can't read <folder>` + `Retry` · `Can't open · <name> isn't found · moved or deleted` |
+| opening a Zarr | `Reading folder · 12,000 files` |
+| Datasets, Sessions | `Can't load <name> · <folder> isn't allowed` + `Allow access` · `Can't load <name> · <folder> isn't found · moved or deleted` + `Locate file…` / `Open…` |
+| local-only tag | `This computer only` (tooltip `Works on this computer only`) |
 
 ## Workflow not installed here
 

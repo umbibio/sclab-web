@@ -1,4 +1,5 @@
-<!-- Open data (Picker.dc.html). Sources: Local file, URL and S3 (public buckets). Above them, the Backend card (Python in
+<!-- Open data (Picker.dc.html). Sources: This computer (folders added here, FoldersSource), Single dataset (one file or
+     folder by dialog or drop), URL and S3; on a kernel Server files first (spec open-folders.md §1). Above them, the Backend card (Python in
      this browser or a Jupyter kernel: KernelConnect, the memory limit line and
      "Packages…", which opens the Packages list in a dialog) and the Browser runtime strip (Python boots meanwhile);
      beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel S3 works the same
@@ -13,7 +14,9 @@
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
-  import { picker, type SourceTab } from '../../state/picker.svelte';
+  import { browserTab, picker, type SourceTab } from '../../state/picker.svelte';
+  import { FOLDERS_TEXT, localFolders } from '../../state/localFolders.svelte';
+  import FoldersSource from './FoldersSource.svelte';
   import { kernelUi } from '../../state/kernel.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import { limitLine } from '../../memory';
@@ -43,30 +46,31 @@
   glossaryScope(() => picker.tab);
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
-  /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
-   *  Jupyter kernel, Server files comes first (Picker.dc.html), then This computer: a file from here is uploaded to the
-   *  kernel (as the backend switch moves a dataset). */
+  /** The source tabs, in order. `off`: listed but not usable here (the panel gives the reason). With a Jupyter kernel,
+   *  Server files comes first (Picker.dc.html). This computer browses folders added here (off without a folder picker:
+   *  Firefox, Safari, phones); Single dataset is one file or folder (on a kernel one file, uploaded). */
   const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
-    ...(kernel
-      ? [
-          { id: 'server' as const, label: 'Server files', off: '' },
-          { id: 'local' as const, label: 'This computer', off: '' },
-        ]
-      : [{ id: 'local' as const, label: 'Local file', off: '' }]),
+    ...(kernel ? [{ id: 'server' as const, label: 'Server files', off: '' }] : []),
+    { id: 'folders', label: FOLDERS_TEXT.tab, off: localFolders.supported ? '' : FOLDERS_TEXT.unsupported },
+    { id: 'local', label: FOLDERS_TEXT.single, off: '' },
     { id: 'url', label: 'URL', off: '' },
     { id: 's3', label: 'S3', off: '' },
   ]);
-  // a kernel connected: Server files first; back in the browser, Local file
+  // a kernel connected: Server files; back in the browser, the browser's last tab
   let wasKernel: boolean | null = null;
   $effect(() => {
-    if (kernel && wasKernel !== true && picker.tab === 'local') picker.tab = 'server';
-    else if (!kernel && picker.tab === 'server') picker.tab = 'local';
+    if (kernel && wasKernel !== true && (picker.tab === 'local' || picker.tab === 'folders')) picker.tab = 'server';
+    else if (!kernel && picker.tab === 'server') picker.tab = browserTab();
     wasKernel = kernel;
+  });
+  // This computer off (no folder picker): never the tab in view (its tooltip says why; Selected data stays)
+  $effect(() => {
+    if (picker.tab === 'folders' && !localFolders.supported) picker.tab = 'local';
   });
   /** the tab in view can't be used: its reason and what to do instead */
   const tabNa = $derived.by(() => {
     const t = tabs.find((x) => x.id === picker.tab);
-    return t?.off ? { title: t.off, sub: t.id === 's3' ? 'Public objects open from the URL tab' : '' } : null;
+    return t?.off && t.id !== 'folders' ? { title: t.off, sub: t.id === 's3' ? 'Public objects open from the URL tab' : '' } : null;
   });
 
   /** Backend card: the segment shown (a kernel in use, else the choice), its facts */
@@ -153,7 +157,7 @@
                 aria-controls="panel-source"
                 class:on={picker.tab === t.id}
                 class:off={!!t.off}
-                onclick={() => (picker.tab = t.id)}
+                onclick={() => picker.useTab(t.id)}
               >
                 {t.label}
               </button>
@@ -174,6 +178,8 @@
               <UrlSource />
             {:else if picker.tab === 'server'}
               <ServerSource />
+            {:else if picker.tab === 'folders'}
+              <FoldersSource />
             {:else}
               <LocalSource />
             {/if}

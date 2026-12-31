@@ -102,6 +102,7 @@
     "test:plugins": "node scripts/test-plugins.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "test:storage-folder": "node scripts/test-storage-folder.mjs",
+    "test:open-folders": "node scripts/test-open-folders.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "build:demo": "node scripts/build-demo.mjs",
     "test:deploy-pages": "node scripts/test-deploy-pages.mjs",

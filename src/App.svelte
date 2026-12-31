@@ -35,6 +35,7 @@
   import { troubleshoot } from './lib/state/troubleshoot.svelte';
   import TroubleshootDialog from './lib/ui/settings/TroubleshootDialog.svelte';
   import { datasets } from './lib/state/datasets.svelte';
+  import { localFolders } from './lib/state/localFolders.svelte';
   import { storagePlace } from './lib/state/storagePlace.svelte';
   import PlaceDialogs from './lib/ui/datasets/PlaceDialogs.svelte';
   import { sessions } from './lib/state/sessions.svelte';
@@ -75,6 +76,8 @@
     viewLinks.start();
     // the folder kept from the last visit (storage/place.ts): its access read without a prompt, given to the worker
     void storagePlace.init();
+    // the folders added on the Open page's This computer tab: their access read without a prompt
+    void localFolders.init();
     // sessions: the list, and `?session=<id>` resumed on the boot screen once Python is ready
     void sessions.start();
     // mock switches for the Genomes genes view (?backend=mock&genes=set|rule|term|component; shots)

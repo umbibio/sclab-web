@@ -12,6 +12,7 @@ import { fmtInt } from './state/clock.svelte';
 import { fmtAgo, fmtCount, fmtSize, sizePair } from './nb';
 import { DS_TEXT } from './pages';
 import { dayText, scrub } from './storage/records';
+import { checkRef, type LocalRef } from './storage/localFolders';
 import { genesIn, plotIn, type LinkGenes } from './state/viewLink';
 import type { PlotControls } from './state/plots.svelte';
 import { STARTED_OVER } from './state/startOver';
@@ -179,7 +180,7 @@ export const SESSION_TEXT = {
   selectAll: 'Select all',
   selectName: (name: string) => `Select ${name}`,
   // local-only items
-  thisComputer: 'This computer',
+  thisComputer: 'This computer only',
   thisComputerTip: 'Works on this computer only',
   nameEmpty: "Name can't be empty",
   // the browser tab's title
@@ -278,8 +279,9 @@ export interface SessionRecord {
   ui: Record<string, SessionUi>;
   /** reserved for sync: null in phase 1 */
   sync: null;
-  /** what works on this computer only: each copy's place, the folder's marker (its `created`); never synced */
-  local: { places: Record<string, 'browser' | 'folder'>; folder: string | null };
+  /** what works on this computer only: each copy's place, the folder's marker (its `created`), the local reference of
+   *  a dataset opened from a folder added on This computer (its folder's id and path); never synced */
+  local: { places: Record<string, 'browser' | 'folder'>; folder: string | null; sources?: Record<string, LocalRef> };
 }
 
 export type ReadResult = { ok: true; record: SessionRecord } | { ok: false; why: 'newer' | 'unreadable' };
@@ -367,6 +369,12 @@ export function readSession(raw: unknown): ReadResult {
   const local = isObj(x.local) ? x.local : {};
   const places: Record<string, 'browser' | 'folder'> = {};
   if (isObj(local.places)) for (const [k, p] of Object.entries(local.places)) if (p === 'browser' || p === 'folder') places[k] = p;
+  const sources: Record<string, LocalRef> = {};
+  if (isObj(local.sources))
+    for (const [k, r] of Object.entries(local.sources)) {
+      const ref = checkRef(r);
+      if (ref && datasets.includes(k)) sources[k] = ref;
+    }
   return {
     ok: true,
     record: {
@@ -386,7 +394,7 @@ export function readSession(raw: unknown): ReadResult {
       last_step: isObj(ls) && isStr(ls.label) && isStr(ls.dataset) && isIso(ls.at) ? { label: ls.label, dataset: ls.dataset, at: ls.at } : null,
       ui,
       sync: null,
-      local: { places, folder: isStr(local.folder) ? local.folder : null },
+      local: { places, folder: isStr(local.folder) ? local.folder : null, ...(Object.keys(sources).length ? { sources } : {}) },
     },
   };
 }
@@ -410,7 +418,7 @@ export function writeSession(r: SessionRecord): string {
     last_step: r.last_step,
     ui: scrub(r.ui),
     sync: null,
-    local: { places: r.local.places, folder: r.local.folder },
+    local: { places: r.local.places, folder: r.local.folder, ...(r.local.sources && Object.keys(r.local.sources).length ? { sources: r.local.sources } : {}) },
   };
   return JSON.stringify(out);
 }

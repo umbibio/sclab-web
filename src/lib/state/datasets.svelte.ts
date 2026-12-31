@@ -41,7 +41,8 @@ import { plots, withScales, type PlotControls } from './plots.svelte';
 import { storagePersist } from './storagePersist.svelte';
 import { placeSize, PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { records } from './records.svelte';
-import { restageSource, type SourceRead } from '../storage/records';
+import { restageLocal, restageSource, type SourceRead } from '../storage/records';
+import { localFolders } from './localFolders.svelte';
 import { s3conn } from './s3conn.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -1171,7 +1172,19 @@ class Datasets {
   /** Its source can be read: a local file (or a folder's first file) still there; a URL or a server file is tried by the
    *  load itself (a failure to find it asks as here). */
   async sourceThere(r: DsRecord): Promise<boolean> {
-    return !!r.source && sourceReadable(r.source);
+    if (!r.source) return false;
+    if (await sourceReadable(r.source)) return true;
+    // from a folder added on This computer: the file read again at its path (changed since: a new File), no prompt
+    const s = r.source;
+    if ((s.kind === 'file' || s.kind === 'dir' || s.kind === 'mtx') && s.local) {
+      const name = s.kind === 'file' ? s.file.name : s.name;
+      const got = await localFolders.reopen(s.local, s.kind, name, false).catch(() => null);
+      if (got && 'source' in got && r.source === s) {
+        r.source = got.source;
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1437,12 +1450,20 @@ class Datasets {
    *  a plain URL, an S3 object in a bucket connected here), with how a read of it went. A dataset loaded from its stored
    *  copy or adopted from a kernel takes it back (Start over, Stop's and Restore's reopen). null: none, or an entry from
    *  before that read was noted. */
-  private sourceBack(r: DsRecord): { source: DatasetSource; read: SourceRead } | null {
+  private async sourceBack(r: DsRecord): Promise<{ source: DatasetSource; read: SourceRead } | null> {
     const e = records.of(r);
     if (!e?.sourceRead) return null;
     const b = runtime.backend as { kind: string; host?: string };
+    const kernelHost = b.kind === 'kernel' ? (b.host ?? null) : null;
+    // a file, Zarr store or 10x mtx set of a folder added on This computer: read again from there while it is readable
+    // (never a prompt here: the folder not allowed now, no source)
+    const ref = restageLocal(e.source, { kernelHost });
+    if (ref && e.source) {
+      const got = await localFolders.reopen(ref, e.source.kind as 'file' | 'dir' | 'mtx', e.source.label, false).catch(() => null);
+      return got && 'source' in got ? { source: got.source, read: e.sourceRead } : null;
+    }
     const source = restageSource(e.source, {
-      kernelHost: b.kind === 'kernel' ? (b.host ?? null) : null,
+      kernelHost,
       s3: (bucket) => {
         // one connection of that name (another endpoint's bucket of the same name: not known which), its key here
         const cs = s3conn.list.filter((c) => c.bucket === bucket);
@@ -1500,7 +1521,7 @@ class Datasets {
     let summary: DatasetSummary;
     // a stored copy read the first time (after a reload): its entry's source, when this backend can read it again; the
     // backend reads the copy with it (what the generated code reads, the cap)
-    const back = from === 'copy' && r.adopting && !r.source ? this.sourceBack(r) : null;
+    const back = from === 'copy' && r.adopting && !r.source ? await this.sourceBack(r) : null;
     if (from === 'live') {
       summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: await workflows.refFor() });
     } else if (from === 'copy') {
@@ -1549,7 +1570,7 @@ class Datasets {
     // adopted from a kernel (after a reload or a reattach): its entry (the record the data carries), and its source back
     if (from === 'live' && !r.entry && !r.source) {
       const e = await records.claim(r);
-      const got = e ? this.sourceBack(r) : null;
+      const got = e ? await this.sourceBack(r) : null;
       if (got) this.takeSource(r, got, summary);
     }
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });

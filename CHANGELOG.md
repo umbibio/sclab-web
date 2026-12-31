@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Open page: This computer browses folders you add (Chrome and Edge on a computer; read only, never uploaded): breadcrumbs, Datasets only, sorting, Open on each row. A dataset opened from there opens again from its folder (Open source again, Start over, Resume), also after a reload; on a Jupyter kernel its files upload on Open.
 - Attach gene info: one block per genome of the dataset's reference (else the genome guessed from gene IDs, else All genes), each with its Gene info: a hosted release (the latest preselected), a table in Files, a file dropped in (a GFF, a gene table, VEuPathDB's _GeneAliases.txt) or None. A hosted release's tables are fetched when chosen, to count its genes, and saved to Files when you Run.
 - Attach gene info tells each genome's genes by its tables: a gene belongs to a genome when its ID is in that genome's gene table or alias table. Each block shows its genes ("5,720 genes · by gene table"); genes in no table are skipped and counted, genes in two genomes' tables are counted (the first genome keeps them), both with their IDs in a tooltip; a genome with no genes blocks Run. Each run tags its genome's genes in a gene_genome column; a gene another genome already has is skipped as a conflict.
 - Attach gene info with an alias table: gene IDs of an older release are resolved first; gene_id_current, gene_id_status and gene_id_targets are added, the toast counts renamed and ambiguous IDs (Show genes), and a Gene IDs block sums up the last run per genome.
@@ -35,6 +36,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Citations list each hosted gene info release a run read, its alias table's too, once per release.
 - A replay refused because a recorded gene alias table can't be read or has changed reads "Replay stopped at Attach gene info · <file> missing" (or "changed").
 - Datasets › Info › Species in sample: each species is a search of your Genomes library (5 matches, the common name muted) with "Use '…' as a new species" and an explicit "Look up '…' in NCBI Taxonomy" row (sends only the typed name, only when you choose it). Picked species are added to your library as Mine; the taxon ID shows as an NCBITaxon tag and is saved with the species.
+- Open page tabs: This computer · Single dataset · URL · S3 (on a Jupyter kernel: Server files first). Single dataset is the former Local file tab (on a kernel, the former This computer tab); a row's Open on Server files and S3 now opens at once.
 
 ### Fixed
 - Datasets: Start over… is back in the dataset's ⋯ menu

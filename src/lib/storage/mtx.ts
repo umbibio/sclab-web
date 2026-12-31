@@ -33,6 +33,8 @@ const MATRIX_RE = /\.mtx(\.gz)?$/i;
 const MATRIX_NAMED_RE = /^(.*?)matrix\.mtx(\.gz)?$/i;
 const FEATURES_RE = /^(.*?)(features|genes)\.tsv(\.gz)?$/i;
 const BARCODES_RE = /^(.*?)barcodes\.tsv(\.gz)?$/i;
+/** The role patterns by file name (a role file's prefix is group 1). */
+export const MTX_NAME_RE = { matrix: MATRIX_RE, features: FEATURES_RE, barcodes: BARCODES_RE } as const;
 
 const isGz = (name: string) => /\.gz$/i.test(name);
 const lower = (s: string) => s.toLowerCase();
@@ -43,7 +45,8 @@ function commonLen(a: string, b: string): number {
   return i;
 }
 
-function matrixPrefix(name: string): string {
+/** A matrix file's prefix ("GSM1_" of "GSM1_matrix.mtx.gz"). */
+export function matrixPrefix(name: string): string {
   const m = MATRIX_NAMED_RE.exec(name);
   return m ? m[1] : name.replace(MATRIX_RE, '');
 }

@@ -62,6 +62,14 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   sent); the entry drops them when the step succeeded.
 - **Source file not found**: a source that can't be read again (Load / Open source again fail, a local file gone) is
   kept in the entry (`sourceMissing`) past the session.
+- **From a folder added on This computer** (docs/contracts/open-folders.md): the entry keeps a local reference (the
+  folder's id and the path inside it; never exported, never synced). With nothing of it here the row is "Not stored ·
+  source available" with `Open source again`: read from that folder, no dialog (a kernel: a file, uploaded; a Zarr or
+  10x mtx keeps `Use Python in this browser`). Not connected: asked in that click; declined `Can't load <name> ·
+  <folder> isn't allowed` + `Allow access`; the folder gone `Can't load <name> · <folder> isn't found · moved or
+  deleted` + `Locate file…` / `Open…`; the file not at its path: `Source file not found` (a storage read probes these
+  while their folder is readable, never prompting). A removed folder: as a picked file (`Locate file…` / `Open…`). Load
+  of its stored copy takes the source back for Start over (records.ts `restageLocal`).
 - **S3 sources**: "Not stored · source in S3" (cell: "Source in S3"); Open source again opens the S3 access dialog
   on the bucket and folder (the key ID of a known connection); the picker then lists that folder. No secret is kept.
 - **Info › Species in sample** (Mockups layouts/specs/organism-lookup.md; `state/speciesField.svelte.ts`, strings

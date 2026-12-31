@@ -1,12 +1,16 @@
 <!-- Server files tab (Picker.dc.html, Jupyter kernel): the S3 listing's layout for one folder of the Jupyter server
      (state/serverFiles.svelte.ts): breadcrumb from the server ("localhost:8888"), "Files on the Jupyter server", the
      filter, the table (folders, format badges, sizes, dates; Open, and Browse for a .zarr). Before a kernel is connected:
-     the panel "Not connected". -->
+     the panel "Not connected". A row click selects into Selected data; a row's Open opens at once (spec open-folders.md,
+     designer call 1). -->
 <script lang="ts">
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
   import { fmtCount } from '../../nb';
   import { serverFiles, type ServerRow } from '../../state/serverFiles.svelte';
   import Icon from '../Icon.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
+  import { openSelected } from './SelectedData.svelte';
 
   const rows = $derived(serverFiles.rows);
   const crumbs = $derived(serverFiles.crumbs);
@@ -29,6 +33,14 @@
     if (r.kind === 'dir' && !r.zarr) serverFiles.go(r.path);
     else if (r.openable) serverFiles.select(r);
   }
+  /** a row's Open: at once (the size check, then the load), as on This computer; the row itself only selects */
+  function openNow(e: Event, r: ServerRow) {
+    e.stopPropagation();
+    serverFiles.select(r);
+    openSelected();
+  }
+  /** one load at a time: a row's Open is off while a dataset opens or loads */
+  const loading = $derived(dataset.opening ? `Loading ${dataset.opening.name}` : datasets.loadingNow || (dataset.pending ? `Loading ${dataset.pending.staged.name}` : ''));
   function enter(e: Event, r: ServerRow) {
     e.stopPropagation();
     onRow(r);
@@ -97,7 +109,7 @@
             <span role="cell" class="cap sc-num">{r.modified}</span>
             <span role="cell" class="acts">
               {#if r.openable}
-                <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Open {r.name}" onclick={(e) => enter(e, r)}>Open</button>
+                <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Open {r.name}" disabled={!!loading} title={loading || undefined} onclick={(e) => openNow(e, r)}>Open</button>
               {/if}
               {#if r.zarr}
                 <button

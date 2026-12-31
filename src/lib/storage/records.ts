@@ -9,6 +9,7 @@ import { csvSafe } from '../csvSafe';
 import { parseLineage, type LineageRecord } from '../lineage';
 import type { StoredCopy } from './copies';
 import { formatOf, objectUrl, type S3Location } from './s3';
+import { checkRef, type LocalRef } from './localFolders';
 
 export const RECORDS_FILE = 'sclab-records.json';
 export const RECORDS_FORMAT = 'sclab-records/1';
@@ -24,6 +25,9 @@ export interface EntrySource {
   url?: string;
   bytes?: number | null;
   format?: 'zarr';
+  /** a file, Zarr store or 10x mtx set opened from a folder added on This computer: the folder's id and the path
+   *  inside it (storage/localFolders.ts). This browser's only: never in a records export or a session's synced part. */
+  local?: LocalRef;
 }
 
 /** What a read of an entry's source gives, noted when the dataset was opened from it: the History rows the file itself
@@ -155,10 +159,12 @@ const FOLDER_NAME_MAX = 200;
 /** A source's label and what can be kept of it (no presigned URL, no query string, no key). */
 export function entrySource(src: DatasetSource | null): EntrySource | null {
   if (!src) return null;
-  if (src.kind === 'file') return { kind: 'file', label: src.file.name, bytes: src.file.size };
+  const local = (src.kind === 'file' || src.kind === 'dir' || src.kind === 'mtx') && src.local ? checkRef(src.local) : null;
+  const ref = local ? { local } : {};
+  if (src.kind === 'file') return { kind: 'file', label: src.file.name, bytes: src.file.size, ...ref };
   if (src.kind === 'dir' || src.kind === 'mtx') {
     if (src.kind === 'mtx' && src.s3) return { kind: 's3', label: `s3://${src.s3.bucket}/${src.s3.prefix}${src.name}` };
-    return { kind: src.kind, label: src.name };
+    return { kind: src.kind, label: src.name, ...ref };
   }
   if (src.kind === 'server') return { kind: 'server', label: src.name, path: src.path, where: src.where, bytes: src.bytes };
   const plain = src.url.split(/[?#]/)[0];
@@ -190,8 +196,8 @@ export interface RestageHere {
 /** The source a dataset loaded from its stored copy, or adopted from a kernel, reads again (Start over, Stop's and
  *  Restore's reopen), when this backend can: a server file on the kernel of its own server, a plain URL, an S3 object
  *  (.h5ad, .h5) in a bucket connected here (an unsigned URL: the backend signs where it fetches). Never a file or
- *  folder of this computer (gone with the page), a server file in the browser or on another server, a 10x folder or
- *  Zarr in a bucket. null: none. */
+ *  folder of this computer (gone with the page; one from an added folder reads again by restageLocal), a server file
+ *  in the browser or on another server, a 10x folder or Zarr in a bucket. null: none. */
 export function restageSource(s: EntrySource | null, here: RestageHere): DatasetSource | null {
   if (!s) return null;
   if (s.kind === 'server') {
@@ -208,6 +214,15 @@ export function restageSource(s: EntrySource | null, here: RestageHere): Dataset
   if (!conn || !name || !formatOf(name)) return null;
   const loc: S3Location = { endpoint: conn.endpoint, bucket: conn.bucket, style: conn.style, prefix: key.slice(0, key.length - name.length) };
   return { kind: 'url', url: objectUrl(loc, key), name, s3: loc };
+}
+
+/** The local reference a dataset from an added folder reads again by (Start over, Stop's and Restore's reopen, Open
+ *  source again), where this backend can: in the browser any of its kinds; on a kernel a file (uploaded), never a Zarr
+ *  store or a 10x mtx set. null: none. The folder itself is read by state/localFolders.svelte.ts. */
+export function restageLocal(s: EntrySource | null, here: Pick<RestageHere, 'kernelHost'>): LocalRef | null {
+  if (!s?.local || (s.kind !== 'file' && s.kind !== 'dir' && s.kind !== 'mtx')) return null;
+  if (here.kernelHost && s.kind !== 'file') return null;
+  return checkRef(s.local);
 }
 
 /** The DatasetSource an entry not in this session loads from again (a server file, a plain URL); null: none. */
@@ -405,8 +420,24 @@ export function scrub<T>(x: T): T {
 
 /** sclab-records.json: every entry (a browser copy's place is left out: it is this browser's). */
 export function exportRecords(list: DatasetEntry[], at = new Date()): string {
-  const records = list.map((e) => scrub({ ...e, copy: null, copyLost: undefined, pendingSteps: undefined, sourceSteps: undefined }));
+  // a local reference is this browser's (a folder on this computer): never exported
+  const records = list.map((e) => scrub({ ...e, source: e.source ? withoutLocal(e.source) : null, copy: null, copyLost: undefined, pendingSteps: undefined, sourceSteps: undefined }));
   return JSON.stringify({ format: RECORDS_FORMAT, exported: at.toISOString(), records }, null, 1);
+}
+
+/** A source without its local reference (what leaves this browser). */
+export function withoutLocal(s: EntrySource): EntrySource {
+  if (!('local' in s)) return s;
+  const { local: _local, ...rest } = s;
+  return rest;
+}
+
+/** A stored source, scrubbed, its local reference checked (dropped when malformed). */
+function readEntrySource(x: unknown): EntrySource | null {
+  if (!x || typeof x !== 'object') return null;
+  const s = scrub(withoutLocal(x as EntrySource));
+  const local = checkRef((x as EntrySource).local);
+  return local && (s.kind === 'file' || s.kind === 'dir' || s.kind === 'mtx') ? { ...s, local } : s;
 }
 
 /** A stored SourceRead, checked; null when malformed. */
@@ -430,7 +461,7 @@ export function readEntry(x: unknown): DatasetEntry | null {
     id: lineage.id,
     name: e.name,
     raw: !!e.raw,
-    source: e.source && typeof e.source === 'object' ? scrub(e.source) : null,
+    source: readEntrySource(e.source),
     ...(read ? { sourceRead: read } : {}),
     shape: Array.isArray(e.shape) && e.shape.length === 2 ? [Number(e.shape[0]), Number(e.shape[1])] : null,
     bytes: typeof e.bytes === 'number' ? e.bytes : null,

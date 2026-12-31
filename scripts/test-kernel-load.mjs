@@ -12,7 +12,9 @@
 //      uploaded;
 //   6. the Datasets page: a row whose data isn't here (a picked file after a reload) offers Locate file… (the file
 //      chosen is uploaded for the size check), a local folder the browser; never the Open page alone;
-//   7. the Open page on a kernel: This computer takes a file (uploaded), not a folder.
+//   7. the Open page on a kernel: Single dataset takes a file (uploaded), not a folder;
+//   8. This computer on a kernel: a file's Open in an added folder (a synthetic in-memory folder) uploads it, its Zarr
+//      and 10x mtx rows are listed, off.
 // Throughout: the token is never in an error, a toast or a console line.
 //
 //   node scripts/test-kernel-load.mjs
@@ -76,7 +78,7 @@ const opfs = dirEntry('');
 Object.defineProperty(globalThis.navigator, 'storage', { value: { getDirectory: async () => opfs, persisted: async () => true, persist: async () => true, estimate: async () => ({}) }, configurable: true });
 
 const M = await import(pathToFileURL(join(out, 'load.js')).href);
-const { KernelBackend, TEMP_DIR, datasets, dataset, runtime, steps, toasts, datasetsPage: dp, picker } = M;
+const { KernelBackend, TEMP_DIR, datasets, dataset, runtime, steps, toasts, datasetsPage: dp, picker, localFolders, memoryFolderStore, fakeTree } = M;
 
 const TOKEN = 'tok-5e5e-SECRET-cafe';
 const APP = '0.1.0-dev.17';
@@ -281,13 +283,36 @@ try {
   dataset.pending = null;
   datasets.loaderOpen = false;
 
-  // ---- 7. the Open page on a kernel: This computer opens files (uploaded), no folders
+  // ---- 7. the Open page on a kernel: Single dataset opens files (uploaded), no folders
   picker.tab = 'local';
   picker.setFile(new File([bytesOf(10)], 'a.h5ad'));
-  eq(picker.source?.kind, 'file', 'This computer: a file is a source on a kernel');
+  eq(picker.source?.kind, 'file', 'Single dataset: a file is a source on a kernel');
   picker.setDir({ name: 'b.zarr', bytes: 10, files: [{ path: 'zarr.json', file: new File(['{}'], 'zarr.json') }] });
-  eq(picker.source, null, 'This computer: a folder is no source on a kernel');
+  eq(picker.source, null, 'Single dataset: a folder is no source on a kernel');
   picker.setFile(null);
+
+  // ---- 8. This computer on a kernel: a file in an added folder uploads on Open; Zarr and 10x mtx rows off
+  const tree = fakeTree('lab', { 'heart.h5ad': bytesOf(300, 5), 'atlas.zarr': { 'zarr.json': '{}' }, 'sample-a': { 'matrix.mtx.gz': 9, 'features.tsv.gz': 3, 'barcodes.tsv.gz': 2 } });
+  globalThis.__sclabPickFolder = async () => tree;
+  localFolders.store = memoryFolderStore();
+  await localFolders.init();
+  ok(await localFolders.add(), 'This computer on a kernel: a folder added');
+  await localFolders.readMeta(localFolders.all);
+  const rowsK = Object.fromEntries(localFolders.all.map((r) => [r.name, r]));
+  eq([rowsK['atlas.zarr'].off, rowsK['sample-a'].off, rowsK['heart.h5ad'].off], [true, true, false], 'kernel: Zarr and 10x mtx listed, off; a file opens');
+  picker.tab = 'folders';
+  dataset.pending = null;
+  dataset.error = null;
+  const before = K.inspected.length;
+  // Selected data's Open (ui/picker/SelectedData.svelte openSelected): the file read again, then the size check
+  const openSelected = () => (void localFolders.openSelected((src) => dataset.prepare(src)), true);
+  await localFolders.openRow(rowsK['heart.h5ad'], openSelected);
+  await until(() => dataset.pending || dataset.error, 'folder file staged on the kernel');
+  eq([dataset.error, dataset.pending.staged.name, K.inspected.length - before, K.inspected.at(-1)[1]], [null, 'heart.h5ad', 1, 300], "a file's Open: uploaded to the kernel and size-checked");
+  await localFolders.openRow(rowsK['sample-a'], openSelected);
+  eq(picker.folderMtx, null, 'a 10x mtx row: nothing on a kernel');
+  dataset.pending = null;
+  delete globalThis.__sclabPickFolder;
 
   watching = false;
   const all = JSON.stringify([toasts.msgs.map((m) => m.text), datasets.rowError, printed]);

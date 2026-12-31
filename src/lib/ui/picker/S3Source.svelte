@@ -2,7 +2,8 @@
      10x mtx bar of an entered folder, the table, Load more. A folder row has no size and no mtx badge (no request per
      folder); a .zarr keeps the badge its name gives. "Connect with credentials" opens the Connect to S3 dialog; a
      credentialed recent bucket shows the lock and its key's last four ("…7Q2F"), or "Reconnect · credentials not kept"
-     after a reload when its secret was kept for the session only (the row opens the Reconnect dialog). -->
+     after a reload when its secret was kept for the session only (the row opens the Reconnect dialog). A row click
+     selects into Selected data; a row's Open opens at once (spec open-folders.md, designer call 1). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
@@ -14,6 +15,9 @@
   import { keySuffix } from '../../storage/s3auth';
   import { endpointHost } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
+  import { openSelected } from './SelectedData.svelte';
 
   const rows = $derived(s3.rows);
   const bar = $derived(s3.bar);
@@ -66,6 +70,14 @@
     if (r.kind === 'dir' && !r.zarr) s3.go(r.key);
     else if (r.openable) s3.select(r);
   }
+  /** a row's Open: at once (the size check, then the load), as on This computer; the row itself only selects */
+  function openNow(e: Event, r: Row) {
+    e.stopPropagation();
+    s3.select(r);
+    openSelected();
+  }
+  /** one load at a time: a row's Open is off while a dataset opens or loads */
+  const loading = $derived(dataset.opening ? `Loading ${dataset.opening.name}` : datasets.loadingNow || (dataset.pending ? `Loading ${dataset.pending.staged.name}` : ''));
   function enter(e: Event, r: Row) {
     e.stopPropagation();
     onRow(r);
@@ -225,7 +237,7 @@
             <span role="cell" class="cap sc-num">{r.modified}</span>
             <span role="cell" class="acts">
               {#if r.openable}
-                <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Open {r.name}" onclick={(e) => enter(e, r)}>Open</button>
+                <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Open {r.name}" disabled={!!loading} title={loading || undefined} onclick={(e) => openNow(e, r)}>Open</button>
               {/if}
               {#if r.zarr}
                 <button

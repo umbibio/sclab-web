@@ -50,7 +50,7 @@ const listed = async (prefix) => {
 const fake = await startFakeS3();
 try {
   // ---------- S3 tab ----------
-  eq(picker.tab, 'local', 'picker: opens on the Local file tab');
+  eq(picker.tab, 'local', 'picker: no folder picker (node): opens on the Single dataset tab');
   picker.tab = 's3';
   s3.epOpen = true;
   s3.epUrl = fake.origin;

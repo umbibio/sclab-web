@@ -1,7 +1,7 @@
-<!-- Local file tab (Picker.dc.html): drop zone or the chosen file or folder, and where it goes. A .zarr is a folder: chosen
+<!-- Single dataset tab (Picker.dc.html; was "Local file", spec open-folders.md): drop zone or the chosen file or folder, and where it goes. A .zarr is a folder: chosen
      with "Choose a folder" or dropped; it is read in place (view only), not copied. A folder of 10x mtx files is one
      dataset (badge, "N files · size"); its roles are chosen in Selected data, and it is copied into browser memory.
-     With a Jupyter kernel ("This computer"): files only, uploaded to the kernel; a folder is refused (Server files). -->
+     With a Jupyter kernel (the same tab, was "This computer"): files only, uploaded to the kernel; a folder is refused (Server files). -->
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
   import { gb, WASM_LIMIT } from '../../sizing';

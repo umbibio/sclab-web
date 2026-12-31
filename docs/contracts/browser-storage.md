@@ -145,3 +145,29 @@ kernel setups.
   (an OPFS subfolder stands in for the folder). On the dev server only, also: `window.__sclabPickFolder` (an
   async function returning a directory handle, e.g. an OPFS subfolder), `window.__sclabFolderAccess` (`granted`,
   `prompt`, `denied`: what queryPermission answers) and `window.__sclabFolderRequest` (requestPermission's answer).
+
+## Folders added on the Open page
+
+Mockups spec `open-folders.md` (2026-12-30); the tab: docs/contracts/open-folders.md. Code: `src/lib/storage/localFolders.ts`
+(names, references, listing, the store), `state/localFolders.svelte.ts`. Tests: `npm run test:open-folders`.
+
+- The Open page's This computer tab reads folders the user added with the browser's folder picker
+  (`showDirectoryPicker`, `mode: 'read'`). Read only: nothing is ever written there.
+- Their handles are kept in IndexedDB `sclab-local-folders` (store `folders`, key `id`), apart from the storage
+  folder's (`sclab-storage-place`): `{id: "lf-<20 base32>", handle, name, added, used}`. Reset app data deletes it with
+  every `sclab-*` database. The view (folder, path, sort, Datasets only) is in localStorage `sclab-folders-view`, the
+  tab last used per backend in `sclab-picker-tab`.
+- Permission: at start only `queryPermission({mode: 'read'})`; `requestPermission` only inside a click (Allow access,
+  a Not connected row, Open source again, Resume). A granted folder whose read fails with NotFoundError is Folder not
+  found (Choose folder… keeps its id, so its datasets find it again).
+- The storage folder (Settings › Storage, `sclab/`) is never one of these: adding it or a folder inside it is refused
+  (`isSameEntry` / `resolve`); inside an added folder its row is off, tagged `Storage folder`.
+- A dataset opened from one keeps a local reference on its entry (`source.local = {folder, path, roles?}`; a 10x mtx
+  set's roles are its file names) and in its sessions' `local.sources`. Export records drops it; no sync carries it.
+- Folder content is untrusted: a listed name is used only when it is one plain name (not empty, `.` or `..`, no `/`,
+  `\` or NUL, at most 255 bytes); others are skipped (the log says how many). Names are shown without control and
+  direction-override characters (the type still comes from the real name). Hidden names (`.…`, Thumbs.db,
+  desktop.ini) are left out. A listing stops at 50,000 items, a subfolder's look inside at 500, a Zarr store at
+  1,000,000 files and 32 levels; Zarr metadata reads stop at 1 MB. A stored reference (entry, session, kept view) is
+  read back through `checkRef`: a folder id of the right form, a path of plain names at most 32 deep, roles of plain
+  names; anything else is dropped.

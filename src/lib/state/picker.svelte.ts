@@ -4,7 +4,7 @@
 // each 10x mtx file probed by name). A local Zarr store (a .zarr, or a folder with zarr.json) or 10x mtx folder is
 // chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
 // (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
-import type { DatasetSource, EnvInfo, MtxSourceFile, ServerSource } from '../backend';
+import type { DatasetSource, EnvInfo, LocalSourceRef, MtxSourceFile, ServerSource } from '../backend';
 import {
   MTX_ROLES,
   STD_SHOWN,
@@ -27,9 +27,38 @@ import { HEAD_BYTES, shortOf, shortText } from '../storage/hdf5Header';
 import { fmtSize } from './clock.svelte';
 import { runtime } from './runtime.svelte';
 import { LinkRedirectError, PUBLIC_GET, URL_ARGS_TEXT, answersRedirect, followedResponse, linkGet, mayRedirect } from '../urlArgs';
+import { directoryPicker } from '../storage/localFolders';
 
-/** 'server': Server files, the Local file tab's place with a Jupyter kernel */
-export type SourceTab = 's3' | 'url' | 'local' | 'server';
+/** 'folders': This computer (folders added on this computer, state/localFolders.svelte.ts); 'local': Single dataset
+ *  (one file or folder by dialog or drop; on a kernel one file, uploaded); 'server': Server files (a Jupyter kernel) */
+export type SourceTab = 's3' | 'url' | 'local' | 'server' | 'folders';
+
+/** The tab last used, per backend (localStorage). */
+const TAB_KEY = 'sclab-picker-tab';
+type TabBackend = 'pyodide' | 'kernel';
+function savedTabs(): Partial<Record<TabBackend, SourceTab>> {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(TAB_KEY) ?? 'null') as Record<string, unknown> | null;
+    const ok = (t: unknown): t is SourceTab => t === 's3' || t === 'url' || t === 'local' || t === 'server' || t === 'folders';
+    return { ...(ok(v?.pyodide) ? { pyodide: v.pyodide } : {}), ...(ok(v?.kernel) ? { kernel: v.kernel } : {}) };
+  } catch {
+    return {};
+  }
+}
+
+/** The browser's tab when none was used on it: This computer where folders can be browsed (Chrome, Edge on a
+ *  computer; designer's call 3), else Single dataset; the last one used, when that one still works here. */
+export function browserTab(): SourceTab {
+  const t = savedTabs().pyodide;
+  const folders = !!directoryPicker();
+  if (t && t !== 'server' && (t !== 'folders' || folders)) return t;
+  return folders ? 'folders' : 'local';
+}
+
+/** What the This computer tab selected besides a 10x mtx set: a file (read now), or a Zarr store (read on Open). */
+export type FolderPick =
+  | { kind: 'file'; name: string; where: string; file: File; fmt: Format; local: LocalSourceRef }
+  | { kind: 'zarr'; name: string; where: string; handle: FileSystemDirectoryHandle; local: LocalSourceRef };
 export type CheckStatus = 'ok' | 'failed' | 'todo' | 'running';
 /** 'plugin': a file type a plugin reads (sclab dev77 `sclab.io.register_reader`; datasetReaders) */
 export type Format = 'h5ad' | 'h5' | 'zarr' | 'mtx' | 'plugin';
@@ -149,6 +178,8 @@ export async function dirFromEntry(root: FileSystemDirectoryEntry): Promise<Pick
  *  and the roles chosen so far (detection fills them in). */
 export interface MtxChoice {
   origin: 's3' | 'local';
+  /** a set in a folder added on This computer: where it is (its roles are added from `picks`) */
+  local?: LocalSourceRef;
   /** the folder's name, no slash */
   name: string;
   /** "s3.example.org/bucket/dir/" for the size check's Source line, '' for a local folder */
@@ -325,8 +356,9 @@ const AUTO_CHECK_MS = 600;
 const NO_NAMES = (): Record<MtxRole, string> => ({ matrix: '', features: '', barcodes: '' });
 
 class Picker {
-  /** the source tab in view; Local file first (Server files takes its place with a kernel: Picker.svelte swaps it) */
-  tab = $state<SourceTab>('local');
+  /** the source tab in view: the browser's last one (This computer or Single dataset when none: browserTab); with a
+   *  kernel Server files (Picker.svelte swaps it) */
+  tab = $state<SourceTab>(browserTab());
   urlText = $state('');
   /** the URL a link brought (`?open`, confirmed): its source is `linked` while the URL tab holds that text */
   linkedUrl = '';
@@ -354,6 +386,9 @@ class Picker {
   s3Mtx = $state<MtxChoice | null>(null);
   /** Server files (Jupyter kernel): a file or .zarr folder on the server */
   server = $state.raw<ServerSource | null>(null);
+  /** This computer: a file or a Zarr store in an added folder, or a 10x mtx set there (never both) */
+  folderSel = $state.raw<FolderPick | null>(null);
+  folderMtx = $state<MtxChoice | null>(null);
   /** the URL a check found a Zarr store at, whatever its name (a folder URL's zarr.json; `?open`'s check): while the
    *  URL tab holds it, a Zarr store, opened with sclab's format="zarr" */
   zarrAt = $state('');
@@ -558,6 +593,32 @@ class Picker {
     }
   }
 
+  /** A tab chosen by the user: in view, and remembered as the last one used on this backend. */
+  useTab(t: SourceTab) {
+    // This computer without a folder picker (Firefox, Safari, phones) is listed, off: never the tab in view
+    if (t === 'folders' && !directoryPicker()) return;
+    this.tab = t;
+    try {
+      const k: TabBackend = runtime.backend.kind === 'kernel' ? 'kernel' : 'pyodide';
+      globalThis.localStorage?.setItem(TAB_KEY, JSON.stringify({ ...savedTabs(), [k]: t }));
+    } catch {
+      /* not kept */
+    }
+  }
+
+  /** This computer picked a file or a Zarr store (null: none); a file's header is checked as a picked file's. */
+  setFolderPick(p: FolderPick | null) {
+    this.folderSel = p;
+    this.folderMtx = null;
+    if (p?.kind === 'file') void this.checkFile(p.file);
+  }
+
+  /** This computer picked a 10x mtx set. */
+  setFolderMtx(c: MtxChoice | null) {
+    this.folderMtx = c;
+    this.folderSel = null;
+  }
+
   /** Open an object URL (the S3 tab's "Paste an object URL"): the URL tab, with it checked. */
   useUrl(url: string) {
     this.urlText = url;
@@ -575,7 +636,8 @@ class Picker {
 
   /** Why the chosen local file can't open, '' when it can (or isn't checked). */
   get fileProblem(): string {
-    return this.shortFile && this.shortFile.file === this.file ? this.shortFile.text : '';
+    const f = this.tab === 'folders' ? (this.folderSel?.kind === 'file' ? this.folderSel.file : null) : this.file;
+    return this.shortFile && f && this.shortFile.file === f ? this.shortFile.text : '';
   }
 
   /** An .h5ad / 10x .h5 says in its first bytes how long it is: a shorter file is refused before Open. */
@@ -631,7 +693,9 @@ class Picker {
 
   /** The 10x mtx folder of the current tab, if it is one (S3 or local; a folder URL has its own `mtxView`). */
   private get choice(): MtxChoice | null {
-    return this.tab === 's3' ? this.s3Mtx : this.tab === 'local' && runtime.backend.kind !== 'kernel' ? this.localMtx : null;
+    if (this.tab === 's3') return this.s3Mtx;
+    if (runtime.backend.kind === 'kernel') return null;
+    return this.tab === 'local' ? this.localMtx : this.tab === 'folders' ? this.folderMtx : null;
   }
 
   /** The aside's 10x mtx block for the current tab, null when the selection is not a 10x mtx folder. */
@@ -681,7 +745,9 @@ class Picker {
       const f = c.files.find((x) => x.name === from)!;
       return { name: to, ...(f.file ? { file: f.file } : { url: f.url }), ...(f.size ? { bytes: f.size } : {}) };
     });
-    return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), ...(c.s3 ? { s3: c.s3 } : {}), files };
+    const { matrix, features, barcodes } = c.picks;
+    const local = c.local && matrix && features && barcodes ? { local: { ...c.local, roles: { matrix, features, barcodes } } } : {};
+    return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), ...(c.s3 ? { s3: c.s3 } : {}), files, ...local };
   }
 
   /** The dataset that Open opens, from the current tab. A file named .zarr is not a store (a folder is). */
@@ -701,6 +767,13 @@ class Picker {
       return { kind: 'mtx', name: this.parts.name, where: `${this.parts.host}/${this.parts.name}/`, files };
     }
     if (this.tab === 'server') return this.server;
+    if (this.tab === 'folders') {
+      // a Jupyter kernel: a file goes up to it; a Zarr store or a 10x mtx set doesn't (their rows are off)
+      if (this.folderMtx) return runtime.backend.kind === 'kernel' ? null : this.mtxSource(this.folderMtx);
+      const p = this.folderSel;
+      // a Zarr store is read on Open (state/localFolders.svelte.ts: openSelected)
+      return p?.kind === 'file' ? { kind: 'file', file: p.file, local: p.local } : null;
+    }
     if (this.tab === 's3') {
       if (this.s3Mtx) return this.mtxSource(this.s3Mtx);
       const o = this.s3Object;

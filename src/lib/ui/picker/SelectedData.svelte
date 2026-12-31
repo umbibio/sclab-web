@@ -7,23 +7,35 @@
 <script module lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
+  import { localFolders } from '../../state/localFolders.svelte';
   import { picker } from '../../state/picker.svelte';
   import { openView } from '../../state/session';
 
-  /** Open: the selected source into Python, then the size check. One load at a time: nothing while a dataset opens
-   *  or loads (a Stored row's Load), false then. */
-  export function openSelected(): boolean {
-    const src = picker.source;
-    if (!src || dataset.opening || dataset.pending || datasets.loadingNow) return false;
-    dataset
+  /** The source into Python, then the size check (a Zarr skips it: it opens in view only). */
+  function prepare(src: import('../../backend').DatasetSource): Promise<void> {
+    return dataset
       .prepare(src)
       .then(() => {
-        // a Zarr skips the size check: it opens in view only
         if (dataset.pending?.info.format === 'zarr') void openView();
       })
       .catch(() => {
         /* shown below */
       });
+  }
+
+  /** Open: the selected source into Python, then the size check. One load at a time: nothing while a dataset opens
+   *  or loads (a Stored row's Load), false then. This computer: the file read again, a Zarr store read through its
+   *  folder (state/localFolders.svelte.ts), then the same. */
+  export function openSelected(): boolean {
+    if (dataset.opening || dataset.pending || datasets.loadingNow || localFolders.opening) return false;
+    if (picker.tab === 'folders') {
+      if (!picker.source && picker.folderSel?.kind !== 'zarr') return false;
+      void localFolders.openSelected(prepare);
+      return true;
+    }
+    const src = picker.source;
+    if (!src) return false;
+    void prepare(src);
     return true;
   }
 </script>
@@ -31,6 +43,7 @@
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { FMT_LONG, fmtLong, formatOf } from '../../state/picker.svelte';
+  import { FOLDERS_TEXT } from '../../state/localFolders.svelte';
   import { loadEstimate } from '../../storage/mtx';
   import { sizePair } from '../../nb';
   import { kernelOpenError } from '../../state/dataset.svelte';
@@ -65,16 +78,17 @@
     const have = 3 - m.unset.length;
     const size = m.bytes > 0 ? fmtSize(m.bytes) : have ? 'Not reported' : 'Known after choosing files';
     const local = picker.tab === 'local';
+    const folder = picker.tab === 'folders' ? (picker.folderMtx?.local?.where ?? '') : '';
     return {
       name: `${v.name}/`,
       view: false,
       mode: `Loads into memory${loadEstimate(m.matrixBytes) ? ` · ${loadEstimate(m.matrixBytes)}` : ''}`,
       rows: [
-        { label: 'Source', value: local ? 'This computer' : v.where, mono: !local },
+        { label: 'Source', value: folder || (local ? 'This computer' : v.where), mono: !local },
         { label: 'Size', value: m.unset.length ? `${size} · ${have} of 3 files` : size, mono: true },
-        { label: 'Cells × genes', value: local ? 'Known after reading' : headerShape(), mono: false },
+        { label: 'Cells × genes', value: local || folder ? 'Known after reading' : headerShape(), mono: false },
       ],
-      note: local ? 'Copied into browser memory · then size check' : 'Size check from matrix header · then download',
+      note: local || folder ? 'Copied into browser memory · then size check' : 'Size check from matrix header · then download',
     };
   });
   /** a remote mtx folder's shape: read from the matrix header when Open is pressed */
@@ -85,7 +99,7 @@
     return 'Known after reading';
   }
   /** why Open is off: a 10x mtx folder's roles, or a local file that is incomplete */
-  const blocked = $derived(mtx?.model.blocked || (picker.tab === 'local' ? picker.fileProblem : ''));
+  const blocked = $derived(mtx?.model.blocked || (picker.tab === 'local' || picker.tab === 'folders' ? picker.fileProblem : ''));
   /** The early warning line for a remote file of `bytes` ('' when it fits or the size is unknown). */
   const earlyOf = (bytes: number | null | undefined) => {
     const w = earlyWarning(bytes);
@@ -93,6 +107,34 @@
   };
   const sel = $derived.by((): Sel | null => {
     if (mtxSel) return mtxSel;
+    if (picker.tab === 'folders') {
+      // This computer: a file (uploaded on a kernel) or a Zarr store, Source "<folder>/<path>/"
+      const p = picker.folderSel;
+      if (!p) return null;
+      if (p.kind === 'zarr')
+        return {
+          name: `${p.name}/`,
+          view: true,
+          rows: [
+            { label: 'Source', value: p.where, mono: true },
+            { label: 'Format', value: FMT_LONG.zarr, mono: false },
+            { label: 'Size', value: 'Not reported · many files', mono: false },
+            { label: 'Cells × genes', value: 'From Zarr metadata on open', mono: false },
+          ],
+          note: VIEW_NOTE,
+        };
+      return {
+        name: p.name,
+        view: false,
+        rows: [
+          { label: 'Source', value: p.where, mono: true },
+          { label: 'Format', value: fmtLong(p.fmt, p.file.name), mono: false },
+          { label: 'Size', value: fmtSize(p.file.size), mono: true },
+          { label: 'Cells × genes', value: 'Known after reading', mono: false },
+        ],
+        note: kernel ? 'Uploaded to the kernel · then size check' : 'Copied into browser memory · then size check',
+      };
+    }
     const src = picker.source;
     const obj = picker.tab === 's3' ? picker.s3Object : null;
     if (obj) {
@@ -174,7 +216,7 @@
   /** Empty state: '' while a URL check runs (a spinner shows instead). */
   const noSelText = $derived.by(() => {
     if (picker.tab === 'local') return 'No file chosen';
-    if (picker.tab === 's3' || picker.tab === 'server') return 'No dataset selected';
+    if (picker.tab === 's3' || picker.tab === 'server' || picker.tab === 'folders') return 'No dataset selected';
     if (!picker.urlText.trim()) return 'No dataset selected';
     if (picker.busy) return '';
     if (picker.unchecked) return 'URL not checked';
@@ -186,6 +228,8 @@
   );
 
   const strip = $derived.by((): StripModel | null => {
+    // a Zarr store of this computer, listed before it opens (over 1 s)
+    if (localFolders.reading != null) return { tone: 'run', shape: 'running', title: FOLDERS_TEXT.readingFolder(localFolders.reading), detail: picker.folderSel?.name ?? '', bar: 'ind' };
     const o = dataset.opening;
     if (!o) return null;
     if (o.waiting) return { tone: 'run', shape: 'running', title: 'Waiting for Python', detail: o.name, bar: 'ind' };
@@ -288,6 +332,12 @@
   {#if strip}
     <CompactStrip m={strip} />
   {/if}
+  {#if picker.tab === 'folders' && localFolders.openError}
+    <div class="notice danger" role="alert">
+      <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
+      <span>{localFolders.openError}</span>
+    </div>
+  {/if}
   {#if err && kerr}
     <!-- the kernel's download: what happened · what to do, and its buttons -->
     <div class="notice danger" role="alert">
@@ -319,7 +369,7 @@
       type="button"
       class="btn"
       data-sc="btn-primary"
-      disabled={!sel || !!blocked || !!dataset.opening || !!dataset.pending || !!datasets.loadingNow}
+      disabled={!sel || !!blocked || !!dataset.opening || !!dataset.pending || !!datasets.loadingNow || localFolders.opening}
       title={!sel ? 'No dataset selected' : datasets.loadingNow || undefined}
       aria-describedby={continueNote ? 'continue-note' : undefined}
       onclick={go}

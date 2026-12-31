@@ -89,8 +89,10 @@ export function kernelOpenError(e: Pick<ErrorInfo, 'type' | 'message'> | null): 
   return null;
 }
 
-/** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
+/** "s3.example.org/bucket/dir/" for a URL, "lab-data/runs/" for a source in a folder added on This computer (spec
+ *  open-folders.md §4), "This computer" for another local file. */
 export function sourceWhere(src: DatasetSource): string {
+  if ((src.kind === 'file' || src.kind === 'dir' || src.kind === 'mtx') && src.local?.where) return src.local.where;
   if (src.kind === 'mtx') return src.where ?? 'This computer';
   if (src.kind === 'server') return src.where;
   if (src.kind !== 'url') return 'This computer';

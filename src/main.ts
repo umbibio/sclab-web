@@ -24,7 +24,12 @@ async function start() {
   const choice = decideStart(await loadViewerConfig(base), frameEnv(), location.href);
   if (choice.kind === 'notice') return mount(PageNotice, { target, props: { text: choice.text, href: choice.href } });
   if (choice.kind === 'app') {
+    // dev only: stand-in folders for the This computer tab (`?folders=demo`; dev/demoFolders.ts), before the app loads
+    const folders = import.meta.env.DEV ? new URLSearchParams(location.search).get('folders') : null;
+    const demo = folders ? await import('./lib/dev/demoFolders') : null;
+    demo?.installDemoFolders(folders!);
     const { default: App } = await import('./App.svelte');
+    await demo?.afterDemoModules();
     return mount(App, { target });
   }
   const config = choice.config;

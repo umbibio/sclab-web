@@ -1942,10 +1942,21 @@ export interface PseudotimeStart {
  *  download, at most H5AD_MAX_BYTES); a Zarr's `query` (a signature) is added to each request, never given to Python. */
 export type DatasetSource =
   | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean; format?: 'zarr'; viewer?: { query?: string; maxBytes?: number; meta?: { format: 2 | 3; root: string } | null; blocked?: readonly string[] } }
-  | { kind: 'file'; file: File }
-  | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
-  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
+  | { kind: 'file'; file: File; local?: LocalSourceRef }
+  | { kind: 'dir'; name: string; files: { path: string; file: File }[]; local?: LocalSourceRef }
+  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[]; local?: LocalSourceRef }
   | ServerSource;
+
+/** A dataset picked in a folder added on the Open page's This computer tab (storage/localFolders.ts): the folder's id
+ *  and the plain names down to it (a 10x mtx set: its folder and its files by role), kept by the app as the entry's
+ *  local reference (never synced, never exported; the backend ignores it). `where`: "<folder>/<path>/", its Source
+ *  line (not kept). */
+export interface LocalSourceRef {
+  folder: string;
+  path: string[];
+  roles?: { matrix: string; features: string; barcodes: string };
+  where: string;
+}
 
 /** A file or .zarr folder on the Jupyter server (Server files, kernel mode): its contents path, read in place by the
  *  kernel (`dataset.stage` copies nothing). `where`: "localhost:8888/data/" (the size check's Source line). */

@@ -47,7 +47,8 @@ One JSON document per session, written whole (`writeSession`, fixed key order), 
   "last_step": { "label": "UMAP", "dataset": "<entry id>", "at": "<ISO>" } | null,
   "ui": { "<entry id>": { "tabs": [...], "tab": "main"|<n>, "main": {...}|null, "inspector": "plot", "step": "umap", "workflow": "Standard", "values": {...} } },
   "sync": null,
-  "local": { "places": { "<entry id>": "browser"|"folder" }, "folder": "<folder key>|null" }
+  "local": { "places": { "<entry id>": "browser"|"folder" }, "folder": "<folder key>|null",
+             "sources": { "<entry id>": { "folder": "lf-<20 base32>", "path": ["sub", "pbmc.h5ad"], "roles"?: {...} } } }
 }
 ```
 
@@ -58,8 +59,11 @@ One JSON document per session, written whole (`writeSession`, fixed key order), 
   fingerprint and a source description (a label only: URLs lose user info, query and fragment).
 - `ui` tabs and plots use the view links' plot format (`plotIn` / `genesIn`); result tabs keep their descriptor.
   Restored, what the data lacks falls back as a view link does, quietly: no toast (the log says `Not in this dataset: …`).
-- `sync` is reserved (always null in phase 1). Local-only parts (stored-copy places, the folder key) live only in
-  `local`; no session uses a Jupyter address in phase 1.
+- `sync` is reserved (always null in phase 1). Local-only parts (stored-copy places, the folder key, the local
+  references of datasets opened from a folder added on the Open page's This computer tab) live only in `local`; no
+  session uses a Jupyter address in phase 1. `local.sources` is read back through `checkRef` (storage/localFolders.ts:
+  a folder id, a path of plain names at most 32 deep); a bad one is dropped. The folder list itself is not part of a
+  session (docs/contracts/open-folders.md).
 - Never in a record: tokens, signed URLs or secrets. `writeSession` scrubs secret-named keys and URL queries
   (`scrub`, `plainLabel`); `findSecrets` lists what would leak and the test fails on any.
 
@@ -150,6 +154,11 @@ this session` (Delete…); a name not readable shows as `Unnamed session`.
 Failures (on the row or the boot screen): copy lost → `Open source again` / `Open…`; source missing → `Locate file…` /
 `Open…`; else the load's error + Retry; and `Resume without it` when other datasets remain.
 
+A dataset from a folder added on This computer (docs/contracts/open-folders.md): its local reference is put back on
+its entry from `local.sources`; `Open source again` reads it from that folder (no dialog). A view-only Zarr front
+dataset (no copy by design) reopens from its folder on Resume; its folder not connected: `<folder> needs your
+permission again` + `Allow access` (in that click; then the Resume again), also on the boot screen of `?session=`.
+
 ## 7. One tab per session
 
 `SessionLock`: the tab with a session open holds the Web Lock `sclab-session:<id>` (freed by the browser on close or
@@ -202,4 +211,5 @@ Full on Start (nothing open): the next save is the newest session's front datase
 - Datasets without a stored copy (opened from a source, unchanged) are not switcher rows after Resume; the front one
   reopens from its source.
 - No `Loaded <name>` toast on Resume (`records.quiet` while its front dataset loads).
-- `This computer` tags (spec §10).
+- `This computer only` tags (spec §10; the text changed from `This computer` by the open-folders spec §9, tooltip
+  `Works on this computer only`; `SESSION_TEXT.thisComputer`).

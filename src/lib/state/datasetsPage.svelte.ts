@@ -26,6 +26,7 @@ import {
   parseRecords,
   RECORDS_FILE,
   reloadSource,
+  restageLocal,
   sectionOf,
   sourceLine,
   statusTags,
@@ -47,6 +48,9 @@ import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
 import { datasetOrg } from './organism.svelte';
 import { picker } from './picker.svelte';
+import { localFolders } from './localFolders.svelte';
+import { openView } from './session';
+import type { LocalRef } from '../storage/localFolders';
 import { records } from './records.svelte';
 import { s3 } from './s3.svelte';
 import { s3conn } from './s3conn.svelte';
@@ -205,6 +209,7 @@ class DatasetsPage {
     if (e.copy && !e.copyLost) return 'stored';
     if (e.copy && e.copyLost) return 'copy-lost';
     if (e.sourceMissing) return 'source-missing';
+    if (this.localRef(e)) return 'available';
     if (e.source?.kind === 's3') return 's3';
     if (reloadSource(e.source)) return 'available';
     return 'record';
@@ -443,6 +448,7 @@ class DatasetsPage {
     const d = browserCopies.data;
     // the folder's key as it was read (Stop using while this read: its copies stay that folder's, not listed)
     if (d) records.syncCopies(d.copies, (id, place) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id && datasets.copyPlace(r) === place), { key: browserCopies.folderKey, read: browserCopies.folderRead, name: storagePlace.name });
+    await this.probeLocal();
   }
 
   // ------------------------------------------------------------ actions
@@ -456,12 +462,15 @@ class DatasetsPage {
       case 'open':
         return row.current ? act(T.analyze, () => ui.goto('analyze')) : act(T.switchTo, () => void this.switchTo(row));
       case 'stored':
+        return act(T.load, () => void this.load(row));
       case 'available':
+        // from a folder added on This computer, nothing of it here: read from there again (no dialog)
+        if (!r?.source && !e.copy && this.localRef(e)) return again;
         return act(T.load, () => void this.load(row));
       case 's3':
         return again;
       case 'copy-lost':
-        if (r?.source || reloadSource(e.source) || e.source?.kind === 's3') return again;
+        if (r?.source || reloadSource(e.source) || e.source?.kind === 's3' || this.localRef(e)) return again;
         return this.openAction(row);
       case 'source-missing':
         return act(T.locate, () => void this.locate(row));
@@ -599,6 +608,10 @@ class DatasetsPage {
     if (r) await datasets.pick(r.id, 'datasets', datasets.none);
     else {
       const src = reloadSource(e.source);
+      if (!src && this.localRef(e)) {
+        await this.reopenLocal(row);
+        return;
+      }
       if (!src) return this.openFile(row);
       if (e.pending.length) void this.afterLoad(e.id, true);
       await this.readAgain(e, src);
@@ -650,8 +663,69 @@ class DatasetsPage {
     if (row.e.pending.length) void this.afterLoad(row.e.id, !row.r?.source);
     if (row.r?.source) return datasets.openSourceAgain(row.r.id);
     const src = reloadSource(row.e.source);
+    if (!src && this.localRef(row.e)) {
+      await this.reopenLocal(row);
+      return;
+    }
     if (!src) return this.openFile(row);
     await this.readAgain(row.e, src);
+  }
+
+  /** The local reference of an entry from a folder added on This computer, when the folder is still in the list and
+   *  this backend can read it (a kernel: a file, uploaded); null: none (removed from the list: Locate file… / Open…). */
+  localRef(e: DatasetEntry): LocalRef | null {
+    const ref = restageLocal(e.source, { kernelHost: this.kernel ? 'kernel' : null });
+    return ref && localFolders.knows(ref) ? ref : null;
+  }
+
+  /** Open source again of an entry from an added folder: read from there (no dialog; a folder not connected asks in
+   *  this click), then the loader on it as for any source (a Zarr opens in view only). Declined: "Can't load <name> ·
+   *  <folder> isn't allowed" · Allow access; the folder gone: "… isn't found · moved or deleted" · Locate file… / Open…;
+   *  nothing at its path: Source file not found. true: it is opening. */
+  async reopenLocal(row: DsRow): Promise<boolean> {
+    const e = row.e;
+    const ref = this.localRef(e);
+    const src = e.source;
+    if (!ref || !src) return false;
+    if (datasets.block) {
+      toasts.push('info', START_TEXT.cantLoad(e.name, datasets.block));
+      return false;
+    }
+    const got = await localFolders.reopen(ref, src.kind as 'file' | 'dir' | 'mtx', src.label, true);
+    if ('why' in got) {
+      const text = localFolders.reopenText(got.why, e.name, ref);
+      if (got.why === 'missing') {
+        records.update(e.id, { sourceMissing: true });
+        toasts.push('error', BACKING_TEXT.loadSource(e.name), { label: T.locate, run: () => void this.locate(row) });
+      } else if (got.why === 'prompt' || got.why === 'denied')
+        toasts.push('error', text, { label: PLACE_TEXT.allow, run: () => void localFolders.allow(ref.folder).then((ok) => ok && this.reopenLocal(row)) });
+      else if (got.why === 'not-found')
+        toasts.push('error', text, src.kind === 'file' ? { label: T.locate, run: () => void this.chooseFile(row, true) } : { label: T.openFile, run: () => this.openFile(row) });
+      else this.openFile(row);
+      return false;
+    }
+    if (e.sourceMissing) records.update(e.id, { sourceMissing: undefined });
+    if (e.pending.length) void this.afterLoad(e.id, true);
+    if (ui.screen === 'boot') ui.screen = 'picker';
+    await this.readAgain(e, got.source);
+    // a Zarr skips the size check: it opens in view only (as the picker's Open)
+    if (dataset.pending?.info.format === 'zarr') await openView();
+    return true;
+  }
+
+  /** The entries from added folders with nothing of them here: still at their path? (only while their folder is
+   *  readable; never a prompt) "Source file not found" follows. */
+  async probeLocal() {
+    for (const e of records.list) {
+      if ((e.copy && !e.copyLost) || this.sessionOf(e.id)?.source) continue;
+      const ref = this.localRef(e);
+      if (!ref) continue;
+      const ok = await localFolders.there(ref);
+      const cur = records.get(e.id);
+      if (!cur) continue;
+      if (ok === false && !cur.sourceMissing) records.update(e.id, { sourceMissing: true });
+      else if (ok === true && cur.sourceMissing) records.update(e.id, { sourceMissing: undefined });
+    }
   }
 
   /** The loader on an entry's source (a server file, a URL); unreadable: "Source file not found" (the loader shows why). */

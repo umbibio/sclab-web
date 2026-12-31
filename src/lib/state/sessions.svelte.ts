@@ -65,6 +65,7 @@ import { isUsesR, R_TEXT } from './rMethods.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
+import { localFolders } from './localFolders.svelte';
 import { toasts } from './toasts.svelte';
 import { offerDownload, REPLAY_DL_TEXT, replayDownloadFor, type ReplayDownload } from './replayDownload';
 import { ITABS, ui, type ITab } from './ui.svelte';
@@ -119,7 +120,7 @@ export interface SaveError {
 
 /** Its source can be read again without asking: a URL, a server file, S3, or a source this page still holds. */
 function canReopen(e: DatasetEntry, row: DsRow | null): boolean {
-  return !!row?.r?.source || !!reloadSource(e.source) || e.source?.kind === 's3';
+  return !!row?.r?.source || !!reloadSource(e.source) || e.source?.kind === 's3' || !!datasetsPage.localRef(e);
 }
 
 /** A failed Resume's way to the data of an entry that can't load: Open source again only where the source really
@@ -441,10 +442,13 @@ class Sessions {
     if (cur?.entry && ids.includes(cur.entry) && dataset.summary) ui_[cur.entry] = this.captureUi();
     const refs: SessionRecord['refs'] = {};
     const places: SessionRecord['local']['places'] = {};
+    const sources: NonNullable<SessionRecord['local']['sources']> = {};
     for (const id of ids) {
       const e = records.get(id)!;
       refs[id] = { name: e.name, fp: e.lineage?.content_signature ?? null, source: e.source ? { kind: e.source.kind, label: e.source.label } : null };
       if (e.copy && !e.copyLost) places[id] = e.copy.place === 'folder' ? 'folder' : 'browser';
+      // a dataset from a folder added on This computer: its local reference (never synced)
+      if (e.source?.local) sources[id] = e.source.local;
     }
     const names = ids.map((id) => records.get(id)!.name);
     const taken = this.list.filter((x) => x.id !== prev.id).map((x) => x.name);
@@ -455,7 +459,7 @@ class Sessions {
       front,
       refs,
       ui: ui_,
-      local: { places, folder: Object.values(places).includes('folder') ? storagePlace.key || null : null },
+      local: { places, folder: Object.values(places).includes('folder') ? storagePlace.key || null : null, ...(Object.keys(sources).length ? { sources } : {}) },
     };
   }
 
@@ -955,17 +959,36 @@ class Sessions {
         return;
       }
       this.unloadedFront = front;
+      // the session's local references (datasets from folders added on This computer) back on entries kept without one
+      for (const [eid, ref] of Object.entries(rec.local.sources ?? {})) {
+        const e = records.get(eid);
+        if (e?.source && !e.source.local && (e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx')) records.update(eid, { source: { ...e.source, local: ref } });
+      }
       // no copy to load (a reload before its first copy, a copy lost): its source's ways (Open source again, Locate
-      // file…, Open…), never a Retry that can't work
+      // file…, Open…), never a Retry that can't work; a view-only Zarr from an added folder (no copy by design) opens
+      // from its folder again (a folder that needs permission: Allow access, then the Resume again)
       const fe = records.get(front)!;
-      if (!fe.copy || fe.copyLost) {
+      const noCopy = !fe.copy || fe.copyLost;
+      const zarrRef = noCopy && fe.source?.kind === 'dir' ? datasetsPage.localRef(fe) : null;
+      if (zarrRef) {
+        const folder = localFolders.folderOf(zarrRef);
+        if (folder && (folder.access === 'prompt' || folder.access === 'denied')) {
+          const allow = () =>
+            void localFolders.allow(folder.id).then((ok) => {
+              if (ok) void this.resume(id, without);
+            });
+          this.failure = { id, text: PLACE_TEXT.needsPermission(localFolders.label(folder.id)), actions: [{ label: PLACE_TEXT.allow, run: allow, kind: 'primary' }] };
+          return;
+        }
+      }
+      if (noCopy && !zarrRef) {
         this.fail(id, rec, front, null);
         return;
       }
       // the workflow chosen in that session, before the data opens
       await this.useWorkflow(rec.ui[front]?.workflow);
       this.resumeFront = front;
-      const ok = await this.loadFront(front);
+      const ok = zarrRef ? await this.reopenFront(front) : await this.loadFront(front);
       if (!ok) {
         this.fail(id, rec, front, null);
         return;
@@ -983,6 +1006,25 @@ class Sessions {
       this.resuming = null;
       this.resumeFront = null;
       void this.refresh();
+    }
+  }
+
+  /** A view-only Zarr from an added folder as the front dataset: opened from its folder again (Open source again);
+   *  true once it is current. */
+  private async reopenFront(entry: string): Promise<boolean> {
+    if (!(await this.untilFree())) {
+      this.loadBlock = datasets.block || T.notReady;
+      return false;
+    }
+    const row = datasetsPage.row(entry);
+    if (!row) return false;
+    records.quiet.add(entry);
+    try {
+      if (!(await datasetsPage.reopenLocal(row))) return false;
+      for (let t = 0; t < 600 && (dataset.opening || dataset.pending) && datasets.current?.entry !== entry; t++) await sleep(50);
+      return datasets.current?.entry === entry;
+    } finally {
+      void records.idle().then(() => records.quiet.delete(entry));
     }
   }
 

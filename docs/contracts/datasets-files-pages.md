@@ -9,6 +9,7 @@
 - **Start page (2026-12-27, docs/contracts/start-page.md):** the same rail on the start page with nothing open; History & tables is off there and after Close, tooltip "Open a dataset first" (was "History & tables · no dataset loaded").
 
 1) Datasets page
+- **As built (2026-12-30, open-folders spec):** a dataset opened from a folder added on the Open page's This computer tab shows that folder's path as its source and reads it again from there (Open source again, Start over, Resume); docs/contracts/datasets-page.md, docs/contracts/open-folders.md.
 - Top line: the memory bar summary, "2.1 of 4.0 GB", with the link "Memory settings". Per-dataset memory shows in the table. Settings › Memory keeps the full breakdown. No duplicated actions except Close.
 - Table, one row per dataset held. Columns:
   - Name, with an accent tag "Open" on the current one

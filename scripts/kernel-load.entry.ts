@@ -9,3 +9,6 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { datasetsPage } from '../src/lib/state/datasetsPage.svelte';
 export { picker } from '../src/lib/state/picker.svelte';
+export { localFolders } from '../src/lib/state/localFolders.svelte';
+export { memoryFolderStore } from '../src/lib/storage/localFolders';
+export { fakeTree } from '../src/lib/dev/fakeFolders';
