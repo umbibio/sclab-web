@@ -135,3 +135,25 @@ def test_export_keeps_info(opened):
     d = call("dataset_info.get", columns=["donor_id"])
     assert d["info"]["title"] == "Kept" and d["info"]["contact"] == "someone@example.org"
     assert d["samples"]["values"]["donor_id"] == ["d1", "d2", "d2"]
+
+
+def test_organisms_taxon_id_round_trip(opened):
+    """Info › Species in sample writes the species' NCBI taxon ID on each `organisms` item (`taxon_id`, the bare number as
+    text; sclab 0.5.0.dev114 keeps the key). The pinned sclab must keep it too: through Edit Dataset Info, an h5ad
+    export and a reopen, with the item still read as present."""
+    import sclab
+
+    items = [
+        {"organism": "Toxoplasma gondii", "strain": "ME49", "taxon_id": "5811"},
+        {"organism": "Homo sapiens"},
+    ]
+    call("step.run", step=dataset_info.STEP, params={"info": {"organisms": items}})
+    d = call("dataset_info.get")
+    assert d["info"]["organisms"] == items, f"sclab {sclab.__version__} dropped or changed taxon_id"
+    assert next(i for i in d["checklist"] if i["field"] == "organisms")["status"] == "present"
+    out = opened / "taxon.h5ad"
+    call("dataset.export_h5ad", path=str(out))
+    call("dataset.open", path=str(out), name="taxon.h5ad")
+    assert call("dataset_info.get")["info"]["organisms"] == items, "kept in the file"
+    a = ad.read_h5ad(out)
+    assert sclab.dataset_info.read(a)["organisms"] == items

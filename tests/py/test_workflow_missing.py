@@ -122,3 +122,23 @@ def test_activate_on_a_kernel(h5ad):
     finally:
         call("dataset.unload", ids=list(rpc.S.datasets))
         rpc.S.environment = env
+
+
+def test_list_without_a_dataset():
+    """No dataset open: the built-ins (sclab's and the plugins'), none active, nothing missing. The app reads them
+    before it sends a workflow, so a choice this backend lacks goes as Standard."""
+    wl = call("workflow.list")
+    keys = [w["key"] for w in wl["builtin"]]
+    assert "standard" in keys and FAKE not in keys
+    assert (wl["active"], wl["missing"]) == (None, None)
+    assert all(w["toml"] and w["name"] for w in wl["builtin"])
+
+
+def test_editor_without_a_dataset():
+    """No dataset open: the Workflows page's steps come from the registry (labels, params), and a draft is checked
+    against them, so a built-in reads without "not installed" warnings."""
+    steps = {st["name"]: st for st in call("workflow.extra")}
+    assert {"qc", "pca", "umap"} <= set(steps)
+    assert steps["qc"]["label"] != "qc" and steps["qc"]["params"]
+    c = call("workflow.draft", key="standard")
+    assert not [q for q in c["issues"] if "not installed" in q["message"]]

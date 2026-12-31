@@ -3,12 +3,13 @@
 Strings are verbatim (sentence case, no trailing periods). Code: src/py/sclab_web/start_over.py, rpc.py
 (`start_over.columns`, `dataset.start_over`, the replay of "Started over"), src/lib/state/startOver.ts (strings),
 startOver.svelte.ts (form and job), steps.svelte.ts (`BeforeGroup`, `restoreBefore`), ui/workspace/StartOverDialog.svelte,
-ui/history/HistoryTab.svelte. Tests: tests/py/test_start_over.py, scripts/test-start-over-ui.mjs (`npm run
+ui/history/HistoryTab.svelte. Tests: tests/py/test_start_over.py, scripts/test-start-over-ui.mjs and scripts/test-start-over-reload.mjs (`npm run
 test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, the browser's Python).
 
 ## 1. Where
-- "Start over…" in the dataset menu, right after Close (current dataset only); a quiet text button "Start over…" in the
-  History tab's header. Both open the same dialog.
+- "Start over…" in the dataset's ⋯ on the Datasets page (the row's and the dataset view's), after Duplicate (current
+  dataset only; docs/contracts/datasets-page.md); a quiet text button "Start over…" in the History tab's header. Both
+  open the same dialog.
 - Off (with the reason as tooltip) while a job runs, for a merge ("The original file isn't available"), and in view only ("Load into
   memory first").
 
@@ -62,5 +63,12 @@ test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, 
 ## Decisions
 - "Original" = the dataset's source, as Restore reopens it: the file or URL it was opened from (examples reopen their
   URL). A merge has no source: Start over is off.
+- After a reload, a dataset loaded from its stored copy or adopted from a kernel (linked to its records entry by the
+  lineage id its data carries) takes its entry's source back, with what a read of it gave when opened (`sourceRead`:
+  the file's own History length, barcode cap, shape): only a source this backend can read again (storage/records.ts
+  `restageSource`): a server file on a kernel of the same server, a plain URL, an S3 object (.h5ad, .h5) in a bucket
+  connected here with its key. A file or folder from this computer, a server file in the browser or from another
+  server, a 10x folder or Zarr in a bucket, an entry from before `sourceRead`: no source, Start over off ("The original
+  file isn't available").
 - The kept columns' file is not part of the dataset or its export. Restore points were not used for this: a kernel has
   none.

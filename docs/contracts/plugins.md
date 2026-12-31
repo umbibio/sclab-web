@@ -146,10 +146,12 @@ numeric columns: a scatter; a categorical and a numeric column: violins). A plot
 
 Workflows: register them on import with `sclab.methods.register_workflow(files("my_plugin.workflows") / "qc.toml")`
 (sclab `>=0.5.0.dev75`). The workflow picker lists them under "From plugins", with your plugin's package name.
-The app keeps the chosen workflow, not the dataset: where your plugin isn't installed (the browser, another kernel), a
-dataset opened, restored or activated with it opens with Standard (rpc `_host_workflow`, `workflow.list` `missing`), a
-warning says `Workflow <key> not installed here · opened with Standard`, Standard becomes the choice, and History keeps
-your steps' runs.
+The app keeps the chosen workflow (with its name and your plugin's), not the dataset: on a backend that doesn't list it
+(the browser, another kernel; `workflow.list`, which works with no dataset open), a dataset opened, restored or
+activated there gets Standard, a warning says `<workflow> needs <plugin> · using Standard` once per backend switch, and
+History keeps your steps' runs. The choice stays and applies again where your plugin is installed. Python falls back to
+Standard on its own for a key it lacks (rpc `_host_workflow`, `workflow.list` `missing`). The Workflows page still lists
+your workflow there, with Use this workflow off: `<plugin> isn't installed in this backend`.
 
 ## 6. History
 

@@ -14,8 +14,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isCatalogToggle, isHelpKey, isInteractiveTarget, isMac, isModClick, isTypingTarget, keyLabel, labelEscape, modLabel, pathKey } from '../src/lib/util/keys.ts';
-import { filterShortcuts, KEYS, keyParts, keysText, SHORTCUT_GROUPS, SHORTCUTS_TEXT, withKeys } from '../src/lib/util/shortcuts.ts';
+import { colorKeyOk, isCatalogToggle, isColorKey, isGeneSearchKey, isHelpKey, isInteractiveTarget, isInvertKey, isMac, isModClick, isPlainKey, isTypingTarget, keyLabel, labelEscape, modLabel, overlayOpen, pathKey, plotKeyBlocked } from '../src/lib/util/keys.ts';
+import { filterShortcuts, keyHint, KEYS, keyParts, keysText, RESERVED_KEYS, SINGLE_KEY_IDS, SHORTCUT_GROUPS, SHORTCUTS_TEXT, withKeys } from '../src/lib/util/shortcuts.ts';
+import { COLOR_PICK_TEXT, colorCut, PICK_GAP, PICK_W, pickAnchor, pickAria, pickChoice, pickIsCurrent, pickKey, pickList, pickMeta, pickSaid } from '../src/lib/plot/colorPick.ts';
 import { gapSlot, grabSlot, REORDER_TEXT, reorderBlur, reorderKey, slotAt, slotIsNoop, slotTarget } from '../src/lib/util/reorder.ts';
 import { moveRow } from '../src/lib/state/columns.ts';
 import { dragMode, wheelZoom } from '../src/lib/plot/camera3d.ts';
@@ -272,5 +273,111 @@ ok(!/\+drag or scroll to zoom/.test(cp), '3D hint: no Mod+drag zoom');
 ok(!/altKey/.test(read('src/lib/ui/workflows/WorkflowsPage.svelte')) && !/e\.altKey \|\| \(e\.key/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'no Alt+←/→ reorder');
 ok(!/ArrowUp' && e\.key !== 'ArrowDown/.test(read('src/lib/ui/workspace/JobTray.svelte')) && /queue\.reorderKey\(/.test(read('src/lib/ui/workspace/JobTray.svelte')), 'the queue handle: the shared reorder, not plain ↑↓');
 ok(/editor\.reorderKey\(/.test(read('src/lib/ui/workflows/SlotStrip.svelte')) && /geneShortcuts\.reorderKey\(/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'slots and gene shortcuts: the shared reorder');
+
+// ---- "C" (and "I"): plain letters with the same guards (specs/control-shortcuts.md §1)
+const C = (o = {}) => ({ key: 'c', code: 'KeyC', target: plot, ...o });
+eq([isColorKey(C()), isColorKey(C({ key: 'C' }))], [true, true], 'C (Caps Lock too)');
+eq(['ctrlKey', 'metaKey', 'shiftKey', 'altKey', 'repeat', 'isComposing', 'defaultPrevented'].filter((m) => isColorKey(C({ [m]: true }))), [], 'C: no modifier (Ctrl/⌘+C copies), repeat, IME or taken key');
+eq([isColorKey(C({ target: input })), isColorKey(C({ target: el('textarea') })), isColorKey(C({ target: el('select') })), isColorKey(C({ target: el('[contenteditable]') }))], [false, false, false, false], 'C: not while focus is in a field (input, textarea, select, editable text)');
+eq(isColorKey(C({ target: button })), true, 'C: on a button, yes');
+eq([isColorKey(C({ key: 'с' })), isColorKey(C({ key: 'с', code: 'KeyX' }))], [true, false], 'C: a non-Latin layout ("с") falls back to the physical key (KeyC)');
+eq([isColorKey(C({ key: 'c', code: 'KeyI' })), isInvertKey(C({ key: 'c', code: 'KeyI' }))], [true, false], 'a Latin layout (Dvorak): the letter typed counts, not the key\'s place');
+eq([isInvertKey({ key: 'ш', code: 'KeyI', target: plot }), isPlainKey({ key: 'x', code: 'KeyX', target: plot }, 'c')], [true, false], 'I: the same fallback; another letter: no');
+const g0 = { single: true, overlay: false, catOpen: false, dragging: false, drawing: false };
+eq(plotKeyBlocked(g0), false, 'guards: nothing open');
+eq(['single', 'overlay', 'catOpen', 'dragging', 'drawing'].map((k) => plotKeyBlocked({ ...g0, [k]: k === 'single' ? false : true })), [true, true, true, true, true], 'guards: Single-key shortcuts off, a menu/listbox/dialog, the catalog, a drag, a path each block');
+const cOk = (o = {}, e = C()) => colorKeyOk(e, { ...g0, colorable: true, ...o });
+eq(cOk(), true, 'C opens the picker on a 2D / 3D cell plot');
+eq([cOk({ overlay: true }), cOk({ catOpen: true }), cOk({ dragging: true }), cOk({ drawing: true }), cOk({ single: false })], [false, false, false, false, false], 'C: not with a dialog or menu open, the catalog, a drag, a path, or Single-key shortcuts off');
+eq([cOk({ colorable: false }), cOk({ embed: true })], [false, false], 'C: not where there is no Color (1D, Genes tab, figure), not in the embed');
+eq(cOk({}, C({ target: input })), false, 'C: not in a text field (the open picker\'s own search types it)');
+const fakeDoc = (hit) => ({ querySelector: (sel) => (sel.split(',').map((x) => x.trim()).includes(hit) ? {} : null) });
+eq(['[role="menu"]', '[role="listbox"]', '[role="dialog"]', 'dialog[open]', '[role="tooltip"]'].map((h) => overlayOpen(fakeDoc(h))), [true, true, true, true, false], 'overlay: a menu, listbox, dialog (role or <dialog open>)');
+eq(overlayOpen(undefined), false, 'overlay: no document');
+
+// ---- "/": the gene search; the same guards (the fix: not behind an open dialog or menu), Shift allowed
+const slash = (o = {}) => ({ key: '/', target: plot, ...o });
+const sOk = (e, o = {}) => isGeneSearchKey(e, { overlay: false, locked: false, ...o });
+eq([sOk(slash()), sOk(slash({ shiftKey: true })), sOk(slash({ target: button }))], [true, true, true], '/ focuses the gene search (Shift too, on a button too)');
+eq(sOk(slash({ target: button }), { overlay: true }), false, '/ with a dialog or menu open and focus on its button: not moved to the search behind it');
+eq([sOk(slash({ ctrlKey: true })), sOk(slash({ metaKey: true })), sOk(slash({ altKey: true })), sOk(slash({ repeat: true })), sOk(slash({ isComposing: true })), sOk(slash({ defaultPrevented: true }))], [false, false, false, false, false, false], '/: no Ctrl/⌘/Alt, repeat, IME or taken key');
+eq([sOk(slash({ target: input })), sOk(slash(), { locked: true }), sOk({ key: '?', target: plot })], [false, false, false], '/: not in a field, not while a path is drawn; other keys no');
+const gsSrc = read('src/lib/ui/plot/GeneSearch.svelte');
+ok(/function docKey\(e: KeyboardEvent\) \{\s*if \(e\.key !== '\/' \|\| !isGeneSearchKey\(e, \{ overlay: overlayOpen\(\), locked \}\)\) return;/.test(gsSrc), 'GeneSearch: "/" goes through isGeneSearchKey with the overlay check');
+
+// ---- the shortcuts list: C, reserved keys
+eq([KEYS.color, row('Choose the color column')], ['C', 'C'], 'C in the list');
+eq(SHORTCUT_GROUPS.find((g) => g.id === 'plot').rows[0], { action: 'Choose the color column', keys: 'C' }, 'Plot: the first row');
+eq([withKeys('Color column', 'color', true), withKeys('Color column', 'color', false)], ['Color column · C', 'Color column · C'], 'tooltip: "Color column · C" on a Mac and elsewhere');
+eq(filterShortcuts('color', false).flatMap((g) => g.rows.map((r) => r.action)), ['Choose the color column'], 'filter "color" finds the row');
+eq(keyParts('C', false), [{ k: 'C' }], 'C draws as a key chip');
+eq(RESERVED_KEYS.map((r) => r.key), ['E', 'D', 'S', 'B', 'L', '1–9'], 'reserved: E D S B L 1–9');
+const listed = new Set(SHORTCUT_GROUPS.flatMap((g) => g.rows.flatMap((r) => keyParts(r.keys, false).filter((p) => 'k' in p).map((p) => p.k))));
+ok(['E', 'D', 'S', 'B', 'L', ...'123456789'].every((k) => !listed.has(k)), 'no reserved key is in use');
+eq(SHORTCUTS_TEXT.singleKeys, 'Single-key shortcuts', 'Settings: the switch\'s label');
+eq(SINGLE_KEY_IDS, ['invert', 'color'], 'the single-key hints: I and C');
+eq([keyHint('Color column', 'color', true, false), keyHint('Color column', 'color', false, false), keyHint('Invert selection', 'invert', false, true)], ['Color column · C', 'Color column', 'Invert selection'], 'switch off: the single-key hints drop their key');
+eq([keyHint('Search genes', 'geneSearch', false, false), keyHint('Keyboard shortcuts', 'help', false, false), keyHint('Run', 'run', false, true)], ['Search genes · /', 'Keyboard shortcuts · ?', 'Run · ⌘↵'], 'switch off: "/", "?" and combos keep theirs');
+eq(COLOR_PICK_TEXT.locked, 'Locked while drawing a path · finish drawing first', 'locked: the reason, then what to do');
+ok(/keyHint\(COLOR_PICK_TEXT\.name, 'color', keyPrefs\.single\)/.test(read('src/lib/ui/workspace/PlotArea.svelte')) && /keyHint\('Invert selection', 'invert', keyPrefs\.single\)/.test(read('src/lib/ui/select/SelectPanel.svelte')), 'Color and Invert take the switch into their hints');
+ok(/\.count \{[^}]*border-top: 1px solid var\(--sc-line-soft\);\s*background: var\(--sc-surface\);/.test(read('src/lib/ui/plot/ColorPicker.svelte')), 'the picker\'s count line: a hairline above, on the surface');
+const pa = read('src/lib/ui/workspace/PlotArea.svelte');
+ok(/const guards = \(\) => \(\{ single: keyPrefs\.single, overlay: overlayOpen\(\), catOpen: ui\.catOpen, dragging: selection\.dragging, drawing: !!pseudotime\.drawing \}\)/.test(pa), 'PlotArea: one set of guards, with the Single-key switch');
+ok(/function invertKey[^]*?plotKeyBlocked\(guards\(\)\)/.test(pa) && /function colorKey[^]*?colorKeyOk\(e, \{ \.\.\.guards\(\), colorable: colorOn, embed: compact \}\)[^]*?openPick\(document\.activeElement/.test(pa), 'PlotArea: I and C take the guards; C opens the picker, focus to return to');
+
+// ---- the Color column picker's list (plot/colorPick.ts)
+const cols = [
+  { name: 'cell_type', t: 'cat', n: 12 },
+  { name: 'n_genes', t: 'num', n: null },
+  { name: 'leiden', t: 'cat', n: 9 },
+  { name: 'is_cell', t: 'bool', n: 2 },
+  { name: 'total_cell_counts', t: 'num', n: null },
+  { name: 'pct_counts_gene_set_Mitochondrial', t: 'num', n: null, label: '% Mitochondrial' },
+];
+const names = (l) => l.rows.map((r) => (r.kind === 'col' ? r.col.name : r.kind === 'genes' ? `genes:${r.q}` : 'None'));
+let L = pickList(cols, '', 'leiden');
+eq(names(L), ['None', 'cell_type', 'n_genes', 'leiden', 'is_cell', 'total_cell_counts', 'pct_counts_gene_set_Mitochondrial'], 'no search: None, the columns in order, gene sets last');
+eq([L.heads, L.setsAt, L.start, L.count, L.noMatch], [true, 6, 3, '6 of 6\u00a0columns', false], 'heads Columns / Gene sets; the highlight starts on the current column');
+eq(pickList(cols.slice(0, 5), '', null).heads, false, 'no gene set columns: no heads');
+eq([pickList(cols, '', null).start, pickList(cols, '', undefined).start], [0, 0], 'None current, or a gene colors: the highlight starts on the first row');
+L = pickList(cols, 'cell', 'leiden');
+eq(names(L), ['cell_type', 'is_cell', 'total_cell_counts'], 'typing "cell": starts-with first, then contains, each in order');
+eq([L.count, L.start, L.heads], ['3 of 6\u00a0columns', 0, false], '"3 of 6 columns", the first row highlighted, no heads');
+eq(names(pickList(cols, 'CELL', null)), ['cell_type', 'is_cell', 'total_cell_counts'], 'case ignored');
+eq(names(pickList(cols, 'mito', null)), ['pct_counts_gene_set_Mitochondrial'], 'a gene set matches on its label');
+eq(names(pickList(cols, 'pct_', null)), ['pct_counts_gene_set_Mitochondrial'], '... or its column name');
+L = pickList(cols, 'none', 'leiden');
+eq([names(L), L.noMatch, L.count, L.start], [['None', 'genes:none'], true, '0 of 6\u00a0columns', 0], '"none": None (not a column: "0 of 6 columns"), then "No columns match" and the gene search row; the highlight on None');
+L = pickList(cols, 'CD3E', 'leiden');
+eq([names(L), L.noMatch, L.count, L.start], [["genes:CD3E"], true, '0 of 6\u00a0columns', 0], 'no column matches: "No columns match", then the gene search row, highlighted');
+eq(names(pickList(cols, 'gen', null)), ['n_genes', 'pct_counts_gene_set_Mitochondrial'], 'a column matches: no gene search row');
+eq([COLOR_PICK_TEXT.genes('CD3E'), COLOR_PICK_TEXT.noMatch, COLOR_PICK_TEXT.placeholder(126), COLOR_PICK_TEXT.name], ["Search genes for 'CD3E'", 'No columns match', 'Search 126 columns', 'Color column'], 'strings');
+eq([pickMeta(cols[0]), pickMeta(cols[1]), pickMeta(cols[3])], ['12\u00a0values', '', '2\u00a0values'], 'meta: "12 values" for a category, nothing for a number');
+const colRow = (i) => ({ kind: 'col', col: cols[i] });
+eq([pickAria(colRow(2), 'leiden'), pickAria(colRow(0), 'leiden'), pickAria(colRow(1), null), pickAria({ kind: 'none' }, null)], ['leiden, category, 9\u00a0values, current', 'cell_type, category, 12\u00a0values', 'n_genes, number', 'None, current'], 'accessible names');
+eq([pickIsCurrent(colRow(2), 'leiden'), pickIsCurrent({ kind: 'none' }, null), pickIsCurrent({ kind: 'none' }, undefined), pickIsCurrent(colRow(2), undefined)], [true, true, false, false], 'the check: the current column (or None); none while a gene colors');
+eq([pickChoice(colRow(0), 'leiden'), pickChoice({ kind: 'none' }, 'leiden'), pickChoice(colRow(2), 'leiden'), pickChoice(colRow(2), undefined), pickChoice({ kind: 'genes', q: 'CD3E' }, 'leiden')], [{ do: 'color', column: 'cell_type' }, { do: 'color', column: null }, { do: 'keep' }, { do: 'color', column: 'leiden' }, { do: 'genes', q: 'CD3E' }], 'choosing: a column, None, the current one (no change), the gene search');
+eq([pickSaid('leiden'), pickSaid(null)], ['Colored by leiden', 'Color removed'], 'the live region');
+eq([pickKey({ key: 'ArrowDown' }, 0, 3), pickKey({ key: 'ArrowDown' }, 2, 3), pickKey({ key: 'ArrowUp' }, 0, 3)], [{ do: 'move', to: 1 }, { do: 'move', to: 0 }, { do: 'move', to: 2 }], '↓ ↑ move, wrapping');
+eq([pickKey({ key: 'Enter' }, 0, 3), pickKey({ key: 'Escape' }, 0, 3), pickKey({ key: 'Tab' }, 0, 3)], [{ do: 'apply' }, { do: 'close' }, { do: 'tab' }], 'Enter applies, Escape and Tab close');
+eq([pickKey({ key: 'Enter', ctrlKey: true }, 0, 3), pickKey({ key: 'Enter', isComposing: true }, 0, 3), pickKey({ key: 'c' }, 0, 3)], [null, null, null], 'Mod+Enter is the step\'s, IME Enter and letters type');
+const picker = read('src/lib/ui/plot/ColorPicker.svelte');
+ok(/if \(a\.do === 'close'\) \{[^}]*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*colorPick\.close\(true\);/.test(picker), 'the picker: Escape stops there (the plot keeps its selection, a peeking inspector stays)');
+
+// ---- where the popover goes (pickAnchor): 4 px under the Color part, or under the state text's start when cut off
+const rowB = { left: 100, right: 1300, top: 50, bottom: 82, width: 1200 };
+const textB = { left: 281, right: 560, top: 57, bottom: 75 };
+eq([PICK_W, PICK_GAP], [280, 4], '280 px wide, 4 px gap');
+eq(pickAnchor(rowB, { left: 420, right: 520, top: 57, bottom: 75 }, textB), { left: 320, top: 29 }, 'in view: left-aligned with the button, 4 px under the button (not under the row)');
+eq(colorCut({ left: 524, right: 640, top: 57, bottom: 75 }, textB), true, 'the button starts in the text but overflows its end: cut');
+eq(pickAnchor(rowB, { left: 524, right: 640, top: 57, bottom: 75 }, textB), { left: 181, top: 29 }, 'cut (starts inside, hidden by the ellipsis): at the state text\'s start');
+eq(pickAnchor(rowB, { left: 600, right: 700, top: 57, bottom: 75 }, textB), { left: 181, top: 29 }, 'wholly past the end: at the state text\'s start');
+eq(pickAnchor(rowB, { left: 1250, right: 1290, top: 57, bottom: 75 }, { ...textB, right: 1295 }), { left: 920, top: 29 }, 'kept inside the row (its right edge)');
+eq(pickAnchor({ ...rowB, width: 200 }, { left: 150, right: 200, top: 57, bottom: 75 }, textB), { left: 0, top: 29 }, 'a row narrower than the popover: at its left edge');
+const paSrc = read('src/lib/ui/workspace/PlotArea.svelte');
+ok(/pickAnchor\(row, colorBtn\?\.getBoundingClientRect\(\), pstateEl\?\.getBoundingClientRect\(\)\)/.test(paSrc) && /pickPlace = `left:\$\{a\.left\}px;top:\$\{a\.top\}px;`/.test(paSrc), 'PlotArea places the popover with pickAnchor (left and top)');
+ok(!/top: calc\(100%/.test(read('src/lib/ui/plot/ColorPicker.svelte')), 'the popover takes its top from pickAnchor, not under the whole row');
+ok(/\.psbtn:focus-visible \{\s*outline-offset: -2px;/.test(paSrc) && /\.pstate\.cutfocus \{\s*outline: 2px solid var\(--sc-focus\);/.test(paSrc) && /onfocus=\{colorFocus\}/.test(paSrc), 'the focus ring: inside the button (the state text clips), around the state text when the part is cut off');
+ok(/\.psbtn:not\(\[aria-disabled='true'\]\):hover/.test(paSrc) && /\.psbtn\[aria-disabled='true'\] strong \{\s*color: var\(--sc-faint\);/.test(paSrc), 'locked: faint, no hover');
 
 console.log(`test-keys: ${n} checks passed`);

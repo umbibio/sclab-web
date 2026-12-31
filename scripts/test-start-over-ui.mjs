@@ -3,8 +3,8 @@
 // so the components render to HTML with the same stores; no DOM, no Python (tests/py/test_start_over.py covers the
 // re-join and dataset.start_over; scripts/smoke-start-over.mjs the browser's Python).
 // Checks:
-//   - Start over… on the Datasets page (the current row's details and ⋯) and as a quiet button in History's header; off with its reason for a
-//     merge (no source) and in view only;
+//   - Start over… as a quiet button in History's header (the Datasets page's ⋯: test-datasets-page-ui.mjs); off with its
+//     reason for a merge (no source) and in view only;
 //   - the dialog: title, body with the name and the shape at open, Cell columns Keep some (default) | Clear all, the groups
 //     Yours (checked) and From steps (not), All / None per group, the filter above 12 columns, "Keeps 3 columns", the
 //     dropped-cells line (cells dropped and a column kept only), the muted note, Cancel and the primary Start over;
@@ -134,7 +134,7 @@ for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK
 
 // ================================================================ where: History's header
 {
-  // (the Datasets page's ⋯ has no Start over… since 2026-12-24: docs/contracts/datasets-page.md)
+  // (the Datasets page's ⋯: scripts/test-datasets-page-ui.mjs)
   eq(T.menu, 'Start over…', 'verbatim');
   ui.secTab = 'history';
   const p = html(DataPage);

@@ -8,7 +8,8 @@
      (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Invert · Clear
      selection (Invert folds the parts and filters into one "Not (…)" row). -->
 <script lang="ts">
-  import { withKeys } from '../../util/shortcuts';
+  import { keyHint } from '../../util/shortcuts';
+  import { keyPrefs } from '../../state/shortcuts.svelte';
   import { maskReason, shapeWord } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -146,7 +147,7 @@
       {/if}
       {#if selectRun.label && !viewer}<LabelPanel disabled={locked} />{/if}
       <div class="links">
-        <button type="button" data-sc="link" class="clear" disabled={!!invertOff} title={invertOff || withKeys('Invert selection', 'invert')} onclick={() => selectRun.invert()}>Invert</button>
+        <button type="button" data-sc="link" class="clear" disabled={!!invertOff} title={invertOff || keyHint('Invert selection', 'invert', keyPrefs.single)} onclick={() => selectRun.invert()}>Invert</button>
         {#if m}
           <span class="muted" aria-hidden="true">·</span>
           <button type="button" data-sc="link" class="clear" onclick={() => selection.clear()}>Clear selection</button>

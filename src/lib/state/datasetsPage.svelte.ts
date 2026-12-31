@@ -7,7 +7,7 @@
 import { tagIds } from '../genomes';
 import type { DatasetSource, HistoryEntry, TableColumns } from '../backend';
 import { saveBlob } from '../download';
-import { COMMON_NAMES, shortName } from '../references';
+import { COMMON_NAMES, shortName, speciesLabel } from '../references';
 import { sizeText } from '../memory';
 import { BACKING_TEXT, pickFile } from '../storage/backing';
 import { START_TEXT } from '../startPage';
@@ -52,6 +52,7 @@ import { s3 } from './s3.svelte';
 import { s3conn } from './s3conn.svelte';
 import { s3connect } from './s3connect.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
+import { startOver } from './startOver.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -102,6 +103,8 @@ export interface MenuItem {
   label: string;
   run: () => void;
   danger?: boolean;
+  /** why it is off (its tooltip); '' or none: on */
+  off?: string;
 }
 
 export type Confirm =
@@ -214,7 +217,7 @@ class DatasetsPage {
     const reg = genomeStore.reg;
     const names = list.map((o) => {
       const org = reg.organisms.find((x) => x.id === o.organism || lc(x.name) === lc(String(o.organism ?? '')));
-      const full = org?.name ?? String(o.organism ?? '');
+      const full = org?.name ?? speciesLabel(String(o.organism ?? ''));
       const common = org ? COMMON_NAMES[org.id] : undefined;
       const strain = o.strain ? (reg.strains.find((s) => s.id === o.strain)?.name ?? o.strain) : '';
       return { text: common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(full), tip: strain ? `${full} · ${strain}` : full };
@@ -491,14 +494,18 @@ class DatasetsPage {
     return row.status === 'record' || row.status === 'copy-lost' || row.status === 'source-missing';
   }
 
-  /** The ⋯ menu: Download .h5ad (open or stored), Duplicate (the data is there), Unload (open), Remove from list…. */
+  /** The ⋯ menu: Download .h5ad (open or stored), Duplicate (the data is there), Start over…, divider, Unload (open),
+   *  Remove from list…. Start over works on the current dataset only (off as History's button is, `startOver.block`):
+   *  another open one "Open it first", one not loaded "Load it first". */
   menuItems(row: DsRow): (MenuItem | 'sep')[] {
     const hasData = row.status === 'open' || row.status === 'stored';
     const out: (MenuItem | 'sep')[] = [];
     if (hasData) out.push({ label: T.download, run: () => void this.download(row) });
     if (hasData) out.push({ label: T.duplicate, run: () => void this.duplicate(row) });
+    const off = row.status !== 'open' ? DS_TEXT.loadFirst : row.current ? startOver.block : DS_TEXT.openFirst;
+    out.push({ label: DS_TEXT.actStartOver, run: () => void startOver.open(), off }, 'sep');
     if (row.status === 'open') out.push({ label: T.unload, run: () => void this.unload(row) });
-    out.push('sep', { label: T.removeFromList, run: () => this.askRemove(row), danger: true });
+    out.push({ label: T.removeFromList, run: () => this.askRemove(row), danger: true });
     return out;
   }
 
@@ -1128,13 +1135,13 @@ class DatasetsPage {
     const reg = genomeStore.reg;
     const org = reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism));
     const common = org ? COMMON_NAMES[org.id] : undefined;
-    return common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(org?.name ?? organism);
+    return common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(org?.name ?? speciesLabel(organism));
   }
 
   /** A species' full name ("Toxoplasma gondii"). */
   speciesFull(organism: string): string {
     const reg = genomeStore.reg;
-    return reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism))?.name ?? organism;
+    return reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism))?.name ?? speciesLabel(organism);
   }
 
   /** The strains known for a species (the strain list), by name. */
@@ -1245,6 +1252,19 @@ class DatasetsPage {
             if (!had) records.update(row.id, (x) => void (x.sampleSpecies = undefined));
           })(),
       });
+    };
+    if (!keys.length) return void go();
+    this.confirm = { kind: 'species', id: row.id, line: T.speciesUsed(keys.length, name), run: () => void go() };
+  }
+
+  /** Info › Species in sample: another species picked on a row. Samples set by hand to use the old one ask first (the
+   *  × line, Cancel / Remove: they lose it); then `replace` saves Info. No toast. */
+  replaceSpecies(row: DsRow, organism: string, name: string, replace: () => unknown) {
+    const set = row.e.sampleSpecies ?? {};
+    const keys = Object.keys(set).filter((k) => set[k].some((x) => x.species === organism));
+    const go = async () => {
+      if (keys.length) await this.setSamples(row, Object.fromEntries(keys.map((k) => [k, set[k].filter((x) => x.species !== organism)])));
+      await replace();
     };
     if (!keys.length) return void go();
     this.confirm = { kind: 'species', id: row.id, line: T.speciesUsed(keys.length, name), run: () => void go() };

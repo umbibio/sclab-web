@@ -12,6 +12,7 @@
 // `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
 import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
 import { pickColumn, stripIdPrefix, TABLE_DESCRIPTION_COLUMNS, TABLE_ID_COLUMNS, TABLE_NAME_COLUMNS } from './geneIds.ts';
+import { fmtCount } from './nb.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
@@ -177,6 +178,41 @@ export const COMMON_NAMES: Record<string, string> = {
 
 /** The assistant's species list without a search: the spec's five, in its order (the user's own species first). */
 export const SHORT_LIST = ['builtin:homo-sapiens', 'builtin:mus-musculus', 'builtin:toxoplasma-gondii', 'builtin:plasmodium-falciparum', 'builtin:danio-rerio'];
+
+/** A stored species the library lacks, readable: a registry id's prefix dropped, hyphens as spaces
+ *  ("organism:Cryptosporidium-parvum" → "Cryptosporidium parvum", "builtin:homo-sapiens" → "Homo sapiens"); a name as it is. The raw id goes only in a tooltip. */
+export function speciesLabel(stored: string): string {
+  const s = String(stored ?? '').trim();
+  const m = /^(organism|builtin):(.+)$/.exec(s);
+  if (!m) return s;
+  const t = m[2].replace(/-\d+$/, '').replace(/[-_]+/g, ' ').trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : s;
+}
+
+/** A species of the library as the species searches list it (the common name '' when the app has none). */
+export interface SpeciesMatch {
+  id: string;
+  name: string;
+  common: string;
+  /** NCBI taxon ID (digits; '' none) */
+  taxon: string;
+}
+
+/** The species search of the Add genome assistant and Info › Species in sample (one matcher): up to 5 library species.
+ *  With text: the ones whose name or common name holds it (case ignored), in the library's order. Without: `first`
+ *  (ids, in that order), then the user's species, then `SHORT_LIST`, then the other built-ins. `exclude`: ids left out. */
+export function matchSpecies(reg: Pick<Registry, 'organisms'>, text: string, opts: { exclude?: Iterable<string>; first?: readonly string[] } = {}): SpeciesMatch[] {
+  const q = text.trim().toLowerCase();
+  const out = new Set(opts.exclude ?? []);
+  const first = opts.first ?? [];
+  const rank = (o: { id: string; source_kind?: string }) =>
+    first.includes(o.id) ? first.indexOf(o.id) - first.length - 1 : o.source_kind !== 'preset' ? -1 : SHORT_LIST.includes(o.id) ? SHORT_LIST.indexOf(o.id) : SHORT_LIST.length;
+  const all = reg.organisms
+    .filter((o) => !out.has(o.id))
+    .map((o) => ({ id: o.id, name: o.name, common: COMMON_NAMES[o.id] ?? '', taxon: o.taxon_id ? String(o.taxon_id) : '', rank: rank(o) }));
+  const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.common.includes(q)) : [...all].sort((a, b) => a.rank - b.rank);
+  return hits.slice(0, 5).map(({ id, name, common, taxon }) => ({ id, name, common, taxon }));
+}
 
 /** Assembly names the built-ins lack: sclab's presets name VEuPathDB genomes by their strain ("ME49"); the spec shows the
  *  assembly ("TGA4"). Display only; the registry entry is unchanged. */
@@ -780,6 +816,60 @@ export const REF_TEXT = {
   searchStopped: 'Search stopped after 2 s · simplify the pattern',
   savedSet: (name: string, n: number) => `Saved ${name} · ${plural(n, 'gene')}`,
   addedSet: (name: string, n: number) => `Added ${name} · ${plural(n, 'gene')}`,
+  // the genes view (specs genomes-gene-table.md; counts joined by a no-break space)
+  backTo: (name: string) => `← ${name}`,
+  editView: 'Edit',
+  showGenes: (n: number, component: string) => `Show ${fmtCount(n, 'gene')} of ${component}`,
+  searchGenes: 'Search genes',
+  filterTerms: 'Filter terms',
+  genesCount: (n: number) => fmtCount(n, 'gene'),
+  termsCount: (n: number) => fmtCount(n, 'term'),
+  /** "38 of 120 genes" while a search narrows the rows */
+  ofGenes: (k: number, n: number) => `${fmt(k)} of ${fmtCount(n, 'gene')}`,
+  ofTerms: (k: number, n: number) => `${fmt(k)} of ${fmtCount(n, 'term')}`,
+  /** the count line's tail parts (zero parts left out): " · 4 renamed · 1 ambiguous · 3 unknown" */
+  statusCount: { renamed: (n: number) => `${fmt(n)} renamed`, ambiguous: (n: number) => `${fmt(n)} ambiguous`, unknown: (n: number) => `${fmt(n)} unknown` },
+  selected: (n: number) => `${fmt(n)} selected`,
+  colId: 'ID',
+  colDescription: 'Description',
+  colStatus: 'Status',
+  colCurrent: 'Current ID',
+  colTerm: 'Term',
+  statusWord: { unknown: 'Unknown', renamed: 'Renamed', ambiguous: 'Ambiguous' } as const,
+  markName: { renamed: 'Renamed ID', ambiguous: 'Ambiguous ID' } as const,
+  /** a status word's hover (the glossary's: "<term> · <expansion>", then the meaning; gene-aliases.md §8), the set-page
+   *  variant: "this list" for "the dataset" */
+  statusTip: {
+    unknown: 'Unknown · unknown ID\nThe ID is not in the gene info release or its alias table',
+    renamed: 'Renamed · renamed ID\nThe gene has another ID in the gene info release · this list keeps its own',
+    ambiguous: 'Ambiguous · ambiguous ID\nThe old ID maps to several current genes · left without a name',
+  } as const,
+  /** the ID cell's tooltip status line (gene-aliases.md §4) */
+  tipUnknown: (release: string) => `Unknown ID · not in ${release}`,
+  tipRenamed: (release: string) => `Renamed ID · gene info from ${release}`,
+  tipAmbiguous: (ids: string[]) => `Ambiguous ID · maps to ${ids.length > 3 ? `${ids.slice(0, 3).join(', ')} and ${fmt(ids.length - 3)} more` : ids.join(', ')}`,
+  tipSeveral: (release: string) => `Ambiguous ID · maps to several genes${release ? ` in ${release}` : ''}`,
+  copyIds: (n: number) => (n ? `Copy ${fmtCount(n, 'gene ID')}` : 'Copy gene IDs'),
+  copyTermIds: (n: number) => (n ? `Copy ${fmtCount(n, 'term ID')}` : 'Copy term IDs'),
+  copyActions: 'Copy actions',
+  scopeAll: (n: number) => `All ${fmtCount(n, 'row')}`,
+  scopeShown: (n: number) => `Shown · ${fmt(n)}`,
+  scopeSelected: (n: number) => `Selected · ${fmt(n)}`,
+  copyNames: 'Copy names',
+  copyCurrent: 'Copy current IDs',
+  copyTable: 'Copy table',
+  downloadRows: (n: number) => `Download CSV · ${fmtCount(n, 'row')}`,
+  downloadTerms: (n: number) => `Download CSV · ${fmtCount(n, 'term')}`,
+  downloadPairs: (n: number) => `Download term × gene · ${fmtCount(n, 'term')}`,
+  copiedIds: (n: number) => `Copied ${fmtCount(n, 'gene ID')}`,
+  copiedTermIds: (n: number) => `Copied ${fmtCount(n, 'term ID')}`,
+  copiedNames: (n: number, none = 0) => `Copied ${fmtCount(n, 'name')}${none ? ` · ${fmtCount(none, 'gene')} ${none === 1 ? 'has' : 'have'} no name` : ''}`,
+  copiedCurrent: (n: number, none = 0) => `Copied ${fmtCount(n, 'current ID')}${none ? ` · ${fmtCount(none, 'gene')} ${none === 1 ? 'has' : 'have'} none` : ''}`,
+  copiedRows: (n: number) => `Copied ${fmtCount(n, 'row')}`,
+  copyBlocked: "Can't copy · clipboard blocked",
+  downloaded: (file: string) => `Downloaded ${file}`,
+  cantDownload: (file: string, detail: string) => `Can't download ${file} · ${detail}`,
+  noGenes: 'No genes',
   // extra sequences
   extraTitle: 'Add extra sequences',
   fasta: 'FASTA file',

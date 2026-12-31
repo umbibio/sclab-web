@@ -41,6 +41,8 @@ import { plots, withScales, type PlotControls } from './plots.svelte';
 import { storagePersist } from './storagePersist.svelte';
 import { placeSize, PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { records } from './records.svelte';
+import { restageSource, type SourceRead } from '../storage/records';
+import { s3conn } from './s3conn.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { bytesPair, LOAD_TITLE, steps, type H5adCopy } from './steps.svelte';
@@ -1419,16 +1421,45 @@ class Datasets {
     steps.seedRestorePoint(copyId(r), dataset.summary?.history.length ?? 0, r.copy, own);
   }
 
-  /** What the generated code reads for `r` (a restored copy is told). */
-  private codeSource(r: DsRecord): string | null {
-    return r.source ? sourceName(r.source) : (r.storedSource?.label ?? null);
+  /** What the generated code reads for `r` (a restored copy is told); `src`: its source, when not `r.source`. */
+  private codeSource(r: DsRecord, src = r.source): string | null {
+    return src ? sourceName(src) : (r.storedSource?.label ?? null);
   }
 
   /** The format of what the generated code reads for `r` ('zarr': a Zarr store, whatever its name). */
-  private codeFormat(r: DsRecord): 'zarr' | null {
-    if (r.source) return sourceFormat(r.source);
+  private codeFormat(r: DsRecord, src = r.source): 'zarr' | null {
+    if (src) return sourceFormat(src);
     const s = r.storedSource;
     return s && (s.kind === 'dir' || s.format === 'zarr') ? 'zarr' : null;
+  }
+
+  /** `r`'s entry's source, when this backend can read it again (restageSource: a server file on its own server's kernel,
+   *  a plain URL, an S3 object in a bucket connected here), with how a read of it went. A dataset loaded from its stored
+   *  copy or adopted from a kernel takes it back (Start over, Stop's and Restore's reopen). null: none, or an entry from
+   *  before that read was noted. */
+  private sourceBack(r: DsRecord): { source: DatasetSource; read: SourceRead } | null {
+    const e = records.of(r);
+    if (!e?.sourceRead) return null;
+    const b = runtime.backend as { kind: string; host?: string };
+    const source = restageSource(e.source, {
+      kernelHost: b.kind === 'kernel' ? (b.host ?? null) : null,
+      s3: (bucket) => {
+        // one connection of that name (another endpoint's bucket of the same name: not known which), its key here
+        const cs = s3conn.list.filter((c) => c.bucket === bucket);
+        return cs.length === 1 && !s3conn.isLost(cs[0]) ? cs[0] : null;
+      },
+    });
+    return source ? { source, read: e.sourceRead } : null;
+  }
+
+  /** `r` (just read: `summary`) takes its source back (sourceBack), with what a read of it gives: History from its
+   *  `hist` on is what was done since (replayed by a reopen), the cap, the shape at open, the layer roles. Not when the
+   *  data's History is shorter than the file's (not read from it), nor in view only. */
+  private takeSource(r: DsRecord, back: { source: DatasetSource; read: SourceRead }, summary: DatasetSummary) {
+    if (summary.lazy || back.read.hist > summary.history.length) return;
+    const { hist, cap, shape } = back.read;
+    Object.assign(r, { source: back.source, maxBarcodes: cap, openHistLen: hist, openShape: shape ?? r.openShape, expression: reopenChoice(summary.expression) });
+    log.event(`${r.name} · its source is ${sourceName(back.source)}`);
   }
 
   /** What the record keeps of the current session: shape, size, edit state, plot. */
@@ -1467,8 +1498,11 @@ class Datasets {
    *  it to its datasets in memory), or a live one in the kernel (activated as it is). */
   private async enter(r: DsRecord, from: 'copy' | 'source' | 'live', onLoad?: OnLoad): Promise<void> {
     let summary: DatasetSummary;
+    // a stored copy read the first time (after a reload): its entry's source, when this backend can read it again; the
+    // backend reads the copy with it (what the generated code reads, the cap)
+    const back = from === 'copy' && r.adopting && !r.source ? this.sourceBack(r) : null;
     if (from === 'live') {
-      summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
+      summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: await workflows.refFor() });
     } else if (from === 'copy') {
       // a copy in the folder: its folder allowed first (in the click that loads it), else nothing is read
       if (this.copyPlace(r) === 'folder' && !(await storagePlace.ensure('folder')))
@@ -1480,8 +1514,8 @@ class Datasets {
         summary = await runtime.backend.call('dataset.open', {
           staged: { ...staged, name: r.name },
           max_barcodes: null,
-          workflow: workflows.ref,
-          origin: { source: this.codeSource(r), max_barcodes: r.maxBarcodes, source_format: this.codeFormat(r) },
+          workflow: await workflows.refFor(),
+          origin: { source: this.codeSource(r, back?.source), max_barcodes: back ? back.read.cap : r.maxBarcodes, source_format: this.codeFormat(r, back?.source) },
         });
       } else {
         // its progress (a share of the read) as bytes of the copy
@@ -1492,11 +1526,11 @@ class Datasets {
             id: copyId(r),
             dir: COPY_DIR,
             place: this.copyPlace(r),
-            workflow: workflows.ref,
+            workflow: await workflows.refFor(),
             name: r.name,
-            source: this.codeSource(r),
-            source_format: this.codeFormat(r),
-            max_barcodes: r.maxBarcodes,
+            source: this.codeSource(r, back?.source),
+            source_format: this.codeFormat(r, back?.source),
+            max_barcodes: back ? back.read.cap : r.maxBarcodes,
           },
           { onEvent: (e) => e.type === 'progress' && !!e.total && size > 0 && onLoad?.(Math.round((size * Math.min(e.done ?? 0, e.total)) / e.total), size) },
         );
@@ -1509,7 +1543,14 @@ class Datasets {
       // the first read of a stored copy: the record learns what it holds, the copy its name
       const n = doneLen(summary.history);
       Object.assign(r, { adopting: false, openHistLen: summary.history.length, shape: [summary.n_obs, summary.n_vars], openShape: [summary.n_obs, summary.n_vars], copyHist: n, baseHist: n });
+      if (back) this.takeSource(r, back, summary);
       this.annotate(r, { name: r.name, meta: { name: r.name, n_obs: summary.n_obs, n_vars: summary.n_vars, source: r.storedSource ?? null } });
+    }
+    // adopted from a kernel (after a reload or a reattach): its entry (the record the data carries), and its source back
+    if (from === 'live' && !r.entry && !r.source) {
+      const e = await records.claim(r);
+      const got = e ? this.sourceBack(r) : null;
+      if (got) this.takeSource(r, got, summary);
     }
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
     if (from === 'source') r.baseHist = doneLen(summary.history); // as its source holds it: clean
@@ -1541,8 +1582,8 @@ class Datasets {
     const staged = await runtime.backend.call('dataset.stage', { source: plainSource(r.source) }, { onEvent: uploading(r.name, onLoad) });
     const quiet = { ...(activate ? {} : { activate: false }), ...choiceParams(r.expression ?? {}) };
     return r.lazy
-      ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref, ...quiet })
-      : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref, ...quiet });
+      ? await runtime.backend.call('dataset.view', { staged, workflow: await workflows.refFor(), ...quiet })
+      : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: await workflows.refFor(), ...quiet });
   }
 
   /** The workspace on the current dataset: steps, results, tables, views; its plot as it was left. */
@@ -1809,9 +1850,9 @@ class Datasets {
     if (save) t = beginLoad(); // the dataset left is safe: opening can be canceled or stopped now
     try {
       line(loading());
-      if (o.view) await dataset.openView(workflows.ref);
+      if (o.view) await dataset.openView(await workflows.refFor());
       else
-        await dataset.openPending(o.maxBarcodes, workflows.ref, (dl) =>
+        await dataset.openPending(o.maxBarcodes, await workflows.refFor(), (dl) =>
           line(dl ? (kernel ? `Downloading to the kernel · ${dl.total ? sizePair(dl.done, dl.total) : fmtSize(dl.done)}` : loading()) : reading()),
         );
       if (!steps.datasetJobIs(t)) return;
@@ -2310,7 +2351,7 @@ class Datasets {
     };
     try {
       if (this.noStore) {
-        const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
+        const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: await workflows.refFor() });
         Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
       } else if (cur) {
         const place = storagePlace.active;
@@ -2592,7 +2633,7 @@ class Datasets {
       // each input's merge_input entry names its entry in the records (its record up to date: captured above)
       await records.idle();
       const lineage_ids = records.mergeIds(recs.map((d) => ({ rec: d, value: (m.vals[d.id] ?? d.name).trim() })));
-      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: workflows.ref, lineage_ids });
+      const summary = await runtime.backend.call('merge.create', { inputs, name, ...opts, workflow: await workflows.refFor(), lineage_ids });
       this.read.clear();
       if (cur) {
         this.currentId = null;

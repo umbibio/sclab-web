@@ -3,7 +3,7 @@
      counts), newest Last opened first. Header: Open data… + ⋯ (Merge…, Export list…, Export records…, Import
      records…). Toolbar: Filter datasets, the segments All · Open · Stored · Not stored, the storage line (Keep them).
      A row opens the dataset view (DatasetView); on hover or focus it shows one action for its status and ⋯ (Download
-     .h5ad, Duplicate, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
+     .h5ad, Duplicate, Start over…, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
      the column picker sit over the page. With nothing open (docs/contracts/start-page.md): the Open section reads "No
      datasets open" + Open…, and a row's Load shows "Loading · 40 of 120 MB" in its Status cell, a failure "Can't load
      <name> · <detail>" under its name with Retry as its action. State: state/datasetsPage.svelte.ts. Sessions
@@ -90,6 +90,8 @@
   }
   function winKey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
+    // Info's species lookup and taxon ID fields handle their own Escape (it must not leave the dataset view)
+    if ((e.target as Element | null)?.closest?.('[data-spf-field]')) return;
     // a dialog of another part of the app (S3 access, the Add genome assistant) handles its own Escape
     const modal = document.querySelector('[aria-modal="true"]');
     if (modal && !modal.closest('[data-dsp-confirm], [data-dsp-picker]')) return;
@@ -98,6 +100,11 @@
       e.stopPropagation();
     }
   }
+  // a confirm takes focus on its last button (Remove, Unload, …), as the app's other confirms do
+  let confFoot: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    if (conf && confFoot) confFoot.querySelector<HTMLButtonElement>('button:last-of-type')?.focus();
+  });
   function rowKey(e: KeyboardEvent, row: DsRow) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
       e.preventDefault();
@@ -116,7 +123,7 @@
       {#if m === 'sep'}
         <span role="separator" class="msep"></span>
       {:else}
-        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} onclick={(e) => (e.stopPropagation(), dp.run(m))}>{m.label}</button>
+        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} disabled={!!m.off} title={m.off || undefined} onclick={(e) => (e.stopPropagation(), dp.run(m))}>{m.label}</button>
       {/if}
     {/each}
   </div>
@@ -307,7 +314,7 @@
     <div class="dialog" role="alertdialog" aria-modal="true" aria-label={conf.title} data-dsp-confirm>
       <h2>{conf.title}</h2>
       {#if conf.line}<p>{conf.line}</p>{/if}
-      <div class="foot">
+      <div class="foot" bind:this={confFoot}>
         {#each conf.buttons as b (b.label)}
           <button type="button" class="btn" data-sc={b.kind === 'primary' ? 'btn-primary' : b.kind === 'danger' ? 'btn-danger' : 'btn-secondary'} onclick={b.run}>{b.label}</button>
         {/each}
@@ -405,8 +412,12 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .mitem:hover {
+  .mitem:hover:not(:disabled) {
     background: var(--sc-surface-2);
+  }
+  .mitem:disabled {
+    color: var(--sc-muted);
+    cursor: default;
   }
   .mitem.danger {
     color: var(--sc-danger-ink);

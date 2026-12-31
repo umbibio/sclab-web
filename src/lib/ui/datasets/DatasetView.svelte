@@ -1,7 +1,7 @@
 <!-- The dataset view (a row of the Datasets page; docs/contracts/datasets-page.md): the banner when no data is stored
      ("No data stored · info and history are kept" + the way back), ← Datasets, the name as a field, the status tags,
      the row's action (hidden while the banner shows it, and on Summary of a dataset not open), ⋯ (Download .h5ad,
-     Duplicate, Unload, Remove from list…), then the tabs Summary (default) · Info · Samples · History · Storage.
+     Duplicate, Start over…, Unload, Remove from list…), then the tabs Summary (default) · Info · Samples · History · Storage.
      State: state/datasetsPage.svelte.ts. -->
 <script lang="ts">
   import { DSP_TEXT as T, statusTags, whenText } from '../../storage/records';
@@ -40,7 +40,7 @@
       {#if m === 'sep'}
         <span role="separator" class="msep"></span>
       {:else}
-        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} onclick={() => dp.run(m)}>{m.label}</button>
+        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} disabled={!!m.off} title={m.off || undefined} onclick={() => dp.run(m)}>{m.label}</button>
       {/if}
     {/each}
   </div>
@@ -329,8 +329,12 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .mitem:hover {
+  .mitem:hover:not(:disabled) {
     background: var(--sc-surface-2);
+  }
+  .mitem:disabled {
+    color: var(--sc-muted);
+    cursor: default;
   }
   .mitem.danger {
     color: var(--sc-danger-ink);

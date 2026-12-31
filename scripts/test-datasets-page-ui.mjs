@@ -13,9 +13,13 @@
 //  10. the visual review's fixes: Info edits made while Stored written on Load (values only, not an obs summary);
 //      Unload of a dataset with no browser copy writes one (Stored); Open… applies Add on open and the open
 //      dataset's picker starts with nothing ticked; Source file not found kept; S3 sources ("Source in S3", Open
-//      source again: the S3 dialog on the bucket); Samples species and strain; Duplicate of stored data asks nothing;
+//      source again: the S3 dialog on the bucket); Samples species and strain; Info's species lookup on a dataset not open
+//      (rows, a new species of Mine in the record, the replace ask, not in your library; Samples unchanged); Duplicate of stored data asks nothing;
 //  11. sclab dev97: a large store opened in view only is not signed (no hash, no signature); loaded, it is signed
-//      (lineage.read refresh) and then matched by its content to its raw entry.
+//      (lineage.read refresh) and then matched by its content to its raw entry;
+//  12. Start over… in the row ⋯ and the dataset view ⋯ (after Duplicate, above the divider): on for the current dataset
+//      (opens the dialog), off with History's reason when that is off, "Load it first" on one not loaded, "Open it
+//      first" on one open beside the current (a kernel).
 //
 //   node scripts/test-datasets-page-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -47,7 +51,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => true, persist: async () => true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, openView, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, openView, DatasetsPage, ColumnPicker, s3connect, dsInfo, copyId, startOver, SO_TEXT, StartOverDialog } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -545,6 +549,76 @@ records.load();
   records.update(lost.id, (x) => void (x.info = { organisms: [] }));
   has(text(html(DatasetsPage)), 'No species · add them in Info', 'no species in Info');
   hasnt(text(html(DatasetsPage)), 'Not set', 'never Not set');
+  // Info › Species in sample as a lookup (Mockups layouts/specs/organism-lookup.md) on a dataset not open: rows from the
+  // record, a new species of Mine kept in the record, the replace ask, the not-in-library state; Samples unchanged
+  {
+    const { speciesField: spf, genomeStore } = U;
+    spf.fetch = async () => {
+      throw new Error('no request in this test');
+    };
+    const count = (h, s) => h.split(s).length - 1;
+    const r = () => dp.rowOf(records.get(lost.id));
+    records.update(lost.id, (x) => {
+      x.info = { organisms: [{ organism: 'Homo sapiens' }, { organism: 'Toxoplasma gondii', strain: 'RH' }] };
+      x.sampleSpecies = undefined;
+    });
+    dp.show(lost.id, 'info');
+    let ih = html(DatasetsPage);
+    eq([count(ih, 'data-spf-species='), count(ih, 'name="strain-'), count(ih, 'aria-label="Remove ')], [2, 2, 2], 'rows, not chips: each with Strain and ×');
+    for (const s of ['value="Homo sapiens"', 'value="Toxoplasma gondii"', 'value="RH"', '>NCBITaxon:9606</span>', '>NCBITaxon:5811</span>', 'data-spf-add']) has(ih, s, `a row: ${s}`);
+    hasnt(ih, '<select class="field" data-sc="field" name="species-', 'no species select');
+    // a new species: Use '…', added as Mine, kept in the record
+    spf.addRow(r());
+    spf.type(r(), 2, 'Cryptosporidium parvum');
+    await spf.choose(r(), spf.view(r()).newRow);
+    eq(records.get(lost.id).info.organisms, [{ organism: 'Homo sapiens' }, { organism: 'Toxoplasma gondii', strain: 'RH' }, { organism: 'organism:Cryptosporidium-parvum' }], 'kept in the record');
+    eq(genomeStore.user.organisms.map((o) => [o.id, o.name, o.taxon_id]), [['organism:Cryptosporidium-parvum', 'Cryptosporidium parvum', undefined]], 'the library: Mine, no taxon ID');
+    ih = html(DatasetsPage);
+    has(text(ih), 'Add taxon ID', 'Add taxon ID in the tag\'s place');
+    // Samples, unchanged: one popover row per species in Info, the chips' short names
+    await dp.setSamples(r(), { s1: [{ species: 'Homo sapiens' }, { species: 'Toxoplasma gondii', strain: 'RH' }, { species: 'organism:Cryptosporidium-parvum' }] });
+    dp.show(lost.id, 'samples');
+    const sh = html(DatasetsPage);
+    for (const c of ['Human', 'T. gondii · RH', 'C. parvum']) has(text(sh), c, `Samples: the chip ${c}`);
+    ok(!/<select[^>]*species|name="strain-|data-spf-/.test(sh), 'Samples: no lookup in the rows');
+    dp.openPop(r(), ['s2']);
+    eq(dp.pop.rows.map((x) => x.species), ['Homo sapiens', 'Toxoplasma gondii', 'organism:Cryptosporidium-parvum'], 'the popover: one row per species in Info');
+    dp.pop = null;
+    // replacing a species that 2 samples use: the × ask first; Cancel keeps it; Remove replaces it (strain cleared)
+    await dp.setSamples(r(), { s2: [{ species: 'Toxoplasma gondii' }] });
+    dp.show(lost.id, 'info');
+    spf.type(r(), 1, 'falciparum');
+    spf.key(r(), 1, 'Enter');
+    eq([dp.confirm?.kind, dp.confirmView?.title, dp.confirmView?.buttons.map((b) => b.label)], ['species', '2 samples use Toxoplasma gondii · remove it from them too?', ['Cancel', 'Remove']], 'replacing a used species asks');
+    eq(records.get(lost.id).info.organisms[1], { organism: 'Toxoplasma gondii', strain: 'RH' }, 'nothing changed yet');
+    dp.escape();
+    eq(records.get(lost.id).info.organisms[1], { organism: 'Toxoplasma gondii', strain: 'RH' }, 'Cancel: kept');
+    spf.type(r(), 1, 'falciparum');
+    spf.key(r(), 1, 'Enter');
+    dp.confirmView.buttons.at(-1).run();
+    await settle();
+    eq(records.get(lost.id).info.organisms[1], { organism: 'builtin:plasmodium-falciparum', taxon_id: '5833' }, 'Remove: replaced, its strain cleared');
+    ok(!dp.sampleSpecies(r(), 's2').some((x) => x.species === 'Toxoplasma gondii'), 'and from the samples');
+    // a stored species the library lacks
+    records.update(lost.id, (x) => void (x.info = { organisms: [{ organism: 'Synthetica remota' }] }));
+    ih = html(DatasetsPage);
+    has(ih, 'value="Synthetica remota"', 'the stored text');
+    has(text(ih), '· not in your library', '· not in your library');
+    hasnt(ih, 'data-spf-tag', 'no tag');
+    // an id the library lacks: a readable name everywhere (the id in the tooltip only); Add to library
+    records.update(lost.id, (x) => void (x.info = { organisms: [{ organism: 'organism:Theileria-synthetica' }] }));
+    ih = html(DatasetsPage);
+    has(ih, 'value="Theileria synthetica"', 'Info: the readable name');
+    has(ih, 'title="organism:Theileria-synthetica"', 'the id in the tooltip');
+    ok(!text(ih).includes('organism:'), 'no id rendered');
+    eq(r().species.text, 'T. synthetica', 'the list: the readable short name');
+    await spf.addToLibrary(r(), 0);
+    ih = html(DatasetsPage);
+    eq([genomeStore.reg.organisms.find((o) => o.id === 'organism:Theileria-synthetica')?.name, ih.includes('not in your library'), records.get(lost.id).info.organisms], ['Theileria synthetica', false, [{ organism: 'organism:Theileria-synthetica' }]], 'Add to library: Mine under its id, the tail gone');
+    spf.reset();
+    dp.back();
+    records.update(lost.id, (x) => void (x.info = { organisms: [] }));
+  }
   // a reference not in the library: its name as last seen
   records.update(lost.id, (x) => void Object.assign(x, { info: { reference: 'grch38-ens110-gone' }, refName: 'GRCh38 · Ensembl 110' }));
   row = dp.rowOf(records.get(lost.id));
@@ -630,6 +704,77 @@ records.load();
   ok(toasts.msgs.some((t) => /^Recognized pbmc_store\.zarr · opened .+ as pbmc_raw/.test(t.text.replace(/\u00a0/g, ' '))), 'the Recognized toast');
   ok(/^cs1:/.test(records.get(raw.id).lineage.content_signature), "the data carries the raw entry's signed record");
   section('11. a large store: signed once loaded, then matched');
+}
+
+// ================================================================ 12. Start over… in the dataset's ⋯
+{
+  dp.back();
+  dp.query = '';
+  dp.seg = 'all';
+  const a = await openFile(file('zeta.h5ad', 'zeta'));
+  const b = await openFile(file('theta.h5ad', 'theta'));
+  eq([datasets.currentId, datasets.isOpen(a)], [b.id, false], 'theta current, zeta not loaded');
+  /** the items of the menu on screen, in order: [label, off, tooltip]; '—' the divider */
+  const menu = () => {
+    const h = html(DatasetsPage);
+    const from = h.indexOf('role="menu"');
+    ok(from >= 0 && h.indexOf('role="menu"', from + 1) < 0, 'one menu on screen');
+    const body = h.slice(from, h.indexOf('</div>', from));
+    return [...body.matchAll(/<span role="separator"[^>]*><\/span>|<button type="button" role="menuitem"([^>]*)>([^<]*)<\/button>/g)].map((m) =>
+      m[2] === undefined ? '—' : [m[2], /\sdisabled(=""|\s|$)/.test(m[1]), /title="([^"]*)"/.exec(m[1])?.[1] ?? ''],
+    );
+  };
+  const rowMenu = (r) => {
+    dp.back();
+    dp.menu = r.entry;
+    return menu();
+  };
+  const viewMenu = (r) => {
+    dp.show(r.entry);
+    dp.menu = 'ds';
+    return menu();
+  };
+  const SO = SO_TEXT.menu;
+  eq(SO, 'Start over…', 'verbatim');
+  const current = (off) => [['Download .h5ad', false, ''], ['Duplicate', false, ''], [SO, !!off, off], '—', ['Unload', false, ''], ['Remove from list…', false, '']];
+  await until(() => idle() && !datasets.block && !startOver.block, 'Start over on');
+  await dp.refresh();
+  for (const [where, open] of [['the row ⋯', rowMenu], ["the dataset view's ⋯", viewMenu]]) {
+    eq(open(b), current(''), `${where}: after Duplicate, above the divider, on`);
+    eq(open(a), [[SO, true, 'Load it first'], '—', ['Remove from list…', false, '']], `${where}: a dataset not loaded`);
+    const stored = dp.rows.find((r) => r.status === 'stored');
+    ok(stored, 'a stored dataset in the list');
+    eq(open({ entry: stored.id }), [['Download .h5ad', false, ''], ['Duplicate', false, ''], [SO, true, 'Load it first'], '—', ['Remove from list…', false, '']], `${where}: a stored dataset`);
+    // off as History's button is, with the same reason
+    const src = dataset.source;
+    dataset.source = null;
+    eq(open(b)[2], [SO, true, SO_TEXT.noSource], `${where}: no source`);
+    dataset.source = src;
+    dataset.lazy = { bytes: 1, tooLarge: false, seconds: 1 };
+    eq(open(b)[2], [SO, true, 'Load into memory first'], `${where}: view only`);
+    dataset.lazy = null;
+  }
+  // open beside the current one (a kernel keeps both in memory)
+  const kind = Object.getOwnPropertyDescriptor(runtime.backend, 'kind');
+  Object.defineProperty(runtime.backend, 'kind', { value: 'kernel', configurable: true });
+  a.live = 'k-zeta';
+  const off = dp.menuItems(dp.rowOf(records.get(a.entry))).find((m) => m !== 'sep' && m.label === SO);
+  eq([dp.rowOf(records.get(a.entry)).status, off?.off], ['open', 'Open it first'], 'open, not current: "Open it first"');
+  a.live = null;
+  if (kind) Object.defineProperty(runtime.backend, 'kind', kind);
+  else delete runtime.backend.kind;
+  eq(datasets.noStore, false, 'the browser backend again');
+  // the click opens the dialog, from either menu
+  for (const [where, open] of [['the row ⋯', () => (dp.back(), b.entry)], ["the dataset view's ⋯", () => (dp.show(b.entry), 'ds')]]) {
+    dp.menu = open();
+    dp.run(dp.menuItems(dp.rowOf(records.get(b.entry))).find((m) => m !== 'sep' && m.label === SO));
+    await until(() => startOver.form, `${where}: the Start over dialog`);
+    has(text(html(StartOverDialog, { form: startOver.form })), SO_TEXT.title, `${where}: its title`);
+    eq([dp.menu, startOver.form.name], [null, 'theta'], `${where}: the menu closed, the current dataset's dialog`);
+    startOver.close();
+  }
+  dp.back();
+  section("12. Start over… in the dataset's ⋯");
 }
 
 console.log(`test-datasets-page-ui: ${n} checks passed`);

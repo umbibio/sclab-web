@@ -346,6 +346,31 @@ Build spec: HANDOFF "Find genes in the gene set dialog" (2026-12-29); the texts 
 | over 2,000 matches (amber) | `2,431 match · check the pattern before adding` |
 | the search took over 2 s | `Search stopped after 2 s · simplify the pattern` |
 
+## Genes view
+
+Build spec: `layouts/specs/genomes-gene-table.md` (2026-12-30, with its Download section); the texts are the genes view
+entries of `REF_TEXT` in `src/lib/references.ts`. Counts join their noun with a no-break space (`fmtCount`).
+
+| Where | Text |
+| --- | --- |
+| back link | `← Toxoplasma ME49` (the reference) · `← GO · biological process` (from a term) |
+| title row | `Edit` (a custom set) |
+| the component's Genes link, accessible name | `Show 8,322 genes of ME49` |
+| the search field | `Search genes` · terms `Filter terms`; the `?` is Find genes' lines |
+| count line | `120 genes` · `38 of 120 genes` · tail ` · 4 renamed · 1 ambiguous · 3 unknown` (zero parts left out) · `1,204 terms` · `38 of 1,204 terms` · `Reading` · `Unclosed quote` |
+| selection | `3 selected` · `All` · `None` (`Select all Genes`, `Clear Genes`) |
+| headers | `ID` · `Name` · `Description` · `Status` · `Current ID` · `Term` · `Genes` |
+| status words, marks | `Unknown` · `Renamed` · `Ambiguous` · marks `Renamed ID` · `Ambiguous ID` |
+| the ID tooltip's last line | `Unknown ID · not in ToxoDB 68` · `Renamed ID · gene info from ToxoDB 68` · `Ambiguous ID · maps to <ids>` |
+| a status word's tooltip on gene set and component pages (glossary.md's rows, gene-aliases.md §8, with "this list" for "the dataset"; a plain title until the shared glossary hover) | `Unknown · unknown ID` / `The ID is not in the gene info release or its alias table` · `Renamed · renamed ID` / `The gene has another ID in the gene info release · this list keeps its own` · `Ambiguous · ambiguous ID` / `The old ID maps to several current genes · left without a name` |
+| copy button | `Copy 120 gene IDs` · `Copy gene IDs` (off) · `Copy 1,204 term IDs` · `Copy term IDs` (off) |
+| ⋯ menu | `Copy actions` · head `All 120 rows` · `Shown · 38` · `Selected · 3` · `Copy names` · `Copy current IDs` · `Copy table` · `Download CSV · 120 rows` · terms `Download CSV · 1,204 terms` · `Download term × gene · 1,204 terms` |
+| toasts | `Copied 120 gene IDs` · `Copied 1 gene ID` · `Copied 117 names · 3 genes have no name` · `Copied 117 current IDs · 3 genes have none` · `Copied 120 rows` · `Copied 1,204 term IDs` · `Downloaded GRCh38_Mitochondrial_genes.csv` · `Can't copy · clipboard blocked` · `Can't download <file> · <detail>` |
+| under the header | `No genes` · `No match` |
+| the gene table | `ME49's gene table isn't loaded` · `Load gene table` · `Can't read ME49_genes.tsv · <reason>` |
+| file names (not UI text) | `GRCh38_Mitochondrial_genes.csv` · `<reference>_<component>_genes.csv` · `<reference>_GO-0006915_genes.csv` · invented: `<reference>_<collection>_terms.csv`, `<reference>_<collection>_term_genes.csv` |
+| TSV / CSV headers (not UI text) | `gene_id` · `symbol` · `gene_id_current` · `gene_id_status` · `description` · `term_id` · `term` · `n_genes` |
+
 ## Plot legend: NA row
 
 A click selects the cells without a value, with the modifiers, in every plot.
@@ -385,11 +410,62 @@ action, its row keeps `Open…`).
 
 ## Workflow not installed here
 
-The workflow chosen is the app's, kept across backends. A plugin's workflow picked where the plugin is installed (a
-kernel), then sent where it isn't (the browser, another kernel), opens the dataset with Standard instead of failing
-(rpc `_host_workflow`), and Standard becomes the choice. Said once, as a warning: `wfMissingText` in
-`src/lib/state/workflows.svelte.ts`.
+The workflow chosen is the app's, kept across backends (localStorage `sclab-web.workflows.ref`, JSON `{key, name,
+plugin}`; a custom one `{toml, name}`; an earlier build's bare key is rewritten as JSON when read). What is sent with an
+open, switch, restore or activation is the effective workflow for that backend: the choice if its `workflow.list` lists
+it (read before the first send, with or without a dataset open), else Standard. The choice is kept and applies again on a
+backend that has the plugin. Python still falls back to Standard for a key it lacks (rpc `_host_workflow`), as a safety
+net. Said once per backend switch or page load, as a warning: `wfMissingText` in `src/lib/state/workflows.svelte.ts`.
 
 | When | Text |
 | --- | --- |
-| open, switch, restore, activation | `Workflow droplet_qc not installed here · opened with Standard` |
+| the choice's name and plugin stored | `Droplet QC needs scbamqc · using Standard` |
+| no plugin stored (a built-in another sclab lacks) | `Transfer metadata isn't installed here · using Standard` |
+| only the key stored (chosen in an earlier build) | `droplet_qc isn't installed here · using Standard` |
+
+## Workflows page: Use this workflow
+
+HANDOFF "Workflows page: use a workflow without data". `WF_USE_TEXT` in `src/lib/state/workflows.svelte.ts`. The open
+workflow's header: `Use this workflow` (btn-secondary) first among the actions; the one in use has no Use button, and an
+`In use` tag with a check beside the name field (the style of `Built-in · read-only`, after it). The list: `In use` on
+the workflow in use (one row; on the selected row a surface fill with a line border), no `Default` tag, no button per
+row. With no data open, "in use" is the workflow the next dataset opens with on this backend. The dataset in the toast is
+named as the top bar names it (no file extension). The fallback toast keeps `using Standard`, and a workflow name of up
+to 20 characters, on one line (no-break spaces).
+
+| When | Text |
+| --- | --- |
+| off: a plugin's workflow this backend lacks (listed from what the app knows) | `scbamqc isn't installed in this backend` |
+| off: errors (before unsaved changes: it can't be saved) | `Fix 3 errors first` · `Fix 1 error first` |
+| off: unsaved changes | `Save changes first` |
+| off: a step runs, a switch | the page's lock text (`editor.lockText`) |
+| used, a dataset open (a switch, changed values kept) | `Using Strict QC · synthetic_a` |
+| used, no dataset open | `Using Droplet QC · for the next dataset` |
+
+## Plot bar: Color column (C)
+
+| Text | Where |
+| --- | --- |
+| `Color column · C` | the plot bar's Color part; `Color column` while Settings › Keyboard "Single-key shortcuts" is off |
+| `Invert selection · I` | the Select tab's Invert; `Invert selection` while single-key shortcuts are off |
+| `Locked while drawing a path · finish drawing first` | the Color part while a pseudotime path is drawn (faint) |
+| `Search genes for 'CD3E'` · `No columns match` · `38 of 126 columns` | the Color column picker |
+| `Colored by leiden` · `Color removed` | its polite live region |
+| `Single-key shortcuts` | Settings › Keyboard switch (on by default) |
+
+Hints for `/`, `?` and `[ ]` keep their key with the switch off: those keys still work.
+
+## Species in sample: a species the library lacks
+
+Mockups layouts/specs/organism-lookup.md, with Mockups' answer of 2026-12-30. `TAXON_TEXT` in `src/lib/taxonomy.ts`;
+the readable name is `speciesLabel` in `src/lib/references.ts`. A stored species whose id or name the Genomes library
+doesn't have is never shown by its raw registry id: the id's prefix (`organism:`, `builtin:`) is dropped, a trailing
+`-2` too, hyphens read as spaces. The raw id goes in the name's tooltip only. The readable name is what Look up sends to
+NCBI Taxonomy, what `Use '…' as a new species` offers and what the × toast names; the Datasets list and the Samples
+chips read it too. The tag still shows the item's `taxon_id` when it has one.
+
+| When | Text |
+| --- | --- |
+| the field at rest (`organism:Cryptosporidium-parvum`) | `Cryptosporidium parvum` · muted `· not in your library`; tooltip `organism:Cryptosporidium-parvum` |
+| the link under the row: adds it as Mine (the readable name, the item's taxon ID), as a new species is added; the tail goes | `Add to library` |
+| × | `Removed Cryptosporidium parvum` · `Undo` |

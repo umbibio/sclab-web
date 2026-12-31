@@ -31,6 +31,7 @@ opens the next step.
 ## Plot
 | Action | Keys |
 | --- | --- |
+| Choose the color column | C |
 | Zoom | Wheel |
 | Open in a new plot tab (gene shortcut, preset) | Mod+click |
 | Open a gene shortcut's menu | ↓ (on the shortcut) |
@@ -134,3 +135,28 @@ the Ctrl K catalog's "Keyboard shortcuts" (under "Help"), Settings › Keyboard,
 Invented here (please review): the catalog group "Help"; the reorder messages above; the mode tooltip "… · next
 selection only"; the mode menu's key hints (⇧ / ⌥ / ⌘ beside Add / Remove / Overlap); the Workflows strip hint "Drag or
 Space, then ← → to reorder" (vertical lists: ↑ ↓, the queue); the combine icon on the mode button.
+
+## Plot control keys (layouts/specs/control-shortcuts.md, 2026-12-30)
+
+- **`C`: the Color column picker.** The plot bar's `Color` part is a button (tooltip `Color column · C`,
+  `aria-keyshortcuts="C"`); it and `C` open a 280 px popover under it with the search focused: `None`, the columns in
+  the Column select's order (heads `Columns` / `Gene sets` with Gene Set Scores columns), the current one checked.
+  Typing filters (starts-with first, then contains); no column matching: `No columns match`, then
+  `Search genes for '…'`, which hands the text to the gene search. Enter applies, Escape (and Tab, a press outside)
+  closes with no change and never clears the selection. Live region: `Colored by leiden` / `Color removed`.
+- **Plain-key guards** (`C` and `I`, util/keys.ts `isPlainKey`, `plotKeyBlocked`): no Ctrl, ⌘, Alt or Shift (Caps
+  Lock is fine; Ctrl/⌘+C still copies) · not a repeat · not composing · not a key another handler took · not while
+  focus is in an input, textarea, select or editable text · not with a menu, listbox or dialog open · not with the step
+  catalog open · not while a lasso, box or range is dragged · not while a pseudotime path is drawn. Where `e.key` is not
+  a Latin letter (other layouts), the physical key (`KeyC`, `KeyI`) counts. `C` also does nothing where there is no
+  Color: 1D, Genes tabs, result figures and table tabs, the viewer tier before its first plot, the embed.
+- **`/`** has the same guards (Shift allowed: some layouts type `/` with it), so it no longer moves focus to the gene
+  search behind an open dialog or menu.
+- **Settings › Keyboard: `Single-key shortcuts`** (on by default; WCAG 2.1.4), kept in browser storage
+  (`sclab.singleKeys.off`). Off: `C`, `I` and the reserved letters below do nothing, and their tooltips drop the key
+  (`Color column`, `Invert selection`; util/shortcuts.ts `keyHint`); `/`, `?` and `[ ]` stay, hints included.
+- **Locked while drawing a path:** the Color part is faint, tooltip `Locked while drawing a path · finish drawing first`.
+- **Reserved, not built** (util/shortcuts.ts `RESERVED_KEYS`): `E` embedding (Basis) · `D` Dimensions · `S` Size (2D,
+  3D) or Split by (violins, Genes tabs) · `B` Box select · `L` Lasso select · `1`–`9` plot tabs (`1` the main plot).
+  Rules: a plain key opens a plot control, its first letter where free; never Shift, Alt or Mod with a letter; digits
+  are for plot tabs. Free after these: `A F H J M N O P Q R T U W X Y Z` (leave `K` free: it reads as Mod+K).

@@ -74,12 +74,53 @@ export function isHelpKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
   return !isTypingTarget(e.target);
 }
 
+/** A plain letter key (`letter` lower case): no modifier (Shift too; Caps Lock is fine), not a repeat, not while
+ *  composing (IME), not when another handler took the key, not while typing in a field. Matched on `e.key`; where the
+ *  layout types no Latin letter there (`e.key` not a-z), on the physical key (`e.code`, "KeyC"). */
+export function isPlainKey(e: KeyEv & { code?: string; defaultPrevented?: boolean }, letter: string): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  const k = (e.key ?? '').toLowerCase();
+  const hit = /^[a-z]$/.test(k) ? k === letter : e.code === `Key${letter.toUpperCase()}`;
+  return hit && !isTypingTarget(e.target);
+}
+
 /** "I" inverts the selection: no modifier (Shift too; Caps Lock is fine), not a repeat, not while typing in a field, not
  *  when another handler took the key. */
-export function isInvertKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
-  if ((e.key !== 'i' && e.key !== 'I') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
-  if (e.repeat || e.isComposing || e.defaultPrevented) return false;
-  return !isTypingTarget(e.target);
+export const isInvertKey = (e: KeyEv & { code?: string; defaultPrevented?: boolean }): boolean => isPlainKey(e, 'i');
+
+/** "C" opens the plot's Color column picker: the same rules as "I". */
+export const isColorKey = (e: KeyEv & { code?: string; defaultPrevented?: boolean }): boolean => isPlainKey(e, 'c');
+
+/** What is open in the page that owns the keys: a menu, a listbox, a dialog. */
+export const OVERLAY = '[role="menu"], [role="listbox"], [role="dialog"], dialog[open]';
+/** A menu, listbox or dialog is open in `doc`. */
+export const overlayOpen = (doc: { querySelector?: (sel: string) => unknown } | null | undefined = typeof document === 'undefined' ? undefined : document): boolean =>
+  !!doc?.querySelector?.(OVERLAY);
+
+/** Where a plot key ("I", "C") does nothing: single-key shortcuts off (Settings › Keyboard), a menu, listbox or dialog
+ *  open, the step catalog open, a lasso, box or range being dragged, a pseudotime path being drawn. */
+export interface PlotKeyGuards {
+  /** Settings › Keyboard "Single-key shortcuts" */
+  single: boolean;
+  overlay: boolean;
+  catOpen: boolean;
+  dragging: boolean;
+  drawing: boolean;
+}
+export const plotKeyBlocked = (o: PlotKeyGuards): boolean => !o.single || o.overlay || o.catOpen || o.dragging || o.drawing;
+
+/** "C": the key, its guards, and a plot in view with a Color (a 2D or 3D cell plot; not 1D, a Genes tab or a figure;
+ *  not in the embed, where the host page owns the keyboard). */
+export function colorKeyOk(e: KeyEv & { code?: string; defaultPrevented?: boolean }, o: PlotKeyGuards & { colorable: boolean; embed?: boolean }): boolean {
+  return isColorKey(e) && o.colorable && !o.embed && !plotKeyBlocked(o);
+}
+
+/** "/" focuses the gene search: Shift allowed (some layouts type "/" with it), no Ctrl / ⌘ / Alt, not a repeat or while
+ *  composing, not when another handler took the key, not while typing in a field, not with a menu, listbox or dialog
+ *  open (focus on its button would move to the search behind it), not while a path is drawn (the search is locked). */
+export function isGeneSearchKey(e: KeyEv & { defaultPrevented?: boolean }, o: { overlay: boolean; locked: boolean }): boolean {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  return !o.locked && !o.overlay && !isTypingTarget(e.target);
 }
 
 /** A Mod+click: ⌘ on a Mac, Ctrl elsewhere. A Mac never takes Ctrl+click (it is the right click there). */

@@ -351,6 +351,54 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   extra_files, set_rules, migrated, moved}` (`references` there only from earlier versions); GO collections (MBs) in
   IndexedDB `sclab-gene-sets` (this page's memory where there is none). This browser only.
 
+### The genes view (2026-12-30; spec `layouts/specs/genomes-gene-table.md`, strings verbatim)
+
+A read-only page level inside a reference (Genomes › reference › gene set), in the reference page's 1000 px column,
+with `← <reference>`. **Row click changed:** a click, Enter or Space on any gene set row opens its genes (a custom
+set's row used to open Edit); Edit is the row's pen and the view's `Edit` button. GAF sets and GO collections open too.
+The Components table's Genes count is a link (`Show 8,322 genes of ME49`) to the component's Genes (its gene table).
+
+- Rows: a set's stored `genes` resolved as the gene set dialog checks them (the component's gene table, versions
+  stripped): by ID, then by name (a repeated name gives a row per gene); an entry not in the table is shown as written,
+  `Unknown`. Columns ID, Name, Description (when the table has them); Status only when a row isn't blank. With an alias
+  table (`geneAliases.of`, the gene-aliases work's hook; none until it ships) an entry not in the table but in it is
+  `Renamed` (arrow mark, `Current ID` column) or `Ambiguous` (split mark, amber). Without a gene table: the ID column
+  only, entries as written, no Status.
+- Sort: three states (ascending, descending, the set's own order; terms: Term A to Z, Genes high to low first); text
+  ignores case and reads digits as numbers; blanks last both ways; Status ascending puts Unknown, Ambiguous, Renamed
+  first. Search: Find genes' plain rules (`searchPlain`, over ID, name, description and current ID), 200 ms after
+  typing, highlights. Selection: a checkbox column (`DataGrid`'s `check`, 32 px), a row click toggles (not at the end of
+  a text drag; a Shift+click is a range whatever the browser selected), Shift extends, All · None over the shown rows;
+  it is cleared on leaving the view and after Save; search and sort are kept per set while the reference stays open.
+  The focused row is ringed across its width. Status cells carry the glossary's hover, set-page variant ("this list" for "the
+  dataset"; `REF_TEXT.statusTip`, a plain title until the shared glossary component). No rows: `No genes` under the
+  header, the count line empty.
+- Focus: opening a view, and Save from Edit, put it on the title (as wide as its text, 2 px around; its ring only when
+  the last input was a key); a ⋯ menu action, or Escape while the menu is open (`genomesPage.escape()`, the view's
+  `focusMore`), puts it back on ⋯.
+- Copy and Download take the selected rows when any are shown, else every row the search leaves, in table order.
+  `Copy N gene IDs` (one per line), ⋯ `Copy names`, `Copy current IDs` (with a Current ID column), `Copy table` (TSV),
+  `Download CSV · N rows` (`resultViews.tableCsv`). Headers `gene_id`, `symbol`, `gene_id_current`, `gene_id_status`,
+  `description`, the shown columns only; the status word in every row (`Same` for a gene of the table). Files
+  `<reference>_<set>_genes.csv`, `<reference>_<component>_genes.csv`, `<reference>_<term ID>_genes.csv`, each part
+  slugged (letters, digits, `-`). All through csv-safety.md.
+- A GO collection opens its terms (Term, ID, Genes; `Filter terms`; no selection); a term opens the same genes view
+  (`← GO · biological process`). Copy term IDs, names, table (`term_id`, `term`, `n_genes`); `Download CSV · N terms`
+  and `Download term × gene · N terms` (`term_id`, `term`, `gene_id`, `symbol`, a row per pair, each term's genes
+  resolved as its view does).
+- Edit from the view: the dialog over the view; Save keeps the view (selection cleared), Delete returns to the
+  reference page; a set removed elsewhere returns there too. Escape closes the ⋯ menu, else clears the search; it never
+  leaves the view.
+- Code: `src/lib/genesView.ts` (pure rules), `src/lib/state/genesView.svelte.ts` (GenesView, TermsView),
+  `genomesPage.svelte.ts` (navigation: `openSet`, `openTerm`, `openComponent`, `levelBack`),
+  `src/lib/ui/genomes/GenesView.svelte`, `DataGrid.svelte` (checkbox column, highlights, marks, `fit`). Test:
+  `test:genomes-gene-table-ui`. Mock switches (shots) after `?backend=mock`: `genes=set|rule|term|component`,
+  `unknown=0|3`, `aliases=0|1`, `table=ok|reading|missing|error` (`state/genesViewMock.ts`, synthetic data).
+- Deviations: rows are not dimmed during a long sort or search (both run at once, on the main thread); the status words
+  carry no glossary hover and the marks are drawn by the view itself until the gene-aliases work (GeneIdMark, glossary
+  rows) is merged; the terms files' names are invented (`<reference>_<collection>_terms.csv`,
+  `<reference>_<collection>_term_genes.csv`).
+
 ### Migration
 
 On the first visit with no stored library, the registry's user entries become references: one per user annotation
@@ -389,7 +437,8 @@ more genes".
 - The built-in T. gondii assemblies show as TGA4 (ME49) and TGGT1 (GT1) (`assemblyName`, display only): sclab's
   presets name them by their strain.
 - The assistant's species list without a search: the user's species, then the spec's five (`SHORT_LIST`); the picked
-  species stays listed whatever the search.
+  species stays listed whatever the search. The matcher (`matchSpecies` in `references.ts`) is shared with Datasets ›
+  Info › Species in sample (docs/contracts/datasets-page.md).
 - Used by counts the datasets tagged with one of the reference's genomes (datasets don't record a reference yet).
 - Without a dataset open, a component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
 - A GO row's rule reads "GAF · <gaf> · terms from <data-version>" (the board: "terms from go-basic.obo").

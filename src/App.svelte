@@ -77,6 +77,8 @@
     void storagePlace.init();
     // sessions: the list, and `?session=<id>` resumed on the boot screen once Python is ready
     void sessions.start();
+    // mock switches for the Genomes genes view (?backend=mock&genes=set|rule|term|component; shots)
+    if (/[?&]genes=/.test(location.search)) void import('./lib/state/genesViewMock').then((m) => m.startGenesViewMock(location.search));
     runtime
       .boot()
       .catch(() => {

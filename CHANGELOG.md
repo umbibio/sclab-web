@@ -21,6 +21,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Gene search finds a gene by its current ID too.
 - History & tables › Genes: the Genes filter offers Renamed IDs, Ambiguous IDs and Unknown IDs, with live counts.
 - Result tables: a Current ID column in the Columns menu.
+- Genomes: a gene set's genes as a table. Click a set to see its genes (ID, name, description), search, sort and tick rows, then copy the gene IDs, names or the table, or download it as CSV. GO collections list their terms first; a term opens its genes. A genome's Genes count opens its whole gene table. Edit is now the set's pen, or Edit in its table.
+- Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
+- Press C (or click Color above the plot) to choose the color column from a searchable list; with no column matching, its last row searches genes. Settings › Keyboard has a Single-key shortcuts switch (on by default) that turns off the letter keys C and I.
 
 ### Changed
 - Uses sclab 0.5.0.dev114; kernel backends need that version or newer.
@@ -31,11 +34,17 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - The Columns panel names Attach gene info as the writer of the gene columns it added, gene_id_current and gene_id_status included.
 - Citations list each hosted gene info release a run read, its alias table's too, once per release.
 - A replay refused because a recorded gene alias table can't be read or has changed reads "Replay stopped at Attach gene info · <file> missing" (or "changed").
+- Datasets › Info › Species in sample: each species is a search of your Genomes library (5 matches, the common name muted) with "Use '…' as a new species" and an explicit "Look up '…' in NCBI Taxonomy" row (sends only the typed name, only when you choose it). Picked species are added to your library as Mine; the taxon ID shows as an NCBITaxon tag and is saved with the species.
 
 ### Fixed
-- A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so, its History stays as it was, and Standard becomes the chosen workflow.
+- Datasets: Start over… is back in the dataset's ⋯ menu
+- A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so once ("Droplet QC needs scbamqc · using Standard"), and its History stays as it was. The choice is kept and applies again where the plugin is installed.
+- Workflows page with no dataset open: steps show their names and parameters instead of their keys and "Parameters unknown" (which now shows only for a step that isn't installed).
+- The workflow picker shows a plugin's workflow as "Droplet QC · scbamqc" again (the space before the dot was missing).
 - Viewer: a 3D first plot no longer leaves Python waiting under "Still loading". The same when the first plot is a Genes plot, or shows a message instead of a plot.
 - A wrapped line above a 3D plot (the cell count) is no longer cut off.
+- Start over works after a reload · a dataset keeps its original file
+- / no longer moves to the gene search while a dialog or menu is open.
 
 ## 0.1.0-dev.65 · 2026-12-30
 

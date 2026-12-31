@@ -87,7 +87,7 @@
     title={workflows.active?.description || title.text}
     onclick={() => (open = !open)}
   >
-    <span class="name">{name}{#if title.plugin}<span class="plug"> · {title.plugin}</span>{/if}</span>
+    <span class="name">{name}{#if title.plugin}<span class="plug">{` · ${title.plugin}`}</span>{/if}</span>
     <Icon name="chevron-down" size={14} />
   </button>
   {#if open}
