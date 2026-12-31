@@ -4,9 +4,13 @@
 //   prevented: no banner), with the exact strings; hidden when running installed (display-mode: standalone), after
 //   appinstalled, and once its offer is used (the button calls the saved prompt, once);
 //   public/manifest.webmanifest: valid JSON, its fields, each icon a PNG of the size it says (maskable and the
-//   apple-touch-icon without transparency); index.html's tags; no service worker beyond the two there were.
+//   apple-touch-icon without transparency); index.html's tags; no service worker beyond the two there were;
+//   the theme-color tag follows the picked theme's top bar, and is left alone with data-sclab-fixed;
+//   the viewer is no app to install: the viewer tier's build (a real vite build, SCLAB_VIEWER_TIER=1) has no manifest
+//   link, apple tags, manifest or icons, and the embed's page and public files have none.
 //
 //   node scripts/test-install-ui.mjs
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -32,7 +36,7 @@ globalThis.location = { protocol: 'http:', search: '?backend=mock', origin: 'htt
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, install, INSTALL_TEXT, DEFAULT_THEME, themeVars, GeneralSection } = U;
+const { render, install, INSTALL_TEXT, DEFAULT_THEME, themeVars, theme, GeneralSection } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -144,9 +148,65 @@ const index = readFileSync(join(root, 'index.html'), 'utf8');
 ok(index.includes('<link rel="manifest" href="%BASE_URL%manifest.webmanifest" />'), 'index.html links the manifest');
 ok(index.includes('<link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />'), 'the apple-touch-icon');
 ok(index.includes('<meta name="apple-mobile-web-app-title" content="sclab" />'), 'the iOS title');
-for (const scheme of ['light', 'dark']) ok(index.includes(`<meta name="theme-color" content="${top}" media="(prefers-color-scheme: ${scheme})" />`), `theme-color, ${scheme}`);
+eq(index.match(/<meta name="theme-color"[^>]*>/g), [`<meta name="theme-color" content="${top}" />`], 'one theme-color tag, the default theme\'s top bar');
 eq(readdirSync(pub).filter((f) => f.endsWith('.js')).sort(), ['coi-serviceworker.min.js', 'kernel-reach-worker.js'], 'no new service worker');
 section('the manifest, the icons, index.html');
+
+// ================================================================ the title bar follows the theme
+/** a page: the root element's custom properties (also its computed style) and the theme-color tag */
+function fakeDocument() {
+  const attrs = new Map([['content', top]]);
+  const meta = { hasAttribute: (k) => attrs.has(k), getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, v) };
+  const props = {};
+  const doc = {
+    meta,
+    querySelector: (s) => (s === 'meta[name="theme-color"]' ? meta : null),
+    defaultView: { getComputedStyle: (el) => ({ getPropertyValue: (k) => (el === doc.documentElement ? (props[k] ?? '') : '') }) },
+  };
+  doc.documentElement = { ownerDocument: doc, dataset: {}, style: { setProperty: (k, v) => void (props[k] = v) } };
+  return doc;
+}
+const doc = fakeDocument();
+globalThis.document = doc;
+const barOf = (id) => themeVars(id)['top-bg'];
+const title = () => doc.meta.getAttribute('content');
+
+for (const id of ['graphite', 'spruce', DEFAULT_THEME]) {
+  theme.set(id);
+  eq(title(), barOf(id), `picked ${id}: theme-color is its top bar`);
+}
+ok(barOf('graphite') !== barOf('spruce') && barOf('spruce') !== top, 'the three top bars differ');
+globalThis.window = { localStorage: { getItem: () => 'plum', setItem() {} } };
+theme.init();
+eq(title(), barOf('plum'), 'the saved theme at start');
+
+doc.meta.setAttribute('data-sclab-fixed', '');
+doc.meta.setAttribute('content', '#F0A92E');
+theme.set('graphite');
+theme.init();
+eq(title(), '#F0A92E', 'data-sclab-fixed: left alone');
+eq(doc.documentElement.dataset.theme, 'plum', '…while the theme itself still applies');
+section('theme-color follows the theme');
+
+// ================================================================ the viewer and the embed
+const INSTALL = /rel="manifest"|apple-touch-icon|apple-mobile-web-app-title|manifest\.webmanifest/;
+const viewer = join(out, 'viewer');
+const env = { ...process.env, SCLAB_VIEWER_TIER: '1' };
+delete env.SCLAB_VIEWER_JSON; // the build's own default (scripts/dev-viewer.json)
+delete env.SCLAB_KERNEL_BUILD;
+execFileSync('npx', ['vite', 'build', '--base', './', '--outDir', viewer, '--emptyOutDir', '--logLevel', 'error'], {
+  cwd: root,
+  env,
+  stdio: ['ignore', 'ignore', 'inherit'],
+});
+const page = readFileSync(join(viewer, 'index.html'), 'utf8');
+ok(page.includes('<div id="app">'), 'the viewer tier built its page');
+eq(page.match(INSTALL)?.[0] ?? null, null, 'viewer page: no manifest link, no apple tags');
+eq(['manifest.webmanifest', 'icons'].filter((f) => existsSync(join(viewer, f))), [], 'viewer build: no manifest, no icons');
+eq(readFileSync(join(root, 'embed.html'), 'utf8').match(INSTALL)?.[0] ?? null, null, 'embed page: no manifest link, no apple tags');
+eq(readdirSync(join(root, 'public-embed')).filter((f) => /manifest|icon/.test(f)), [], 'embed: no manifest, no icons');
+ok(/publicDir: 'public-embed'/.test(readFileSync(join(root, 'vite.embed.config.ts'), 'utf8')), 'the embed build copies public-embed only');
+section('the viewer and the embed: not installable');
 
 console.log(`${n} checks passed`);
 process.exit(0);

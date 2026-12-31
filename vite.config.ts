@@ -26,6 +26,9 @@ const kernelBuild = process.env.SCLAB_KERNEL_BUILD === '1'
 // viewer.json says by_address) leave out coi-serviceworker (it would install and reload) and the isolation headers.
 // Python then runs without SharedArrayBuffer (pyodide/client.ts canInterrupt is false: no Cancel, only Close).
 const COI_SCRIPT = /\s*<script src="[^"]*coi-serviceworker\.min\.js"><\/script>/
+// the installable-app tags of index.html (the manifest and its icons are public/ files): the full app's only. The viewer
+// tier is a read-only page, not an app to install; the kernel build has no app at "/"
+const INSTALL_TAGS = /\s*<(?:link rel="(?:manifest|apple-touch-icon)"|meta name="apple-mobile-web-app-title")[^>]*>/g
 const devViewerTier = (() => {
   const json = process.env.SCLAB_VIEWER_JSON
   try {
@@ -41,12 +44,11 @@ function viewerTierPage(): Plugin {
   return {
     name: 'sclab-viewer-tier-page',
     configResolved: (c: ResolvedConfig) => void (outDir = c.build.outDir),
-    // no coi-serviceworker; no Referer from the page (a signed address in the query form would ride on it, SPEC §3.12)
-    transformIndexHtml: (html) => html.replace(COI_SCRIPT, '').replace(/<meta charset="UTF-8" \/>/, '$&\n    <meta name="referrer" content="no-referrer" />'),
+    // no coi-serviceworker and no install tags; no Referer from the page (a signed address in the query form would ride on it, SPEC §3.12)
+    transformIndexHtml: (html) => html.replace(COI_SCRIPT, '').replace(INSTALL_TAGS, '').replace(/<meta charset="UTF-8" \/>/, '$&\n    <meta name="referrer" content="no-referrer" />'),
     closeBundle() {
-      // public/ is copied as is: its service worker goes
-      const f = resolve(outDir, 'coi-serviceworker.min.js')
-      if (existsSync(f)) rmSync(f)
+      // public/ is copied as is: its service worker goes, and the installable app's manifest and icons
+      for (const f of ['coi-serviceworker.min.js', 'manifest.webmanifest', 'icons']) rmSync(resolve(outDir, f), { recursive: true, force: true })
       // what the tier needs to run on its own (`npm run build:viewer`): a viewer.json with by_address (SCLAB_VIEWER_JSON,
       // else scripts/dev-viewer.json: no listed datasets, no embedding sites, no site link) and the frame rule it implies. The deploy
       // (scripts/deploy-pages.mjs --viewer) puts its own viewer.json, data files and _headers over these.
@@ -82,11 +84,8 @@ function reachWorker(): Plugin {
   }
 }
 
-// the installable-app tags of index.html: the manifest and its icons are public/ files, and the app they name is at "/"
-const INSTALL_TAGS = /\s*<(?:link rel="(?:manifest|apple-touch-icon)"|meta name="apple-mobile-web-app-title")[^>]*>/g
-
-/** The kernel build's page: without the cross-origin-isolation service worker and the installable-app tags (under
- *  {base_url}sclab/ there is no app at "/"), with the favicon from public/. */
+/** The kernel build's page: without the cross-origin-isolation service worker and the installable-app tags, with the
+ *  favicon from public/. */
 function kernelPage(): Plugin {
   return {
     name: 'sclab-kernel-page',

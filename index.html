@@ -5,13 +5,12 @@
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>sclab</title>
-    <!-- installable app: a manifest and icons, no offline caching. theme-color is the default theme's top bar; the app has
-         no dark scheme of its own, so both are the same -->
+    <!-- installable app: a manifest and icons, no offline caching. theme-color is the default theme's top bar; the app sets
+         it to the picked theme's (src/lib/theme/theme.svelte.ts), unless the tag has data-sclab-fixed -->
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="sclab" />
-    <meta name="theme-color" content="#282A5A" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#282A5A" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#282A5A" />
     <!-- cross-origin isolation on hosts that can't send COOP/COEP headers (reloads once on first visit) -->
     <script src="%BASE_URL%coi-serviceworker.min.js"></script>
   </head>
