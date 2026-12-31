@@ -236,7 +236,7 @@
                   <button type="button" class="link" data-sc="link" data-gi="server-files" disabled={locked} onclick={() => (browsing = b)}>{T.serverFiles}</button>
                 {/if}
               </span>
-              <input type="file" multiple hidden bind:this={inputs[b.key]} onchange={(e) => {
+              <input type="file" name="p-{key}-gi-file-{b.key}" multiple hidden bind:this={inputs[b.key]} onchange={(e) => {
                 pick(b, e.currentTarget.files);
                 e.currentTarget.value = '';
               }} />

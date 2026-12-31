@@ -108,6 +108,49 @@ With no DE result, sclab's own reason shows instead ("Run Differential Expressio
 - The toast is "Enrichment · 42 significant terms", or "Enrichment · no significant terms".
 - The result opens in its plot tab. "View results" on the strip opens it too.
 
+## Match on
+
+Gene sets, Enrichment, scType and PCA enrichment have the param `gene_key` (sclab dev121), labelled "Match on": the
+var_names (None) or a text / categorical var column, by default the one most of the listed genes are in (of `gene_id`,
+the first name column and the var_names). Strings: wording.md, "Match on"; form: `ui/workspace/MatchOnField.svelte`.
+
+- **Auto** is the form's first option: the param unset, so sclab's default follows the genes listed. It is never sent or
+  recorded; History and replay have the column.
+- **rpc** (`sclab_web.match_on`): a panel with the param also answers `match_on {set, auto, total, counts}`: whether
+  the step holds a column (else Auto), what Auto resolves to, the distinct genes listed (0: none yet) and per option
+  column how many of them it matches. scType's are of its markers file.
+- A replay's panel holds the recorded column (None for an entry from before `gene_key`): rpc sets it on the session after
+  `session.replay`, until it is unset (Auto).
+- A run that would find none of its genes is refused (sclab itself writes zeros and says so in the run message): the
+  panel answers `no_match` and, when nothing else blocks, `reason`, so Run is off with it as its tooltip; `step.run`
+  refuses it too, before anything changes. A list with no genes keeps the empty-set reason. The advice after it, in
+  order: scType with "Match case" on, `try Match case off` (with the count found with it off); no other column to
+  choose, none; else `try another Match on column`. scType's marker line carries no advice.
+- `n_listed` and `n_matched`, recorded by sclab's steps, are not settings: History leaves them out, and a replay of
+  what already ran is not run again for them.
+- `gene_sets.match {genes, key?}` and `genes.tagged {column, key?}` take the column (the pasted genes' count, the
+  tags' genes); without `key`, the one the genes match most.
+- A workflow export leaves `gene_key` out: it names a column of the data.
+- PCA enrichment (the app's step, `sclab_web.pcs`) declares the param as sclab's steps do; the PCA view's block asks
+  `step.panel_state` for it. It records no match counts.
+
+## A genome with zero matches
+
+Gene sets with "Score each genome" (a `reference`): sclab writes every set's and component genome's column, zeros
+included. The app skips what matches nothing in a genome:
+
+- its sets' columns, when none of their genes is found (on the Match on column);
+- its own "%" column, when the data has none of its genes (by its gene table, else its ID patterns) and its sets find
+  none either. Extra sequences and sets of no component are left as sclab writes them.
+- Run is off only when nothing matches in any genome (nor extra sequence). A genome that has genes still gets its
+  column when the sets find none.
+- The panel (`genome_skips`, `sclab_web.match_on.genome_skips`) shows a muted line per genome, and Writes leaves the
+  columns out.
+- The columns are taken out after the run, or after a whole replay (`match_on.drop_skipped`), so a later step that
+  reads one still replays; one an earlier run wrote keeps its values. History keeps sclab's params and `columns` as
+  recorded, so an entry replays on other data as it is; the toast counts what was kept. The generated code writes
+  sclab's columns, zeros included.
+
 ## Results
 
 `results.list` has kind `enrichment` with `enrichment: EnrichmentInfo`:

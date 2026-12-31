@@ -32,6 +32,8 @@ PREFIXES = {"GRCh38_": HS, "Pf_": PF, "": "extra"}
 # split_genomes' name_column, the matching on gene_id, and validate knowing the hidden steps
 DEV120 = Version(sclab.__version__) >= Version("0.5.0.dev120")
 dev120 = pytest.mark.skipif(not DEV120, reason="needs sclab >= 0.5.0.dev120")
+DEV122 = Version(sclab.__version__) >= Version("0.5.0.dev122")  # id_column
+dev122 = pytest.mark.skipif(not DEV122, reason="needs sclab >= 0.5.0.dev122")
 NAME_COLUMN = ["gene_name"] if DEV120 else []
 
 
@@ -121,7 +123,8 @@ def test_split_attach_replay(data, tmp_path):
     assert set(p["genome_entries"]) == {t["genome"] for t in (p["prefixes"]["GRCh38_"], p["prefixes"]["Pf_"])}
     record = json.loads(rpc.S.adata.uns["sclab"]["split_genomes"])
     assert set(record) == {"prefixes", "genome_column", "rows", "counts", "n_unmapped", "n_extra", "duplicates",
-                           *(["name_column", "added"] if DEV120 else [])}
+                           *(["name_column", "added"] if DEV120 else []),
+                           *(["id_column", "n_id_fallback", "name_source"] if DEV122 else [])}
     assert var_text("gene_id") == HOST + PARA + EXTRAS
     assert var_text("gene_genome") == [HS] * 20 + [PF] * 8 + ["extra"] * 2
     assert list(rpc.S.adata.var_names) == NAMES
@@ -381,7 +384,73 @@ def test_sctype_match_line(data, tmp_path):
               "key_added": "sctype", "tissue": None, "gene_col": None, "celltype_col": None, "weight_col": None}
     open_file(data)
     before = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
-    assert before == "Only 0 of 6 marker genes found · check symbols vs Ensembl IDs"
+    assert before == "Only 0 of 6 marker genes found"
     split()
     after = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
     assert after == "6 of 6 marker genes found · matched on gene_id"
+
+
+# ---- gene_id from a prefixed column (sclab dev122's id_column): read by symbols, the unique IDs in gene_ids
+
+SYMBOL_NAMES = [f"GRCh38_SYN{i}" for i in range(20)] + [f"Pf_SYN{i}" for i in range(8)] + EXTRAS
+
+
+def open_symbols(path):
+    """Open the file, then give it gene_ids: read_adata would make a file's own gene_ids the var_names."""
+    open_file(path)
+    rpc.S.adata.var["gene_ids"] = prefixed_ids()
+
+
+def prefixed_ids():
+    """gene_ids as Cell Ranger's: the ID under the gene's prefix; two human genes without a usable one."""
+    ids = [f"GRCh38_{g}" for g in HOST] + [f"Pf_{g}" for g in PARA] + EXTRAS
+    ids[:2] = ["SYN0", "SYN1"]
+    return ids
+
+
+@dev122
+def test_id_column_auto(tmp_path):
+    path = write(tmp_path / "symbols.h5ad", SYMBOL_NAMES)
+    open_symbols(path)
+    try:
+        preview = call("genomes.detect_prefixes", registry=DOC)
+        r = split()  # the app sends no id_column: sclab's "auto"
+        p = r["entry"]["params"]
+        assert (p["id_column"], p["n_id_fallback"], p["name_source"]) == ("gene_ids", 2, None)
+        if any(x["prefix"] for x in preview["rows"]):  # the line under the table, before the run
+            assert (preview["name_column"], preview["id_column"]) == ("gene_name", "gene_ids")
+        assert p["added"] == ["gene_id", "gene_genome", "gene_name"]
+        assert var_text("gene_id") == ["SYN0", "SYN1", *HOST[2:], *PARA, *EXTRAS]
+        assert var_text("gene_name") == [f"SYN{i}" for i in range(20)] + [f"SYN{i}" for i in range(8)] + EXTRAS
+        history = r["summary"]["history"]
+        # the recorded column replays
+        open_symbols(path)
+        again = call("session.replay", entries=history)["history"][-1]["params"]
+        assert (again["id_column"], again["n_id_fallback"]) == ("gene_ids", 2)
+        # an entry recorded before id_column replays on var_names, as it ran
+        open_symbols(path)
+        ran = split(id_column=None)["summary"]["history"]
+        old = [{**e, "params": {k: v for k, v in e["params"].items()
+                                if k not in ("id_column", "n_id_fallback", "name_source")}} for e in ran]
+        open_symbols(path)
+        again = call("session.replay", entries=old)["history"][-1]["params"]
+        assert (again["id_column"], again["n_id_fallback"]) == (None, 0)
+        assert var_text("gene_id")[2:4] == ["SYN2", "SYN3"]
+    finally:
+        rpc.S.__init__()
+
+
+@dev122
+def test_name_source(tmp_path):
+    """IDs as var_names, prefixed names in gene_symbols: gene_name from them, the column kept."""
+    path = write(tmp_path / "ids.h5ad", NAMES, {"gene_symbols": SYMBOL_NAMES})
+    open_file(path)
+    try:
+        preview = call("genomes.detect_prefixes", registry=DOC)
+        assert (preview["name_column"], preview["id_column"], preview["n_id_fallback"]) == ("gene_name", None, 0)
+        p = split()["entry"]["params"]
+        assert (p["id_column"], p["name_source"]) == (None, "gene_symbols")
+        assert var_text("gene_name")[:3] == ["SYN0", "SYN1", "SYN2"]
+        assert var_text("gene_symbols") == SYMBOL_NAMES
+    finally:
+        rpc.S.__init__()

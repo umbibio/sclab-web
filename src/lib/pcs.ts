@@ -225,7 +225,8 @@ export function pcHistory(step: string, p: Params | null | undefined, n: number)
   if (title === PC_STEPS.pc_subset) return pcs ? [pcsText(pcs), PCA_TEXT.of(pcs.length, Number(p.of ?? n))].join(' · ') : '';
   if (title === PC_STEPS.drop_pc_subset) return pcs ? pcsText(pcs) : '';
   const collections = Array.isArray(p.collections) ? p.collections.map(collectionText) : [];
-  return [pcs ? pcsText(pcs) : PCA_TEXT.allOpt(n), typeof p.n === 'number' ? `top ${p.n}` : '', ...collections].filter(Boolean).join(' · ');
+  const matched = typeof p.gene_key === 'string' && p.gene_key ? `matched on ${p.gene_key}` : '';
+  return [pcs ? pcsText(pcs) : PCA_TEXT.allOpt(n), typeof p.n === 'number' ? `top ${p.n}` : '', ...collections, matched].filter(Boolean).join(' · ');
 }
 
 /** A step's params with subset keys named ("use_rep=PCA · PCs 1–5, 7") and what the subset settles left out (Neighbors'

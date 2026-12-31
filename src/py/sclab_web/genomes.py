@@ -189,20 +189,27 @@ def detect_prefixes(doc: Any, adata=None, reference: str | None = None) -> list:
         return fn(adata.var_names, reg, var=adata.var)
 
 
-def split_name_column(adata) -> str | None:
-    """What Split genomes would do about a name column on this dataset, as sclab says (dev120's ``split_genomes``, run
-    with no prefix and nothing written): ``"gene_name"`` (it writes it), ``"kept existing <column>"``; None without a
-    dataset, or with an older sclab."""
+def split_preview(adata, rows: list) -> dict:
+    """What splitting the detected prefixes (``rows``, detect_prefixes') would write, as sclab says (its
+    ``split_genomes``, nothing written; a made-up code per prefix, as which genome each gets changes none of this):
+    ``name_column`` ("gene_name": it writes it; "kept existing <column>"), ``id_column`` (dev122: the var column
+    ``gene_id`` would come from; None: the var_names) and ``n_id_fallback`` (the genes whose ID would still come from
+    their name). All None / 0 without a dataset or with an older sclab."""
+    out = {"name_column": None, "id_column": None, "n_id_fallback": 0}
     if adata is None:
-        return None
+        return out
+    targets = {r["prefix"]: {"genome": None, "code": f"prefix{i}"} for i, r in enumerate(rows) if r["prefix"]}
+    column = next((r["column"] for r in rows if r["prefix"] and r.get("column")), None)
     try:
         from sclab.tools.annotate import split_genomes
 
-        with warnings.catch_warnings():  # repeated ids: the real run's to say
+        with warnings.catch_warnings():  # repeated ids, another genome's ids: the real run's to say
             warnings.simplefilter("ignore")
-            return split_genomes(adata, {}, inplace=False, on_conflict="replace").get("name_column")
+            summary = split_genomes(adata, targets, inplace=False, on_conflict="replace",
+                                    **({"genome_column": column} if column else {}))
     except (ImportError, ValueError, KeyError):
-        return None
+        return out
+    return {k: summary.get(k, v) for k, v in out.items()}
 
 
 def registry(doc: Any):
@@ -395,11 +402,19 @@ def match_list(genes: list, var_names: list, ids: list | None = None) -> dict:
     return {"matched": list(r["matched"]), "unmatched": list(r["unmatched"])}
 
 
-def match_key(adata) -> str | None:
-    """sclab's ``gene_sets.match_key`` (dev120): the ``var`` column the steps match gene lists on, ``"gene_id"`` with
-    sclab-reads' or Split genomes' columns; None (the var_names) without them, a dataset or an sclab with it."""
+def match_key(adata, genes=None) -> str | None:
+    """sclab's ``gene_sets.match_key``: the ``var`` column gene lists match on (None: the var_names). With ``genes``
+    (dev121: what the steps' "Match on" resolves to for them), the column most of them match; without, ``"gene_id"``
+    with sclab-reads' or Split genomes' columns. None without a dataset or an sclab with it."""
     fn = getattr(_gs(), "match_key", None)
-    return fn(adata) if fn is not None and adata is not None else None
+    if fn is None or adata is None:
+        return None
+    if genes is None:
+        return fn(adata)
+    try:
+        return fn(adata, genes=genes)
+    except TypeError:  # sclab before dev121
+        return fn(adata)
 
 
 def match_ids(adata, key: str) -> list[str]:

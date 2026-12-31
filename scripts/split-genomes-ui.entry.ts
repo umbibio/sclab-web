@@ -19,7 +19,7 @@ export * as SG from '../src/lib/splitGenomes';
 export { setGeneInfoUrl } from '../src/lib/geneIndex';
 export { setMockPrefixes, setMockGeneLayout } from '../src/lib/backend/mock';
 export { parseMockPrefixes } from '../src/lib/backend/mockGeneSwitch';
-export { detectPrefixes, nameColumn, splitRun } from '../src/lib/backend/mockSplitGenomes';
+export { detectPrefixes, splitPreview, splitRun } from '../src/lib/backend/mockSplitGenomes';
 export { pickLabelCols } from '../src/lib/state/geneLabels';
 export { PRESETS } from '../src/lib/genomes';
 export { glossaryEntry } from '../src/lib/glossary';
@@ -30,3 +30,4 @@ export { default as EnrichmentFields } from '../src/lib/ui/workspace/EnrichmentF
 export { geneSetHistoryParams } from '../src/lib/geneSetSteps';
 export { genomeCodes, genomeForCode } from '../src/lib/geneInfoGenomes';
 export { geneInfoRuns, latestByGenome } from '../src/lib/state/geneInfoRecords';
+export { MATCH_TEXT } from '../src/lib/matchOn';

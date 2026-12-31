@@ -24,9 +24,6 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 
 # "<file>: <what>" -> the use case (what a public API would have to give)
 ALLOWED: dict[str, str] = {
-    "pcs.py: sclab.dataset.processor.step._step.gene_key": "PCA enrichment's History gene_key, as sclab's steps record "
-                                                           "it: a public helper (or Step method) for the column gene "
-                                                           "lists match on, None for an entry replayed without it",
     "plugins.py: ._registered": "plugins.reload: a public list of the registered result viewers (to know which to "
                                 "unregister_viewer)",
 }

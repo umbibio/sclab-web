@@ -66,7 +66,17 @@ export interface SplitParams {
   on_conflict?: 'replace';
   /** SPLIT_OPTIONS.nameColumn: also write GENE_NAME_COL (sclab's default) */
   name_column?: boolean;
+  /** sclab dev122: the var column gene_id comes from (null: the var_names); the app leaves it to sclab's "auto" */
+  id_column?: string | null;
 }
+
+/** Where a split took gene_id from, other than the var_names (sclab's `id_column` and `n_id_fallback`). */
+export interface IdSource {
+  column: string;
+  fallback: number;
+}
+
+const idsFrom = (s: IdSource | null | undefined): string => (s ? SPLIT_TEXT.idsFrom(s.column) + (s.fallback > 0 ? SPLIT_TEXT.fromNames(s.fallback) : '') : '');
 
 // ---------------------------------------------------------------- strings (spec §8, verbatim; `// invented` otherwise)
 
@@ -104,12 +114,14 @@ export const SPLIT_TEXT = {
   // the spec gives two prefixes; three or more: "A, B and C all go to X" (invented)
   both: (prefixes: string[], genome: string) => `${andList(prefixes)} ${prefixes.length > 2 ? 'all' : 'both'} go to ${genome}`,
   repeats: (k: number) => ` · ${n(k)} gene ${k === 1 ? 'ID repeats' : 'IDs repeat'}`,
-  adds: (cols: readonly string[] = [GENE_ID_COL, GENOME_COL]) => `Adds ${cols.join(', ')} · the dataset's gene IDs stay as they are`,
+  adds: (cols: readonly string[] = [GENE_ID_COL, GENOME_COL], ids: IdSource | null = null) => `Adds ${cols.join(', ')}${idsFrom(ids)} · the dataset's gene IDs stay as they are`,
   replaces: 'Replaces the earlier split',
-  // the tail of a gene list's match line, when it matched var gene_id
-  matchedOn: (key: string | null | undefined) => (key === GENE_ID_COL ? ` · matched on ${GENE_ID_COL}` : ''),
   // History's head fragment for the name column the split wrote (specs split-genomes.md "User answers"); none when kept
   addsName: ` · adds ${GENE_NAME_COL}`,
+  // gene_id taken from a var column (sclab dev122's id_column), and the genes whose ID still came from their name;
+  // both only when it happened
+  idsFrom: (column: string) => ` · IDs from ${column}`,
+  fromNames: (k: number) => ` · ${n(k)} ${k === 1 ? 'ID' : 'IDs'} from gene names`,
   // History's head line: "2 genomes · 4,399 + 3,105 genes · 2 extra sequences"
   historyHead: (perGenome: number[], extras: number) =>
     `${n(perGenome.length)} ${perGenome.length === 1 ? 'genome' : 'genomes'} · ${perGenome.map(n).join(' + ')} ${perGenome.reduce((s, k) => s + k, 0) === 1 ? 'gene' : 'genes'}${extras ? ` · ${n(extras)} extra ${extras === 1 ? 'sequence' : 'sequences'}` : ''}`,
@@ -296,6 +308,8 @@ export interface SplitRecord {
   nExtra: number | null;
   /** the var columns the run wrote ([]: not recorded) */
   added: string[];
+  /** the var column gene_id came from (null: the var_names, or not recorded) */
+  ids: IdSource | null;
 }
 
 export const isSplit = (step: string) => String(step).trim().toLowerCase().replace(/[\s-]+/g, '_') === SPLIT_STEP;
@@ -321,7 +335,10 @@ export function splitRecord(p: Record<string, unknown> | null | undefined): Spli
   }
   const counts = p?.counts && typeof p.counts === 'object' ? (p.counts as Record<string, number>) : null;
   const added = Array.isArray(p?.added) ? p.added.map(String) : [];
-  return { rows, counts, nExtra: typeof p?.n_extra === 'number' ? p.n_extra : null, added };
+  // an entry not run yet may hold the parameter's "auto": nothing known
+  const column = typeof p?.id_column === 'string' && p.id_column && p.id_column !== 'auto' ? p.id_column : null;
+  const ids = column ? { column, fallback: typeof p?.n_id_fallback === 'number' ? p.n_id_fallback : 0 } : null;
+  return { rows, counts, nExtra: typeof p?.n_extra === 'number' ? p.n_extra : null, added, ids };
 }
 
 const succeeded = (e: HistoryEntry) => (e.status ?? 'success') === 'success';
@@ -369,7 +386,7 @@ export function historyLines(reg: Registry, record: SplitRecord): { prefix: stri
     });
   if (!record.counts) return lines; // no counts recorded: the prefix lines only
   const inGenome = Object.entries(record.counts).filter(([code, k]) => code !== EXTRA && k > 0).map(([, k]) => k);
-  const head = SPLIT_TEXT.historyHead(inGenome, record.nExtra ?? record.counts[EXTRA] ?? 0) + (record.added.includes(GENE_NAME_COL) ? SPLIT_TEXT.addsName : '');
+  const head = SPLIT_TEXT.historyHead(inGenome, record.nExtra ?? record.counts[EXTRA] ?? 0) + (record.added.includes(GENE_NAME_COL) ? SPLIT_TEXT.addsName : '') + idsFrom(record.ids);
   return [{ prefix: '', text: head }, ...lines];
 }
 

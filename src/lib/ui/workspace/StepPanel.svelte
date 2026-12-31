@@ -58,6 +58,8 @@
   import GeneSetsFields from './GeneSetsFields.svelte';
   import EnrichmentFields from './EnrichmentFields.svelte';
   import PeriodicFields from './PeriodicFields.svelte';
+  import StepMatchOn from './StepMatchOn.svelte';
+  import { MATCH_PARAM, MATCH_STEPS } from '../../matchOn';
   import PcStepNotes from './PcStepNotes.svelte';
   import { PERIODIC_STEP } from '../../periodic';
   import { genesChoice, genesRank } from '../../timeGenes';
@@ -365,9 +367,11 @@
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
+  /** Run off because the listed genes aren't there: the reason is its tooltip too */
+  const noMatch = $derived(panel?.no_match && reasons.blocked === panel.no_match ? panel.no_match : '');
   /** "Run · ⌘↵" (the shortcuts list's keys); while a step runs "Runs after PCA · ⌘↵" */
   const runTip = $derived(
-    hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
+    hostLocked || gpBlock || noMatch || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
   );
   /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
@@ -416,6 +420,8 @@
     {#if sctBy === 'clusters' && sct.has_clusters}
       <ParamField step={name} {p} ps={panelParams[p.name]} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
     {/if}
+  {:else if p.name === MATCH_PARAM && MATCH_STEPS.includes(schema?.name ?? '')}
+    {#if panel}<StepMatchOn key={name} {panel} values={vals} locked={ctlOff} />{/if}
   {:else if sct && p.name === 'neighbors_key' && sctBy === 'clusters'}
     <!-- Cells only -->
   {:else if schema?.name === 'gene_expression' && p.name === 'gene_input'}

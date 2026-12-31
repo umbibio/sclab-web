@@ -45,7 +45,8 @@ one entry of kind `pca` ("PCA · 30 components"); `step.panel_state` of Neighbor
 
 The plot tab "PCA · components", History & tables' Results and, in one column, the inspector's Results tab. Left: the
 variance figure (the subset's components marked), the subset bar and the components. Right: the selected component's
-loadings, the obs columns, and the gene sets of its top genes. The PCA panel lists the saved subsets; the panels of
+loadings, the obs columns, and the gene sets of its top genes (with "Match on", the column those genes are looked up
+in: enrichment.md, "Match on"). The PCA panel lists the saved subsets; the panels of
 Neighbors and Integration say "6 of 30 components"; the graph's readers (UMAP, Cluster, Transfer Metadata, scType by
 cells) say which subset Neighbors used.
 

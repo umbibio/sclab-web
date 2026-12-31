@@ -2,9 +2,14 @@
      opens its genes), Open enrichment, and the fields of the next run (Enrichment's collections and staging). A row's name
      is cut before its numbers; `compact` leaves the gene count to the tooltip and the opened row. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { PcaEnrichment } from '../../backend';
   import { EN_TEXT, GS_TEXT } from '../../geneSetSteps';
   import { PCA_TEXT } from '../../pcs';
+  import { MATCH_PARAM } from '../../matchOn';
+  import { dataset } from '../../state/dataset.svelte';
+  import { results } from '../../state/results.svelte';
+  import { steps } from '../../state/steps.svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { enrichmentViews } from '../../state/enrichmentView.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
@@ -13,6 +18,7 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import CheckGroups from '../workspace/CheckGroups.svelte';
+  import MatchOnField from '../workspace/MatchOnField.svelte';
 
   let { compact = false }: { compact?: boolean } = $props();
 
@@ -23,7 +29,9 @@
   const lock = $derived(writeLock());
   const subset = $derived(pcaViews.parsed.error ? [] : pcaViews.parsed.pcs);
   const running = $derived(pcaViews.running);
-  const off = $derived(!!lock || !pcaViews.chosen().length || pcaViews.alphaValue === null || pcaViews.testedPcs() === undefined);
+  // the collections' genes aren't in the data: Run is off with the reason, as in a step's panel
+  const noMatch = $derived(pcaViews.chosen().length ? (pcaViews.matchPanel?.no_match ?? '') : '');
+  const off = $derived(!!lock || !!noMatch || !pcaViews.chosen().length || pcaViews.alphaValue === null || pcaViews.testedPcs() === undefined);
   const note = $derived(
     !ctx
       ? { text: GS_TEXT.noRef, link: GS_TEXT.openGenomes, onlink: () => ui.goto('genomes') }
@@ -38,6 +46,13 @@
     ['subset', PCA_TEXT.subsetOpt(subset.length), subset.length > 0],
     ['all', PCA_TEXT.allOpt(pcaViews.n), true],
   ]);
+  // "Match on": counted again for other collections or other data
+  const matchPs = $derived(pcaViews.matchPanel?.params[MATCH_PARAM]);
+  const matchSig = $derived(`${pcaViews.chosen().map((c) => c.stage).join()}|${dataset.summary?.name ?? ''}|${results.gen}|${steps.busy}`);
+  $effect(() => {
+    void matchSig;
+    untrack(() => void pcaViews.refreshMatch());
+  });
   const rowId = (sign: PcaEnrichment['poles'][number]['sign'], id: string) => `${sign}|${id}`;
 </script>
 
@@ -98,12 +113,23 @@
     onset={(ids, on) => pcaViews.setColls(ids, on)}
     {note}
   />
+  {#if matchPs}
+    <MatchOnField
+      step="pca"
+      ps={matchPs}
+      value={pcaViews.matchPick !== undefined ? pcaViews.matchPick : matchPs.value}
+      match={pcaViews.matchPanel?.match_on}
+      held={pcaViews.matchPick !== undefined || !!pcaViews.matchPanel?.match_on?.set}
+      locked={running !== null}
+      onpick={(v) => pcaViews.pickMatch(v)}
+    />
+  {/if}
   <label class="fld">
     <span class="lbl">{PCA_TEXT.alpha}</span>
     <input class="field short sc-num" class:bad={pcaViews.alphaValue === null} data-sc="field" type="text" inputmode="decimal" name="pca-alpha" value={pcaViews.alpha} disabled={running !== null} oninput={(e) => (pcaViews.alpha = e.currentTarget.value)} />
   </label>
   <div class="run">
-    <button type="button" class="btn" data-sc="btn-primary" disabled={off} title={lock || undefined} onclick={() => void pcaViews.enrich()}>{PCA_TEXT.enrich}</button>
+    <button type="button" class="btn" data-sc="btn-primary" disabled={off} title={lock || noMatch || undefined} onclick={() => void pcaViews.enrich()}>{PCA_TEXT.enrich}</button>
     {#if running !== null}
       <span class="muted sc-num" role="status">{PCA_TEXT.running(elapsed(clock.since(running)))}</span>
     {:else if pcaViews.stopped !== null}
@@ -112,6 +138,7 @@
       <span class="muted">{PCA_TEXT.estimate}</span>
     {/if}
   </div>
+  {#if noMatch}<p class="muted" role="status">{noMatch}</p>{/if}
 </section>
 
 <style>

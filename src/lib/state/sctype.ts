@@ -38,6 +38,7 @@ export function sctypeSegments(p: Record<string, unknown>, file: HistoryFile | n
   if (typeof p.tissue === 'string' && p.tissue) rest.push(p.tissue);
   rest.push(typeof p.cluster_key === 'string' && p.cluster_key ? `clusters ${p.cluster_key}` : 'cells');
   if (typeof p.threshold === 'number') rest.push(`threshold ${p.threshold}`);
+  if (typeof p.gene_key === 'string' && p.gene_key) rest.push(`matched on ${p.gene_key}`);
   // a file a plugin offers (sclab dev76 `markers_resource`): "ScTypeDB full (built-in)"
   const resource = typeof p.markers_resource === 'string' && p.markers_resource ? p.markers_resource : null;
   return [

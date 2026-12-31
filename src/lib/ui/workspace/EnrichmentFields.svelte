@@ -12,7 +12,7 @@
   import { fileParamField } from '../../files';
   import { contrastLabel, deLabel, nonnegErr, permErr, probErr, seedErr, sizeErr, EN_TEXT as T, GS_TEXT } from '../../geneSetSteps';
   import { plural } from '../../references';
-  import { SPLIT_TEXT } from '../../splitGenomes';
+  import { MATCH_PARAM, MATCH_TEXT } from '../../matchOn';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import { enrichUi, refContext } from '../../state/geneSetSteps.svelte';
   import { results } from '../../state/results.svelte';
@@ -20,6 +20,7 @@
   import { ui } from '../../state/ui.svelte';
   import FileField from '../files/FileField.svelte';
   import CheckGroups from './CheckGroups.svelte';
+  import StepMatchOn from './StepMatchOn.svelte';
 
   let { key, panel, values, locked }: { key: string; panel: PanelState; values: Record<string, unknown>; locked: boolean } = $props();
 
@@ -46,8 +47,11 @@
   const listAll = $derived(listGroups.flatMap((g) => g.sets));
   /** Lists › Tags: the dataset's gene tags ("Periodic genes · 412"), after the reference's sets */
   const tagRows = $derived(enrichUi.tagRows(key));
-  // a split since changes what they match (rematch)
+  // the column "Match on" resolves to, once the panel has counted the genes
+  const matchKey = $derived(panel.match_on?.total ? String(panel.params[MATCH_PARAM]?.value ?? null) : '');
+  // a split or another "Match on" since changes what they match (rematch)
   $effect(() => {
+    void matchKey;
     void dataset.summary?.gene_tags;
     void dataset.summary?.history.length;
     untrack(() => void enrichUi.rematch(key));
@@ -177,7 +181,7 @@
         disabled={locked}
         oninput={(e) => enrichUi.setPaste(key, e.currentTarget.value)}
       ></textarea>
-      {#if s.found && s.found.n > 0}<span class="hint" class:warnt={s.found.found < s.found.n} role="status">{T.found(s.found.found, s.found.n) + SPLIT_TEXT.matchedOn(s.found.key)}</span>{/if}
+      {#if s.found && s.found.n > 0}<span class="hint" class:warnt={s.found.found < s.found.n} role="status">{T.found(s.found.found, s.found.n) + MATCH_TEXT.on(s.found.key)}</span>{/if}
     </div>
   {/if}
 
@@ -194,6 +198,8 @@
     onset={(ids, on) => enrichUi.setColls(key, ids, on)}
     note={noteColl}
   />
+
+  <StepMatchOn {key} {panel} {values} {locked} />
 
   {#if !gsea}
     {#if fromDe}

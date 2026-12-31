@@ -149,6 +149,7 @@
                 <select
                   class="field"
                   data-sc="field"
+                  name="{id}-sg-genome-{rowKey(r.prefix)}"
                   aria-label={T.selectName(r.prefix)}
                   aria-describedby={ev ? `${id}-sg-ev-${rowKey(r.prefix)}` : undefined}
                   disabled={off}
@@ -190,7 +191,7 @@
     {#each same as s (s.genome)}
       <p class="sub" class:warn={s.repeats > 0} role={s.repeats ? 'status' : undefined} data-sg="same">{T.both(s.prefixes, splitGenomeLabel(genomeStore.reg, s.genome))}{s.repeats ? T.repeats(s.repeats) : ''}</p>
     {/each}
-    <p class="sub" data-sg="adds">{T.adds(sg.adds)}</p>
+    <p class="sub" data-sg="adds">{T.adds(sg.adds, sg.idSource)}</p>
     {#if sg.replacesFileId}<p class="sub warn" role="status" data-sg="replaces-gene-id">{T.replacesFileId}</p>{/if}
     {#if attached}<p class="sub warn" role="status" data-sg="info-attached">{T.infoAttached}</p>{/if}
     <div class="acts">

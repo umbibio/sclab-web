@@ -11,6 +11,8 @@ import re
 import weakref
 from collections.abc import Mapping
 
+from . import genomes, match_on
+
 SUBSET_STEP = "pc_subset"
 SUBSET_TITLE = "PC subset"
 DROP_STEP = "drop_pc_subset"
@@ -360,10 +362,21 @@ def _step_classes():
     from sclab.dataset.processor.codegen import ADATA, call
     from sclab.dataset.processor.step import Step
 
-    try:  # sclab dev120: the column gene lists match on, recorded as History's gene_key (as sclab's own steps)
-        from sclab.dataset.processor.step._step import gene_key as match_column
-    except ImportError:
-        match_column = None
+    # "Match on" (gene_key), as sclab dev121's gene list steps declare it: the var_names or a var column, by default
+    # the one most of the collections' genes are in; History records the column
+    def var_keys(step, params):
+        from sclab.utils import text_or_category_columns
+
+        var = step.parent.dataset.adata.var
+        return {"var_names (index)": None} | {c: c for c in text_or_category_columns(var)}
+
+    def default_key(step, params):
+        genes = match_on.collection_genes(params.get("collections"))
+        return genomes.match_key(step.parent.dataset.adata, genes)
+
+    match_param = schema.Choice(match_on.KEY, "Match on", var_keys, schema.Source(default_key, match_on.KEY),
+                                help="The var names or the var column the listed genes are looked up in; "
+                                     "default: the one most of them match")
 
     def check_pcs(adata, pcs) -> str | None:
         k = width(adata)
@@ -466,6 +479,7 @@ def _step_classes():
         background = True
         params = [
             schema.Data("collections", "Gene-set collections"),
+            match_param,
             schema.Data("pcs", "PCs"),
             schema.Int("n", "Top genes", 100, min=1),
             schema.Float("alpha", "Significance (q) below", 0.05, min=0.0),
@@ -507,16 +521,16 @@ def _step_classes():
             resolved = super().resolved_params(params)
             resolved["collections"] = list(resolved["collections"])
             resolved["pcs"] = None if resolved.get("pcs") is None else sorted(set(resolved["pcs"]))
-            if match_column is not None:
-                resolved["gene_key"] = self._gene_key = match_column(self, params)
             return resolved
+
+        def replay_params(self, params):
+            return {match_on.KEY: None, **params}  # an entry from before gene_key matched the var_names
 
         def function(self, collections=None, pcs=None, n=100, alpha=0.05, key_added=None, gene_key=None):
             from sclab.tools.pca import pc_enrichment
 
-            key = getattr(self, "_gene_key", gene_key)  # as resolved_params recorded
             yield from self.compute(pc_enrichment, list(collections), n=n, pcs=pcs, alpha=alpha, key_added=key_added,
-                                    **({} if key is None else {"key": key}))
+                                    **({} if gene_key is None else {"key": gene_key}))
 
         def to_code(self, params):
             kwargs = {k: params[k] for k in ("n", "pcs", "alpha", "key_added")}
