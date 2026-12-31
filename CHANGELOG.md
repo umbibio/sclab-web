@@ -8,6 +8,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+## 0.1.0-dev.67 · 2026-12-31
+
 ### Added
 - UMAP: Layout presets (Tightest to Loosest), and a hint saying how many neighbors the graph was built on.
 - UMAP: Keep alt-preset UMAPs runs several presets at once; each one but Default keeps its own embedding (UMAP · tight) beside the main UMAP.
