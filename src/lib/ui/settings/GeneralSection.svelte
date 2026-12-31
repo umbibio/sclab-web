@@ -3,6 +3,8 @@
      only while the browser offers an install (state/install.svelte.ts). -->
 <script lang="ts">
   import { install, INSTALL_TEXT } from '../../state/install.svelte';
+  // the row goes once "Install…" is used: keyboard focus moves to "Reset tips", not <body>
+  let resetBtn = $state<HTMLButtonElement>();
   import { TIP_TEXT, tips } from '../../state/tips.svelte';
 </script>
 
@@ -15,7 +17,7 @@
     </button>
   </div>
   <div class="row">
-    <button type="button" class="btn" data-sc="btn-secondary" onclick={() => tips.reset()}>{TIP_TEXT.reset}</button>
+    <button type="button" class="btn" data-sc="btn-secondary" bind:this={resetBtn} onclick={() => tips.reset()}>{TIP_TEXT.reset}</button>
   </div>
   {#if install.offered}
     <div class="row install" data-install>
@@ -23,7 +25,7 @@
         <span class="name">{INSTALL_TEXT.label}</span>
         <span class="desc" id="set-install-help">{INSTALL_TEXT.help}</span>
       </div>
-      <button type="button" class="btn" data-sc="btn-secondary" aria-describedby="set-install-help" onclick={() => install.prompt()}>{INSTALL_TEXT.button}</button>
+      <button type="button" class="btn" data-sc="btn-secondary" aria-describedby="set-install-help" onclick={(e) => { const kb = e.detail === 0; install.prompt(); if (kb) resetBtn?.focus(); }}>{INSTALL_TEXT.button}</button>
     </div>
   {/if}
 </section>
