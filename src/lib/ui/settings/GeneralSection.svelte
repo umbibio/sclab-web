@@ -46,8 +46,12 @@
     display: flex;
     align-items: center;
   }
+  /* stacked at the left edge like the tips rows (Mockups); 16 px more space above: not part of the tips pair */
   .install {
-    gap: var(--sc-s-4);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    margin-top: var(--sc-s-4);
   }
   .lines {
     display: flex;
