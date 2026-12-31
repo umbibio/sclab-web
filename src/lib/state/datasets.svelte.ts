@@ -53,6 +53,7 @@ import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 import { START_TEXT } from '../startPage';
 import { newCopyId, SESSION_TEXT, UNSAVED_BESIDE_SAVED } from '../sessions';
+import { latestByGenome, type GeneInfoRun } from './geneInfoRecords';
 
 /** '' clean · Modified: changed since opened or last exported · Saved: exported (HANDOFF "Saved means exported"). */
 export type EditState = '' | 'Modified' | 'Saved';
@@ -129,6 +130,9 @@ export interface DsRecord {
   /** its dataset info when last current (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts): the title, the
    *  genome assemblies, the checklist's count */
   infoBrief?: { title: string; genomes: string[]; done: number; total: number } | null;
+  /** Info › Alignment › Gene info when last current (specs gene-aliases.md §7): the latest Attach gene info run per
+   *  genome, as History recorded it (geneInfoRecords.latestByGenome) */
+  geneInfo?: GeneInfoRun[] | null;
   /** its entry in the records store (state/records.svelte.ts; the lineage record's id) */
   entry?: string;
 }
@@ -1465,6 +1469,7 @@ class Datasets {
     // what the Datasets page shows of it while not current
     r.hist = doneLen(s?.history);
     r.recent = $state.snapshot(s?.history ?? []).slice(-3) as HistoryEntry[];
+    r.geneInfo = latestByGenome($state.snapshot(s?.history ?? []) as HistoryEntry[]);
     r.guessed = [...datasetOrg.genomes];
     r.edit = this.editOf(r);
     r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited };
@@ -2341,6 +2346,7 @@ class Datasets {
       openedAt: Date.now(),
       hist: cur ? doneLen(s?.history) : r.hist,
       recent: cur ? ($state.snapshot(s?.history ?? []).slice(-3) as HistoryEntry[]) : r.recent,
+      geneInfo: cur ? latestByGenome($state.snapshot(s?.history ?? []) as HistoryEntry[]) : r.geneInfo,
       guessed: cur ? [...datasetOrg.genomes] : r.guessed,
     };
     try {

@@ -1,5 +1,6 @@
 // The workflow editor's read-only text for a setting it has no control for (a File or Data param a workflow sets): a
 // file's name, a selection as History words, component names, a path in Draw's words, gene sets by name.
+import { GENE_INFO_STEP, GI_TEXT } from '../../state/geneInfoStep';
 import type { ParamSchema } from '../../backend';
 import { geneSetHistoryParams } from '../../geneSetSteps';
 import { fmtCount } from '../../nb';
@@ -42,6 +43,8 @@ export function valueText(step: string, p: ParamSchema, value: unknown, values: 
 }
 
 function words(step: string, p: ParamSchema, value: unknown, values: Record<string, unknown>): string {
+  // Attach gene info (specs gene-aliases.md §7): a hosted release's table reads "Hosted · latest"; a file its name
+  if (step === GENE_INFO_STEP && p.type === 'File' && typeof value === 'string' && /\.genes\.tsv(\.gz)?$/i.test(value)) return GI_TEXT.hostedLatest;
   if (p.type === 'File' && typeof value === 'string' && value) return value.split('/').pop() || value;
   if ((p.name === 'cells_selection' || p.name === 'order_fit_selection') && isActive(value)) return selParamText(value, basisName);
   if (p.name === 'guide' && value && typeof value === 'object') return pathText(value);

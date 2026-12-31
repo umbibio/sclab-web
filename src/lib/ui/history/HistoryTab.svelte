@@ -20,6 +20,9 @@
   import { SO_TEXT } from '../../state/startOver';
   import { isUmapPair } from '../../state/umapDims';
   import { DET_TEXT, detGroup, isDetPair } from '../../state/doubletMulti';
+  import { geneInfoGroupLabel, isGeneInfoPair } from '../../state/geneInfoRecords';
+  import { genomeShort } from '../../geneInfoGenomes';
+  import { genomeStore } from '../../state/genomes.svelte';
 
   // library files show their current names: the library of the backend in use
   $effect(() => {
@@ -62,10 +65,11 @@
       label: (s, slot, slotLabel) => steps.historyLabel(s, slot, slotLabel),
       duration: (i) => g.runInfo[i]?.secs,
       shapeAfter: (i) => g.runInfo[i]?.shape,
-      paired: (i) => !!g.pairs[i] && (isUmapPair(g.entries[i - 1], g.entries[i]) || isDetPair(g.entries, i, (j) => !!g.pairs[j])),
+      paired: (i) => !!g.pairs[i] && (isUmapPair(g.entries[i - 1], g.entries[i]) || isDetPair(g.entries, i, (j) => !!g.pairs[j]) || isGeneInfoPair(g.entries, i, (j) => !!g.pairs[j])),
       group: (i) => {
         const gr = detGroup(g.entries, i, (j) => !!g.pairs[j]);
-        return gr.length ? DET_TEXT.group(steps.historyLabel(g.entries[i].step, g.entries[i].slot, g.entries[i].slot_label), gr) : '';
+        const label = steps.historyLabel(g.entries[i].step, g.entries[i].slot, g.entries[i].slot_label);
+        return gr.length ? DET_TEXT.group(label, gr) : geneInfoGroupLabel(g.entries, i, (j) => !!g.pairs[j], label, (c) => genomeShort(genomeStore.reg, c));
       },
       root: runtime.backend instanceof KernelBackend ? runtime.backend.root : null,
       restorePointAt: g.snapId ? g.snapAt : null,

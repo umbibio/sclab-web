@@ -120,6 +120,8 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   doublet_detection: (p) => (p.flavor ? [`obs:${p.flavor}_*`] : []),
   combine_doublets: ['obs:doublet_*'],
   attach_metadata: ['obs:*'],
+  // the var columns it wrote (`added`: the chosen ones, then gene_id_current and gene_id_status with an alias table)
+  attach_gene_info: (p) => (Array.isArray(p.added) ? p.added : Array.isArray(p.columns) ? p.columns : []).filter((c): c is string => typeof c === 'string').map((c) => `var:${c}`),
   guided_pseudotime: ['obs:pseudotime*'],
   periodic_genes: ['var:periodic', 'var:cosinor_*'],
   subsample_cells: ['*'],

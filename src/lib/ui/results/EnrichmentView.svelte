@@ -324,7 +324,7 @@
                   <span class="explabel">{expLabel(r)}</span>
                   <div class="chips">
                     {#each chips(r) as g (g)}
-                      <button type="button" class="gchip" class:mono={geneLabels.keepMono(g)} data-sc="chip" title="Open {geneLabels.short(g)} in the gene plot" onclick={() => enrichmentViews.openGene(g, from === 'data')}>
+                      <button type="button" class="gchip" class:mono={geneLabels.keepMono(g)} data-sc="chip" title={geneLabels.withIdLine(g, `Open ${geneLabels.short(g)} in the gene plot`)} onclick={() => enrichmentViews.openGene(g, from === 'data')}>
                         {geneLabels.short(g)}
                       </button>
                     {/each}

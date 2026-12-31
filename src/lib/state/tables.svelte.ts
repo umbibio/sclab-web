@@ -8,6 +8,8 @@ import type { FrameTable } from '../backend';
 import { dataset } from './dataset.svelte';
 import { PAGE } from './results.svelte';
 import { runtime } from './runtime.svelte';
+import { ui } from './ui.svelte';
+import type { IdChange } from './geneLabels';
 
 export type Frame = 'obs' | 'var';
 
@@ -20,9 +22,15 @@ export interface FrameView {
   offset: number;
   /** Genes only: the gene tag the rows are limited to (the tab's Genes filter); null: all */
   genes: string | null;
+  /** Genes only: the gene id status the rows are limited to (the Genes filter's Renamed / Ambiguous / Unknown IDs,
+   *  specs gene-aliases.md §3); null: none. One Genes filter: a tag or a status, not both. */
+  status: IdChange | null;
 }
 
-const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0, genes: null });
+const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0, genes: null, status: null });
+
+/** sclab's var column of gene id statuses (Attach gene info with an alias table) */
+export const STATUS_COL = 'gene_id_status';
 
 class Tables {
   views = $state<Record<Frame, FrameView>>({ obs: fresh(), var: fresh() });
@@ -60,13 +68,19 @@ class Tables {
   /** What a page request depends on: the dataset and the view. */
   tag(f: Frame): string {
     const v = this.views[f];
-    return JSON.stringify([this.dataId(), v.sort, v.desc, v.q.trim(), v.offset, this.shownColumns(f), this.genesTag(f)]);
+    return JSON.stringify([this.dataId(), v.sort, v.desc, v.q.trim(), v.offset, this.shownColumns(f), this.genesTag(f), this.genesStatus(f)]);
   }
 
   /** The Genes filter in effect: the chosen tag while the dataset has it (with genes), else null (all). */
   genesTag(f: Frame): string | null {
     const g = f === 'var' ? this.views[f].genes : null;
     return g !== null && dataset.summary?.gene_tags?.some((t) => t.column === g && t.n > 0) ? g : null;
+  }
+
+  /** The status filter in effect: the chosen status while the dataset has gene_id_status, else null. */
+  genesStatus(f: Frame): IdChange | null {
+    const st = f === 'var' ? this.views[f].status : null;
+    return st !== null && !!dataset.summary?.var_columns.includes(STATUS_COL) ? st : null;
   }
 
   /** One page as the view asks. */
@@ -80,6 +94,7 @@ class Tables {
       query: v.q.trim() || null,
       columns: this.shownColumns(f),
       ...(this.genesTag(f) !== null ? { tag: this.genesTag(f) } : {}),
+      ...(this.genesStatus(f) !== null ? { status: this.genesStatus(f) } : {}),
     });
   }
 
@@ -115,7 +130,13 @@ class Tables {
 
   setGenes(f: Frame, genes: string | null) {
     const v = this.views[f];
-    if (v.genes !== genes) Object.assign(v, { genes, offset: 0 });
+    if (v.genes !== genes || v.status !== null) Object.assign(v, { genes, status: null, offset: 0 });
+  }
+
+  /** The Genes filter on a gene id status (null: all genes). */
+  setStatus(f: Frame, status: IdChange | null) {
+    const v = this.views[f];
+    if (v.status !== status || v.genes !== null) Object.assign(v, { genes: null, status, offset: 0 });
   }
 
   setOffset(f: Frame, offset: number) {
@@ -154,3 +175,15 @@ class Tables {
 }
 
 export const tables = new Tables();
+
+/** History & tables › Genes with the Genes filter on a gene id status (the panel's count links, the toast's "Show
+ *  genes"; specs gene-aliases.md §3). `genome`: limit to that genome's genes when sclab records each gene's genome; it
+ *  doesn't yet (0.5.0.dev113), so the status alone. */
+export function showGenesWithStatus(status: IdChange, genome?: string | null) {
+  void genome;
+  tables.setStatus('var', status);
+  ui.closeCatalog();
+  ui.closePeek();
+  ui.goto('data');
+  ui.secTab = 'genes';
+}

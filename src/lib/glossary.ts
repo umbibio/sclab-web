@@ -14,6 +14,9 @@ export interface GlossaryEntry {
   match?: RegExp;
   /** the final list does not cover it: the draft text */
   draft?: boolean;
+  /** a plain word ("Same", "Unknown"): never found in text (splitTerms, firstTerm); only where a component names it
+   *  (glossaryEntry) */
+  explicit?: boolean;
 }
 
 /** The terms the app explains. Final text unless `draft`. Whole words, case as the UI writes them. */
@@ -75,6 +78,13 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'Onset / Offset', expansion: 'onset / offset', meaning: 'Where the trend crosses half its peak height, before and after the peak', match: /\b(?:Onset|Offset)\b/ },
   { term: 'PC subset', expansion: 'PC subset', meaning: 'The principal components later steps use', match: /\bPC subset\b/ },
   { term: 'loading', expansion: 'loading', meaning: "A gene's weight in a principal component", match: /\b[Ll]oadings?\b/ },
+  // specs gene-aliases.md §8 (final): plain words, explicit only (the Gene IDs headers, Info › Alignment › Gene info)
+  { term: 'Same', expansion: 'same ID', meaning: 'The ID is the same in the gene info release', explicit: true },
+  { term: 'Renamed', expansion: 'renamed ID', meaning: 'The gene has another ID in the gene info release · the dataset keeps its own', explicit: true },
+  { term: 'Ambiguous', expansion: 'ambiguous ID', meaning: 'The old ID maps to several current genes · left without a name', explicit: true },
+  { term: 'Unknown', expansion: 'unknown ID', meaning: 'The ID is not in the gene info release or its alias table', explicit: true },
+  { term: 'alias table', expansion: 'gene alias table', meaning: 'Old gene IDs and the current ID of each', match: /\b[Aa]lias tables?\b/ },
+  { term: 'Aligned to', expansion: 'alignment release', meaning: "The annotation release the reads were aligned to · its IDs are the dataset's", explicit: true },
   // not in the final list: the draft texts (docs/contracts/glossary.md)
   { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
   { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },
@@ -117,6 +127,7 @@ export function splitTerms(text: string, list: readonly GlossaryEntry[] = GLOSSA
   while (rest) {
     let best: { at: number; len: number; entry: GlossaryEntry } | null = null;
     for (const e of list) {
+      if (e.explicit) continue;
       const m = patternOf(e).exec(rest);
       if (m && m[0] && (!best || m.index < best.at || (m.index === best.at && m[0].length > best.len))) best = { at: m.index, len: m[0].length, entry: e };
     }

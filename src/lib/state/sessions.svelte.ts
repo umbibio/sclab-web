@@ -66,6 +66,7 @@ import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { PLACE_TEXT, storagePlace } from './storagePlace.svelte';
 import { toasts } from './toasts.svelte';
+import { offerDownload, REPLAY_DL_TEXT, replayDownloadFor, type ReplayDownload } from './replayDownload';
 import { ITABS, ui, type ITab } from './ui.svelte';
 import { plotDiff } from './viewLink';
 import { viewLinks } from './viewLinks.svelte';
@@ -1153,7 +1154,7 @@ class Sessions {
       T.replayLine(1, n, label(o.steps[0])),
     );
     let done = 0;
-    let stop: { text: string; r: boolean } | null = null;
+    let stop: { text: string; r: boolean; dl?: ReplayDownload } | null = null;
     for (let i = 0; i < n; i++) {
       const e = o.steps[i];
       if (steps.datasetJobIs(t)) {
@@ -1163,7 +1164,9 @@ class Sessions {
       try {
         const fc = await checkEntryFiles(b, e);
         if (fc.problem) {
-          stop = { text: FILES_TEXT.replayStopped(label(e), fc.problem.name, fc.problem.status), r: false };
+          // a hosted file not in Files (gene info): Download fetches it, then Replay goes on with the steps left
+          const dl = await replayDownloadFor(e, fc.problem);
+          stop = dl ? { text: REPLAY_DL_TEXT.notInFiles(label(e), dl.what), r: false, dl } : { text: FILES_TEXT.replayStopped(label(e), fc.problem.name, fc.problem.status), r: false };
           break;
         }
         dataset.summary = await b.call('session.replay', { entries: [fc.entry] });
@@ -1186,7 +1189,8 @@ class Sessions {
     const cur = datasets.current;
     if (cur && dataset.summary) this.seen.set(cur.id, dataset.summary.history.length);
     if (stop) {
-      toasts.push('warning', stop.text, { label: T.openLog, run: () => ui.openLog('errors') });
+      if (stop.dl) offerDownload(label(o.steps[done]), stop.dl, () => this.replay());
+      else toasts.push('warning', stop.text, { label: T.openLog, run: () => ui.openLog('errors') });
       const left = o.steps.slice(done);
       this.offer = left.length ? { ...o, steps: left } : null;
       return;

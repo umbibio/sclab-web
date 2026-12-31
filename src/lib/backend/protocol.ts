@@ -860,12 +860,22 @@ export interface VarLabelInfo {
   id_kind?: { kind: 'ensembl' | 'id' | 'symbol' | 'mixed'; share: number; pattern: string | null };
 }
 
-/** `var.labels`: parallel to `ids` (the var_names). */
+/** `var.labels`: parallel to `ids` (the var_names). The `id_*` fields (specs gene-aliases.md §4): null without a
+ *  `gene_id_status` var column (Attach gene info with an alias table); absent from readers that don't send them (the
+ *  viewer's JS reader). */
 export interface VarLabels {
   ids: string[];
   names: (string | null)[] | null;
   alt: (string | null)[] | null;
   descriptions: { codes: number[]; values: string[] } | null;
+  /** per gene: gene_id_status (null: outside every run's genes) */
+  id_status?: ('same' | 'renamed' | 'ambiguous' | 'unknown' | null)[] | null;
+  /** per gene: the current id of a renamed gene, else null */
+  id_current?: (string | null)[] | null;
+  /** per gene: an ambiguous gene's candidate ids (its "now one of A, B" description), else null */
+  id_targets?: (string[] | null)[] | null;
+  /** per gene: the release its gene info came from ("PlasmoDB 72", else the file name), from History; code -1 none */
+  id_release?: { codes: number[]; values: string[] } | null;
 }
 
 /** Search (case-insensitive substring of the index or of a shown text/categorical column), sort (a shown column or
@@ -880,6 +890,8 @@ export interface FrameQuery {
   columns?: string[] | null;
   /** var.table: only the genes a gene tag (a true/false var column) marks */
   tag?: string | null;
+  /** var.table: only the genes of that gene_id_status (the Genes filter's Renamed / Ambiguous / Unknown IDs) */
+  status?: 'renamed' | 'ambiguous' | 'unknown' | null;
 }
 
 /** A feature the app downloads on demand (manifest.json `optional`). */
@@ -2369,7 +2381,7 @@ export interface Methods {
   'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
   /** Export table (Cells or Genes; sclab_web.cells_export): what its dialog shows. `query` and `scope` (the table's visible
    *  columns, null: all) are the table's search, counted in `shown` (and per sample). */
-  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null }; result: TableExportInfo };
+  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null; tag?: string | null; status?: string | null }; result: TableExportInfo };
   /** Export table as CSV text: the index first (cells: "barcode", merged names, or `original`: each sample's own; ValueError
    *  when they weren't kept; genes: "gene"), then `columns`. `rows` "shown": the table's search (`query` looked up in
    *  `scope`), "all": every row; both in the table's sort. Cells of a merged dataset: only those of `samples` (null:
@@ -2387,6 +2399,8 @@ export interface Methods {
       barcodes: 'original' | 'merged';
       /** genes: the Genes table's gene tag filter (`rows` "shown") */
       tag?: string | null;
+      /** genes: the Genes table's gene ID status filter (`rows` "shown") */
+      status?: string | null;
     };
     result: { text: string; rows: number };
   };
@@ -2603,6 +2617,20 @@ export interface Methods {
   'gene_table.preview': { params: GeneTableOptions; result: GeneTablePreview };
   /** The whole table as TSV text; `name`: "<source>_genes.tsv". */
   'gene_table.make': { params: GeneTableOptions; result: { text: string; n_rows: number; repeats: number; header: string[]; name: string } };
+  /** A dropped file's role read from its content (sclab_web.gene_info.sniff_file; specs gene-aliases.md §2): gene info
+   *  (a GFF / GTF, a gene table) or aliases (VEuPathDB's _GeneAliases.txt, a long alias table); `n` genes or old ids;
+   *  the file name's stem (source, release, genome; '' none); `error` "not gene info" or why it can't be read. */
+  'gene_info.sniff': { params: { path: string; name?: string | null }; result: GeneInfoSniff };
+  /** The genes per genome block by table membership (specs gene-aliases.md "Genes per genome"; sclab 0.5.0.dev114's
+   *  `genome=`): per block, in order, the genes whose id (var_names, or `key`) is one of its gene info's current ids
+   *  (a file `path`, or `gene_ids`) or an alias (a file `aliases`, or `alias_rows`), within `genes` (a boolean var
+   *  column); the first block keeps a gene, a later one or another genome's tag (var gene_genome) counts it as a
+   *  conflict. `none`: genes of no block, not tagged; `multi`: conflicts (`ids` the first 10). */
+  'gene_info.members': { params: { blocks: GeneInfoMemberSource[]; key?: string | null }; result: GeneInfoMembers };
+  /** A dropped file's match line: sclab's attach_gene_info dry run of gene info `path` with alias table `aliases` on
+   *  `genome`'s genes (its tables'; null: all): matched (same + renamed with gene info), total, status_counts (null
+   *  without aliases). */
+  'gene_info.check': { params: { path: string; aliases?: string | null; genome?: string | null; key?: string | null; id_column?: string | null }; result: { matched: number; total: number; status_counts: Record<'same' | 'renamed' | 'ambiguous' | 'unknown', number> | null; error: string | null } };
   // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
   /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
    *  "data/.sclab/files"); `bytes`: their total size. */
@@ -2805,6 +2833,36 @@ export interface KernelPutFailure {
   status: number | null;
   code: string | null;
   kind: 'expired' | 'network' | 'refused';
+}
+
+/** gene_info.sniff's answer. */
+/** A genome block's tables for gene_info.members: files (`path`, `aliases`) or a hosted release's ids, read in the
+ *  browser (`gene_ids`, `alias_rows`). */
+export interface GeneInfoMemberSource {
+  genome: string;
+  path?: string | null;
+  aliases?: string | null;
+  id_column?: string | null;
+  genes?: string | null;
+  gene_ids?: string[] | null;
+  alias_rows?: { alias: string[]; gene_id: string[] } | null;
+}
+
+/** gene_info.members' answer: per block its genes (null: its tables can't be read, `error`) and conflicts. */
+export interface GeneInfoMembers {
+  blocks: { genome: string; n_genes: number | null; n_conflict: number; error: string | null }[];
+  none: { n: number; ids: string[] };
+  multi: { n: number; ids: string[] };
+}
+
+export interface GeneInfoSniff {
+  role: 'gene_info' | 'aliases' | null;
+  format: 'gff' | 'table' | 'long' | 'veupathdb' | null;
+  n: number | null;
+  source: string;
+  release: string;
+  genome: string;
+  error: string | null;
 }
 
 export class BackendError extends Error {

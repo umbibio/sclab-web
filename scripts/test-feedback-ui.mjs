@@ -311,11 +311,16 @@ ui.screen = 'workspace';
   // the Genomes page's terms (docs/contracts/genomes.md §9)
   eq([firstTerm('NCBI taxon ID')?.term, firstTerm('Genome assembly')?.term, firstTerm('Strain')?.term, firstTerm('Gene ID patterns')?.term], ['taxon ID', 'assembly', 'strain', 'gene ID pattern'], 'the Genomes terms in their labels');
   // the final list (Mockups, docs/contracts/glossary.md): these are final text, the rest of the registry is marked draft
-  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE', 'taxon ID', 'assembly', 'strain', 'gene ID pattern', 'periodic', 'cosinor', 'Harmonics', 'Amplitude', 'Peak time', 'gene tag', 'Bandwidth', 'zone', 'real time', 'Onset / Offset', 'PC subset', 'loading'];
+  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE', 'taxon ID', 'assembly', 'strain', 'gene ID pattern', 'periodic', 'cosinor', 'Harmonics', 'Amplitude', 'Peak time', 'gene tag', 'Bandwidth', 'zone', 'real time', 'Onset / Offset', 'PC subset', 'loading', 'Same', 'Renamed', 'Ambiguous', 'Unknown', 'alias table', 'Aligned to'];
   eq(GLOSSARY.filter((e) => !e.draft).map((e) => e.term), FINAL, 'the final terms, in the final file\'s order');
   ok(GLOSSARY.filter((e) => e.draft).every((e) => !FINAL.includes(e.term)), 'only the unlisted rows are drafts');
   eq(new Set(GLOSSARY.map((e) => e.term)).size, GLOSSARY.length, 'terms are unique');
   const gl = (t) => glossaryEntry(t);
+  // gene aliases (specs gene-aliases.md §8): the status words and "Aligned to" are explicit only, never found in text
+  eq(terms('Same · Renamed · Ambiguous · Unknown · Aligned to Ensembl 110 · Unknown genome'), [], 'status words: not matched in text');
+  eq(firstTerm('Unknown'), undefined, 'firstTerm skips explicit entries');
+  eq(terms('No alias table · renamed IDs count as unknown'), [['alias table', 'alias table']], 'alias table in the No alias table line');
+  eq([glossaryLine(gl('Renamed')), gl('Unknown').meaning, glossaryLine(gl('Aligned to'))], ['Renamed · renamed ID', 'The ID is not in the gene info release or its alias table', 'Aligned to · alignment release'], 'explicit entries by name');
   eq([gl('UMAP').meaning, gl('PCA').meaning], ['A 2D or 3D map where similar cells sit close together', 'Reduces the genes to a few components that keep most of the variation'], 'final text replaces the draft');
   eq([gl('QC').expansion, gl('QC').meaning], ['quality control', 'Checks cells and genes by their counts and filters out poor ones'], 'QC');
   eq([gl('neighbors').expansion, gl('score').expansion, gl('Library size').expansion, gl('equalize depth').expansion], ['k-nearest-neighbor graph', 'test statistic', 'total-count normalization', 'depth equalization'], 'expansions');

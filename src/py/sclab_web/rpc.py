@@ -4730,14 +4730,15 @@ def _page_values(s) -> list:
     return out
 
 
-def _frame_select(table: str, df, index_name: str, sort, desc, query, columns, tag=None):
+def _frame_select(table: str, df, index_name: str, sort, desc, query, columns, tag=None, status=None):
     """What a table of ``df`` shows: the index's name (``index_name``, or "index" if a column has
     that name), the shown columns (``columns``, all when None; unknown names skipped), the positions
     of its column in ``df``, and the row order (None: every row in ``df``'s order). ``query``:
     case-insensitive substring of the index or of a shown text or categorical column. ``sort``: a
     shown column or the index; NaN/missing last either way. ``tag``: only the rows a true/false column marks
-    (the Genes tab's Genes filter; a column that isn't there or isn't true/false limits nothing). Works on whole
-    columns as numpy arrays."""
+    (the Genes tab's Genes filter; a column that isn't there or isn't true/false limits nothing). ``status``: only the
+    genes whose ``gene_id_status`` is that value (the Genes filter's Renamed / Ambiguous / Unknown IDs; no such column:
+    no rows). Works on whole columns as numpy arrays."""
     import numpy as np
     import pandas as pd
 
@@ -4772,6 +4773,13 @@ def _frame_select(table: str, df, index_name: str, sort, desc, query, columns, t
         mask = col(str(tag)).fillna(False).to_numpy(dtype=bool)
         rows = np.flatnonzero(mask) if rows is None else rows[mask[rows]]
 
+    if status is not None:
+        if "gene_id_status" in pos:
+            mask = _label_text(col("gene_id_status")) == str(status)
+        else:
+            mask = np.zeros(len(df), dtype=bool)
+        rows = np.flatnonzero(mask) if rows is None else rows[mask[rows]]
+
     order = None
     if sort is not None and (str(sort) == index_name or str(sort) in shown):
         s = df.index.to_series() if str(sort) == index_name else col(str(sort))
@@ -4790,11 +4798,11 @@ def _frame_select(table: str, df, index_name: str, sort, desc, query, columns, t
 
 
 def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns,
-                 tag=None) -> dict:
+                 tag=None, status=None) -> dict:
     """One page of ``df`` (see _frame_select); only the page is converted to Python values."""
     import numpy as np
 
-    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns, tag)
+    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns, tag, status)
     total = int(len(df)) if order is None else int(len(order))
     limit = max(0, int(limit))
     offset = max(0, int(offset))
@@ -4960,10 +4968,11 @@ def columns_categories(axis: str, column: str):
 
 @method("var.table")
 def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
-              query: str | None = None, columns: list | None = None, tag: str | None = None):
+              query: str | None = None, columns: list | None = None, tag: str | None = None,
+              status: str | None = None):
     """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``; ``tag``: only that
-    gene tag's genes."""
-    return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns, tag)
+    gene tag's genes; ``status``: only the genes of that ``gene_id_status`` (renamed, ambiguous, unknown)."""
+    return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns, tag, status)
 
 
 # ---------------------------------------------------------------- gene labels
@@ -5060,7 +5069,106 @@ def var_labels(names: str | None = None, descs: str | None = None, alt: str | No
     if descs in have:
         codes, uniques = pd.factorize(pd.Series(_label_text(have[descs])), use_na_sentinel=True)
         out["descriptions"] = {"codes": codes.tolist(), "values": [str(u) for u in uniques]}
+    out.update(_id_labels(var, have))
     return out
+
+
+# Attach gene info with an alias table (sclab 0.5.0.dev114; specs gene-aliases.md §4): var["gene_id_status"] (same,
+# renamed, ambiguous, unknown; missing outside a run's genes), var["gene_id_current"] and var["gene_id_targets"] (an
+# ambiguous gene's ";"-joined candidates). The release each gene's info came from is in History; a genome= run's genes
+# are those var["gene_genome"] tags with its genome.
+_ID_STATUSES = ("same", "renamed", "ambiguous", "unknown")
+_GENE_GENOME = "gene_genome"
+# a hosted stem ("PlasmoDB-72_Pfalciparum3D7") or a file named as one plus a known ending, as sclab.genomes reads them
+# (and geneInfoRecords.ts' stemParts)
+_STEM = re.compile(r"([A-Za-z][A-Za-z0-9]*)-([0-9][^_/\\]*)_([^/\\]+)")
+_STEM_ENDINGS = re.compile(r"(?:_GeneAliases\.txt|\.(?:genes|aliases)\.tsv|\.meta\.json|\.gff3?|\.gtf)(?:\.gz)?$", re.I)
+
+
+def _id_targets(var, have, at) -> list:
+    """Per gene, the candidate ids ``var["gene_id_targets"]`` records (";"-joined); None when not recorded or without
+    the column. Only the genes at positions ``at`` (the ambiguous ones) are read."""
+    out: list = [None] * len(var)
+    if "gene_id_targets" not in have or not len(at):
+        return out
+    for i, t in zip(at, _label_text(have["gene_id_targets"].iloc[at])):
+        if t is not None:
+            out[i] = [x.strip() for x in t.split(";") if x.strip()] or None
+    return out
+
+
+def _run_release(params: dict) -> str:
+    """The release a run's gene info came from, as geneInfoRecords.ts' runRelease: "PlasmoDB 72" (the source's stem,
+    with the recorded release), else the source's file name, else ``path_file``."""
+    import os
+
+    prov = params.get("provenance") if isinstance(params.get("provenance"), dict) else {}
+    gi = prov.get("gene_info") if isinstance(prov.get("gene_info"), dict) else {}
+    src = gi.get("source") if isinstance(gi.get("source"), str) else (params.get("path") if isinstance(params.get("path"), str) else None)
+    name = ""
+    if src:
+        name = src
+        if name.startswith(("http://", "https://")):
+            from urllib.parse import urlparse
+
+            name = urlparse(name).path
+        name = os.path.basename(name.replace("\\", "/"))
+    m = _STEM.fullmatch(_STEM_ENDINGS.sub("", name)) if name else None
+    if m:
+        return f"{m.group(1)} {gi.get('release') or m.group(2)}"
+    return name or str(params.get("path_file") or "")
+
+
+def _id_release(var) -> dict | None:
+    """Per gene, the release of the Attach gene info run its id status came from: the successful runs with status
+    counts (an alias table), in History order, each over its genes: a ``genome`` run's (sclab dev114) those
+    ``var["gene_genome"]`` tags with it, an earlier run's its ``genes`` (a true/false var column; absent: all genes).
+    Factorized: ``codes`` (-1: none) and ``values``."""
+    import numpy as np
+    import pandas as pd
+
+    codes = np.full(len(var), -1, dtype=np.int64)
+    values: list[str] = []
+    for e in gene_info._history(_adata()):
+        if (e.get("status") or "success") != "success" or str(e.get("step") or "").strip().lower().replace(" ", "_") != gene_info.STEP:
+            continue
+        p = e.get("params") or {}
+        prov = p.get("provenance")
+        if not isinstance(prov, dict) or not isinstance(prov.get("status_counts"), dict):
+            continue  # a plain table, or a genome run without aliases: no id statuses
+        label = _run_release(p)
+        g = p.get("genes")
+        if isinstance(g, str) and g in var.columns:
+            mask = pd.Series(var[g]).fillna(False).to_numpy(dtype=bool)
+        else:
+            mask = np.ones(len(var), dtype=bool)
+        genome = p.get("genome")
+        if isinstance(genome, str) and genome and _GENE_GENOME in var.columns:
+            mask &= (var[_GENE_GENOME].astype(object) == genome).to_numpy(dtype=bool)
+        if label and label not in values:
+            values.append(label)
+        codes[mask] = values.index(label) if label else -1
+    if not values:
+        return None
+    return {"codes": codes.tolist(), "values": values}
+
+
+def _id_labels(var, have) -> dict:
+    """var.labels' id fields (all None without ``gene_id_status``): ``id_status`` per gene (None, or one of
+    _ID_STATUSES), ``id_current`` (the current id of a renamed gene, else None), ``id_targets`` (an ambiguous gene's
+    candidates, else None) and ``id_release`` (factorized, _id_release)."""
+    none = {"id_status": None, "id_current": None, "id_targets": None, "id_release": None}
+    if "gene_id_status" not in have:
+        return none
+    status = [s if s in _ID_STATUSES else None for s in _label_text(have["gene_id_status"]).tolist()]
+    cur = _label_text(have["gene_id_current"]).tolist() if "gene_id_current" in have else [None] * len(status)
+    targets = _id_targets(var, have, [i for i, s in enumerate(status) if s == "ambiguous"])
+    return {
+        "id_status": status,
+        "id_current": [c if s == "renamed" else None for s, c in zip(status, cur)],
+        "id_targets": [t if s == "ambiguous" else None for s, t in zip(status, targets)],
+        "id_release": _id_release(var),
+    }
 
 
 @method("var.label_save")
@@ -6027,6 +6135,39 @@ def gene_table_make(path: str, feature: str, id_from: str, columns: list | None 
         return gene_info.make(path, feature, id_from, columns or [], bool(location), _gff_progress(path))
     except (OSError, UnicodeError, ValueError) as e:
         raise ValueError(_table_error(e, path)) from None
+
+
+@method("gene_info.sniff")
+def gene_info_sniff(path: str, name: str | None = None):
+    """A dropped file's role read from its content (gene_info.sniff_file): gene info (a GFF / GTF or a gene table) or
+    aliases (VEuPathDB's _GeneAliases.txt, a long alias table), its count and the file name's stem."""
+    from . import files
+
+    return gene_info.sniff_file(files.localize(path), name)
+
+
+@method("gene_info.members")
+def gene_info_members(blocks: list, key: str | None = None):
+    """Genes per genome block by table membership (gene_info.members): each block's genes and conflicts, the genes
+    of no genome and of two."""
+    if S.adata is None:
+        return {"blocks": [], "none": {"n": 0, "ids": []}, "multi": {"n": 0, "ids": []}}
+    from . import files
+
+    local = [{**b, **{k: files.localize(b[k]) for k in ("path", "aliases") if b.get(k)}} for b in blocks or []]
+    return gene_info.members(S.adata, local, key)
+
+
+@method("gene_info.check")
+def gene_info_check(path: str, aliases: str | None = None, key: str | None = None, id_column: str | None = None,
+                    genome: str | None = None):
+    """A dropped file's match line (gene_info.check): a dry run of sclab's attach_gene_info with the alias table."""
+    from . import files
+
+    if S.adata is None:
+        return {"matched": 0, "total": 0, "status_counts": None, "error": "No dataset"}
+    return gene_info.check(S.adata, files.localize(path), files.localize(aliases) if aliases else None, key, id_column,
+                           genome)
 
 
 def _adapt_panel(step: str, state: dict) -> dict:

@@ -231,6 +231,8 @@ const VEUPATH_DB: Record<string, string> = {
   'builtin:leishmania-major': 'TriTrypDB',
   'builtin:trypanosoma-brucei': 'TriTrypDB',
 };
+/** A built-in species' VEuPathDB site ("PlasmoDB"; '' none known). */
+export const veupathSite = (organism: string): string => VEUPATH_DB[organism] ?? '';
 /** A built-in species' release presets ([] none: Ensembl species get the field with an "Ensembl 113" placeholder). */
 export const releasePresets = (organism: string): string[] => (VEUPATH_DB[organism] ? [`${VEUPATH_DB[organism]} ${VEUPATH_RELEASE}`] : []);
 

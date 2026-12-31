@@ -27,6 +27,8 @@
     muted?: boolean;
     /** a true/false column drawn as a check: "True" a check, "False" nothing */
     check?: boolean;
+    /** per cell: a gene id's mark after the text (GeneIdMark: renamed, ambiguous; null none) */
+    markOf?: (v: Cell) => 'renamed' | 'ambiguous' | null;
     /** cells are buttons acting on the column; the tooltip */
     act?: string;
     /** parts of the cell's text to highlight ([start, end) pairs) */
@@ -63,6 +65,7 @@
   import { firstTerm } from '../../glossary';
   import { glossaryHover } from '../../state/glossary.svelte';
   import Icon from '../Icon.svelte';
+  import GeneIdMark from './GeneIdMark.svelte';
 
   let {
     label,
@@ -129,6 +132,7 @@
   const cellText = (c: GridColumn, r: Cell[]) => (c.at < 0 ? '' : c.text(r[c.at]));
   const cellMono = (c: GridColumn, r: Cell[]) => (c.monoOf && c.at >= 0 ? c.monoOf(r[c.at]) : c.mono);
   const cellTip = (c: GridColumn, r: Cell[]) => (c.tip && c.at >= 0 && r[c.at] !== null ? c.tip(r[c.at], r) || undefined : undefined);
+  const cellMark = (c: GridColumn, r: Cell[]) => (c.markOf && c.at >= 0 && r[c.at] !== null ? c.markOf(r[c.at]) : null);
   const cellTone = (c: GridColumn, r: Cell[]) => (c.tone && c.at >= 0 ? c.tone(r[c.at]) : '');
 
   /** a row click toggles its box, unless it ended a text selection (a Shift+click always does: a range) */
@@ -163,8 +167,10 @@
   {#if c.at >= 0 && r[c.at] === 'True'}<span class="tick" role="img" aria-label="True"><Icon name="check" size={14} /></span>{/if}
 {/snippet}
 
+{#snippet text(c: GridColumn, r: Cell[])}{#if c.marks && c.at >= 0}{#each markParts(cellText(c, r), c.marks(r[c.at])) as part, k (k)}{#if k % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{:else}{cellText(c, r)}{/if}{/snippet}
+
 {#snippet content(c: GridColumn, r: Cell[])}
-  {#if c.check}{@render mark(c, r)}{:else if c.marks && c.at >= 0}{#each markParts(cellText(c, r), c.marks(r[c.at])) as part, k (k)}{#if k % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{:else}{cellText(c, r)}{/if}{#if c.mark}{@const m = c.mark(r)}{#if m}<span class="cmark {m.tone}" role="img" aria-label={m.label}><Icon name={m.icon} size={12} /></span>{/if}{/if}
+  {@const gm = cellMark(c, r)}{#if c.check}{@render mark(c, r)}{:else if gm}<span class="ct">{@render text(c, r)}</span><GeneIdMark mark={gm} />{:else}{@render text(c, r)}{/if}{#if c.mark}{@const m = c.mark(r)}{#if m}<span class="cmark {m.tone}" role="img" aria-label={m.label}><Icon name={m.icon} size={12} /></span>{/if}{/if}
 {/snippet}
 
 <div class="scroll" bind:this={scroller} class:dim>
@@ -207,7 +213,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} class:marked={!!cellMark(c, r)} title={cellTip(c, r)}>{@render content(c, r)}</span>
             {/each}
           </button>
         {:else if check}
@@ -220,7 +226,7 @@
               <input type="checkbox" data-sc="check" name="row-{pos}" checked={on} aria-label={check.label(pos)} tabindex={pos === check.stop ? 0 : -1} onclick={(e) => (e.stopPropagation(), check.toggle(pos, e.shiftKey))} onkeydown={(e) => boxKey(e, pos)} />
             </span>
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} class:marked={!!cellMark(c, r)} title={cellTip(c, r)}>{@render content(c, r)}</span>
             {/each}
           </div>
         {:else}
@@ -232,7 +238,7 @@
                   >{cellText(c, r)}</button
                 >
               {:else}
-                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
+                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} class:marked={!!cellMark(c, r)} title={cellTip(c, r)}>{@render content(c, r)}</span>
               {/if}
             {/each}
           </div>
@@ -444,6 +450,16 @@
   }
   .cell.r {
     text-align: right;
+  }
+  /* a gene id's mark after the text: the text is cut, the mark stays */
+  .cell.marked {
+    display: flex;
+    align-items: center;
+  }
+  .ct {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .cell.muted,
   .cell.mono.muted {

@@ -9,11 +9,31 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Attach gene info: one block per genome of the dataset's reference (else the genome guessed from gene IDs, else All genes), each with its Gene info: a hosted release (the latest preselected), a table in Files, a file dropped in (a GFF, a gene table, VEuPathDB's _GeneAliases.txt) or None. A hosted release's tables are fetched when chosen, to count its genes, and saved to Files when you Run.
+- Attach gene info tells each genome's genes by its tables: a gene belongs to a genome when its ID is in that genome's gene table or alias table. Each block shows its genes ("5,720 genes · by gene table"); genes in no table are skipped and counted, genes in two genomes' tables are counted (the first genome keeps them), both with their IDs in a tooltip; a genome with no genes blocks Run. Each run tags its genome's genes in a gene_genome column; a gene another genome already has is skipped as a conflict.
+- Attach gene info with an alias table: gene IDs of an older release are resolved first; gene_id_current, gene_id_status and gene_id_targets are added, the toast counts renamed and ambiguous IDs (Show genes), and a Gene IDs block sums up the last run per genome.
+- VEuPathDB genomes: links to the release's GFF and _GeneAliases.txt (a site login is needed); a GFF alone works too.
+- Datasets › Info › Alignment has a Gene info row: per genome, the release the data was aligned to, the gene info and alias table attached (— without one), and how many IDs were renamed, ambiguous or unknown, with when it was attached and a link to Attach gene info.
+- About this dataset (viewer) names the attached gene info releases, e.g. "Gene info · Ensembl 116 · PlasmoDB 72".
+- A replay stopped by a hosted gene info table missing from Files says so ("Replay stopped at Attach gene info · Ensembl 116 isn't in Files") with Download, which fetches it and goes on with the replay.
+- Glossary hovers for Same, Renamed, Ambiguous, Unknown, Aligned to and alias table.
+- Gene IDs renamed or ambiguous in the attached gene info are marked in gene search rows and tables; gene tooltips say why (renamed, maps to several genes, not in the release).
+- Gene search finds a gene by its current ID too.
+- History & tables › Genes: the Genes filter offers Renamed IDs, Ambiguous IDs and Unknown IDs, with live counts.
+- Result tables: a Current ID column in the Columns menu.
 - Genomes: a gene set's genes as a table. Click a set to see its genes (ID, name, description), search, sort and tick rows, then copy the gene IDs, names or the table, or download it as CSV. GO collections list their terms first; a term opens its genes. A genome's Genes count opens its whole gene table. Edit is now the set's pen, or Edit in its table.
 - Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
 - Press C (or click Color above the plot) to choose the color column from a searchable list; with no column matching, its last row searches genes. Settings › Keyboard has a Single-key shortcuts switch (on by default) that turns off the letter keys C and I.
 
 ### Changed
+- Uses sclab 0.5.0.dev114; kernel backends need that version or newer.
+- Gene CSV exports add gene_id_current and gene_id_status after symbol, when the dataset has them.
+- Add gene info… opens the Attach gene info panel; the Add gene info dialog is gone.
+- History shows Attach gene info with an alias table as one line per genome (release, fingerprint, aligned release, columns, renamed, ambiguous and unknown IDs); the genomes of one run are grouped as "Attach gene info · GRCh38, 3D7". Earlier entries read as before.
+- History: each genome's Attach gene info line says how many genes were tagged with the genome and, when any, how many were skipped as another genome's ("5,720 tagged · 4 conflicts").
+- The Columns panel names Attach gene info as the writer of the gene columns it added, gene_id_current and gene_id_status included.
+- Citations list each hosted gene info release a run read, its alias table's too, once per release.
+- A replay refused because a recorded gene alias table can't be read or has changed reads "Replay stopped at Attach gene info · <file> missing" (or "changed").
 - Datasets › Info › Species in sample: each species is a search of your Genomes library (5 matches, the common name muted) with "Use '…' as a new species" and an explicit "Look up '…' in NCBI Taxonomy" row (sends only the typed name, only when you choose it). Picked species are added to your library as Mine; the taxon ID shows as an NCBITaxon tag and is saved with the species.
 
 ### Fixed

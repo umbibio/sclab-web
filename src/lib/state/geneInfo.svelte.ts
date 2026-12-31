@@ -1,6 +1,6 @@
-// Gene info's shared UI state (docs/contracts/gene-info.md): the Make gene table and Add gene info dialogs (opened from
-// Files, Attach gene info's "From GFF/GTF…", the IDs note's "Add gene info…"), and opening Attach gene info with a table
-// picked. The dialogs: ui/geneinfo/GeneInfoDialogs.svelte (mounted once in App.svelte).
+// Gene info's shared UI state (docs/contracts/gene-info.md): the Make gene table dialog (opened from Files and Attach
+// gene info's "From GFF/GTF…"), and opening Attach gene info (the IDs note's "Add gene info…"), with a table picked.
+// The dialog: ui/geneinfo/GeneInfoDialogs.svelte (mounted once in App.svelte).
 import { steps } from './steps.svelte';
 import { ui } from './ui.svelte';
 
@@ -20,26 +20,14 @@ export interface MakeSource {
 class GeneInfoUi {
   /** Make gene table: its source, and whether it was opened from Attach gene info (Save and attach then picks it) */
   make = $state.raw<{ source: MakeSource | null; fromAttach: boolean; onMade?: (path: string) => void } | null>(null);
-  /** Add gene info is open */
-  add = $state(false);
 
   /** Make gene table on `source` (null: choose a GFF / GTF in the dialog) */
   openMake(source: MakeSource | null, fromAttach = false, onMade?: (path: string) => void) {
-    this.add = false;
     this.make = { source, fromAttach, ...(onMade ? { onMade } : {}) };
   }
 
   closeMake() {
     this.make = null;
-  }
-
-  openAdd() {
-    this.make = null;
-    this.add = true;
-  }
-
-  closeAdd() {
-    this.add = false;
   }
 
   /** Attach gene info's item key ('' when sclab lists no such step) */
@@ -63,7 +51,6 @@ class GeneInfoUi {
     if (!k) return false;
     if (path) this.pickTable(path);
     this.make = null;
-    this.add = false;
     ui.section = 'analyze';
     steps.pick(k);
     return true;

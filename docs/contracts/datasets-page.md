@@ -100,6 +100,12 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   keeps it); samples left at the default follow Info. Any removal: the toast "Removed Toxoplasma gondii · Undo"
   (Undo puts back Info and every sample's setting, strains included). The popover closes on Escape, a click outside
   or a second click on its cell.
+- **Gene info** (Info › Alignment, under Reference; specs gene-aliases.md §7, `GeneInfoRow.svelte`): read only, one
+  row per genome from the latest Attach gene info run with provenance (`geneInfoRecords.latestByGenome`): Genome ·
+  Aligned to · Gene info · Aliases · Renamed · Ambiguous · Unknown, then muted "Attached Dec 30" and the link "Attach
+  gene info" (the open dataset only); "Not attached" + the link. A dataset not open shows its record's copy
+  (`DsRecord.geneInfo`, written with `recent` when it stops being current). Under 760 px (the Info form, container
+  `dsinfo`) the counts fold into one muted line per genome.
 - **Reference not in the library**: Info and the list show its name as last seen (`refName`, "GRCh38 · Ensembl 110")
   with muted "· not in your library"; Add genome… opens the assistant with that name filled in.
 - **Duplicate**: one new entry ("pbmc-12k copy", then "pbmc-12k copy (2)", against the records' names too), with its browser copy (linked before the storage read, so the copy never migrates as

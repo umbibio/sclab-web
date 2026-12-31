@@ -134,3 +134,75 @@ As built (`gene_info.py` `_descriptions` / `_scan_attributes` / `table`, `mockGe
   - Attach gene info's Preview: a Description column (description, gene_description, product; not the ID column) gets the same treatment, in place among the chosen columns; names sans, IDs mono as before.
 - Invented strings: none. "Description" and "from <source>" are the spec's; the source text is the attribute name or sclab's.
 
+
+## Gene aliases: the panel per genome (sclab 0.5.0.dev114; spec: sclab-web-mockups layouts/specs/gene-aliases.md)
+
+Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the step panel). State:
+`state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
+
+- **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
+  else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap). The panel reads the
+  dataset's info itself (`dsInfo.ensure()` in `ensure()`), so the reference counts before Info was ever opened. A
+  guessed genome shows `Aligned to · Not set · Set in Info`.
+- **Genes per genome** (spec "Genes per genome"): table membership only. A gene is a genome's when its ID (var_names,
+  or `Match on`) is a current ID of its gene info or an alias in its alias table (sclab's public `resolve_gene_ids`;
+  a table's gene_id always current; a version on one side matches). `gene_info.members` counts each block in block
+  order, within the step's `genes` (a boolean var column) when set: the first block keeps a gene, a later one or a
+  gene `var["gene_genome"]` gives another genome counts as a conflict. Heading: `5,720 genes · by gene table`
+  (`· within <column>` with `genes`); last block: `312 genes in no genome · skipped`, `4 genes in 2 genomes · first match kept`,
+  IDs (at most 10, then `+ N more`) in the tooltip, shown once every block is counted. A genome of 0 genes blocks Run
+  (`No genes match <genome>`; `· check the file` under a file). One genome counts the same way. The match line (dry
+  run with `genome=`: of the genome's genes, `6,100 of 6,105 genes matched`) shows with one block only.
+- **Narrow panel (the docked inspector, a block under 360 px):** the heading's genes count goes on its own muted line
+  under the genome name; the Gene info select goes under its label. The Gene IDs table is as wide as the panel, never
+  wider, with the blocks' inner padding at both ends; the genome column shrinks first (ellipsis, full name as its
+  title); zeros are muted text, non-zero Renamed / Ambiguous / Unknown counts links. Tables with a gene id's mark
+  (History & tables › Genes) size the ID column to the longest ID plus 16 px for the mark, so the mark never cuts the ID.
+- **Runs:** `genome=` the block's genome code (VEuPathDB / Ensembl code, e.g. `Pfalciparum3D7`; '' for All genes),
+  every param given (a session keeps the last run's values: a block without an alias table passes `aliases: ''`).
+  sclab tags the genome's genes in the categorical `var["gene_genome"]` and records `n_tagged` / `n_conflict` in the
+  provenance; a replay runs the same params, so the same genes.
+- **Fetch on select:** a hosted release chosen (the preselected latest too) not in Files is fetched (genes and aliases
+  tables, sha256 checked) into memory, read in the browser (gene ids, alias rows) and counted (`Counting…`). A failed
+  fetch: `Counted at Run · can't reach <host>` (host from the build's URL), not blocked before Run; over 20 MB together
+  by the HEAD sizes: no fetch, `Counted at Run · N MB to download`. Run saves the fetched bytes to Files (no second
+  download). The estimate shows what's left to download: `Downloads N MB` (the tables not yet fetched) while any
+  remains, `Under 5 s` once every table is fetched (Mockups d).
+- **Hosted index:** `<base>/index.json` and `<base>/<Stem>/<Stem>.genes.tsv.gz` / `.aliases.tsv.gz`; the base comes
+  from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `index.json`: `{genomes: [{source,
+  genome, latest, releases: [{release, stem}]}]}`; a VEuPathDB source is the site, the genome its organism code
+  (matched to the registry by `genomeForCode`). `<Stem>.meta.json` (read when a release is shown or run): `counts`
+  (genes; aliases total / symbol / old_id / synonym), `licence`, `files` {name: sha256}. An alias table of 0 rows is not
+  downloaded; one without old IDs (symbols only) shows `No alias table · …` too. Sizes: HEAD's Content-Length per file
+  (HEAD refused: size unknown, no `Downloads …` line). Tables not fetched on select download on Run, inside the job (`steps.prepares`), sha256 checked,
+  saved to Files with `meta.gene_info` {role, genome, release, stem} and `meta.hosted` (Citations).
+- **File…:** a dropped / chosen / server file goes to Files; `gene_info.sniff` reads its role (gene info: GFF / GTF,
+  gene table, any table with an ID column picked in the panel; aliases: VEuPathDB `_GeneAliases.txt`, long table);
+  `gene_info.check` is the match line (sclab's dry run, `inplace=False`, with the block's `genome`; one block only).
+  A dropped file's release fills `Release` only when it is of the genome's own source (VEuPathDB site or hosted
+  source): an Ensembl table on a ToxoDB genome leaves Release and the links on ToxoDB's. `Match on` leaves out what
+  gene info wrote (gene_id_current / _status / _targets, gene_genome, every run's `added`). Gene labels (marks, the
+  Genes filter) and the panel's counts read again after each run (`geneInfoMark`: History's gene info runs).
+- **Run:** one sclab run per block with a source (`steps.plans`): `path`, `aliases`, `alignment_release` (the
+  reference's annotation release), `genes`, `genome`, `columns`, `id_column`; runs after the first use `on_conflict: replace`.
+  One toast for the job (`steps.doneToasts`), with `Show genes` → `showGenesWithStatus`.
+- **Replay:** a hosted table missing from Files is offered for Download (`replayDownloaders[attach_gene_info]`).
+- **Records (sclab dev114):** var.labels' `id_targets` come from `var["gene_id_targets"]` (";"-joined; none without
+  the column); `id_release` per gene from the runs with status counts in History order: a `genome` run over the genes
+  `var["gene_genome"]` tags with it, an earlier run over its `genes` (else all genes). History's line of a genome run
+  adds `5,720 tagged · 4 conflicts` (provenance `n_tagged` / `n_conflict`; conflicts only when any). "N columns"
+  leaves out gene_id_current / _status / _targets and gene_genome (`geneInfoRecords.ts`).
+  Info › Gene info lists the latest run per genome from its provenance, with or without an alias table (none:
+  Aliases `—`, no counts); the Gene IDs rows only the runs with status counts. A recorded genome shows as the library
+  genome's short label (`genomeShort`; by code, else by id), never the code (Mockups a, h).
+- **Dev host** (synthetic data only, `scripts/gene-host-fixtures.mjs`): `npm run dev:gene-host` serves index.json,
+  meta.json and the tables at `http://127.0.0.1:8787/v1` (ToxoDB 68 full, 67 empty alias table, 66 symbols only, a
+  made-up Ensembl genome, an entry without a stem, Ensembl 116/115 human with made-up ENSG ids); `npm run
+  dev:gene-info` starts it and `vite` with `VITE_SCLAB_GENE_INFO_URL` pointed at it. States at
+  `/_mode?tables=ok|slow|fail|big&index=ok|down&hosted=all|human|toxo|none` (or `?reset`; flags `--tables=…
+  --index=… --hosted=… --slow=<s>`, `--host-port=` for dev:gene-info): slow streams each table over 8 s, fail answers
+  503 to a table GET, big makes HEAD say 15 MB a table (`big,slow` both), index down answers 404, hosted narrows the
+  index's genomes. Reload the app after a switch.
+  The mock's genes from the URL: `?backend=mock&genes=ids` (ME49-like ids: ME49 guessed), `genes=aliases` (ids with
+  an alias run's id columns), `genes=mixed` (made-up human ids, then ME49's, with the reference `Human + T. gondii
+  (mock)`), default `symbols` (`backend/mockGeneSwitch.ts`).
