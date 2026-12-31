@@ -1257,6 +1257,19 @@ class DatasetsPage {
     this.confirm = { kind: 'species', id: row.id, line: T.speciesUsed(keys.length, name), run: () => void go() };
   }
 
+  /** Info › Species in sample: another species picked on a row. Samples set by hand to use the old one ask first (the
+   *  × line, Cancel / Remove: they lose it); then `replace` saves Info. No toast. */
+  replaceSpecies(row: DsRow, organism: string, name: string, replace: () => unknown) {
+    const set = row.e.sampleSpecies ?? {};
+    const keys = Object.keys(set).filter((k) => set[k].some((x) => x.species === organism));
+    const go = async () => {
+      if (keys.length) await this.setSamples(row, Object.fromEntries(keys.map((k) => [k, set[k].filter((x) => x.species !== organism)])));
+      await replace();
+    };
+    if (!keys.length) return void go();
+    this.confirm = { kind: 'species', id: row.id, line: T.speciesUsed(keys.length, name), run: () => void go() };
+  }
+
   /** History, newest first: the current dataset's now (with the records' events), another's as last open. */
   history(row: DsRow): { time: string; label: string; details: string }[] {
     const steps_ = row.current ? (dataset.summary?.history ?? []).filter((h) => !h.status || h.status === 'success').map((h) => ({ time: h.time ?? '', label: steps.historyLabel(h.step, h.slot, h.slot_label), details: historyDetailsOf(h) })) : row.e.history;

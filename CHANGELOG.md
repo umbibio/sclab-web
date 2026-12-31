@@ -11,6 +11,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Added
 - Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
 
+### Changed
+- Datasets › Info › Species in sample: each species is a search of your Genomes library (5 matches, the common name muted) with "Use '…' as a new species" and an explicit "Look up '…' in NCBI Taxonomy" row (sends only the typed name, only when you choose it). Picked species are added to your library as Mine; the taxon ID shows as an NCBITaxon tag and is saved with the species.
+
 ### Fixed
 - Datasets: Start over… is back in the dataset's ⋯ menu
 - A dataset no longer fails to open, switch to or restore when the chosen workflow comes from a plugin that isn't installed here (picked on a Jupyter kernel with the plugin, then back in the browser): it opens with Standard, a warning says so once ("Droplet QC needs scbamqc · using Standard"), and its History stays as it was. The choice is kept and applies again where the plugin is installed.

@@ -389,7 +389,8 @@ more genes".
 - The built-in T. gondii assemblies show as TGA4 (ME49) and TGGT1 (GT1) (`assemblyName`, display only): sclab's
   presets name them by their strain.
 - The assistant's species list without a search: the user's species, then the spec's five (`SHORT_LIST`); the picked
-  species stays listed whatever the search.
+  species stays listed whatever the search. The matcher (`matchSpecies` in `references.ts`) is shared with Datasets ›
+  Info › Species in sample (docs/contracts/datasets-page.md).
 - Used by counts the datasets tagged with one of the reference's genomes (datasets don't record a reference yet).
 - Without a dataset open, a component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
 - A GO row's rule reads "GAF · <gaf> · terms from <data-version>" (the board: "terms from go-basic.obo").

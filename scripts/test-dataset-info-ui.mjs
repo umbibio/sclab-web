@@ -7,7 +7,12 @@
 //      columns, a cell's popover (label, Ontology ID) committed with Enter and Tab, the dot and its tooltip, TSV paste,
 //      fill down (Ctrl/⌘+D), Set all…, Copy from column… (1:1 and a map), Mixed and its confirm, Cell type from;
 //   4. the checklist popover and its jumps, the Export dialog's line and Review, the History's burst row, the Genome
-//      column from the record and the session tags moved into it on the first edit, the glossary additions.
+//      column from the record and the session tags moved into it on the first edit, the glossary additions;
+//   4b. Info › Species in sample as a lookup (Mockups layouts/specs/organism-lookup.md): the shared matcher, the empty
+//      row, 5 library rows (common name muted), the NCBI Taxonomy row only on an explicit choice (Enter never sends it
+//      by accident), a stubbed fetch (no real network): running, results (species rank only, 5 of N), the library's
+//      own rows, not found, failure + Retry, no answer, offline, blocked (CORS / CSP: the row goes, Look up ↗ stays),
+//      picks added to the library as Mine, the taxon tag and its field, rows with Strain, the reference line.
 //
 //   node scripts/test-dataset-info-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -380,6 +385,339 @@ const rec = datasets.current;
   const G = { 'ontology ID': 'A standard ID for a term, such as UBERON:0002048 for lung', accession: 'The ID of a dataset in a public archive, such as GEO or SRA', 'annotation release': 'The version of the gene annotation used, such as Ensembl 116', assay: "The method used to measure the cells, such as 10x 3' v3", 'suspension type': 'Whole cells or nuclei', donor: 'The individual the sample came from', 'development stage': "The donor's age or stage", 'batch columns': 'Cell columns that mark technical batches', CELLxGENE: 'A public single-cell data portal and its metadata standard' };
   for (const [term, meaning] of Object.entries(G)) eq(glossaryEntry(term)?.meaning, meaning, `glossary: ${term}`);
   section('checklist, Export, History, genomes, glossary');
+}
+
+// ================================================================ 4b. Info › Species in sample: the lookup (Mockups layouts/specs/organism-lookup.md)
+{
+  const { speciesField: spf, genomeStore, matchSpecies, SHORT_LIST, lookupSpecies, LookupError, NCBI_SUGGEST, InfoTab } = U;
+  // no real network: every NCBI call goes through the stub below; a real fetch to NCBI fails the test
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('ncbi')) throw new Error(`real network call in a test: ${url}`);
+    return realFetch(url, init);
+  };
+  const calls = [];
+  let answer = null;
+  const stub = (make) => (answer = make);
+  spf.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return answer(init);
+  };
+  const json = (body, status = 200) => () => ({ ok: status >= 200 && status < 300, status, statusText: '', json: async () => body });
+  const sp = (name, tax, common, rank = 'SPECIES') => ({ sci_name: name, tax_id: String(tax), ...(common ? { common_name: common } : {}), matched_term: name, rank, group_name: 'synthetic' });
+  // a save, then its read back (dataset_info.get) over
+  const settled = async () => {
+    await settle();
+    await until(() => !di.loading, 'the read back');
+  };
+  const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+  ui.goto('datasets');
+  await di.ensure();
+  await dp.openInfo(rec);
+  const row = () => dp.rows.find((r) => r.id === rec.entry);
+  const tab = () => html(InfoTab, { row: row() });
+  const count = (h, s) => h.split(s).length - 1;
+  await di.save({ organisms: null });
+  await settled();
+
+  // the matcher (one for the Add genome assistant and this field)
+  const reg = genomeStore.reg;
+  eq(matchSpecies(reg, '').map((m) => m.id), SHORT_LIST, 'no text: the short list');
+  eq(matchSpecies(reg, 'HUMAN').map((m) => [m.name, m.common, m.taxon]), [['Homo sapiens', 'human', '9606']], 'the common name matches, case ignored; the taxon ID');
+  eq(matchSpecies(reg, 'a').length, 5, 'up to 5');
+  eq(matchSpecies(reg, '', { exclude: ['builtin:homo-sapiens'], first: ['builtin:danio-rerio'] }).map((m) => m.id).slice(0, 2), ['builtin:danio-rerio', 'builtin:mus-musculus'], 'first, exclusions');
+
+  // no species: one empty row at once; no tag, no Strain, no ×, no + Add species
+  let h = tab();
+  eq([count(h, 'data-spf-species='), count(h, 'name="strain-'), count(h, 'aria-label="Remove '), h.includes('data-spf-add')], [1, 0, 0, false], 'one empty row');
+  has(h, 'placeholder="Search species"', 'its placeholder');
+  has(h, 'role="combobox"', 'a combobox');
+  for (const a of ['aria-autocomplete="list"', 'autocomplete="off"', 'spellcheck="false"', 'aria-label="Species in sample"', 'aria-expanded="false"']) has(h, a, `the field: ${a}`);
+  hasnt(text(h), 'Choose species', 'the select is gone');
+
+  // focus (Tab) doesn't open; a click does: 5 library rows, the common name muted, the taxon ID at the right, the first highlighted
+  spf.focus(row(), 0);
+  hasnt(tab(), 'data-spf-list', 'Tab focus: no list');
+  spf.openList(row(), 0);
+  h = tab();
+  eq(count(h, 'data-spf-opt="lib"'), 5, '5 library rows');
+  has(h, '<span class="muted">\u00a0· human</span>', 'the common name muted');
+  has(h, '<span class="rt muted mono">NCBITaxon:9606</span>', 'the taxon ID at the right');
+  has(h, 'aria-label="Homo sapiens, human, NCBITaxon 9606"', "a row's accessible name");
+  ok(/<button[^>]*aria-selected="true"[^>]*data-spf-opt="lib"[^>]*>\s*<span class="nm">Homo sapiens/.test(h), 'the first library row highlighted');
+  has(h, 'aria-activedescendant="spf-opt-0-0"', 'aria-activedescendant');
+  hasnt(h, 'data-spf-opt="lookup"', 'no text: no Look up row');
+
+  // typing 'tox': one library row, then the two action rows
+  spf.type(row(), 0, 'tox');
+  h = tab();
+  eq(count(h, 'data-spf-opt="lib"'), 1, "'tox': one library row");
+  has(text(h), "Look up 'tox' in NCBI Taxonomy", 'the Look up row');
+  has(h, `title="Sends 'tox' to NCBI Taxonomy"`, 'its tooltip');
+  has(text(h), "Use 'tox' as a new species", 'Use … as a new species');
+  has(h, 'role="separator"', 'after a hairline');
+  spf.type(row(), 0, 'to');
+  hasnt(tab(), 'data-spf-opt="lookup"', 'under 3 characters: no Look up row');
+
+  // typing 'crypto': no library match, nothing highlighted, Enter does nothing (and never sends)
+  spf.type(row(), 0, 'crypto');
+  h = tab();
+  has(text(h), 'No species match', 'No species match');
+  eq(spf.view(row()).hi, -1, 'nothing highlighted');
+  hasnt(h, 'aria-selected="true"', 'no row selected');
+  const i0 = infoCount();
+  eq(spf.key(row(), 0, 'Enter'), true, 'Enter handled');
+  await tick(20);
+  eq([calls.length, spf.ncbi, infoCount()], [0, null, i0], 'Enter: no request, nothing picked');
+  spf.type(row(), 0, 'tox');
+  spf.key(row(), 0, 'Enter');
+  await settled();
+  eq([calls.length, di.info.organisms], [0, [{ organism: 'builtin:toxoplasma-gondii', taxon_id: '5811' }]], "Enter on 'tox': the library row picked (no request); the item carries the taxon ID");
+  eq(spf.focusTo, { id: rec.entry, i: 0, part: 'strain' }, 'after a pick: focus to Strain');
+  spf.focusTo = null;
+  h = tab();
+  has(h, 'value="Toxoplasma gondii"', 'at rest: the full name');
+  ok(/<span class="term" data-spf-tag="0"[^>]*>NCBITaxon:5811<\/span>/.test(h), 'the tag NCBITaxon:5811 (built-in: read-only)');
+  has(h, 'name="strain-0"', 'Strain now');
+  has(h, 'aria-label="Remove Toxoplasma gondii"', '× now');
+  has(h, 'data-spf-add', '+ Add species after the first species');
+
+  // + Add species: an empty row with the list open, the species of other rows left out
+  spf.addRow(row());
+  h = tab();
+  eq([count(h, 'data-spf-species='), spf.at, spf.open], [2, { id: rec.entry, i: 1 }, true], 'an empty row, the list open');
+  hasnt(h, 'data-spf-add', '+ Add species hidden while adding');
+  ok(!spf.view(row()).lib.some((o) => o.m.id === 'builtin:toxoplasma-gondii'), 'species already in another row: left out');
+
+  // the NCBI row needs an explicit choice: ↓ to it, Enter sends ONE request; running; Escape stops it
+  spf.type(row(), 1, 'crypto');
+  eq(calls.length, 0, 'typing sends nothing');
+  let release;
+  stub(() => new Promise((r) => (release = r)));
+  spf.key(row(), 1, 'ArrowDown');
+  eq(spf.view(row()).opts[spf.view(row()).hi]?.kind, 'lookup', '↓: the Look up row');
+  spf.key(row(), 1, 'Enter');
+  await tick(5);
+  eq(calls.length, 1, 'Enter on the Look up row: one request');
+  const c0 = calls[0];
+  eq([c0.url, c0.init.credentials, c0.init.referrerPolicy, 'headers' in c0.init], [`${NCBI_SUGGEST}crypto?tax_rank_filter=species`, 'omit', 'no-referrer', false], 'only the typed text; no cookies, no referrer, no key, no header');
+  h = tab();
+  has(text(h), 'Looking up in NCBI Taxonomy…', 'running');
+  has(h, 'data-spf-running', 'the running row');
+  spf.key(row(), 1, 'Enter');
+  await tick(5);
+  eq(calls.length, 1, 'Enter while running: no second request');
+  spf.key(row(), 1, 'Escape');
+  release(json({ sci_name_and_ids: [sp('Cryptosporidium parvum', 5807)] })());
+  await tick(5);
+  eq([spf.ncbi, spf.open, spf.text], [null, false, ''], 'Escape: stopped, the list closed, the stored text back (empty row: empty)');
+  hasnt(text(tab()), 'Cryptosporidium', 'no result after Escape');
+
+  // results: species rank only, 5 of the total, the first highlighted
+  const many = [
+    sp('Cryptosporidium parvum', 5807),
+    sp('Cryptosporidium parvum Iowa II', 353152, '', 'STRAIN'),
+    sp('Cryptococcus neoformans', 5207),
+    sp('Cryptomeria japonica', 3369, 'Japanese cedar'),
+    sp('Cryptocaryon irritans', 153251),
+    sp('Cryptotermes secundus', 105785),
+    sp('Cryptochiton stelleri', 6655, 'gumboot chiton'),
+    sp('Cryptopygus antarcticus', 187623),
+    sp('Cryptosporidium', 5806, '', 'GENUS'),
+  ];
+  stub(json({ sci_name_and_ids: many }));
+  spf.type(row(), 1, 'crypto');
+  await spf.lookup(row());
+  eq(calls.length, 2, 'one more request (one per choice)');
+  h = tab();
+  has(text(h), 'NCBI Taxonomy', 'the results head');
+  has(h, 'role="group" aria-labelledby="spf-head-1"', 'the head labels its group');
+  eq(count(h, 'data-spf-opt="ncbi"'), 5, 'up to 5 results');
+  hasnt(text(h), 'Iowa II', 'species rank only (no strain)');
+  hasnt(h, '<span class="nm">Cryptosporidium</span>', 'no genus');
+  has(text(h), '5 of 7 · type more to narrow', 'the count line');
+  has(h, 'aria-label="Cryptomeria japonica, Japanese cedar, NCBITaxon 3369"', 'a result: name, common name, taxon ID');
+  const v = spf.view(row());
+  eq(v.opts[v.hi]?.hit?.name, 'Cryptosporidium parvum', 'the first result highlighted');
+  eq(v.live, '5 results from NCBI Taxonomy', 'the live region');
+  hasnt(h, 'data-spf-opt="lookup"', 'results shown: no Look up row');
+  has(text(h), "Use 'crypto' as a new species", 'Use … stays');
+  spf.type(row(), 1, 'crypt');
+  h = tab();
+  eq([count(h, 'data-spf-opt="ncbi"'), h.includes('data-spf-opt="lookup"')], [0, true], 'new text: results gone, Look up back');
+  spf.type(row(), 1, 'crypto');
+  ok(!tab().includes('data-spf-opt="ncbi"'), 'results are not kept');
+
+  // a result the library has (same taxon ID): its library row, not twice; one in another row: left out
+  stub(json({ sci_name_and_ids: [sp('Toxoplasma gondii', 5811), sp('Homo sapiens', 9606, 'human'), sp('Toxoplasma gondii ME49', 508771, '', 'STRAIN')] }));
+  spf.type(row(), 1, 'synthetic query');
+  await spf.lookup(row());
+  eq(spf.view(row()).results.rows.map((o) => [o.kind, o.m?.id ?? o.hit?.name]), [['lib', 'builtin:homo-sapiens']], 'library species: as their rows; one in another row left out');
+  stub(json({ sci_name_and_ids: [sp('Plasmodium falciparum 3D7', 36329, '', 'STRAIN')] }));
+  spf.type(row(), 1, 'synthetic strain');
+  await spf.lookup(row());
+  eq(spf.view(row()).results?.rows.map((o) => o.m?.id), ['builtin:plasmodium-falciparum'], 'a strain-level hit: its species (the library has it by name)');
+
+  // pick an NCBI result: added to the library as Mine (name and taxon ID), set, saved with its taxon ID
+  stub(json({ sci_name_and_ids: many }));
+  spf.type(row(), 1, 'crypto');
+  await spf.lookup(row());
+  const before = infoCount();
+  const nCalls = calls.length;
+  spf.key(row(), 1, 'Enter');
+  await settled();
+  const cp = genomeStore.user.organisms.find((o) => o.name === 'Cryptosporidium parvum');
+  eq([cp?.id, cp?.taxon_id], ['organism:Cryptosporidium-parvum', '5807'], 'added to the library as Mine');
+  eq(genomeStore.reg.organisms.find((o) => o.id === cp.id)?.source_kind, 'user', 'Mine');
+  eq([infoCount(), lastInfo()], [before + 1, { organisms: [{ organism: 'builtin:toxoplasma-gondii', taxon_id: '5811' }, { organism: 'organism:Cryptosporidium-parvum', taxon_id: '5807' }] }], 'one Edit Dataset Info: the items with taxon_id (text)');
+  h = tab();
+  ok(/<button type="button" class="term tagbtn" data-spf-tag="1"[^>]*>NCBITaxon:5807<\/button>/.test(h), 'the tag NCBITaxon:5807 (Mine: a button)');
+  eq(calls.length, nCalls, 'no request on a pick');
+
+  // not found; failure + Retry; a network failure; no answer in 10 s; stopped; offline
+  spf.addRow(row());
+  stub(json({ sci_name_and_ids: [sp('Synthetica nowhere ST1', 1, '', 'STRAIN')] }));
+  spf.type(row(), 2, 'Synthetica');
+  await spf.lookup(row());
+  h = tab();
+  has(text(h), 'Not found in NCBI Taxonomy · check the spelling', 'not found');
+  has(text(h), "Use 'Synthetica' as a new species", 'Use … stays');
+  stub(json({}, 429));
+  spf.type(row(), 2, 'Synthetic');
+  await spf.lookup(row());
+  h = tab();
+  has(text(h), "Can't reach NCBI Taxonomy · 429 Too Many Requests", 'failure: the status');
+  has(h, 'data-spf-opt="retry"', 'Retry, a row');
+  has(text(h), "Use 'Synthetic' as a new species", 'Use … stays');
+  spf.key(row(), 2, 'ArrowDown');
+  eq(spf.view(row()).opts[spf.view(row()).hi]?.kind, 'retry', '↓ reaches Retry');
+  stub(json({ sci_name_and_ids: [] }));
+  const nRetry = calls.length;
+  spf.key(row(), 2, 'Enter');
+  await tick();
+  eq(calls.length, nRetry + 1, 'Retry: one request');
+  has(text(tab()), 'Not found in NCBI Taxonomy', 'retried');
+  stub(() => {
+    throw new TypeError('Failed to fetch');
+  });
+  spf.type(row(), 2, 'Synthet');
+  await spf.lookup(row());
+  has(text(tab()), "Can't reach NCBI Taxonomy · No answer", 'a network failure: No answer');
+  const hang = (url, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))));
+  let err = null;
+  await lookupSpecies('synthetic', { fetch: hang, timeout: 20 }).catch((e) => (err = e));
+  eq([err instanceof LookupError, err?.why], [true, 'No answer'], 'no answer in time: No answer');
+  const stop = new AbortController();
+  const p = lookupSpecies('synthetic', { fetch: hang, signal: stop.signal }).catch((e) => e);
+  stop.abort();
+  eq((await p)?.name, 'AbortError', 'stopped (Escape, typing, leaving): no failure line');
+  Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true });
+  spf.type(row(), 2, 'Synthetica');
+  h = tab();
+  has(h, 'data-spf-lookup="off"', 'offline: the row off');
+  has(text(h), 'Offline', 'Offline at its right end');
+  const n0 = calls.length;
+  await spf.lookup(row());
+  eq(calls.length, n0, 'offline: no request');
+  Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true });
+
+  // the browser can't call NCBI (CORS, the deploy's CSP): the row goes; Use … stays; the taxon field keeps Look up ↗
+  spf.blocked = true;
+  spf.type(row(), 2, 'Synthetica');
+  h = tab();
+  eq([h.includes('data-spf-opt="lookup"'), h.includes('data-spf-lookup'), text(h).includes("Use 'Synthetica' as a new species")], [false, false, true], 'blocked: no Look up row');
+  await spf.lookup(row());
+  eq(calls.length, n0, 'blocked: no request');
+
+  // Use '…' as a new species: Mine, name only; "Add taxon ID"; its field: digits only, Look up ↗
+  spf.type(row(), 2, '  Babesia synthetica ');
+  const nv = spf.view(row());
+  eq(nv.newRow, { kind: 'new', name: 'Babesia synthetica' }, 'trimmed');
+  await spf.choose(row(), nv.newRow);
+  await settled();
+  const bs = genomeStore.user.organisms.find((o) => o.name === 'Babesia synthetica');
+  eq([bs?.id, bs?.taxon_id], ['organism:Babesia-synthetica', undefined], 'a new species of Mine, no taxon ID');
+  eq(di.info.organisms.at(-1), { organism: 'organism:Babesia-synthetica' }, 'saved without taxon_id');
+  h = tab();
+  ok(/<button type="button" class="term addtax" data-spf-addtax="2" title="Without it, the CELLxGENE check flags this organism"[^>]*>Add taxon ID<\/button>/.test(h), 'Add taxon ID, its tooltip');
+  spf.editTaxon(row(), 2);
+  h = tab();
+  has(text(h), 'Taxon ID', 'the taxon field');
+  has(h, 'data-spf-ncbi-link', 'Look up ↗ beside it');
+  has(h, 'href="https://www.ncbi.nlm.nih.gov/taxonomy/?term=Babesia%20synthetica"', 'NCBI in a new tab, with the name');
+  has(text(h), 'Look up ↗', 'its text');
+  spf.typeTaxon('12a');
+  await spf.commitTaxon(row());
+  has(text(tab()), 'Use digits only', 'not digits');
+  eq(genomeStore.user.organisms.find((o) => o.id === bs.id).taxon_id, undefined, 'not saved');
+  spf.typeTaxon('999991');
+  await spf.commitTaxon(row());
+  await settled();
+  eq([genomeStore.user.organisms.find((o) => o.id === bs.id).taxon_id, di.info.organisms.at(-1)], ['999991', { organism: 'organism:Babesia-synthetica', taxon_id: '999991' }], 'saved into the library and the item');
+  has(tab(), 'NCBITaxon:999991', 'the tag');
+  spf.editTaxon(row(), 0);
+  eq(spf.taxonEdit, null, 'built-in: the tag is read-only');
+  spf.blocked = false;
+
+  // the tag falls back to the library's taxon ID for items written without one
+  await di.save({ organisms: [{ organism: 'builtin:homo-sapiens' }, { organism: 'builtin:toxoplasma-gondii', strain: 'RH', taxon_id: '5811' }, { organism: 'organism:Cryptosporidium-parvum' }] });
+  await settled();
+  h = tab();
+  has(h, '>NCBITaxon:9606</span>', "no taxon_id on the item: the library's");
+  has(h, '>NCBITaxon:5807</button>', "Mine: the library's");
+
+  // several species: rows, each with its Strain; a strain edit keeps the rest
+  eq(count(h, 'data-spf-species='), 3, 'three rows');
+  has(h, 'value="RH"', 'its strain');
+  await spf.setStrain(row(), 2, 'Iowa II');
+  await settled();
+  eq(lastInfo().organisms, [{ organism: 'builtin:homo-sapiens' }, { organism: 'builtin:toxoplasma-gondii', strain: 'RH', taxon_id: '5811' }, { organism: 'organism:Cryptosporidium-parvum', strain: 'Iowa II' }], 'a strain edit keeps the others as they are');
+
+  // text not picked is never saved: Tab / blur / Escape put the stored name back
+  const k0 = infoCount();
+  spf.type(row(), 0, 'Mus');
+  spf.key(row(), 0, 'Tab');
+  eq([spf.at, spf.open], [null, false], 'Tab: closed, left');
+  spf.type(row(), 0, '');
+  spf.leave(row());
+  await tick(20);
+  eq(infoCount(), k0, 'nothing saved');
+  has(tab(), 'value="Homo sapiens"', 'the stored name back');
+
+  // the reference line: its species the rows don't list; Add appends them and focuses the first
+  await genomeStore.putRefs([{ id: 'reference:synthetic-barnyard', name: 'Synthetic barnyard', components: [{ genome: 'builtin:GRCh38', annotation: null }, { genome: 'builtin:GRCm39', annotation: null }], extras: [] }]);
+  await di.save({ organisms: [{ organism: 'builtin:homo-sapiens' }], reference: 'reference:synthetic-barnyard' });
+  await settled();
+  h = tab();
+  has(text(h), 'In the reference · Mus musculus', 'the reference line (the listed species left out)');
+  spf.addRow(row());
+  eq(spf.view(row()).lib[0]?.m.id, 'builtin:mus-musculus', "no text: the reference's species first");
+  spf.leave(row());
+  await spf.addFromReference(row());
+  await settled();
+  eq([di.info.organisms, spf.focusTo], [[{ organism: 'builtin:homo-sapiens' }, { organism: 'builtin:mus-musculus', taxon_id: '10090' }], { id: rec.entry, i: 1, part: 'species' }], 'Add: appended, focus to the first added');
+  spf.focusTo = null;
+  hasnt(text(tab()), 'In the reference', 'none left');
+
+  // a stored species the library lacks: its text + "· not in your library", no tag; focusing searches that text
+  await di.save({ organisms: [{ organism: 'Synthetica remota' }], reference: null });
+  await settled();
+  h = tab();
+  has(h, 'value="Synthetica remota"', 'the stored text');
+  has(h, '>· not in your library</span>', '· not in your library');
+  hasnt(h, 'data-spf-tag', 'no tag');
+  spf.openList(row(), 0);
+  eq(spf.view(row()).newRow, { kind: 'new', name: 'Synthetica remota' }, 'focusing searches that text: one pick fixes it');
+  spf.leave(row());
+
+  calls.length = 0;
+  globalThis.fetch = realFetch;
+  spf.reset();
+  await di.save({ organisms: null });
+  await settled();
+  dp.back();
+  section('Species in sample: the lookup');
 }
 
 // ================================================================ 5. session genome tags move into the record

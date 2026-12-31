@@ -1,6 +1,6 @@
 <!-- The dataset view's Info tab (docs/contracts/datasets-page.md; labels left 180 px, fields right, max 760 px; edits save
-     on change): "Differs from the raw source · Update source · Keep", Sample › Species in sample (species + strain
-     rows), Alignment › Reference (the library's references, the genomes in it), Description (Title, Description,
+     on change): "Differs from the raw source · Update source · Keep", Sample › Species in sample (rows of a species
+     lookup + strain; Mockups layouts/specs/organism-lookup.md, state/speciesField.svelte.ts), Alignment › Reference (the library's references, the genomes in it), Description (Title, Description,
      Tissue, Assay, Suspension type, Donor, Development stage), Publishing (Checklist, CELLxGENE organism). The current
      dataset writes through sclab's Edit Dataset Info (state/datasetInfo.svelte.ts); another one keeps the edit in its
      record, written into the data when it is next opened. -->
@@ -12,20 +12,21 @@
   import { genomesPage } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
   import { records } from '../../state/records.svelte';
-  import { componentView, datasetLine, refSummary } from '../../references';
+  import { componentView, datasetLine, REF_TEXT, refSummary } from '../../references';
+  import { GENOMES_TEXT, taxonUrl } from '../../genomes';
+  import { speciesField as spf, type SpOpt } from '../../state/speciesField.svelte';
+  import { TAXON_TEXT as X } from '../../taxonomy';
+  import { tick } from 'svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import InfoChip from './InfoChip.svelte';
 
   let { row }: { row: DsRow } = $props();
-  /** + Add species: a new row's select, saved once a species is chosen */
-  let adding = $state(false);
 
   // strings of the Info tab (Mockups datasets-page-mock.md, "Info tab")
   const S = {
     sample: 'Sample',
     species: 'Species in sample',
-    chooseSpecies: 'Choose species',
     strain: 'Strain · optional',
     removeSp: (s: string) => `Remove ${s}`,
     addSpecies: '+ Add species',
@@ -62,9 +63,46 @@
   const reg = $derived(genomeStore.reg);
   const raw = $derived(dp.differs(row));
   const showDiffers = $derived(!!raw);
-  type Sp = { organism: string; strain: string };
-  const species = $derived<Sp[]>(Array.isArray(info.organisms) ? (info.organisms as Sp[]).map((o) => ({ organism: String(o.organism ?? ''), strain: String(o.strain ?? '') })) : []);
-  const orgName = (id: string) => reg.organisms.find((o) => o.id === id)?.name ?? id;
+  const species = $derived(spf.items(row));
+  const spCount = $derived(spf.count(row));
+  const orgName = (id: string) => spf.nameOf(id);
+  /** the reference's species the rows don't list ("In the reference · …" + Add) */
+  const refMissing = $derived(spf.refMissing(row).map((id) => orgName(id)));
+  let formEl: HTMLDivElement | undefined = $state();
+  // a field to focus once it is rendered (after a pick: Strain; after ×: the row before; the checklist's organism item)
+  $effect(() => {
+    const f = spf.focusTo;
+    void species;
+    void spCount;
+    if (!f || f.id !== row.id || !formEl) return;
+    const el = formEl.querySelector<HTMLElement>(`[data-spf-${f.part}="${f.i}"]`);
+    if (el) {
+      spf.focusTo = null;
+      void tick().then(() => el.focus());
+    }
+  });
+  $effect(() => {
+    if (dsInfo.focus === 'organism' && row.current) {
+      dsInfo.focus = null;
+      spf.focusTo = { id: row.id, i: 0, part: 'species' };
+    }
+  });
+  function spKey(e: KeyboardEvent, i: number) {
+    // Escape is the field's: it never reaches the page (which would leave the dataset view)
+    if (e.key === 'Escape') e.stopPropagation();
+    if (spf.key(row, i, e.key)) e.preventDefault();
+  }
+  function taxKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      spf.cancelTaxon();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      void spf.commitTaxon(row);
+    }
+  }
+  const optId = (i: number, k: number) => `spf-opt-${i}-${k}`;
   const refId = $derived(typeof info.reference === 'string' ? info.reference : '');
   const ref = $derived(refId ? library.get(refId) : null);
   /** a reference not in the library: its name as last seen */
@@ -115,13 +153,10 @@
     if (live && obs) await dsInfo.setAll(key, v);
     else await save({ [key]: v || null });
   }
-  const setSpecies = (list: Sp[]) => save({ organisms: list.length ? list.map((s) => (s.strain ? s : { organism: s.organism })) : null });
-  function editSp(i: number, part: keyof Sp, v: string) {
-    const list = species.map((s) => ({ ...s }));
-    list[i] = { ...list[i], [part]: v, ...(part === 'organism' ? { strain: '' } : {}) };
-    void setSpecies(list.filter((s) => s.organism));
-  }
-  const strainsOf = (org: string) => reg.strains.filter((s) => s.organism === org);
+  const strainsOf = (org: string) => {
+    const id = spf.org(org)?.id ?? org;
+    return reg.strains.filter((s) => s.organism === id);
+  };
   /** CELLxGENE's organism: uns organism + organism_ontology_term_id */
   const cxgOrg = $derived(typeof info.organism === 'string' ? info.organism : '');
   function setCxg(id: string) {
@@ -129,6 +164,34 @@
     void save({ organism: o?.name ?? null, organism_ontology_term_id: o?.taxon_id ? `NCBITaxon:${o.taxon_id}` : null });
   }
 </script>
+
+{#snippet option(opt: SpOpt, i: number, k: number, hi: number, q = '')}
+  {@const m = opt.kind === 'lib' ? opt.m : opt.kind === 'ncbi' ? { name: opt.hit.name, common: opt.hit.common, taxon: opt.hit.taxon } : null}
+  <button
+    type="button"
+    role="option"
+    class="opt"
+    class:on={k === hi}
+    id={optId(i, k)}
+    aria-selected={k === hi}
+    aria-label={m ? X.rowName(m.name, m.common, m.taxon) : undefined}
+    title={opt.kind === 'lookup' ? X.lookUpTip(q) : undefined}
+    data-spf-opt={opt.kind}
+    onpointerdown={(e) => e.preventDefault()}
+    onclick={() => void spf.choose(row, opt)}
+  >
+    {#if m}
+      <span class="nm">{m.name}{#if m.common}<span class="muted">&nbsp;· {m.common}</span>{/if}</span>
+      {#if m.taxon}<span class="rt muted mono">{X.tag(m.taxon)}</span>{/if}
+    {:else if opt.kind === 'lookup'}
+      <span class="nm">{X.lookUp(q)}</span>
+    {:else if opt.kind === 'retry'}
+      <span class="nm">{X.retry}</span>
+    {:else if opt.kind === 'new'}
+      <span class="nm">{REF_TEXT.newSpecies(opt.name)}</span>
+    {/if}
+  </button>
+{/snippet}
 
 {#snippet textField(f: { key: string; label: string; ph: string; obs: boolean })}
   {@const term = termOf(f.key)}
@@ -141,7 +204,7 @@
   </div>
 {/snippet}
 
-<div class="form" data-dsv-info>
+<div class="form" data-dsv-info bind:this={formEl}>
   {#if showDiffers && raw}
     <p class="muted differs" data-dsv-differs>
       {T.differs}
@@ -156,27 +219,118 @@
     <div class="irow">
       <span class="lab">{S.species}</span>
       <div class="col">
-        {#each species as s, i (i)}
-          <div class="sprow">
-            <select class="field" data-sc="field" name="species-{i}" aria-label={S.species} value={s.organism} onchange={(e) => editSp(i, 'organism', e.currentTarget.value)}>
-              <option value="">{S.chooseSpecies}</option>
-              {#each reg.organisms as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
-              {#if s.organism && !reg.organisms.some((o) => o.id === s.organism)}<option value={s.organism}>{s.organism}</option>{/if}
-            </select>
-            <input class="field" data-sc="field" type="text" name="strain-{i}" list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={s.strain} onchange={(e) => editSp(i, 'strain', e.currentTarget.value.trim())} />
-            <datalist id="dsi-strains-{i}">{#each strainsOf(s.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
-            <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => { const was = species.map((x) => ({ ...x })); dp.removeSpecies(row, s.organism, orgName(s.organism), () => setSpecies(species.filter((_, j) => j !== i)), () => setSpecies(was)); }}><Icon name="x" size={14} /></button>
+        {#each Array.from({ length: spCount }, (_, k) => k) as i (i)}
+          {@const it = species[i]}
+          {@const o = it ? spf.org(it.organism) : undefined}
+          {@const tax = it ? spf.taxonOf(it) : ''}
+          {@const mine = spf.isMine(o)}
+          {@const here = spf.at?.id === row.id && spf.at.i === i}
+          {@const v = here && spf.open ? spf.view(row) : null}
+          {@const tx = spf.taxonEdit?.id === row.id && spf.taxonEdit.i === i ? spf.taxonEdit : null}
+          <div class="sprow" data-spf-row={i}>
+            <span class="spwrap">
+              <input
+                class="field spfield"
+                class:with-term={!!it && !tx}
+                data-sc="field"
+                data-spf-field
+                data-spf-species={i}
+                type="text"
+                name="species-{i}"
+                role="combobox"
+                aria-label={S.species}
+                aria-expanded={!!v}
+                aria-controls="spf-list-{i}"
+                aria-autocomplete="list"
+                aria-activedescendant={v && v.hi >= 0 ? optId(i, v.hi) : undefined}
+                autocomplete="off"
+                spellcheck="false"
+                placeholder={REF_TEXT.searchSpecies}
+                value={here ? spf.text : it ? orgName(it.organism) : ''}
+                onfocus={(e) => {
+                  spf.focus(row, i);
+                  e.currentTarget.select();
+                }}
+                onclick={() => spf.openList(row, i)}
+                oninput={(e) => spf.type(row, i, e.currentTarget.value)}
+                onkeydown={(e) => spKey(e, i)}
+                onblur={() => spf.leave(row)}
+              />
+              {#if it && !tx}
+                {#if !o}
+                  <span class="term nil muted" data-spf-missing>{T.notInLibrary}</span>
+                {:else if mine && tax}
+                  <button type="button" class="term tagbtn" data-spf-tag={i} title={X.tag(tax)} onclick={() => spf.editTaxon(row, i)}>{X.tag(tax)}</button>
+                {:else if mine}
+                  <button type="button" class="term addtax" data-spf-addtax={i} title={GENOMES_TEXT.noTaxon} onclick={() => spf.editTaxon(row, i)}>{X.addTaxon}</button>
+                {:else if tax}
+                  <span class="term" data-spf-tag={i} title={X.tag(tax)}>{X.tag(tax)}</span>
+                {/if}
+              {/if}
+              {#if v}
+                <div class="splist" id="spf-list-{i}" role="listbox" tabindex="-1" aria-label={S.species} data-spf-list onpointerdown={(e) => e.preventDefault()}>
+                  {#each v.lib as opt (opt)}{@render option(opt, i, v.opts.indexOf(opt), v.hi)}{/each}
+                  {#if v.noMatch}<div class="line muted" data-spf-nomatch>{X.noMatch}</div>{/if}
+                  {#if v.action || v.results || v.notFound || v.error || v.newRow}<div class="hair" role="separator"></div>{/if}
+                  {#if v.action?.state === 'ready'}
+                    {@render option({ kind: 'lookup' }, i, v.opts.findIndex((x) => x.kind === 'lookup'), v.hi, v.action.q)}
+                  {:else if v.action?.state === 'offline'}
+                    <div class="opt off" role="option" aria-selected="false" aria-disabled="true" data-spf-lookup="off">
+                      <span class="nm">{X.lookUp(v.action.q)}</span><span class="rt muted">{X.offline}</span>
+                    </div>
+                  {:else if v.action?.state === 'running'}
+                    <div class="opt off" role="option" aria-selected="false" aria-disabled="true" data-spf-running>
+                      <span class="spin" aria-hidden="true"><Icon name="loader-circle" size={14} /></span><span class="nm">{X.looking}</span>
+                    </div>
+                  {/if}
+                  {#if v.results}
+                    <div role="group" aria-labelledby="spf-head-{i}" data-spf-results>
+                      <div class="head muted" id="spf-head-{i}">{X.head}</div>
+                      {#each v.results.rows as opt (opt)}{@render option(opt, i, v.opts.indexOf(opt), v.hi)}{/each}
+                      {#if v.results.more}<div class="line muted" data-spf-more>{v.results.more}</div>{/if}
+                    </div>
+                  {/if}
+                  {#if v.notFound}<div class="line muted" data-spf-notfound>{X.notFound}</div>{/if}
+                  {#if v.error}
+                    <div class="line" data-spf-error>{v.error}</div>
+                    {@render option({ kind: 'retry' }, i, v.opts.findIndex((x) => x.kind === 'retry'), v.hi)}
+                  {/if}
+                  {#if v.newRow}{@render option(v.newRow, i, v.opts.indexOf(v.newRow), v.hi)}{/if}
+                </div>
+              {/if}
+              {#if here}<span class="visually-hidden" aria-live="polite">{v?.live ?? ''}</span>{/if}
+            </span>
+            {#if tx}
+              <label class="txlab small" for="spf-taxon-{i}">{REF_TEXT.taxon}</label>
+              <input
+                id="spf-taxon-{i}"
+                class="field tx"
+                data-sc="field"
+                data-spf-field
+                data-spf-taxon={i}
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                value={tx.text}
+                oninput={(e) => spf.typeTaxon(e.currentTarget.value)}
+                onkeydown={taxKey}
+                onblur={() => void spf.commitTaxon(row)}
+              />
+              <a class="link" data-sc="link" href={taxonUrl(tx.text.trim(), orgName(it?.organism ?? ''))} target="_blank" rel="noopener noreferrer" data-spf-ncbi-link>{GENOMES_TEXT.lookUp}</a>
+            {/if}
+            {#if it}
+              <input class="field" data-sc="field" type="text" name="strain-{i}" data-spf-strain={i} list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={it.strain} onchange={(e) => void spf.setStrain(row, i, e.currentTarget.value)} />
+              <datalist id="dsi-strains-{i}">{#each strainsOf(it.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
+              <button type="button" class="x" aria-label={S.removeSp(orgName(it.organism))} title={S.removeSp(orgName(it.organism))} onclick={() => spf.remove(row, i)}><Icon name="x" size={14} /></button>
+            {/if}
           </div>
+          {#if tx?.error}<span class="small amber" data-spf-taxon-error>{tx.error}</span>{/if}
         {/each}
-        {#if adding}
-          <div class="sprow">
-            <select class="field" data-sc="field" name="species-new" aria-label={S.species} value="" onchange={(e) => ((adding = false), void setSpecies([...species, { organism: e.currentTarget.value, strain: '' }].filter((x) => x.organism)))}>
-              <option value="">{S.chooseSpecies}</option>
-              {#each reg.organisms.filter((o) => !species.some((x) => x.organism === o.id)) as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
-            </select>
-          </div>
-        {:else}
-          <button type="button" class="link" data-sc="link" onclick={() => (adding = true)}>{S.addSpecies}</button>
+        {#if refMissing.length}
+          <span class="muted small" data-spf-inref>{X.inReference(refMissing)}&nbsp;<button type="button" class="link" data-sc="link" onclick={() => void spf.addFromReference(row)}>{X.add}</button></span>
+        {/if}
+        {#if species.length && spf.adding !== row.id}
+          <button type="button" class="link" data-sc="link" data-spf-add onclick={() => spf.addRow(row)}>{S.addSpecies}</button>
         {/if}
         <span class="muted small">{S.strainNote}</span>
       </div>
@@ -401,5 +555,117 @@
     display: flex;
     align-items: baseline;
     gap: var(--sc-s-1);
+  }
+  .spwrap {
+    position: relative;
+    display: flex;
+    width: 320px;
+    min-width: 0;
+  }
+  .spfield {
+    flex: 1 1 auto;
+  }
+  .tagbtn,
+  .addtax {
+    pointer-events: auto;
+    background: var(--sc-surface);
+    cursor: pointer;
+  }
+  .addtax {
+    border: 0;
+    color: var(--sc-link);
+    font-family: inherit;
+  }
+  .nil {
+    border: 0;
+    font-family: inherit;
+  }
+  .splist {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + var(--sc-s-1));
+    left: 0;
+    width: 100%;
+    min-width: 320px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-md);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .opt {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink);
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+  .opt:hover {
+    background: var(--sc-surface-2);
+  }
+  .opt.on {
+    background: var(--sc-accent-soft);
+  }
+  .opt.off {
+    color: var(--sc-muted);
+    cursor: default;
+  }
+  .opt.off:hover {
+    background: transparent;
+  }
+  .nm {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rt {
+    flex: none;
+  }
+  .mono {
+    font-family: var(--sc-font-mono);
+  }
+  .line {
+    padding: var(--sc-s-1) var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+  }
+  .head {
+    padding: var(--sc-s-1) var(--sc-s-2) 0;
+    font-size: var(--sc-fs-sm);
+  }
+  .hair {
+    height: 1px;
+    margin: var(--sc-s-1) 0;
+    background: var(--sc-line-soft);
+  }
+  .spin {
+    display: inline-flex;
+    color: var(--sc-muted);
+    animation: spf-spin 1s linear infinite;
+  }
+  @keyframes spf-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .txlab {
+    color: var(--sc-ink-2);
+  }
+  .tx {
+    width: var(--sc-w-col-md);
   }
 </style>

@@ -27,7 +27,6 @@ import {
   assemblyName,
   autoName,
   compTag,
-  COMMON_NAMES,
   componentLabel,
   componentView,
   exportLibrary,
@@ -43,12 +42,13 @@ import {
   refSets,
   refSummary,
   REF_TEXT as T,
-  SHORT_LIST,
+  matchSpecies,
   speciesSource,
   type Component,
   type GeneCheck,
   type GeneSet,
   type LibraryImport,
+  type SpeciesMatch,
   type Reference,
 } from '../references';
 import { datasets } from './datasets.svelte';
@@ -112,15 +112,10 @@ export class Assistant {
   // ---- Species
   /** up to 5 species matching the search (name or common name); without one the user's, then the spec's short list.
    *  The picked species always stays listed (first, when the search would leave it out). */
-  get matches(): { id: string; name: string; common: string }[] {
-    const q = this.query.trim().toLowerCase();
-    const rank = (o: { id: string; source_kind?: string }) => (o.source_kind !== 'preset' ? -1 : SHORT_LIST.includes(o.id) ? SHORT_LIST.indexOf(o.id) : SHORT_LIST.length);
-    const all = this.reg.organisms.map((o) => ({ id: o.id, name: o.name, common: COMMON_NAMES[o.id] ?? '', rank: rank(o) }));
-    const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.common.includes(q)) : [...all].sort((a, b) => a.rank - b.rank);
-    let out = hits.slice(0, 5);
-    const picked = all.find((o) => o.id === this.sp);
-    if (picked && !out.includes(picked)) out = [picked, ...out].slice(0, 5);
-    return out.map(({ id, name, common }) => ({ id, name, common }));
+  get matches(): SpeciesMatch[] {
+    const out = matchSpecies(this.reg, this.query);
+    const picked = out.some((o) => o.id === this.sp) ? null : matchSpecies(this.reg, '', { first: [this.sp] }).find((o) => o.id === this.sp);
+    return picked ? [picked, ...out].slice(0, 5) : out;
   }
   get hasFree(): boolean {
     const q = this.query.trim().toLowerCase();

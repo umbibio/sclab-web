@@ -90,6 +90,8 @@
   }
   function winKey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
+    // Info's species lookup and taxon ID fields handle their own Escape (it must not leave the dataset view)
+    if ((e.target as Element | null)?.closest?.('[data-spf-field]')) return;
     // a dialog of another part of the app (S3 access, the Add genome assistant) handles its own Escape
     const modal = document.querySelector('[aria-modal="true"]');
     if (modal && !modal.closest('[data-dsp-confirm], [data-dsp-picker]')) return;
