@@ -7,7 +7,7 @@
 import { tagIds } from '../genomes';
 import type { DatasetSource, HistoryEntry, TableColumns } from '../backend';
 import { saveBlob } from '../download';
-import { COMMON_NAMES, shortName } from '../references';
+import { COMMON_NAMES, shortName, speciesLabel } from '../references';
 import { sizeText } from '../memory';
 import { BACKING_TEXT, pickFile } from '../storage/backing';
 import { START_TEXT } from '../startPage';
@@ -217,7 +217,7 @@ class DatasetsPage {
     const reg = genomeStore.reg;
     const names = list.map((o) => {
       const org = reg.organisms.find((x) => x.id === o.organism || lc(x.name) === lc(String(o.organism ?? '')));
-      const full = org?.name ?? String(o.organism ?? '');
+      const full = org?.name ?? speciesLabel(String(o.organism ?? ''));
       const common = org ? COMMON_NAMES[org.id] : undefined;
       const strain = o.strain ? (reg.strains.find((s) => s.id === o.strain)?.name ?? o.strain) : '';
       return { text: common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(full), tip: strain ? `${full} · ${strain}` : full };
@@ -1135,13 +1135,13 @@ class DatasetsPage {
     const reg = genomeStore.reg;
     const org = reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism));
     const common = org ? COMMON_NAMES[org.id] : undefined;
-    return common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(org?.name ?? organism);
+    return common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(org?.name ?? speciesLabel(organism));
   }
 
   /** A species' full name ("Toxoplasma gondii"). */
   speciesFull(organism: string): string {
     const reg = genomeStore.reg;
-    return reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism))?.name ?? organism;
+    return reg.organisms.find((x) => x.id === organism || lc(x.name) === lc(organism))?.name ?? speciesLabel(organism);
   }
 
   /** The strains known for a species (the strain list), by name. */

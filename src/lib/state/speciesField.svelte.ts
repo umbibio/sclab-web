@@ -12,7 +12,7 @@
 // `{id, name, taxon_id?}` for a new species. The tag reads the item's taxon_id, else the library's (files written
 // before the key).
 import { GENOMES_TEXT, newId, type OrganismEntry, type ResolvedOrganism } from '../genomes';
-import { COMMON_NAMES, matchSpecies, type SpeciesMatch } from '../references';
+import { COMMON_NAMES, matchSpecies, speciesLabel, type SpeciesMatch } from '../references';
 import { LookupError, lookupSpecies, MAX_RESULTS, NCBI_HOST, TAXON_TEXT as X, type Lookup, type TaxonHit } from '../taxonomy';
 import { dsInfo } from './datasetInfo.svelte';
 import { datasetsPage as dp, type DsRow } from './datasetsPage.svelte';
@@ -63,7 +63,7 @@ class SpeciesField {
   /** + Add species: the dataset whose empty row shows */
   adding = $state<string | null>(null);
   /** a field to focus once rendered (after a pick: the row's Strain) */
-  focusTo = $state<{ id: string; i: number; part: 'species' | 'strain' } | null>(null);
+  focusTo = $state<{ id: string; i: number; part: 'species' | 'strain' | 'taxon' | 'tag' } | null>(null);
   /** the taxon ID field of a species of Mine */
   taxonEdit = $state<{ id: string; i: number; org: string; text: string; error: string } | null>(null);
   /** the browser can't call NCBI (the page's CSP refused its host): the Look up row is dropped, "Look up ↗" stays */
@@ -109,8 +109,9 @@ class SpeciesField {
     const reg = genomeStore.reg;
     return reg.organisms.find((o) => o.id === organism) ?? reg.organisms.find((o) => lc(o.name) === lc(organism));
   }
+  /** the species' name: the library's, else a readable name (never a raw registry id: that goes in a tooltip only) */
   nameOf(organism: string): string {
-    return this.org(organism)?.name ?? organism;
+    return this.org(organism)?.name ?? speciesLabel(organism);
   }
   isMine(o: ResolvedOrganism | undefined): boolean {
     return !!o && o.source_kind !== 'preset';
@@ -143,7 +144,7 @@ class SpeciesField {
   private query(row: DsRow): string {
     if (this.typed) return this.text;
     const it = this.at ? this.items(row)[this.at.i] : undefined;
-    return it && !this.org(it.organism) ? it.organism : '';
+    return it && !this.org(it.organism) ? speciesLabel(it.organism) : '';
   }
 
   view(row: DsRow): SpView {
@@ -394,6 +395,23 @@ class SpeciesField {
     this.focusTo = { id: row.id, i: items.length, part: 'species' };
   }
 
+  /** "Add to library" on a stored species the library lacks: added as Mine (its readable name, the item's taxon ID),
+   *  as picking a new species does; the item points at it (a registry id of Mine keeps its id) */
+  async addToLibrary(row: DsRow, i: number) {
+    const items = this.items(row);
+    const it = items[i];
+    if (!it || this.org(it.organism)) return;
+    const name = speciesLabel(it.organism);
+    let id = genomeStore.reg.organisms.find((x) => lc(x.name) === lc(name))?.id;
+    if (!id) {
+      id = /^organism:/.test(it.organism) && !genomeStore.reg.organisms.some((x) => x.id === it.organism) ? it.organism : newId('organisms', name, taken());
+      const e: OrganismEntry = { id, name };
+      if (it.taxon_id) e.taxon_id = it.taxon_id;
+      await genomeStore.put('organisms', e);
+    }
+    if (id !== it.organism) await this.save(row, items.map((x, j) => (j === i ? { ...x, organism: id! } : x)));
+  }
+
   // ---------------------------------------------------------------- the taxon ID of a species of Mine
 
   editTaxon(row: DsRow, i: number) {
@@ -401,16 +419,21 @@ class SpeciesField {
     const o = it ? this.org(it.organism) : undefined;
     if (!it || !this.isMine(o)) return;
     this.taxonEdit = { id: row.id, i, org: o!.id, text: this.taxonOf(it), error: '' };
+    this.focusTo = { id: row.id, i, part: 'taxon' };
   }
   typeTaxon(text: string) {
     if (this.taxonEdit) this.taxonEdit = { ...this.taxonEdit, text, error: '' };
   }
+  /** Escape: nothing saved, focus back to the tag (or "Add taxon ID") */
   cancelTaxon() {
+    const t = this.taxonEdit;
     this.taxonEdit = null;
+    if (t) this.focusTo = { id: t.id, i: t.i, part: 'tag' };
   }
   /** Enter or blur: digits saved into the library's species (every dataset listing it) and this dataset's item; emptied:
-   *  removed; else "Use digits only", nothing saved */
-  async commitTaxon(row: DsRow) {
+   *  removed; else "Use digits only", nothing saved. `refocus` (Enter): focus back to the tag (a blur leaves it where it
+   *  went) */
+  async commitTaxon(row: DsRow, refocus = false) {
     const t = this.taxonEdit;
     if (!t || t.id !== row.id) return;
     const v = t.text.trim();
@@ -419,6 +442,7 @@ class SpeciesField {
       return;
     }
     this.taxonEdit = null;
+    if (refocus) this.focusTo = { id: t.id, i: t.i, part: 'tag' };
     const o = this.org(t.org);
     if (!o || !this.isMine(o)) return;
     if (String(o.taxon_id ?? '') !== v) {

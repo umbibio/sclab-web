@@ -572,7 +572,7 @@ const rec = datasets.current;
   eq(genomeStore.reg.organisms.find((o) => o.id === cp.id)?.source_kind, 'user', 'Mine');
   eq([infoCount(), lastInfo()], [before + 1, { organisms: [{ organism: 'builtin:toxoplasma-gondii', taxon_id: '5811' }, { organism: 'organism:Cryptosporidium-parvum', taxon_id: '5807' }] }], 'one Edit Dataset Info: the items with taxon_id (text)');
   h = tab();
-  ok(/<button type="button" class="term tagbtn" data-spf-tag="1"[^>]*>NCBITaxon:5807<\/button>/.test(h), 'the tag NCBITaxon:5807 (Mine: a button)');
+  ok(/<button type="button" class="term tagbtn" data-spf-tag="1" data-spf-tagbtn="1"[^>]*>NCBITaxon:5807<\/button>/.test(h), 'the tag NCBITaxon:5807 (Mine: a button)');
   eq(calls.length, nCalls, 'no request on a pick');
 
   // not found; failure + Retry; a network failure; no answer in 10 s; stopped; offline
@@ -640,7 +640,7 @@ const rec = datasets.current;
   eq([bs?.id, bs?.taxon_id], ['organism:Babesia-synthetica', undefined], 'a new species of Mine, no taxon ID');
   eq(di.info.organisms.at(-1), { organism: 'organism:Babesia-synthetica' }, 'saved without taxon_id');
   h = tab();
-  ok(/<button type="button" class="term addtax" data-spf-addtax="2" title="Without it, the CELLxGENE check flags this organism"[^>]*>Add taxon ID<\/button>/.test(h), 'Add taxon ID, its tooltip');
+  ok(/<button type="button" class="term addtax" data-spf-addtax="2" data-spf-tagbtn="2" title="Without it, the CELLxGENE check flags this organism"[^>]*>Add taxon ID<\/button>/.test(h), 'Add taxon ID, its tooltip');
   spf.editTaxon(row(), 2);
   h = tab();
   has(text(h), 'Taxon ID', 'the taxon field');
@@ -710,6 +710,97 @@ const rec = datasets.current;
   spf.openList(row(), 0);
   eq(spf.view(row()).newRow, { kind: 'new', name: 'Synthetica remota' }, 'focusing searches that text: one pick fixes it');
   spf.leave(row());
+
+  // the row's widths (UX check): the species field keeps 320 px and never shrinks; Strain has its own; the taxon line
+  // doesn't wrap
+  {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(join(root, 'src/lib/ui/datasets/InfoTab.svelte'), 'utf8').split('<style>')[1];
+    const rule = (sel) => (new RegExp(`\\n  ${sel.replace('.', '\\.')} \\{([^}]*)\\}`).exec(css)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+    has(rule('.spwrap'), 'flex: 0 0 320px;', 'the species field: 320 px, no shrink');
+    has(rule('.spwrap'), 'width: 320px;', 'its width');
+    has(rule('.strain'), 'flex: 0 0 200px;', 'Strain: its own width');
+    has(rule('.txrow'), 'white-space: nowrap;', 'the taxon line: no wrap');
+    has(tab(), 'class="field strain"', 'Strain uses it');
+  }
+
+  // the taxon ID field takes focus when it opens; Enter (save) and Escape (cancel) give it back to the tag; a blur
+  // leaves focus where it went
+  {
+    const cp = genomeStore.reg.organisms.find((o) => o.name === 'Cryptosporidium parvum');
+    await di.save({ organisms: [{ organism: 'builtin:homo-sapiens' }, { organism: cp.id, taxon_id: '5807' }] });
+    await settled();
+    spf.editTaxon(row(), 1);
+    eq(spf.focusTo, { id: rec.entry, i: 1, part: 'taxon' }, 'open: focus to the field');
+    h = tab();
+    has(h, 'data-spf-taxon="1"', 'the field to focus');
+    has(h, 'data-spf-txrow="1"', 'on its own line');
+    spf.focusTo = null;
+    spf.cancelTaxon();
+    eq([spf.taxonEdit, spf.focusTo], [null, { id: rec.entry, i: 1, part: 'tag' }], 'Escape: back to the tag');
+    has(tab(), 'data-spf-tagbtn="1"', 'the tag to focus');
+    spf.focusTo = null;
+    spf.editTaxon(row(), 1);
+    spf.typeTaxon('5807');
+    await spf.commitTaxon(row(), true);
+    eq([spf.taxonEdit, spf.focusTo], [null, { id: rec.entry, i: 1, part: 'tag' }], 'Enter: saved, back to the tag');
+    spf.focusTo = null;
+    spf.editTaxon(row(), 1);
+    spf.focusTo = null;
+    await spf.commitTaxon(row());
+    eq([spf.taxonEdit, spf.focusTo], [null, null], 'blur: focus stays where it went');
+    has(tab(), 'data-spf-strain="1" list', 'Strain handles its own Escape');
+    ok(/data-spf-field[^>]*data-spf-strain="1"/.test(tab()), 'Strain: Escape never reaches the page');
+  }
+
+  // a stored species id the library lacks: a readable name, never the id (only in the tooltip); the lookup and "Use …"
+  // send that name, never the id; × says it; Add to library adds it as Mine (readable name, the item's taxon ID)
+  {
+    const raw = 'organism:Theileria-synthetica-2';
+    await di.save({ organisms: [{ organism: raw, taxon_id: '424242' }] });
+    await settled();
+    h = tab();
+    has(h, 'value="Theileria synthetica"', 'the readable name');
+    has(h, `title="${raw}"`, 'the id in the tooltip');
+    eq(text(h).includes('organism:'), false, 'no "organism:" text rendered');
+    has(h, '>· not in your library</span>', '· not in your library');
+    has(h, 'data-spf-addlib="0"', 'Add to library');
+    has(text(h), 'Add to library', 'its text');
+    spf.openList(row(), 0);
+    const nv = spf.view(row());
+    eq(nv.newRow, { kind: 'new', name: 'Theileria synthetica' }, "Use '…' with the readable name");
+    eq(nv.action?.q, 'Theileria synthetica', 'Look up with the readable name');
+    ok(!text(tab()).includes('organism:'), 'the open list: no id');
+    stub(json({ sci_name_and_ids: [] }));
+    const n1 = calls.length;
+    await spf.lookup(row());
+    eq(calls.length, n1 + 1, 'one request');
+    eq([calls.at(-1).url, /organism|builtin|%3A/i.test(calls.at(-1).url)], [`${NCBI_SUGGEST}Theileria%20synthetica?tax_rank_filter=species`, false], 'NCBI never gets an id-shaped query');
+    spf.leave(row());
+    eq(dp.speciesFull(raw), 'Theileria synthetica', 'the list and Samples: the readable name');
+    // ×: the toast names it readably (Undo puts it back)
+    spf.remove(row(), 0);
+    await settled();
+    eq(toasts.msgs.at(-1)?.text, 'Removed Theileria synthetica', 'the toast');
+    toasts.msgs.at(-1).act.run();
+    await settled();
+    eq(di.info.organisms, [{ organism: raw, taxon_id: '424242' }], 'Undo');
+    // Add to library
+    await spf.addToLibrary(row(), 0);
+    await settled();
+    const th = genomeStore.user.organisms.find((o) => o.id === raw);
+    eq([th?.name, th?.taxon_id, genomeStore.reg.organisms.find((o) => o.id === raw)?.source_kind], ['Theileria synthetica', '424242', 'user'], 'added as Mine: the readable name, the taxon ID');
+    h = tab();
+    hasnt(h, 'not in your library', 'the tail is gone');
+    hasnt(h, 'data-spf-addlib', 'no Add to library');
+    has(h, '>NCBITaxon:424242</button>', 'its tag (Mine)');
+    // a stored name (not an id) the library lacks: added under a new id, the item points at it
+    await di.save({ organisms: [{ organism: 'Babesia remota' }] });
+    await settled();
+    await spf.addToLibrary(row(), 0);
+    await settled();
+    eq([di.info.organisms, genomeStore.reg.organisms.find((o) => o.id === 'organism:Babesia-remota')?.name], [[{ organism: 'organism:Babesia-remota' }], 'Babesia remota'], 'a name: a new species of Mine, the item points at it');
+  }
 
   calls.length = 0;
   globalThis.fetch = realFetch;

@@ -66,6 +66,8 @@ export const TAXON_TEXT = {
   noAnswer: 'No answer',
   retry: 'Retry',
   addTaxon: 'Add taxon ID',
+  /** a stored species the library lacks: add it as Mine */
+  addToLibrary: 'Add to library',
   inReference: (names: string[]) => `In the reference · ${names.join(', ')}`,
   add: 'Add',
   /** the live region */

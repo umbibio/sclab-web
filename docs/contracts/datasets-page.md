@@ -76,12 +76,15 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   answer>" + Retry; offline the row is off. A CSP violation for the host (a deploy that blocks it) drops the row for
   the page; "Look up ↗" (NCBI in a new tab) stays beside the taxon ID field. A species picked from NCBI or typed as new
   is added to the library as Mine (`{id, name, taxon_id?}`). The tag `NCBITaxon:<id>` reads the item's `taxon_id`, else
-  the library's; Mine: a button that opens the Taxon ID field (digits only, saved into the library and this dataset's
-  item), "Add taxon ID" without one; built-in: read-only. Saved items: `{organism: <species id>, strain?, taxon_id?}`
+  the library's; Mine: a button that opens the Taxon ID field on a line under the row (focused; digits only, saved into
+  the library and this dataset's item; Enter or Escape give focus back to the tag), "Add taxon ID" without one;
+  built-in: read-only. The species field is 320 px and doesn't shrink; Strain 200 px; Escape in Strain puts its value
+  back and stays in the view. Saved items: `{organism: <species id>, strain?, taxon_id?}`
   (`taxon_id` the bare number as text; sclab 0.5.0.dev114 keeps the key, the pinned dev112 round-trips it). Text not
   picked is never saved (blur, Tab, Escape put the stored name back; Escape never reaches the page). Picking another
   species on a row clears its strain; samples set by hand to the old one ask first ("2 samples use … · remove it from
-  them too?"). A stored species the library lacks: its text + "· not in your library". "In the reference · …" + Add
+  them too?"). A stored species the library lacks: a readable name (never its raw id: that is the tooltip; wording.md,
+  "Species in sample: a species the library lacks") + "· not in your library", and "Add to library" under the row. "In the reference · …" + Add
   appends the reference's species the rows don't list. The checklist's organism item focuses the first species field.
 - **Samples tab**: sample_id · Species and strain · Cells. A sample holds one or more species (infection data: host +
   parasite), each with an optional strain; by default every species in Info › Species in sample, no strain (never "Not

@@ -605,6 +605,16 @@ records.load();
     has(ih, 'value="Synthetica remota"', 'the stored text');
     has(text(ih), '· not in your library', '· not in your library');
     hasnt(ih, 'data-spf-tag', 'no tag');
+    // an id the library lacks: a readable name everywhere (the id in the tooltip only); Add to library
+    records.update(lost.id, (x) => void (x.info = { organisms: [{ organism: 'organism:Theileria-synthetica' }] }));
+    ih = html(DatasetsPage);
+    has(ih, 'value="Theileria synthetica"', 'Info: the readable name');
+    has(ih, 'title="organism:Theileria-synthetica"', 'the id in the tooltip');
+    ok(!text(ih).includes('organism:'), 'no id rendered');
+    eq(r().species.text, 'T. synthetica', 'the list: the readable short name');
+    await spf.addToLibrary(r(), 0);
+    ih = html(DatasetsPage);
+    eq([genomeStore.reg.organisms.find((o) => o.id === 'organism:Theileria-synthetica')?.name, ih.includes('not in your library'), records.get(lost.id).info.organisms], ['Theileria synthetica', false, [{ organism: 'organism:Theileria-synthetica' }]], 'Add to library: Mine under its id, the tail gone');
     spf.reset();
     dp.back();
     records.update(lost.id, (x) => void (x.info = { organisms: [] }));

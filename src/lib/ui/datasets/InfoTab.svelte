@@ -69,13 +69,15 @@
   /** the reference's species the rows don't list ("In the reference · …" + Add) */
   const refMissing = $derived(spf.refMissing(row).map((id) => orgName(id)));
   let formEl: HTMLDivElement | undefined = $state();
-  // a field to focus once it is rendered (after a pick: Strain; after ×: the row before; the checklist's organism item)
+  // a field to focus once it is rendered (after a pick: Strain; after ×: the row before; the checklist's organism item;
+  // the taxon ID field when it opens, the tag again after Enter or Escape there)
   $effect(() => {
     const f = spf.focusTo;
     void species;
     void spCount;
+    void spf.taxonEdit;
     if (!f || f.id !== row.id || !formEl) return;
-    const el = formEl.querySelector<HTMLElement>(`[data-spf-${f.part}="${f.i}"]`);
+    const el = formEl.querySelector<HTMLElement>(`[data-spf-${f.part === 'tag' ? 'tagbtn' : f.part}="${f.i}"]`);
     if (el) {
       spf.focusTo = null;
       void tick().then(() => el.focus());
@@ -99,8 +101,15 @@
       spf.cancelTaxon();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      void spf.commitTaxon(row);
+      void spf.commitTaxon(row, true);
     }
+  }
+  /** Strain: Escape puts the stored strain back and stays here (never leaves the dataset view) */
+  function strainKey(e: KeyboardEvent, strain: string) {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    e.preventDefault();
+    (e.currentTarget as HTMLInputElement).value = strain;
   }
   const optId = (i: number, k: number) => `spf-opt-${i}-${k}`;
   const refId = $derived(typeof info.reference === 'string' ? info.reference : '');
@@ -247,6 +256,7 @@
                 spellcheck="false"
                 placeholder={REF_TEXT.searchSpecies}
                 value={here ? spf.text : it ? orgName(it.organism) : ''}
+                title={it && !o ? it.organism : undefined}
                 onfocus={(e) => {
                   spf.focus(row, i);
                   e.currentTarget.select();
@@ -260,9 +270,9 @@
                 {#if !o}
                   <span class="term nil muted" data-spf-missing>{T.notInLibrary}</span>
                 {:else if mine && tax}
-                  <button type="button" class="term tagbtn" data-spf-tag={i} title={X.tag(tax)} onclick={() => spf.editTaxon(row, i)}>{X.tag(tax)}</button>
+                  <button type="button" class="term tagbtn" data-spf-tag={i} data-spf-tagbtn={i} title={X.tag(tax)} onclick={() => spf.editTaxon(row, i)}>{X.tag(tax)}</button>
                 {:else if mine}
-                  <button type="button" class="term addtax" data-spf-addtax={i} title={GENOMES_TEXT.noTaxon} onclick={() => spf.editTaxon(row, i)}>{X.addTaxon}</button>
+                  <button type="button" class="term addtax" data-spf-addtax={i} data-spf-tagbtn={i} title={GENOMES_TEXT.noTaxon} onclick={() => spf.editTaxon(row, i)}>{X.addTaxon}</button>
                 {:else if tax}
                   <span class="term" data-spf-tag={i} title={X.tag(tax)}>{X.tag(tax)}</span>
                 {/if}
@@ -300,7 +310,14 @@
               {/if}
               {#if here}<span class="visually-hidden" aria-live="polite">{v?.live ?? ''}</span>{/if}
             </span>
-            {#if tx}
+            {#if it}
+              <input class="field strain" data-sc="field" data-spf-field type="text" name="strain-{i}" data-spf-strain={i} list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={it.strain} onkeydown={(e) => strainKey(e, it.strain)} onchange={(e) => void spf.setStrain(row, i, e.currentTarget.value)} />
+              <datalist id="dsi-strains-{i}">{#each strainsOf(it.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
+              <button type="button" class="x" aria-label={S.removeSp(orgName(it.organism))} title={S.removeSp(orgName(it.organism))} onclick={() => spf.remove(row, i)}><Icon name="x" size={14} /></button>
+            {/if}
+          </div>
+          {#if tx}
+            <div class="sprow txrow" data-spf-txrow={i}>
               <label class="txlab small" for="spf-taxon-{i}">{REF_TEXT.taxon}</label>
               <input
                 id="spf-taxon-{i}"
@@ -317,14 +334,12 @@
                 onblur={() => void spf.commitTaxon(row)}
               />
               <a class="link" data-sc="link" href={taxonUrl(tx.text.trim(), orgName(it?.organism ?? ''))} target="_blank" rel="noopener noreferrer" data-spf-ncbi-link>{GENOMES_TEXT.lookUp}</a>
-            {/if}
-            {#if it}
-              <input class="field" data-sc="field" type="text" name="strain-{i}" data-spf-strain={i} list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={it.strain} onchange={(e) => void spf.setStrain(row, i, e.currentTarget.value)} />
-              <datalist id="dsi-strains-{i}">{#each strainsOf(it.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
-              <button type="button" class="x" aria-label={S.removeSp(orgName(it.organism))} title={S.removeSp(orgName(it.organism))} onclick={() => spf.remove(row, i)}><Icon name="x" size={14} /></button>
-            {/if}
-          </div>
+            </div>
+          {/if}
           {#if tx?.error}<span class="small amber" data-spf-taxon-error>{tx.error}</span>{/if}
+          {#if it && !o}
+            <span class="small" data-spf-missing-line={i}><button type="button" class="link" data-sc="link" data-spf-addlib={i} onclick={() => void spf.addToLibrary(row, i)}>{X.addToLibrary}</button></span>
+          {/if}
         {/each}
         {#if refMissing.length}
           <span class="muted small" data-spf-inref>{X.inReference(refMissing)}&nbsp;<button type="button" class="link" data-sc="link" onclick={() => void spf.addFromReference(row)}>{X.add}</button></span>
@@ -556,11 +571,22 @@
     align-items: baseline;
     gap: var(--sc-s-1);
   }
+  /* the species field keeps the old select's width: the full name shows at rest */
   .spwrap {
     position: relative;
     display: flex;
+    flex: 0 0 320px;
     width: 320px;
-    min-width: 0;
+  }
+  .strain {
+    flex: 0 0 200px;
+    width: 200px;
+  }
+  .txrow {
+    white-space: nowrap;
+  }
+  .txrow > * {
+    flex: none;
   }
   .spfield {
     flex: 1 1 auto;

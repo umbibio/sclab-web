@@ -178,6 +178,16 @@ export const COMMON_NAMES: Record<string, string> = {
 /** The assistant's species list without a search: the spec's five, in its order (the user's own species first). */
 export const SHORT_LIST = ['builtin:homo-sapiens', 'builtin:mus-musculus', 'builtin:toxoplasma-gondii', 'builtin:plasmodium-falciparum', 'builtin:danio-rerio'];
 
+/** A stored species the library lacks, readable: a registry id's prefix dropped, hyphens as spaces
+ *  ("organism:Cryptosporidium-parvum" → "Cryptosporidium parvum", "builtin:homo-sapiens" → "Homo sapiens"); a name as it is. The raw id goes only in a tooltip. */
+export function speciesLabel(stored: string): string {
+  const s = String(stored ?? '').trim();
+  const m = /^(organism|builtin):(.+)$/.exec(s);
+  if (!m) return s;
+  const t = m[2].replace(/-\d+$/, '').replace(/[-_]+/g, ' ').trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : s;
+}
+
 /** A species of the library as the species searches list it (the common name '' when the app has none). */
 export interface SpeciesMatch {
   id: string;

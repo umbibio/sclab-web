@@ -410,3 +410,18 @@ to 20 characters, on one line (no-break spaces).
 | off: a step runs, a switch | the page's lock text (`editor.lockText`) |
 | used, a dataset open (a switch, changed values kept) | `Using Strict QC · synthetic_a` |
 | used, no dataset open | `Using Droplet QC · for the next dataset` |
+
+## Species in sample: a species the library lacks
+
+Mockups layouts/specs/organism-lookup.md, with Mockups' answer of 2026-12-30. `TAXON_TEXT` in `src/lib/taxonomy.ts`;
+the readable name is `speciesLabel` in `src/lib/references.ts`. A stored species whose id or name the Genomes library
+doesn't have is never shown by its raw registry id: the id's prefix (`organism:`, `builtin:`) is dropped, a trailing
+`-2` too, hyphens read as spaces. The raw id goes in the name's tooltip only. The readable name is what Look up sends to
+NCBI Taxonomy, what `Use '…' as a new species` offers and what the × toast names; the Datasets list and the Samples
+chips read it too. The tag still shows the item's `taxon_id` when it has one.
+
+| When | Text |
+| --- | --- |
+| the field at rest (`organism:Cryptosporidium-parvum`) | `Cryptosporidium parvum` · muted `· not in your library`; tooltip `organism:Cryptosporidium-parvum` |
+| the link under the row: adds it as Mine (the readable name, the item's taxon ID), as a new species is added; the tail goes | `Add to library` |
+| × | `Removed Cryptosporidium parvum` · `Undo` |

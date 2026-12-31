@@ -100,6 +100,11 @@
       e.stopPropagation();
     }
   }
+  // a confirm takes focus on its last button (Remove, Unload, …), as the app's other confirms do
+  let confFoot: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    if (conf && confFoot) confFoot.querySelector<HTMLButtonElement>('button:last-of-type')?.focus();
+  });
   function rowKey(e: KeyboardEvent, row: DsRow) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
       e.preventDefault();
@@ -309,7 +314,7 @@
     <div class="dialog" role="alertdialog" aria-modal="true" aria-label={conf.title} data-dsp-confirm>
       <h2>{conf.title}</h2>
       {#if conf.line}<p>{conf.line}</p>{/if}
-      <div class="foot">
+      <div class="foot" bind:this={confFoot}>
         {#each conf.buttons as b (b.label)}
           <button type="button" class="btn" data-sc={b.kind === 'primary' ? 'btn-primary' : b.kind === 'danger' ? 'btn-danger' : 'btn-secondary'} onclick={b.run}>{b.label}</button>
         {/each}
