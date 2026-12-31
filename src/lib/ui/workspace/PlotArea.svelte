@@ -6,7 +6,10 @@
      140 px, the selection chip shows only its count. The plot tab strip (HANDOFF "Plot tabs") with + (New plot tab → Gene plot) over the current tab. The main tab and
      the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano or dot plot tab draws the figure
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
-     mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead). -->
+     mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead).
+     The state text's Color part is a button ("Color column · C"): it and the "C" key open the Color column picker
+     (ColorPicker, specs/control-shortcuts.md) under it, or at the start of the state text when the part is cut off. No
+     Color (1D, a Genes tab, a figure): no button, the key does nothing. -->
 <script lang="ts">
   import { needsPython, python } from '../../viewer/python.svelte';
   import { analyze } from '../../viewer/analyze.svelte';
@@ -15,7 +18,13 @@
   import { selection } from '../../state/selection.svelte';
   import { selectRun } from '../../state/selectRun.svelte';
   import { ui } from '../../state/ui.svelte';
-  import { isInvertKey } from '../../util/keys';
+  import { isColorKey, isInvertKey, colorKeyOk, overlayOpen, plotKeyBlocked } from '../../util/keys';
+  import { keyHint } from '../../util/shortcuts';
+  import { keyPrefs } from '../../state/shortcuts.svelte';
+  import { colorPick, plotColorable } from '../../state/colorPick.svelte';
+  import { COLOR_PICK_TEXT, colorCut, pickAnchor } from '../../plot/colorPick';
+  import { plotDrawn } from '../../plot/firstDraw';
+  import ColorPicker from '../plot/ColorPicker.svelte';
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -254,14 +263,68 @@
       closeAdd(true);
     }
   }
+  /** what stops a plot key ("I", "C"): Single-key shortcuts off, a menu, listbox or dialog, the catalog, a drag, a path */
+  const guards = () => ({ single: keyPrefs.single, overlay: overlayOpen(), catOpen: ui.catOpen, dragging: selection.dragging, drawing: !!pseudotime.drawing });
   // "I" inverts the selection, from the plot or the Select tab; not while a shape or a path is drawn, nor with a menu or
   // dialog open (bubbling: a handler that took the key comes first)
   function invertKey(e: KeyboardEvent) {
-    if (!isInvertKey(e) || selection.dragging || pseudotime.drawing || ui.catOpen || selectRun.invertReason()) return;
-    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], dialog[open]')) return;
+    if (!isInvertKey(e) || selectRun.invertReason() || plotKeyBlocked(guards())) return;
     e.preventDefault();
     selectRun.invert();
   }
+
+  // ---- the Color button and the "C" key: the Color column picker
+  let colorBtn = $state<HTMLButtonElement>();
+  let pstateEl = $state<HTMLParagraphElement>();
+  let pickPlace = $state('');
+  /** the viewer tier: the key and the button wait for the first plot */
+  let drawnOnce = $state(false);
+  $effect(() => {
+    if (!tier) return;
+    return plotDrawn.on(() => (drawnOnce = true));
+  });
+  const colorLocked = $derived(!!pseudotime.drawing);
+  /** the plot in view has a Color (2D, 3D cell plot) and, in the viewer tier, has drawn */
+  const colorOn = $derived(plotColorable(stateC, dataset.summary) && (!tier || drawnOnce));
+  /** 4 px under the Color part, left-aligned with it (under the state text, at its start, when the part is cut off by
+   *  the ellipsis), kept in the row (plot/colorPick.ts pickAnchor) */
+  function placePick() {
+    const row = selRow?.getBoundingClientRect();
+    if (!row) return;
+    if (pstateEl) pstateEl.scrollLeft = 0;
+    const a = pickAnchor(row, colorBtn?.getBoundingClientRect(), pstateEl?.getBoundingClientRect());
+    pickPlace = `left:${a.left}px;top:${a.top}px;`;
+  }
+  /** Tab onto a Color part the ellipsis hides: the state text keeps its start in view and shows the focus ring itself */
+  let colorFocusCut = $state(false);
+  function colorFocus() {
+    if (pstateEl) pstateEl.scrollLeft = 0;
+    colorFocusCut = colorCut(colorBtn?.getBoundingClientRect(), pstateEl?.getBoundingClientRect());
+  }
+  function openPick(from: { focus?: () => void } | null) {
+    placePick();
+    colorPick.show(from);
+  }
+  function clickColor() {
+    if (colorLocked) return;
+    if (colorPick.open) colorPick.close(true);
+    else openPick(colorBtn ?? null);
+  }
+  function colorBtnKey(e: KeyboardEvent) {
+    if (e.key !== 'ArrowDown' || colorLocked || colorPick.open) return;
+    e.preventDefault();
+    openPick(colorBtn ?? null);
+  }
+  // "C" opens the picker (the same guards as "I"; not in the embed, where the host page owns the keyboard)
+  function colorKey(e: KeyboardEvent) {
+    if (!isColorKey(e) || !colorKeyOk(e, { ...guards(), colorable: colorOn, embed: compact })) return;
+    e.preventDefault();
+    openPick(document.activeElement as HTMLElement | null);
+  }
+  // the plot changed under the picker (another tab, 1D, a path): it closes
+  $effect(() => {
+    if (colorPick.open && (!colorOn || colorLocked)) colorPick.close(false);
+  });
   // a fixed menu would detach from its button when the strip or something behind it scrolls: close instead
   $effect(() => {
     if (!addOpen) return;
@@ -298,7 +361,17 @@
 </script>
 
 <svelte:document onpointerdown={docDown} />
-<svelte:window onkeydowncapture={winKey} onkeydown={invertKey} onresize={() => addOpen && closeAdd(false)} />
+<svelte:window
+  onkeydowncapture={winKey}
+  onkeydown={(e) => {
+    invertKey(e);
+    colorKey(e);
+  }}
+  onresize={() => {
+    if (addOpen) closeAdd(false);
+    if (colorPick.open) colorPick.close(false);
+  }}
+/>
 
 {#if addOpen}
   <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style="{addPlace}width:{ADD_W}px;" use:portal>
@@ -320,9 +393,25 @@
     {#if tier && selCount > 0}
       <button type="button" class="btn btn-sm devsrest" data-sc="btn-secondary" data-de-vs-rest use:needsPython onclick={() => analyze.openFor('de', 'selection')}>{VIEWER_TEXT.deVsRest}</button>
     {/if}
-    <p class="pstate" aria-label="Plot state" title={stateText}>
-      {#each stateParts as [l, v, mono] (l)}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/each}
+    <p class="pstate" class:cutfocus={colorFocusCut} aria-label="Plot state" title={stateText} bind:this={pstateEl}>
+      {#each stateParts as [l, v, mono] (l)}{#if l === 'Color' && colorOn}<button
+            type="button"
+            class="ps psbtn"
+            data-color-btn
+            bind:this={colorBtn}
+            aria-haspopup="listbox"
+            aria-expanded={colorPick.open}
+            aria-keyshortcuts={keyPrefs.single ? 'C' : undefined}
+            aria-disabled={colorLocked || undefined}
+            title={colorLocked ? COLOR_PICK_TEXT.locked : keyHint(COLOR_PICK_TEXT.name, 'color', keyPrefs.single)}
+            onclick={clickColor}
+            onfocus={colorFocus}
+            onblur={() => (colorFocusCut = false)}
+            onkeydown={colorBtnKey}>{l} <strong class:mono>{v}</strong></button
+          >{:else}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/if}{/each}
     </p>
+    {#if colorPick.open && colorOn}<ColorPicker style={pickPlace} />{/if}
+    <span class="visually-hidden" role="status" aria-live="polite" data-color-live>{colorPick.said}</span>
     {#if shortOn}<GeneShortcuts count={fit.n} lead={fit.lead} />{/if}
     <GeneSearch width={fit.gsW} />
   </div>
@@ -551,6 +640,7 @@
     white-space: nowrap;
   }
   .selrow {
+    position: relative;
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -585,6 +675,42 @@
   }
   .pstate strong.mono {
     font-family: var(--sc-font-mono);
+  }
+  /* the Color part: a button with the state text's look (the text stays where it was); hover and focus show
+     surface-sunk */
+  .psbtn {
+    padding: 0 var(--sc-s-1);
+    margin: 0 calc(-1 * var(--sc-s-1));
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .ps + .psbtn,
+  .psbtn + .ps {
+    margin-left: calc(var(--sc-s-4) - var(--sc-s-1));
+  }
+  .psbtn:not([aria-disabled='true']):hover,
+  .psbtn:focus-visible,
+  .psbtn[aria-expanded='true'] {
+    background: var(--sc-surface-sunk);
+  }
+  /* the state text clips its overflow at the button's height: the ring goes inside (as tabs and segments do) */
+  .psbtn:focus-visible {
+    outline-offset: -2px;
+  }
+  /* the ellipsis hides the focused Color part: the ring goes around the state text instead */
+  .pstate.cutfocus {
+    outline: 2px solid var(--sc-focus);
+    outline-offset: 2px;
+  }
+  /* locked while drawing a path: off, no hover */
+  .psbtn[aria-disabled='true'],
+  .psbtn[aria-disabled='true'] strong {
+    color: var(--sc-faint);
+    cursor: not-allowed;
   }
   .ptadd {
     position: sticky;

@@ -410,3 +410,16 @@ to 20 characters, on one line (no-break spaces).
 | off: a step runs, a switch | the page's lock text (`editor.lockText`) |
 | used, a dataset open (a switch, changed values kept) | `Using Strict QC · synthetic_a` |
 | used, no dataset open | `Using Droplet QC · for the next dataset` |
+
+## Plot bar: Color column (C)
+
+| Text | Where |
+| --- | --- |
+| `Color column · C` | the plot bar's Color part; `Color column` while Settings › Keyboard "Single-key shortcuts" is off |
+| `Invert selection · I` | the Select tab's Invert; `Invert selection` while single-key shortcuts are off |
+| `Locked while drawing a path · finish drawing first` | the Color part while a pseudotime path is drawn (faint) |
+| `Search genes for 'CD3E'` · `No columns match` · `38 of 126 columns` | the Color column picker |
+| `Colored by leiden` · `Color removed` | its polite live region |
+| `Single-key shortcuts` | Settings › Keyboard switch (on by default) |
+
+Hints for `/`, `?` and `[ ]` keep their key with the switch off: those keys still work.

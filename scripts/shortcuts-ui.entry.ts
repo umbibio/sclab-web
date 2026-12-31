@@ -24,3 +24,12 @@ export { default as SelectionChip } from '../src/lib/ui/plot/SelectionChip.svelt
 export { default as SlotStrip } from '../src/lib/ui/workflows/SlotStrip.svelte';
 export { default as WorkflowsPage } from '../src/lib/ui/workflows/WorkflowsPage.svelte';
 export { default as Rail } from '../src/lib/ui/workspace/Rail.svelte';
+// the "C" key: the plot bar's Color button and the Color column picker; Settings › Keyboard "Single-key shortcuts"
+export { default as PlotArea } from '../src/lib/ui/workspace/PlotArea.svelte';
+export { colorPick, plotColorable } from '../src/lib/state/colorPick.svelte';
+export { keyPrefs, SINGLE_KEYS_OFF } from '../src/lib/state/shortcuts.svelte';
+export { geneSearch } from '../src/lib/state/geneSearch.svelte';
+export { pseudotime } from '../src/lib/state/pseudotime.svelte';
+export { colorKeyOk, isInvertKey, plotKeyBlocked } from '../src/lib/util/keys';
+export { pickKey } from '../src/lib/plot/colorPick';
+export { default as SelectPanel } from '../src/lib/ui/select/SelectPanel.svelte';
