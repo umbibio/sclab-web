@@ -9,18 +9,25 @@
   import { runtime } from '../../state/runtime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { selection } from '../../state/selection.svelte';
-  import { ALL, analyze as A, DE_METHODS, estimateSecs, estimateText, LONG_RUN_SECS, parseGenes, REST } from '../../viewer/analyze.svelte';
+  import { ALL, analyze as A, CANT_STOP_SECS, CELL_METHODS, estimateSecs, estimateText, LONG_RUN_SECS, parseGenes, REST, type DeMethod } from '../../viewer/analyze.svelte';
+  import { viewerLayers } from '../../viewer/layers.svelte';
+  import { notTestedLines } from '../../viewer/notTested';
+  import { isPseudobulk, METHOD_NAME, PACKAGE, PSEUDOBULK } from '../../viewer/pseudobulk';
+  import { glossaryHover } from '../../state/glossary.svelte';
+  import { firstTerm } from '../../glossary';
   import { python, needsPython } from '../../viewer/python.svelte';
   import { VIEWER_TEXT as T } from '../../viewer/text';
+  import { SUGGESTED } from '../../state/expression';
   import Icon from '../Icon.svelte';
   import ViewerDialog from './ViewerDialog.svelte';
+  import OpenInApp from './OpenInApp.svelte';
+  import { viewer } from '../../viewer/viewer.svelte';
 
   // opening Analyze is a hint (SPEC §3.10)
   onMount(() => python.hint());
 
   const s = $derived(dataset.summary);
   const cats = $derived((s?.obs ?? []).filter((c) => c.kind === 'categorical'));
-  const layers = $derived(['X', ...(s?.layers ?? []).filter((l) => l !== 'X')]);
   const selCount = $derived(selection.current?.count ?? 0);
 
   // Group by's groups (the reader answers at once)
@@ -62,18 +69,69 @@
     return { found, missing };
   });
 
+  const pb = $derived(A.form === 'de' && isPseudobulk(A.method) ? A.method : null);
+  // pseudobulk: the columns it counts and the package's size
+  $effect(() => {
+    if (!pb) return;
+    void A.readColumns();
+    A.readBundle();
+  });
+  /** no layer holds raw counts: the pseudobulk methods are off */
+  const noCounts = $derived(!!viewerLayers.facts && !viewerLayers.names.some((n) => viewerLayers.kind(n) === 'counts'));
+  const reads = $derived.by(() => {
+    const l = A.layer;
+    if (!l) return '';
+    const k = viewerLayers.kind(l);
+    return T.reads(l, k ? T.kinds[k] : '');
+  });
+  const scaled = $derived(A.form === 'de' && !pb && viewerLayers.plot.layer && viewerLayers.kind(viewerLayers.plot.layer) === 'scaled' ? viewerLayers.plot.layer : null);
+
+  // Samples (viewer-first-slice.md §2.2)
+  const columns = $derived(A.sampleColumns);
+  const suggested = $derived(A.suggested);
+  const counted = $derived(pb ? A.counted : null);
+  const countLine = $derived.by(() => {
+    if (!counted) return '';
+    const run = counted.contrasts.filter((c) => !c.why);
+    const tail = counted.withoutSample ? T.withoutSample(counted.withoutSample) : '';
+    if (A.compare === 'groups' && A.group === ALL) {
+      if (!run.length) return '';
+      const n = run.flatMap((c) => [c.samples, c.refSamples]);
+      return T.countContrasts(run.length, Math.min(...n), Math.max(...n)) + tail;
+    }
+    const c = counted.contrasts[0];
+    return c ? T.countLine(c.samples, c.refSamples) + tail : '';
+  });
+  const notTested = $derived(
+    counted && A.compare === 'groups' && A.group === ALL && counted.contrasts.some((c) => !c.why) ? notTestedLines(counted.contrasts.filter((c) => c.why).map((c) => ({ group: c.group, reason: c.why }))) : [],
+  );
+
   const cells = $derived(s?.n_obs ?? 0);
   const genes = $derived(s?.n_vars ?? 0);
   const off = $derived(A.offReason(s ?? null, match ? match.found.length : asked.length ? 1 : 0));
-  const secs = $derived(estimateSecs(A.form, cells, genes, !!s?.lazy));
+  const secs = $derived.by(() => {
+    if (!pb) return estimateSecs(A.form, cells, genes, !!s?.lazy);
+    // the counts layer of a store not read yet, then sclab's model of the method
+    return A.pseudobulkModel(s ?? null, pb).secs + (s?.lazy && !viewerLayers.loaded ? (cells * genes) / 2e8 : 0);
+  });
   const long = $derived(secs > LONG_RUN_SECS);
   /** over the memory cap: the estimate line says the refusal (no time for a run that can't happen) */
   const tooBig = $derived(off === T.tooLargeAnalyze);
+  const loads = $derived(pb && A.packageBytes(pb) > 0 ? T.loadsFirst(PACKAGE[pb], (A.packageBytes(pb) / 1e6).toFixed(1)) : '');
   // "· Python starts first" only while it may still start
-  const estimate = $derived(tooBig ? T.tooLargeAnalyze : estimateText(secs) + (long ? T.longRun : '') + (python.ready || python.failed ? '' : T.pyFirst));
+  const estimate = $derived(
+    tooBig ? T.tooLargeAnalyze : estimateText(secs) + (secs >= CANT_STOP_SECS ? T.longRun : '') + (python.ready || python.failed ? '' : T.pyFirst) + loads,
+  );
   /** Python didn't start: Run is off with its reason (SPEC §3.10); a dropped queued run shows the line and Retry */
   const pyOff = $derived(python.failed && !A.queued);
   const offWhy = $derived(pyOff ? T.needsPy : off);
+  const loadFailed = $derived(pb && A.loadFailed?.method === pb ? A.loadFailed : null);
+  /** the reason's "Layers" opens the popover */
+  const layersOff = $derived(off === T.needsLog || off === T.needsRaw);
+  const openLayers = (e: MouseEvent) => viewerLayers.openFrom('analyze', e.currentTarget as HTMLElement);
+  /** the full app is offered for what doesn't fit here */
+  const inApp = $derived(!!viewer.appHref());
+  const methodName = (m: DeMethod) => (isPseudobulk(m) ? METHOD_NAME[m] : m);
 
   const run = () => A.run(groups.length, match?.found);
 
@@ -137,20 +195,44 @@
         </select>
       </label>
     {/if}
-    <div class="two">
+    <div class="method">
       <label class="lab"
         >{T.method}
-        <select class="field" data-sc="field" name="az-method" value={A.method} onchange={(e) => (A.method = e.currentTarget.value as typeof A.method)}>
-          {#each DE_METHODS as m (m)}<option value={m}>{m}</option>{/each}
+        <select class="field" data-sc="field" name="az-method" aria-describedby={pb ? 'az-method-cap' : undefined} value={A.method} onchange={(e) => (A.method = e.currentTarget.value as DeMethod)}>
+          <optgroup label={T.cellLevel}>
+            {#each CELL_METHODS as m (m)}<option value={m}>{m}</option>{/each}
+          </optgroup>
+          <optgroup label={T.pseudobulkGroup}>
+            {#each PSEUDOBULK as m (m)}<option value={m} disabled={noCounts}>{methodName(m)}{noCounts ? T.needsRawSuffix : ''}</option>{/each}
+          </optgroup>
         </select>
       </label>
-      <label class="lab"
-        >{T.layer}
-        <select class="field" data-sc="field" name="az-layer" value={A.layer} onchange={(e) => (A.layer = e.currentTarget.value)}>
-          <option value="">{T.defaultLayer}</option>{#each layers as l (l)}<option value={l}>{l}</option>{/each}
-        </select>
-      </label>
+      {#if pb}
+        <p class="line cap" id="az-method-cap"><span use:glossaryHover={firstTerm('pseudobulk')}>{T.methodCaption[pb].split(' · ')[0]}</span> · {T.methodCaption[pb].split(' · ').slice(1).join(' · ')}</p>
+      {/if}
+      {#if reads}<p class="line cap" data-az-reads>{reads}</p>{/if}
     </div>
+    {#if pb}
+      <div class="method">
+        <label class="lab"
+          ><span class="labrow">{T.samples}{#if !A.sampleTouched && suggested.length === 1}<span class="tag sug" data-az-suggested>{SUGGESTED}</span>{/if}</span>
+          <select class="field" data-sc="field" name="az-samples" value={A.sample} onchange={(e) => A.chooseSample(e.currentTarget.value)}>
+            <option value="" disabled>{T.chooseColumn}</option>
+            {#if suggested.length > 1}
+              <optgroup label={T.suggestedGroup}>
+                {#each columns.filter((c) => suggested.includes(c.name)) as c (c.name)}<option value={c.name}>{T.sampleOption(c.name, c.n)}</option>{/each}
+              </optgroup>
+              <optgroup label={T.columnsGroup}>
+                {#each columns.filter((c) => !suggested.includes(c.name)) as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
+              </optgroup>
+            {:else}
+              {#each columns as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
+            {/if}
+          </select>
+        </label>
+        <p class="line cap sc-num" role="status" title={countLine ? T.countTip : undefined} data-az-count>{countLine}</p>
+      </div>
+    {/if}
   {:else}
     <label class="lab"
       >{T.genes}
@@ -162,19 +244,17 @@
         >{T.name}
         <input class="field" data-sc="field" name="az-name" placeholder={A.autoScoreName} bind:value={A.scoreName} />
       </label>
-      <label class="lab"
-        >{T.layer}
-        <select class="field" data-sc="field" name="az-layer" value={A.layer} onchange={(e) => (A.layer = e.currentTarget.value)}>
-          <option value="">{T.defaultLayer}</option>{#each layers as l (l)}<option value={l}>{l}</option>{/each}
-        </select>
-      </label>
     </div>
+    {#if reads}<p class="line cap" data-az-reads>{reads}</p>{/if}
   {/if}
 
-  <p class="line est" class:long={long && !tooBig} data-az-estimate>{estimate}</p>
-  {#if A.dropped}
+  {#each notTested as l (l.text)}<p class="line warn" role="status" title={l.title} data-az-nottested>{l.text}</p>{/each}
+  {#if scaled}<p class="line warn" data-az-scaled>{T.scaledWarn(scaled)}</p>{/if}
+
+  <p class="line est" class:long={long && !tooBig} data-az-estimate>{estimate}{#if tooBig && inApp} · <OpenInApp kind="link" />{/if}</p>
+  {#if A.dropped || loadFailed}
     <div class="row" data-az-failed>
-      <span class="grow fail">{T.needsPy}</span>
+      <span class="grow fail">{loadFailed ? T.cantLoad(PACKAGE[loadFailed.method], loadFailed.detail) : T.needsPy}</span>
       <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => A.retry()}>{T.retry}</button>
     </div>
   {:else}
@@ -185,13 +265,26 @@
         data-sc="btn-primary"
         data-az-run={A.queued ? 'queued' : 'run'}
         aria-disabled={!A.queued && !!offWhy}
+        aria-describedby={!A.queued && offWhy ? 'az-off' : undefined}
         title={A.queued ? undefined : offWhy || undefined}
         use:needsPython
         onclick={() => !(offWhy && !A.queued) && run()}
       >
-        {#if A.queued}<span class="spin" aria-hidden="true"><Icon name="loader-circle" size={14} /></span>{T.startingPy}{:else}{T.run}{/if}
+        {#if A.queued}<span class="spin" aria-hidden="true"><Icon name="loader-circle" size={14} /></span>{A.queued === 'package' && pb ? T.loadingPkg(PACKAGE[pb]) : T.startingPy}{:else}{T.run}{/if}
       </button>
-      {#if off && !tooBig && !pyOff && !A.queued}<span class="muted" data-az-off>{off}</span>{/if}
+      {#if off && !tooBig && !pyOff && !A.queued}
+        <span class="muted" id="az-off" data-az-off>
+          {#if off === T.setLayersFirst}
+            <button type="button" class="link" data-sc="link" onclick={openLayers}>{off}</button>
+          {:else if layersOff}
+            {off.slice(0, off.lastIndexOf(T.layersLink))}<button type="button" class="link" data-sc="link" onclick={openLayers}>{T.layersLink}</button>
+          {:else}
+            {off}{#if tooBig && inApp} · <OpenInApp kind="link" />{/if}
+          {/if}
+        </span>
+      {:else if offWhy}
+        <span class="visually-hidden" id="az-off">{offWhy}</span>
+      {/if}
     </div>
   {/if}
 </div>
@@ -315,6 +408,34 @@
   }
   .muted {
     color: var(--sc-muted);
+  }
+  .method {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .cap {
+    font-size: var(--sc-fs-sm);
+  }
+  .cap:empty {
+    display: none;
+  }
+  .warn {
+    color: var(--sc-warn-ink);
+  }
+  .labrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sc-link);
+    font: inherit;
+    cursor: pointer;
   }
   .fail {
     color: var(--sc-danger-ink);

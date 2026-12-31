@@ -10,6 +10,7 @@
   import { THEMES } from '../../theme/themes';
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
+  import OpenInApp from './OpenInApp.svelte';
   import { python } from '../../viewer/python.svelte';
   import { analyze } from '../../viewer/analyze.svelte';
 
@@ -63,6 +64,7 @@
     {:else if ds.citation.short}
       <span class="cite" data-short-cite>{ds.citation.short}</span>
     {/if}
+    <OpenInApp kind="top" />
   {/if}
   <button type="button" class="link" data-sc="link" data-about onclick={() => (viewer.aboutOpen = true)}>{T.about}</button>
   <span class="themewrap" data-theme-menu>

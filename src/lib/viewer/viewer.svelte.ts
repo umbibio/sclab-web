@@ -6,7 +6,11 @@
 // data's download address (code_url, else the address it was loaded from). View only throughout (ui.viewOnly).
 import { datasetFileName, datasetUrl, doiUrl, figureFragment, type ViewerDataset, type ViewerFigure } from './config';
 import { viewerMode } from './mode';
-import { chooseSrc, H5AD_MAX_BYTES, headSize, signedSearchSrc, srcOf, type SrcChoice } from './source';
+import { chooseSrc, H5AD_MAX_BYTES, headSize, rolesOf, signedSearchSrc, srcOf, type SrcChoice } from './source';
+import { viewerLayers, type StoreLayers } from './layers.svelte';
+import { appAddress, appLink, rolesValue } from './openInApp';
+import type { Kind } from './layerPicks';
+import type { Summary } from '../../../packages/anndata-zarr/src/index';
 import { addQuery, redactSigned } from './signed';
 import { captureMeta, type ZarrMeta } from './fetchGuard';
 import type { DatasetSource } from '../backend/protocol';
@@ -60,6 +64,10 @@ const firstLine = (e: unknown) => {
 /** The name the app gives a dataset (the switcher's, a view link's `d.n`). */
 export const appName = (d: ViewerDataset) => baseName(datasetFileName(d));
 
+/** sclab's words (peek_sclab `x["reason"]`), before Python says them itself */
+const NO_MATRIX_PREVIEW = "No expression matrix · preview written without one (write_web_zarr x='none')";
+const NO_MATRIX = 'No expression matrix · the file has no X and no layers';
+
 class Viewer {
   /** the dataset shown */
   ds = $state.raw<ViewerDataset | null>(null);
@@ -76,6 +84,26 @@ class Viewer {
   fp = $state('');
   /** the viewer tier: the dataset by address (`#src=`), once chosen */
   src = $state.raw<Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }> | null>(null);
+  private linkRoles: ReturnType<typeof rolesOf> = { pairs: null, bad: false, fragment: '' };
+  /** the .h5ad asked for is over the cap (its refusal offers Open in sclab) */
+  tooLarge = $state(false);
+  /** the full app's address as built (VITE_SCLAB_APP_URL; '': no "Open in sclab") */
+  appUrl = appAddress(import.meta.env.VITE_SCLAB_APP_URL);
+  /** a plot has drawn: a view can be carried */
+  everDrawn = false;
+  /** the plot or Genes tab last in front ('' the main plot) */
+  private lastPlot = '';
+
+  constructor() {
+    plotDrawn.on(() => (this.everDrawn = true));
+    $effect.root(() => {
+      $effect(() => {
+        const a = plots.active;
+        if (!a) this.lastPlot = '';
+        else if (a.kind === 'color' || a.kind === 'genes') this.lastPlot = a.id;
+      });
+    });
+  }
   /** a Zarr by address: the root metadata the reader read and validated (Python is shown this, fetchGuard.ts) */
   private meta: ZarrMeta | null = null;
   /** a Zarr by address: the layout shows from the first paint (the plots read in JavaScript, Python later) */
@@ -121,6 +149,9 @@ class Viewer {
   /** Startup: the dataset chosen, the view link read (it applies once the dataset is open), Python started, then the
    *  dataset opened. */
   async start(loc: Pick<Location, 'search' | 'hash'> = location): Promise<void> {
+    viewerLayers.reset();
+    this.linkRoles = rolesOf(loc.hash, loc.search);
+    viewerMode.roles = this.linkRoles.fragment;
     if (viewerMode.byAddress) {
       // a signed address in the query: into the fragment before anything is read (SPEC §3.12)
       const moved = signedSearchSrc(loc.hash, loc.search);
@@ -144,6 +175,19 @@ class Viewer {
       await runtime.whenReady(); // the boot screen shows the failure; its Retry starts Python again
     }
     await this.open();
+  }
+
+  /** The link's `roles=` on the open dataset (viewer-first-slice.md §1.6), before anything is drawn: its pairs for
+   *  layers it has; the others and an invalid value are said once (with a view link's own names). */
+  private applyRoles() {
+    const { pairs, bad } = this.linkRoles;
+    const missing = pairs ? viewerLayers.setLink(pairs) : [];
+    if (missing.length) {
+      if (viewLinks.pending) viewLinks.alsoMissing = missing;
+      else toasts.push('warning', URL_ARGS_TEXT.notInDataset(missing));
+    }
+    if (bad) toasts.push('warning', URL_ARGS_TEXT.ignored(['roles']));
+    this.linkRoles = { ...this.linkRoles, bad: false }; // once
   }
 
   /** Read the dataset (stage by its address, no size check), then show it. The tier's address in Python (an .h5ad, a
@@ -174,6 +218,7 @@ class Viewer {
       dataset.pending = null;
       ui.setViewOnly(true);
       ui.section = 'analyze';
+      this.applyRoles();
       ui.screen = 'workspace';
       // the tier's address: About's cells × genes, now known
       const sum = dataset.summary;
@@ -261,6 +306,7 @@ class Viewer {
       return this.fail(t.text, t.final);
     }
     const js = new JsReader(r.ds, c.url, c.name);
+    viewerLayers.store = storeLayers(js.s);
     b.useZarr(js, pyAddress, { query: c.query, meta: this.meta, blocked: blockedHosts() });
     if (python.lazy !== b) {
       python.attach(b);
@@ -281,6 +327,7 @@ class Viewer {
       dataset.pending = null;
       ui.setViewOnly(true);
       ui.section = 'analyze';
+      this.applyRoles();
       ui.screen = 'workspace';
       this.phase = 'ready';
     } catch (e) {
@@ -316,6 +363,7 @@ class Viewer {
     this.checking = true;
     const h = await headSize(c.url, devFetch(), viewerMode.config?.blocked_hosts ?? []).finally(() => (this.checking = false));
     if (!h.ok) return this.fail(URL_ARGS_TEXT.cantReach(c.host, h.detail), !!h.final);
+    this.tooLarge = h.bytes > H5AD_MAX_BYTES;
     const refused = h.bytes > H5AD_MAX_BYTES ? VIEWER_TEXT.tooLargeFile(fmtSize(h.bytes), fmtSize(H5AD_MAX_BYTES)) : '';
     this.ask = { name: `${c.name}.h5ad`, host: c.host, url: c.shown, size: h.bytes > 0 ? fmtSize(h.bytes) : URL_ARGS_TEXT.sizeUnknown, refused };
   }
@@ -390,6 +438,45 @@ class Viewer {
     return { kind: 'plot', controls: plots.shownControls ?? plots.mainControls };
   }
 
+  // ---------------------------------------------------------------- Open in sclab (viewer-first-slice.md §4)
+
+  /** The dataset's full address ('' none). */
+  private openAddress(): string {
+    if (this.src) return this.src.url;
+    const d = this.ds;
+    return d && (d.url || d.file) ? datasetUrl(d, appBase()) : '';
+  }
+
+  /** The button's address now: the dataset, the layer roles and (once a plot has drawn) the view in front. '' when
+   *  there is no button or it is off (a signed address is passed to no other page). */
+  appHref(): string {
+    const open = this.openAddress();
+    if (!this.appUrl || !open || viewerMode.signed) return '';
+    const fits = (layer: string | null, kind: Kind) => !!layer && viewerLayers.kind(layer) === kind;
+    const { plot, counts } = viewerLayers;
+    const roles = rolesValue(
+      [
+        { layer: plot.layer, fits: fits(plot.layer, 'lognorm'), role: 'lognorm' },
+        { layer: counts.layer, fits: fits(counts.layer, 'counts'), role: 'counts' },
+      ],
+      viewerLayers.link,
+    );
+    const state = this.everDrawn && this.phase === 'ready' ? this.carriedState() : null;
+    const views = state ? [true, false].map((withSel) => viewLinks.encode(state, withSel, this.fp)?.frag ?? null) : [];
+    return appLink({ app: this.appUrl, open, title: this.src ? undefined : this.ds?.title, roles, views });
+  }
+
+  /** The view carried: the plot or Genes tab last in front, without temporary columns (null: nothing of it can be). */
+  private carriedState(): LinkState | null {
+    const temp = (name: string | null | undefined) => !!name && !!this.lazy()?.js?.temp.has(name);
+    const tab = plots.tabs.find((t) => t.id === this.lastPlot);
+    if (tab?.kind === 'genes') return temp(tab.x) ? null : { kind: 'genes', tab: temp(tab.split) ? { ...tab, split: '' } : tab };
+    const c = tab?.kind === 'color' ? tab.controls : plots.mainControls;
+    if (c.data_key === 'metadata' && (temp(c.selected_axes_1) || temp(c.selected_axes_2))) return null;
+    if (c.n_dimensions === '1D' && c.dist?.v.startsWith('obs:') && temp(c.dist.v.slice(4))) return null;
+    return { kind: 'plot', controls: { ...c, ...(temp(c.color) ? { color: null } : {}) } };
+  }
+
   /** Embed's "Open full view ↗": the full viewer's link with the view in it (the selection when it is a rule). */
   fullViewHref(): string {
     const built = viewLinks.build(this.linkState(), true, this.fp);
@@ -398,6 +485,13 @@ class Viewer {
 }
 
 export const viewer = new Viewer();
+
+/** What the reader says of the layers before Python: those one gene reads from without loading, and no matrix at all. */
+function storeLayers(s: Summary): StoreLayers {
+  const readable = [...(s.genes === 'gene-major' || s.genes === 'cell-ordered' ? ['X'] : []), ...s.layers];
+  const none = s.x.kind === 'none' && !s.layerNames.length;
+  return { readable, noMatrix: none ? (s.preview?.x === 'none' ? NO_MATRIX_PREVIEW : NO_MATRIX) : '' };
+}
 
 /** The tier's dataset as the viewer shows one: its name and address (About shows these until Python fills in). */
 function srcDataset(c: Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }>, cells: number, genes: number): ViewerDataset {
@@ -451,6 +545,7 @@ export function mergeSummary(js: DatasetSummary, py: DatasetSummary): DatasetSum
     n_vars: js.n_vars,
     obs: js.obs.map((c) => ({ ...c, ...(byName.get(c.name) ?? {}) })),
     obsm: js.obsm,
+    x_dtype: js.x_dtype,
     lazy: true,
   };
   plotData.carry(js, next);

@@ -170,6 +170,9 @@ def test_pseudobulk_selection_and_reference(pb):
     pytest.importorskip("pylimma")
     r = call("viewer.temp_de", name="sel", method="limma", layer="raw", indices=list(range(100, 700)), sample_key="donor")
     assert r["n_cells"] == 600 and list(r["samples"]) == ["Selection_vs_rest"]
+    (info,) = call("results.list")  # adata.raw's row: the Code has to make the layer
+    assert info["params"]["layer"] == "raw" and info["params"]["from_raw"] is True
+    call("viewer.temp_discard", key=r["key"])
     r = call("viewer.temp_de", name="vs NK", method="limma", layer="counts", group_key="cell_type",
              reference_group="NK", sample_key="donor")
     assert r["samples"] == {"T_vs_NK": [4, 4]}

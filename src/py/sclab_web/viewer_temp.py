@@ -225,6 +225,8 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
     differential_expression(light, key_col, method=pb or method, condition_group=cond, reference_group=ref,
                             layer=layer or ("X" if pb else None), key_added="temp", **kw)
     entry = light.uns["temp"]
+    if rpc._raw_matrix(adata, layer or "X") is not None:  # not a layer of the data: the Code has to make it
+        entry = {**entry, "params": {**entry["params"], "from_raw": True}}
     if pb:  # a contrast sclab left out has no reason
         tested = set(map(str, entry["table"]["contrast"]))
         skipped += [{"group": _contrast(c, ref), "reason": None} for c in run if _contrast(c, ref) not in tested]

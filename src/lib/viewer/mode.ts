@@ -59,6 +59,8 @@ export const VIEWER_CALLS: ReadonlySet<string> = new Set([
   'dataset_info.get',
   // the viewer tier's temporary analyses (SPEC §3.3): computed on a copy, kept in this page only, never written
   'viewer.temp_de',
+  'viewer.layers',
+  'viewer.load_method',
   'viewer.temp_score',
   'viewer.temp_discard',
 ]);
@@ -76,6 +78,8 @@ class ViewerMode {
   src = '';
   /** the address is signed (viewer/signed.ts, SPEC §3.12): no link or embed carries it */
   signed = false;
+  /** the address's `roles=…` part as written, which the address and Copy link keep ('' none) */
+  roles = '';
 
   get on(): boolean {
     return this.config !== null;
@@ -110,6 +114,7 @@ class ViewerMode {
     this.urls = new Set();
     this.src = '';
     this.signed = false;
+    this.roles = '';
   }
 
   /** A backend call the viewer lets through: a listed method; a dataset staged only from a configured address. */
@@ -143,7 +148,8 @@ class ViewerMode {
    *  SPEC §3.1 "View links"); '' otherwise. */
   srcFragment(): string {
     // signed: as pasted (only the page's own address bar keeps it; no link is built, SPEC §3.12)
-    return this.src ? `src=${this.signed ? this.src : srcValue(this.src)}` : '';
+    const src = this.src ? `src=${this.signed ? this.src : srcValue(this.src)}` : '';
+    return [src, this.roles].filter(Boolean).join('&');
   }
 }
 

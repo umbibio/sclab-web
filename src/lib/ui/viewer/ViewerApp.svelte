@@ -10,6 +10,7 @@
      can't reach, Not opened) show on that plain page as two lines (what happened, then muted why), with Retry when it
      can help: never the Boot screen (Python's own failure to start keeps it). -->
 <script lang="ts">
+  import OpenInApp from './OpenInApp.svelte';
   import { onMount } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
@@ -90,6 +91,7 @@
           <p class="what">{msg.what}</p>
           {#if msg.why}<p class="why">{msg.why}</p>{/if}
           {#if !viewer.final}<button type="button" class="btn" data-sc="btn-primary" onclick={() => void viewer.retry()}>{T.retry}</button>{/if}
+          {#if viewer.tooLarge}<OpenInApp />{/if}
         </div>
       {:else if viewer.checking && viewer.src}
         <div class="loading" role="status" data-viewer-loading><span class="bar" aria-hidden="true"></span>{T.loading(viewer.src.host)}</div>
@@ -115,6 +117,7 @@
         {#if viewer.ask.refused}<span class="refused" data-h5ad-refused>{viewer.ask.refused}</span>{/if}
       </div>
       <div class="foot">
+        {#if viewer.tooLarge}<OpenInApp />{/if}
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void viewer.answer(false)}>{viewer.ask.refused ? URL_ARGS_TEXT.close : URL_ARGS_TEXT.cancel}</button>
         {#if !viewer.ask.refused}<button type="button" class="btn" data-sc="btn-primary" data-h5ad-open onclick={() => void viewer.answer(true)}>{URL_ARGS_TEXT.open}</button>{/if}
       </div>

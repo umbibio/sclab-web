@@ -108,6 +108,8 @@
   import Scatter from './Scatter.svelte';
   import Scatter3D from './Scatter3D.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
+  import { viewerLayers } from '../../viewer/layers.svelte';
+  import LayerBlock from '../viewer/LayerBlock.svelte';
 
   let {
     tabId,
@@ -166,6 +168,16 @@
   const ckey = $derived(JSON.stringify(creq));
   const kkey = $derived(JSON.stringify(kreq));
   const dkey = $derived(dreq ? JSON.stringify(dreq) : '');
+  /** the viewer tier: a gene drawn here has no layer to be read from (Layers) */
+  const layerBlock = $derived.by(() => {
+    if (is1) {
+      const r = dreq && !('missing' in dreq) ? dreq : null;
+      const g = r && 'gene' in r.values ? r.values : r?.color && 'gene' in r.color ? r.color : null;
+      return g ? viewerLayers.block(g.layer) : null;
+    }
+    if (geneY) return controls.gene ? viewerLayers.block(controls.gene.layer) : null;
+    return kreq && 'gene' in kreq ? viewerLayers.block(kreq.layer) : null;
+  });
 
   interface Shown {
     pos: Positions;
@@ -212,6 +224,14 @@
   // fetch for the controls and the dataset state; while a step runs, Python is busy: keep what is shown
   $effect(() => {
     const id = plotData.dataId();
+    if (layerBlock) {
+      seq++;
+      loading = false;
+      shown = null;
+      shown1 = null;
+      error = '';
+      return;
+    }
     if (dkey) {
       const r = JSON.parse(dkey) as DistRequest | { missing: string };
       if ('missing' in r || !id) {
@@ -1344,7 +1364,9 @@
     </div>
   {/if}
 
-  {#if note || (!has && loading)}
+  {#if layerBlock}
+    <div class="blocked"><LayerBlock block={layerBlock} /></div>
+  {:else if note || (!has && loading)}
     <p class="note" class:danger={!!error && !missing}>{#if note}<NeedsLoad message={note} />{:else}Loading{/if}</p>
   {/if}
 </figure>
@@ -1839,5 +1861,11 @@
   }
   .note.danger {
     color: var(--sc-danger-ink);
+  }
+  .blocked {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
   }
 </style>

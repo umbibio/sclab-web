@@ -58,7 +58,7 @@
   import { geneSearch as geneFinder, type GeneHit } from '../../state/geneSearch.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
   import { geneHitName } from '../../state/geneLabels';
-  import { nValues } from '../../state/genes';
+  import { defaultLayer, layerOptions, nValues } from '../../state/genes';
   import { LABELS_TEXT, labelsOff } from '../../plot/catLabels';
   import { axesSideOf, colorSideOf, moreLabel, moreSetCount, PLOT_TAB_TEXT as T, withAxesSide, withColorSide, type AxesSide, type ColorSide } from '../../state/plotTab';
 
@@ -139,14 +139,10 @@
   const colorKind = $derived(c?.gene ? 'numeric' : (s?.obs.find((o) => o.name === c?.color)?.kind ?? null));
   const continuous = $derived(colorKind === 'numeric');
 
-  /** The default layer of a gene, as sclab picks it: the unscaled layer named like X without "_scale", else X. */
-  const defaultLayer = $derived.by(() => {
-    const xn = s?.x_name ?? '';
-    const l = xn.endsWith('_scale') ? xn.slice(0, -'_scale'.length) : '';
-    return l && s?.layers.includes(l) ? l : 'X';
-  });
-  const layerOpts = $derived([{ v: 'X', label: s?.x_name ? `X · ${s.x_name}` : 'X' }, ...(s?.layers ?? []).map((v) => ({ v, label: v }))]);
-  const layer = $derived(c?.gene?.layer ?? defaultLayer);
+  /** A gene's default layer (genes.ts defaultLayer) and the choices (the viewer: its Layers). */
+  const geneDefault = $derived(defaultLayer(s));
+  const layerOpts = $derived(layerOptions(s));
+  const layer = $derived(c?.gene?.layer ?? geneDefault);
   const scale = $derived<Colorscale>(c?.gene ? (c.gene.colorscale ?? 'Oryel') : (c?.colorscale ?? 'viridis'));
 
   function setScale(v: Colorscale) {
@@ -401,7 +397,7 @@
           </div>
           <label class="lab"
             >Layer
-            <select name="plot-dist-layer" class="field" data-sc="field" value={dist.layer ?? defaultLayer} onchange={(e) => plots.setDist({ layer: e.currentTarget.value })}>
+            <select name="plot-dist-layer" class="field" data-sc="field" value={dist.layer ?? geneDefault} onchange={(e) => plots.setDist({ layer: e.currentTarget.value })}>
               {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
             </select>
           </label>
@@ -498,7 +494,7 @@
           </div>
           <label class="lab"
             >Layer
-            <select name="plot-dist-color-layer" class="field" data-sc="field" value={dist.color_layer ?? defaultLayer} onchange={(e) => plots.setDist({ color_layer: e.currentTarget.value })}>
+            <select name="plot-dist-color-layer" class="field" data-sc="field" value={dist.color_layer ?? geneDefault} onchange={(e) => plots.setDist({ color_layer: e.currentTarget.value })}>
               {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
             </select>
           </label>

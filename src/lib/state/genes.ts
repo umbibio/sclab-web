@@ -5,6 +5,7 @@
 import type { DatasetSummary } from '../backend';
 import type { AxisScale } from '../plot/scale';
 import { ID_COLS } from './geneLabels';
+import { layerPick } from './layerPick';
 
 // ---------------------------------------------------------------- the tab
 
@@ -119,15 +120,20 @@ export function trendColumns(s: DatasetSummary | null): string[] {
   return all.includes('pseudotime') ? ['pseudotime', ...rest] : rest;
 }
 
-/** The default layer of a gene, as sclab picks it: the unscaled layer named like X without "_scale", else X. */
-export function defaultLayer(s: DatasetSummary | null): string {
+/** The default layer of a gene: the viewer's Layers pick, else the dataset's own (datasetLayer). */
+export const defaultLayer = (s: DatasetSummary | null): string => layerPick.current?.() ?? datasetLayer(s);
+
+/** The dataset's own default, as sclab picks it: the unscaled layer named like X without "_scale", else X. */
+export function datasetLayer(s: DatasetSummary | null): string {
   const xn = s?.x_name ?? '';
   const l = xn.endsWith('_scale') ? xn.slice(0, -'_scale'.length) : '';
   return l && s?.layers.includes(l) ? l : 'X';
 }
 
-/** Layer choices: X (named by what it holds), then the layers. */
-export const layerOptions = (s: DatasetSummary | null) => [{ v: 'X', label: s?.x_name ? `X · ${s.x_name}` : 'X' }, ...(s?.layers ?? []).map((v) => ({ v, label: v }))];
+/** Layer choices: X (named by what it holds), then the layers; in the viewer, those its Layers lists (with their
+ *  "tests only"). */
+export const layerOptions = (s: DatasetSummary | null) =>
+  layerPick.options?.() ?? [{ v: 'X', label: s?.x_name ? `X · ${s.x_name}` : 'X' }, ...(s?.layers ?? []).map((v) => ({ v, label: v }))];
 
 /** Whether X is a category (violins), a number (a trend), or neither ('': not in the data or not chosen). */
 export function xKind(s: DatasetSummary | null, x: string): 'cat' | 'num' | '' {

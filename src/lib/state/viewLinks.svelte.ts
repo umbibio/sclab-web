@@ -77,6 +77,7 @@ import {
   type LinkSel,
   type ViewLinkData,
 } from './viewLink';
+import { layerPick, linkedControls, linkLayer } from './layerPick';
 
 /** What a copy takes: a plot tab's controls or a Genes tab's settings. */
 export type LinkState = { kind: 'plot'; controls: PlotControls } | { kind: 'genes'; tab: Pick<GenesTab, 'gene' | 'layer' | 'x' | 'split' | 'cells' | 'o'> };
@@ -128,6 +129,8 @@ async function geneHere(gene: string): Promise<string | null> {
 }
 
 class ViewLinks {
+  /** the viewer's `roles=` names the data lacks: said with the waiting link's own (one toast) */
+  alsoMissing: string[] = [];
   /** a link waiting for its dataset (the banner); null: none */
   pending = $state<ViewLinkData | null>(null);
   /** a link being applied (its reads) */
@@ -236,12 +239,13 @@ class ViewLinks {
     const rec = datasets.current;
     if (!s || !rec) return;
     const id = plotData.dataId();
-    const miss: string[] = [];
+    const miss: string[] = this.alsoMissing;
+    this.alsoMissing = [];
     const missing = (name: string) => {
       if (name && !miss.includes(name)) miss.push(name);
     };
     const layerHere = (l: string | null | undefined): string | null => {
-      if (l == null || l === 'X' || s.layers.includes(l)) return l ?? null;
+      if (l == null || l === 'X' || s.layers.includes(l) || layerPick.options?.()?.some((o) => o.v === l)) return l ?? null;
       missing(l);
       return null;
     };
@@ -296,7 +300,7 @@ class ViewLinks {
 
   private layerIn(l: string | null | undefined, missing: (n: string) => void): string | null {
     const s = dataset.summary;
-    if (l == null || l === 'X' || s?.layers.includes(l)) return l ?? null;
+    if (l == null || l === 'X' || s?.layers.includes(l) || layerPick.options?.()?.some((o) => o.v === l)) return l ?? null;
     missing(l);
     return null;
   }
@@ -510,14 +514,26 @@ class ViewLinks {
   /** The link of a tab's state on the open dataset (`fp`: its fingerprint, '' unknown) and what it leaves out; null
    *  with no dataset. In the viewer: the full viewer's link (its dataset named, no `?embed`). */
   build(state: LinkState, withSel: boolean, fp: string): { url: string; left: '' | 'mask' | 'long' } | null {
+    const made = this.encode(state, withSel, fp);
+    if (!made) return null;
+    const { frag, left } = made;
+    // an example dataset: "?demo=<id>#…", opening it loads the example first
+    // the viewer tier: the dataset's address beside the payload (`#src=…&v=1&view=…`)
+    const src = viewerMode.on ? viewerMode.srcFragment() : '';
+    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, src ? `${src}&${frag}` : frag, viewerMode.on ? null : dataset.summary?.example?.id);
+    return { url, left };
+  }
+
+  /** The state as a link's fragment (`v=1&view=…`) and what it leaves out; null with no dataset (or a signed one). */
+  encode(state: LinkState, withSel: boolean, fp: string): { frag: string; left: '' | 'mask' | 'long' } | null {
     const rec = datasets.current;
     if (!rec || !dataset.summary || viewerMode.signed) return null;
     const rule = withSel ? selRule() : null;
     const link: ViewLinkData = { kind: state.kind, name: linkName(rec.name), fp, sel: rule && rule !== 'mask' ? rule : null };
-    if (state.kind === 'plot') link.plot = plotDiff(state.controls, freshControls());
+    if (state.kind === 'plot') link.plot = plotDiff(linkedControls(state.controls), freshControls());
     else {
       const t = state.tab;
-      link.genes = { gene: t.gene, layer: t.layer, x: t.x, split: t.split, cells: t.cells, o: genesOptsDiff(t.o, OPTS_DEF) } satisfies LinkGenes;
+      link.genes = { gene: t.gene, layer: linkLayer(t.layer), x: t.x, split: t.split, cells: t.cells, o: genesOptsDiff(t.o, OPTS_DEF) } satisfies LinkGenes;
     }
     let left: '' | 'mask' | 'long' = rule === 'mask' ? 'mask' : '';
     let frag = encodeFragment(link);
@@ -526,11 +542,7 @@ class ViewLinks {
       left = 'long';
       frag = encodeFragment(link);
     }
-    // an example dataset: "?demo=<id>#…", opening it loads the example first
-    // the viewer tier: the dataset's address beside the payload (`#src=…&v=1&view=…`)
-    const src = viewerMode.on ? viewerMode.srcFragment() : '';
-    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, src ? `${src}&${frag}` : frag, viewerMode.on ? null : dataset.summary?.example?.id);
-    return { url, left };
+    return { frag, left };
   }
 
   /** Copy link of a pinned view (the Views tab): its state as Restore opens it, without the selection. */

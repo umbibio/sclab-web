@@ -8,7 +8,15 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Added
+- Viewer: Layers (Plot and Analyze tabs) picks the layer gene plots and cell-level tests read and the raw counts layer, for this page only. Links can set both with `roles=`.
+- Viewer: Analyze DE has limma, edgeR and DESeq2 (pseudobulk, sclab's Python ports), with a required Samples column; each method's package loads on first use.
+- Viewer: Export on results (CSV).
+- Viewer: Open in sclab ↗ opens the dataset, its layer roles and the view in the full app (builds that set the app's address).
+
 ### Changed
+- Viewer: Analyze has no Layer field of its own; it reads the Layers picks.
+- Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
 - Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
 
 ## 0.1.0-dev.67 · 2026-12-31

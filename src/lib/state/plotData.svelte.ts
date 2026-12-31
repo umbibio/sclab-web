@@ -8,6 +8,7 @@ import { transform, droppedCells, finiteRange, type AxisScale } from '../plot/sc
 import { axisIndex, basisName, dimsOf, distOf, embeddings, scaleOfDist, stripColorOf, varParts, widthOf, type DistSpec, type PlotControls } from './plots.svelte';
 import { runtime } from './runtime.svelte';
 import { nValues, splitLimit } from './genes';
+import { layerPick, pickedLayer } from './layerPick';
 
 /** Positions as plotted: axis scales applied (values a scale leaves out become NaN), with their finite ranges. */
 export interface Positions {
@@ -212,6 +213,8 @@ class PlotData {
   /** Positions for `r` on dataset state `id` (fetched once per state). */
   positions(id: number, r: CoordsRequest): Promise<Positions> {
     this.fresh(id);
+    // the viewer's Layers pick, in the request and the cache key (another pick: read again)
+    if (r.gene_y) r = { ...r, gene_y: { layer: pickedLayer(r.gene_y.layer) } };
     const key = `${r.data_key}|${r.x}|${r.y}${r.gene_y ? `|gene|${r.gene_y.layer ?? ''}` : ''}${r.z !== undefined ? `|z${r.z}` : ''}`;
     const params = { data_key: r.data_key, x: r.x, y: r.y, ...(r.gene_y && { gene_y: true, layer: r.gene_y.layer }), ...(r.z !== undefined && { z: r.z }) };
     const raw = () => this.remember(this.coords, key, MAX_COORDS, () => runtime.backend.call('plot.coords', params));
@@ -238,6 +241,7 @@ class PlotData {
    *  gene through plot.color (shared with the 2D colors, so a gene shown in 2D opens in 1D at once). */
   values(id: number, r: ValuesRequest): Promise<Values> {
     this.fresh(id);
+    if ('gene' in r) r = { ...r, layer: pickedLayer(r.layer) };
     if ('data_key' in r) {
       return this.positions(id, { data_key: r.data_key, x: r.i, y: r.i, scale: ['linear', 'linear'] }).then((p) => ({
         values: p.x,
@@ -261,6 +265,11 @@ class PlotData {
   /** Colors for `r` on dataset state `id`. */
   color(id: number, r: ColorRequest): Promise<PlotColor> {
     this.fresh(id);
+    if ('gene' in r) {
+      const own = r.layer;
+      r = { ...r, layer: pickedLayer(r.layer) };
+      if (!own && r.layer) layerPick.used?.(r.layer);
+    }
     const key = 'gene' in r ? `g|${r.gene}|${r.layer ?? ''}` : `c|${r.column}`;
     const params = 'gene' in r ? { gene: r.gene, layer: r.layer } : { column: r.column };
     return this.remember(this.colors, key, MAX_COLORS, () => runtime.backend.call('plot.color', params));

@@ -111,7 +111,8 @@ come from the store without loading when `dataset.inspect` says `gene_columns`: 
 Removed features are refused at the source, not only left out of the layout (`src/lib/viewer/mode.ts`):
 
 - the backend: only the read-only calls of `VIEWER_CALLS` reach Python (reading the dataset, plots, genes, columns,
-  results, `session.code`, `citations.list`); any other call rejects with `NotInViewer`. Steps, History writes (steps,
+  results, `session.code`, `citations.list`, and the tier's `viewer.layers`, `viewer.load_method` and temporary
+  analyses); any other call rejects with `NotInViewer`. Steps, History writes (steps,
   Keep/Drop, labels, the column editor), pinned views in the file, browser-storage copies, exports and saves, S3, Files,
   packages, notebooks: all outside the list. `dataset.stage` takes only the configuration's own addresses;
 - no Jupyter kernel: `createFor` refuses one, the page's own kernel profile is ignored;
@@ -163,6 +164,7 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 - `#src=<address>` (the query as a fallback, bounded as the embed reads it): checked before any request with the
   app's `?open` rules (https only) and the embed's address guard (public hosts, the blocked lists). No `src`: the
   listed datasets as above. The view link rides beside it: `#src=<address>&v=1&view=…`; `?dataset` is dropped.
+- `roles=` beside it (or beside `?dataset=<id>`): `?open`'s grammar ([url-args.md](url-args.md)), see Layers.
 - A Zarr store opens at once in JavaScript (the embed's reader, `packages/anndata-zarr`, its limits and validation):
   no Boot screen; the layout is the final one from the first paint (top bar with `Data from <host>`, About with the
   name and address, plot tabs, the inspector with Plot, Select, Views, Results, Analyze); the plot area shows
@@ -184,7 +186,8 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
   after a failure `Python didn't start`. Run is then off (`Needs Python · it didn't start`) and the estimate drops
   `· Python starts first`.
 - Analyze (`src/lib/viewer/analyze.svelte.ts`, `AnalyzePanel.svelte`): DE (selection vs rest, or a group or all
-  groups vs rest or a group; wilcoxon or t-test; a layer) and Gene list score. Python's `viewer.temp_de`,
+  groups vs rest or a group; wilcoxon, t-test, or pseudobulk, below) and Gene list score. Both read the Layers
+  picks; the form has no layer of its own. Python's `viewer.temp_de`,
   `viewer.temp_score`, `viewer.temp_discard` (`src/py/sclab_web/viewer_temp.py`) compute on a light copy and keep
   the result in memory only; a lazily opened store is loaded first. A DE is listed first by `results.list`
   (`temporary: true`); a score's values come back to the page and color plots as a temporary column. Run before
@@ -226,8 +229,8 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
   remains: the reader refuses one array and keeps the rest, the stage refuses the whole store; a codec's own output
   (a compressed frame that claims more than its chunk) is the codec's to refuse in Python, as in the app; Python's
   memory over a whole read is bounded by Analyze's cap and the wasm heap, not per request.
-- Analyze's memory cap: an analysis is off (`Too large to analyze in the browser`; SPEC §3.3 adds `· Open in sclab`,
-  which waits for that button) and the estimate line says the same, when Python's
+- Analyze's memory cap: an analysis is off (`Too large to analyze in the browser`, with `· Open in sclab` when the
+  build has that link) and the estimate line says the same, when Python's
   memory for it would pass 1.5 GB: the matrices it loads (sclab's `bytes_to_load`, the summary's `load_bytes`: X and
   the layers of a lazily opened store) plus the working copy (DE: 1,000 genes dense at float64 per block; score: at
   float32). Before Python has opened the store a dense X counts at float32 and a sparse one isn't known: the queued
@@ -268,7 +271,52 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
   (the reader's requests and Python's, the `.h5ad` download included).
 - A file host that redirects (signed CDN links, release downloads) opens when it is a listed one (huggingface.co,
   figshare.com, zenodo.org, github.com and subdomains; `url-args.md`, Redirects); any other is refused.
-- Open: `Embed this view` and `Open in sclab ↗` aren't built yet (their signed-address states are worded).
+- Open: `Embed this view` isn't built yet (its signed-address state is worded).
+
+### Layers
+
+`layouts/specs/viewer-first-slice.md` §1; `src/lib/viewer/layerPicks.ts` (the picks, pure), `layers.svelte.ts`
+(state), `LayersRow.svelte`. A `Layers · <name>` row, first in the Plot and Analyze tabs, opens a popover with two
+selects: `Plot and test with` (gene colour, Genes, a gene on an axis, dot plots, wilcoxon, t-test, the score) and
+`Raw counts` (limma, edgeR, DESeq2; only a layer of whole numbers).
+
+- The picks are the page's: never in the data, History or a link's setting. A plot's own Layer choice wins over
+  them. Copy link and Pin write a plot's layer whenever the pick isn't the dataset's own default.
+- Where a pick comes from, first that applies: the user; the link's `roles=` (`From the link`); the roles recorded on
+  the dataset (`From the dataset`); the app's inference (`Suggested`). Before Python: the first three (of what the
+  reader knows), else X.
+- The kinds come from `viewer.layers` (a sample of each matrix), once Python is ready. A link role the content
+  contradicts keeps the pick, says why in amber and blocks what needs that role. A link naming a layer the data lacks
+  drops that pair (`Not in this dataset: …`); a value that isn't valid is dropped whole (`Ignored from the link:
+  roles`).
+- A gene plot with no layer it can read shows why, with a `Layers` button: no X and no pick, or (view only) a layer
+  without a gene-indexed copy.
+
+### Pseudobulk DE
+
+§2 of the same spec; `src/lib/viewer/pseudobulk.ts`, `viewer_temp.py`. Methods limma, edgeR and DESeq2 are sclab's
+Python ports (pylimma, edgepython, pydeseq2) on the Raw counts layer, with a required `Samples` column.
+
+- The one sample-like column (by name) giving 2 samples per side is preselected, tagged `Suggested`.
+- Samples per side are counted in the page as sclab aggregates them: a group under 30 cells is left out (also of the
+  rest); a side's samples are its (sample, group) pairs. Only the contrasts that can run are sent; the others are
+  listed with the reason, before Run and on the result.
+- The method's package is loaded on first use from the build's own wheels (`viewer.load_method`, the worker's
+  optional-feature loader); the estimate says its size until then, and `Can't load <package> · …` with Retry when it
+  fails.
+- A result's header shows the samples per side of the contrast shown.
+
+### Result export and Open in sclab
+
+- Every result has Export (CSV only: the contrast as shown, and all its rows while the table shows fewer). A
+  temporary table is named `<dataset>-de-<column>-<group>-vs-<reference>-<method>-temporary.csv` (a selection:
+  `<dataset>-de-selection-vs-rest-<method>-temporary.csv`).
+- `Open in sclab ↗` (top bar) is built only when `VITE_SCLAB_APP_URL` (the full app's http(s) address, set at build
+  time) is set. It links `<app>/?open=<address>[&title=…][&roles=…]#v=1&view=…`: the address by `#src` or the listed
+  dataset's file, the listed title, the Layers picks whose kind fits (else the link's own roles), and the plot or
+  Genes tab last in front, without temporary columns or results. Over 8000 characters the selection is left out,
+  then the view. Off for a signed address (`Can't open in sclab · signed address`). Also offered where the viewer
+  can't do it: an analysis over the memory cap, an `.h5ad` over the size cap.
 
 ## Words
 
@@ -281,4 +329,5 @@ Invented (house style): "Code", "Theme", "Dataset" (the switcher), "Collapse pan
 (cells × genes). A figure opened from Figures toasts its label.
 
 The viewer tier, verbatim from SPEC §3.1, §3.3, §3.4, §3.10 (`VIEWER_TEXT` in `src/lib/viewer/text.ts`; the list is in
-wording.md, "The viewer tier"). Invented: "Not opened" (Open this dataset? canceled).
+wording.md, "The viewer tier"; Layers, pseudobulk and Open in sclab verbatim from viewer-first-slice.md §6).
+Invented: "Not opened" (Open this dataset? canceled).

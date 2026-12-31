@@ -24,7 +24,9 @@
 //     that turns Analyze off;
 //   - signed addresses (SPEC §3.12): opened, never linked (Copy link off), About without the query and "signed",
 //     Python's load source and the bug report without the signature; a query of the address's own kept as written;
-//   - refusals on a plain page (no Boot screen), the Results tab's empty state, the failure lines.
+//   - refusals on a plain page (no Boot screen), the Results tab's empty state, the failure lines;
+//   - the viewer's first slice (viewer-first-slice.md): the Layers picks and their row, pseudobulk in Analyze (Samples,
+//     counting, Run off, a package that fails to load, what is sent), Open in sclab, the temporary result's header.
 // Also prints the reader's time to the first plot's data on the fixtures (no network, no rendering).
 //
 //   node scripts/test-viewer-tier.mjs
@@ -148,6 +150,8 @@ const lastToast = () => toasts.msgs[toasts.msgs.length - 1]?.text;
 const gate = { mode: 'ok', release: null };
 /** a run held until released (temp_de / temp_score) */
 const runGate = { hold: false, release: null };
+/** the layer kinds Python says ({}: none) and whether a method's package loads */
+const layersStub = { facts: {}, loadFail: false };
 const made = [];
 const PY_SUMMARY = (s) => ({ ...s, x_name: 'log1p', uns_keys: ['sclab'], layers: [...s.layers, 'scaled'], var_columns: [...s.var_columns, 'gene_ids'], history: [], lazy: true });
 
@@ -184,6 +188,11 @@ class StubPy {
         return [];
       case 'dataset.bytes':
         return { bytes: 1000 };
+      case 'viewer.layers':
+        return layersStub.facts;
+      case 'viewer.load_method':
+        if (layersStub.loadFail) throw Object.assign(new Error('No wheel\nmore'), { type: 'InstallFailed' });
+        return {};
       case 'viewer.temp_de':
       case 'viewer.temp_score': {
         if (runGate.hold) {
@@ -193,7 +202,7 @@ class StubPy {
             runGate.release = () => (this.pending.delete(p), r());
           });
         }
-        if (method === 'viewer.temp_de') return { key: 'temporary:1', name: params.name, n_cells: 2000 };
+        if (method === 'viewer.temp_de') return { key: 'temporary:1', name: params.name, n_cells: 2000, samples: {}, not_tested: params.not_tested ?? [] };
         const values = new Float32Array(2000).map((_, i) => i / 2000);
         return { name: params.name, found: params.genes, missing: [], n: 2000, values };
       }
@@ -427,6 +436,89 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   await until(() => python.ready && made.at(-1).calls.some(([m]) => m === 'dataset.view'), 'the store reopened');
   ok(viewer.phase === 'ready' && dataset.summary.n_obs === 2000, 'the views stay');
   section('Close and restart');
+}
+
+// ---------------------------------------------------------------- Layers, pseudobulk and Open in sclab on the page
+
+{
+  const { viewerLayers, LayersRow, ResultHeader } = U;
+  viewerLayers.reset();
+  layersStub.facts = {
+    layers: [{ name: 'X', kind: 'lognorm' }, { name: 'counts', kind: 'counts' }],
+    has_x: true, x_ref: null, roles: {}, suggested: { counts: 'counts' }, unscaled: 'X', no_matrix: null,
+  };
+  await viewerLayers.load();
+  eq([viewerLayers.plot.layer, viewerLayers.counts.layer], ['X', 'counts'], 'the picks');
+  const row = html(LayersRow);
+  has(row, 'data-layers-button', 'the Layers row');
+  has(row, 'title="Plot and test with X · raw counts: counts"', 'its tooltip');
+
+  analyze.reset();
+  analyze.compare = 'groups';
+  analyze.groupBy = 'cell_type';
+  analyze.group = '\u0000all';
+  analyze.method = 'limma';
+  await analyze.readColumns();
+  eq([analyze.suggested, analyze.sample], [['sample'], 'sample'], 'the one sample-like column, preselected');
+  eq(analyze.offReason(dataset.summary, 0), '', 'Run is on');
+  const az = html(AnalyzePanel);
+  has(az, 'data-az-suggested', 'the Suggested tag');
+  has(az, 'Reads counts · raw counts', 'the layer read');
+  ok(/\d+ contrasts · \d+( to \d+)? samples per side/.test(az), 'the count line');
+  hasnt(az, 'name="az-layer"', 'no Layer select of its own');
+
+  analyze.chooseSample('');
+  eq(analyze.offReason(dataset.summary, 0), T.chooseSamples, 'Samples is required');
+  analyze.chooseSample('sample');
+  viewerLayers.userCounts = null;
+  eq(analyze.offReason(dataset.summary, 0), T.needsRaw, 'Raw counts None');
+  viewerLayers.userCounts = undefined;
+  analyze.method = 'wilcoxon';
+  viewerLayers.userPlot = 'counts';
+  eq(analyze.offReason(dataset.summary, 0), T.needsLog, 'a cell-level test on raw counts');
+  viewerLayers.userPlot = null;
+  analyze.method = 'limma';
+
+  const calls = () => made.flatMap((b) => b.calls);
+  const runs = () => calls().filter(([m]) => m === 'viewer.temp_de');
+  const before = runs().length;
+  layersStub.loadFail = true;
+  analyze.run(12);
+  await until(() => analyze.loadFailed, 'the package fails to load');
+  ok(!analyze.queued, 'the queued run dropped');
+  has(html(AnalyzePanel), 'load pylimma · No wheel', 'said in place of Run');
+  layersStub.loadFail = false;
+  analyze.retry();
+  await until(() => analyze.hasPackage('limma'), 'Retry loads it');
+  analyze.run(12);
+  await until(() => !analyze.running && runs().length > before, 'ran');
+  const sent = runs().at(-1)[1];
+  eq([sent.method, sent.layer, sent.sample_key, sent.group_key, sent.reference_group, Array.isArray(sent.condition_group)], ['limma', 'counts', 'sample', 'cell_type', 'rest', true], 'the run: the Raw counts pick, the Samples column, the contrasts that can run');
+
+  eq(viewer.appHref(), '', 'no app address in the build: no link');
+  viewer.appUrl = 'https://app.example.org';
+  viewer.everDrawn = true;
+  const href = viewer.appHref();
+  ok(href.startsWith(`https://app.example.org/?open=${SRC}&roles=X:lognorm,counts:counts#v=1&view=`), `the dataset, the picks and the view: ${href}`);
+  has(html(ViewerApp, { start: false }), 'data-open-app="top"', 'the button in the top bar');
+  viewerMode.signed = true;
+  eq(viewer.appHref(), '', 'a signed address is passed nowhere');
+  has(html(ViewerApp, { start: false }), 't open in sclab · signed address', 'the button off with its reason');
+  viewerMode.signed = false;
+  viewer.appUrl = '';
+  hasnt(html(ViewerApp, { start: false }), 'data-open-app', 'unset: no button');
+
+  const header = html(ResultHeader, {
+    size: 'compact',
+    info: { key: 'temporary:1', kind: 'de', name: 'DE · cell_type', temporary: true, n_rows: 10, groups: ['a_vs_rest', 'b_vs_rest'], identities: [], columns: [], time: null, params: { group_key: 'cell_type', method: 'pseudobulk_limma', layer: 'counts', sample_key: 'sample' }, samples: { a_vs_rest: [4, 20] }, skipped: [{ group: 'b_vs_rest', reason: 'samples' }] },
+  });
+  has(header, 'sample · 4 vs 20 samples', 'samples per side');
+  has(header, 'Under 2 samples per side · not tested: b', 'what was not tested');
+  has(header, 'aria-label="Export"', 'Export in the viewer');
+  analyze.reset();
+  viewerLayers.reset();
+  layersStub.facts = {};
+  section('Layers, pseudobulk, Open in sclab');
 }
 
 // ---------------------------------------------------------------- hints, on a backend of their own
@@ -1025,6 +1117,92 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   ok(!(createBackend('') instanceof LazyBackend), 'a listed viewer without by_address: as before');
   viewerMode.clear();
   section("the app's path");
+}
+
+// ---------------------------------------------------------------- Layers (viewer-first-slice.md §1): the picks
+
+{
+  const { picks } = U;
+  const ctx = (o) => ({ names: ['X'], facts: null, failed: false, link: [], userPlot: null, userCounts: undefined, used: null, readable: null, ...o });
+  const facts = (layers, o = {}) => ({ layers, has_x: layers.some((l) => l.name === 'X'), x_ref: null, roles: {}, suggested: {}, unscaled: 'X', no_matrix: null, ...o });
+  const L = (name, kind, o = {}) => ({ name, kind, ...o });
+  const both = (c) => [picks.pickPlot(c).layer, picks.pickPlot(c).source, picks.pickCounts(c).layer];
+  const plotSays = (c) => picks.plotCaption(c, picks.pickPlot(c)).text;
+  const countsSays = (c) => picks.countsCaption(c, picks.pickCounts(c)).text;
+  eq(both(ctx({})), ['X', null, null], 'before Python: X, no raw counts');
+  eq(plotSays(ctx({ names: [] })), T.waitingPy, 'no X, no roles: waits for Python');
+  eq(countsSays(ctx({ failed: true })), T.kindsFailed, "Python didn't start");
+  eq(both(ctx({ facts: facts([L('X', 'lognorm')]) })), ['X', 'suggested', null], 'only X log-normalized: Raw counts None');
+  eq(both(ctx({ facts: facts([L('X', 'counts')], { suggested: { X: 'counts' } }) })), ['X', 'suggested', 'X'], 'only X raw counts: both');
+  const scaled = facts([L('X', 'other', { negative: true }), L('counts_log1p', 'lognorm'), L('counts', 'counts'), L('spliced', 'counts')], { unscaled: 'counts_log1p', suggested: { counts: 'counts' } });
+  eq(both(ctx({ names: ['X', 'counts_log1p', 'counts', 'spliced'], facts: scaled })), ['counts_log1p', 'suggested', 'counts'], 'X scaled with an unscaled layer');
+  const two = ctx({ facts: facts([L('X', 'lognorm'), L('a', 'counts'), L('b', 'counts')]) });
+  eq([picks.pickCounts(two).layer, countsSays(two)], [null, T.pseudobulkNeedCounts], 'two whole-number layers, none named: None');
+  eq(countsSays(ctx({ facts: facts([L('X', 'lognorm')]) })), T.noRawCounts, 'no raw counts');
+  const link = [['counts_log1p', 'lognorm'], ['counts', 'counts']];
+  const before = ctx({ names: ['counts_log1p', 'counts'], link });
+  eq([both(before), plotSays(before)], [['counts_log1p', 'link', 'counts'], T.fromLink], 'the link’s roles, before Python');
+  const wrong = ctx({ names: ['X', 'counts'], link: [['X', 'counts']], facts: facts([L('X', 'lognorm'), L('counts', 'counts')]) });
+  eq([picks.pickCounts(wrong).layer, picks.pickCounts(wrong).misfit], ['X', "counts doesn't fit X · not whole numbers"], 'a link role the content contradicts: kept, said');
+  eq(both(ctx({ names: ['X', 'counts'], link, userPlot: 'X', userCounts: null, facts: facts([L('X', 'lognorm'), L('counts', 'counts')]) })), ['X', 'user', null], 'the user’s picks first');
+  ok(picks.testsOnly(ctx({ readable: ['X'] }), 'spliced') && !picks.testsOnly(ctx({ readable: null }), 'spliced'), 'tests only: view only');
+  eq(U.rolesOf('#src=https://x/a.zarr&roles=X:lognorm,counts:counts', '').pairs, [['X', 'lognorm'], ['counts', 'counts']], 'roles= in the fragment');
+  const r = [U.rolesOf('#src=https://x/a.zarr', '?roles=counts:counts').fragment, U.rolesOf('#roles=nope:x', '').bad, U.rolesOf('', '').pairs];
+  eq(r, ['', true, null], 'the query as a fallback; not valid; none');
+  section('Layers picks');
+}
+
+// ---------------------------------------------------------------- pseudobulk counting and Open in sclab (pure)
+
+{
+  const { pb, openInApp: app } = U;
+  for (const s of ['sample', 'donor_id', 'Patient.ID', 'orig.ident', 'batch', 'mouse-1']) ok(pb.isSampleName(s), `sample-like: ${s}`);
+  for (const s of ['cell_type', 'leiden', 'sampled_by_x', 'condition']) ok(!pb.isSampleName(s), `not sample-like: ${s}`);
+  // groups T (40 + 40), B (60, one donor), Mast (20); 5 cells without a sample
+  const g = [];
+  const s = [];
+  const add = (group, donor, k) => {
+    for (let i = 0; i < k; i++) (g.push(group), s.push(donor));
+  };
+  add(0, 0, 40);
+  add(0, 1, 40);
+  add(1, 0, 60);
+  add(2, 0, 10);
+  add(2, 1, 10);
+  add(0, -1, 5);
+  const groups = { codes: g, names: ['T', 'B', 'Mast'] };
+  const donors = { codes: s, names: ['d0', 'd1'] };
+  const counted = pb.countContrasts(groups, donors, [0, 1, 2], null);
+  eq(counted.contrasts.map((c) => [c.group, c.samples, c.refSamples, c.why]), [['T', 2, 1, 'samples'], ['B', 1, 2, 'samples'], ['Mast', 2, 3, 'cells']], 'vs rest: (sample, group) pairs, small groups left out of the rest');
+  eq(counted.withoutSample, 5, 'cells without a sample');
+  eq(pb.countContrasts(groups, donors, [0], 1).contrasts[0].why, 'samples', 'vs a group');
+  const bundle = { pylimma: { bytes: 8.6e6, files: { statsmodels: 8e6, pylimma: 6e5 } }, edgepython: { bytes: 8.3e6, files: { statsmodels: 8e6, edgepython: 3e5 } }, old: { bytes: 7 } };
+  const loads = [pb.bytesToLoad(bundle, 'edgepython', []), pb.bytesToLoad(bundle, 'edgepython', ['pylimma']), pb.bytesToLoad(bundle, 'pylimma', ['pylimma']), pb.bytesToLoad(bundle, 'old', ['pylimma'])];
+  eq(loads, [8.3e6, 3e5, 0, 7], 'a shared file counts once; without file sizes, all of it');
+  const shape = { cells: 2000, genes: 2000, sparse: true, groups: 2, samples: 4, contrasts: 1 };
+  eq(pb.pseudobulkNeed('deseq2', shape).secs, 40, 'DESeq2: 40 s at least');
+  ok(pb.pseudobulkNeed('limma', shape).secs < 5 && pb.pseudobulkNeed('limma', { ...shape, cells: 1e6, genes: 30000 }).bytes > ANALYZE_MAX_BYTES, 'limma: small is quick; a large one over the cap');
+  const lines = U.notTestedLines([{ group: 'B', reason: 'samples' }, { group: 'Mast', reason: 'cells' }, { group: 'NK', reason: null }]);
+  eq(lines.map((l) => l.text), ['Under 2 samples per side · not tested: B', 'Under 30 cells · not tested: Mast', 'Not tested: NK'], 'one line per reason');
+  const seven = U.notTestedLines([...Array(7)].map((_, i) => ({ group: i ? `g${i}` : 'x'.repeat(60), reason: 'samples' })))[0];
+  ok(seven.text.endsWith(' and 2 more') && seven.text.includes(`${'x'.repeat(39)}…`) && seven.title.includes('x'.repeat(60)), 'five names, each cut; the tooltip has all');
+  const info = (params) => ({ params });
+  eq(U.temporaryCsvName('example atlas', info({ group_key: 'cell_type', method: 'pseudobulk_limma' }), 'T cell_vs_rest'), 'example-atlas-de-cell_type-T-cell-vs-rest-limma-temporary.csv', 'a temporary table’s name');
+  eq(U.temporaryCsvName('d', info({ group_key: 'Selection', method: 'pseudobulk_edger' }), 'Selection_vs_rest'), 'd-de-selection-vs-rest-edgeR-temporary.csv', 'a selection’s');
+  const addresses = ['https://app.example.org/sclab/', '', undefined, 'javascript:alert(1)', 'https://a.example.org/?x=1'].map((a) => app.appAddress(a));
+  eq(addresses, ['https://app.example.org/sclab', '', '', '', ''], 'the app’s address from the build');
+  eq(app.rolesValue([{ layer: 'X', fits: true, role: 'lognorm' }, { layer: 'c', fits: false, role: 'counts' }], [['c', 'ignore']]), 'X:lognorm', 'the picks whose kind fits');
+  eq(app.rolesValue([{ layer: null, fits: false, role: 'lognorm' }], [['c', 'ignore'], ['a,b', 'counts']]), 'c:ignore', 'else the link’s own');
+  const base = { app: 'https://app.example.org', open: 'https://data.example.org/a b.zarr', title: 'A & B', roles: 'X:lognorm' };
+  eq(app.appLink({ ...base, views: ['v=1&view=abc'] }), 'https://app.example.org/?open=https://data.example.org/a%20b.zarr&title=A%20%26%20B&roles=X:lognorm#v=1&view=abc', 'the link');
+  eq(app.appLink({ ...base, views: [`v=1&view=${'x'.repeat(8000)}`, 'v=1&view=short'] }).split('#')[1], 'v=1&view=short', 'over 8000: the selection goes first');
+  ok(!app.appLink({ ...base, views: [`v=1&view=${'x'.repeat(8000)}`, null] }).includes('#'), 'then the view');
+  const ran = { kind: 'de', temporary: true, key: 'temporary:1', params: { group_key: 'cell_type', condition_group: ['T'], reference_group: 'rest', method: 'pseudobulk_limma', layer: 'counts', sample_key: 'donor' } };
+  const code = U.resultKind({ ...ran, kind: 'de' }).code(ran, 'T_vs_rest', null);
+  has(code, 'differential_expression(adata, "cell_type", method="pseudobulk_limma", layer="counts", sample_key="donor", condition_group=["T"], reference_group=None, key_added="de")', 'Code writes the call');
+  const fromRaw = { ...ran, params: { ...ran.params, layer: 'raw', from_raw: true } };
+  has(U.resultKind(fromRaw).code(fromRaw, 'T_vs_rest', null), 'adata.layers["raw"] = adata.raw[:, adata.var_names].X', 'adata.raw read: the Code makes the layer');
+  section('pseudobulk counting and the Open in sclab link');
 }
 
 // ---------------------------------------------------------------- the reader's time to the first plot

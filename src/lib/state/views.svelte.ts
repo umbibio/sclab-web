@@ -52,6 +52,7 @@ import { ui } from './ui.svelte';
 import { viewerMode } from '../viewer/mode';
 import { viewerPins } from '../viewer/pins';
 import { geneLabels } from './geneLabels.svelte';
+import { linkedControls, linkLayer } from './layerPick';
 
 export const DPI_MIN = 50;
 export const DPI_MAX = 1200;
@@ -236,7 +237,7 @@ export function controlsOf(spec: ViewSpec): PlotControls {
 
 /** A pin as a view spec (exported for scripts/test-scale.mjs). */
 export function specOf(p: PinState, base: { id: string; name: string; created: string }): ViewSpec {
-  const c = p.controls;
+  const c = linkedControls(p.controls);
   const s = dataset.summary;
   const dims = dimsOf(c, s);
   const z = dims === '2D' ? p.zoom : null;
@@ -658,7 +659,7 @@ class Views {
       controls: {},
       backend: 'sclab-web',
       n_obs: s?.n_obs ?? 0,
-      genes: { gene: t.gene, layer: t.layer, x: t.x, split: t.split, o: { ...t.o } },
+      genes: { gene: t.gene, layer: linkLayer(t.layer), x: t.x, split: t.split, o: { ...t.o } },
       web: { history_success: successes(s), size: [Math.round(size[0]), Math.round(size[1])] },
     };
     const v: PinnedView = { kind: 'view', id: spec.id, spec };

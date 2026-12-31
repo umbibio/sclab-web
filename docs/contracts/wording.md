@@ -141,9 +141,9 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.5, §3.10, §3.1
 | Python starting | `Starting Python…` (a queued Run), `Starting Python · 40%` (top bar) |
 | before Python is ready | `Waiting for Python` (About, Code, Results) · the estimate ends `· Python starts first, about 20 s` |
 | Python failed | `Python didn't start` + `Retry` · controls: `Needs Python · it didn't start` |
-| Analyze | `Default` (invented: the Layer field's default, the layer genes are colored from) · `Temporary` (tooltip `Temporary · not saved · gone when this page closes`) · `Results stay in this page · never saved` · `DE` · `Gene list score` · `Compare` · `Selection vs rest` · `Groups` · `Group by` · `Group` · `All groups` · `Reference` · `Rest` · `Method` · `Layer` · `Genes` · `Name` · `Run` |
+| Analyze | `Temporary` (tooltip `Temporary · not saved · gone when this page closes`) · `Results stay in this page · never saved` · `DE` · `Gene list score` · `Compare` · `Selection vs rest` · `Groups` · `Group by` · `Group` · `All groups` · `Reference` · `Rest` · `Method` · `Genes` · `Name` · `Run` |
 | Analyze lines | `Selection · 2,340 cells` · `Paste genes · one per line or comma-separated` · `5 of 6 genes found · not found: CD3X` · `Score 1` · `Under 5 s` · `About 40 s · in the browser` · `· can't be stopped, only closed` |
-| Run is off | `Select cells first` · `Choose a group` · `Paste genes first` · `No genes found in this dataset` · `Too large to analyze in the browser` (SPEC adds `· Open in sclab` once that button exists; the estimate line says it too) · `<name> is running` |
+| Run is off | `Select cells first` · `Choose a group` · `Paste genes first` · `No genes found in this dataset` · `Too large to analyze in the browser` (`· Open in sclab` when the build has that link; the estimate line says it too) · `<name> is running` |
 | after a run | `<name> finished` + `View results` · `Score 1 added · temporary` · `Failed · <first line>` |
 | while it runs | `Running · 1:23` · `Close` · `Can't be stopped in the viewer · Close ends it and restarts Python` · `Plots that need new data wait until it ends` · job chip `DE · 1:23` |
 | Close | `Close this analysis?` · `<name> is still running · closing ends it and restarts Python` · `Open tabs and pins stay · other temporary results are lost` · `Keep running` · `Close and restart` · toast `Stopped · <name>` |
@@ -153,6 +153,23 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.5, §3.10, §3.1
 | a download past the cap | `Too large for the viewer · over 1 GB · limit 1 GB` (invented: the size isn't known) |
 | a redirect not followed (`url-args.md`, Redirects; the words of `?open`), on the plain page, no Retry | `Can't reach <host> · Redirects elsewhere · use the direct address` · `Can't reach <host> · Redirects to a blocked address` |
 | a store Python can't be shown (invented) | `No consolidated metadata · the viewer reads consolidated stores only` · `Can't read in the browser · X: chunks of 400 MB decoded · limit 64 MB` · a request the guard refuses: `Not read in the viewer · <address>` |
+
+Layers, pseudobulk DE and Open in sclab (`layouts/specs/viewer-first-slice.md` §6, verbatim; `VIEWER_TEXT`):
+
+| Where | Text |
+| --- | --- |
+| Layers row | `Layers · <name>` · `not set` · `waiting for Python` · `none` · tooltip `Plot and test with <layer> · raw counts: <layer or none>` |
+| popover | `Layers` · `This page only · never saved` · `Plot and test with` · `Raw counts` · `None` · `Choose a layer` · kinds `raw counts` `log-normalized` `scaled` `other` · ` · tests only` |
+| under a select | `From the link` · `From the dataset` · `Suggested` · `Tests only · gene plots need a gene-indexed copy` · `limma, edgeR and DESeq2 need raw counts` · `No raw counts in this dataset` · `Waiting for Python` · `Needs Python · it didn't start` |
+| a gene plot with no layer | `Set layers first` / `This dataset has no X · choose the layer gene plots read` · `Gene plots need a gene-indexed copy` / `<layer> has none · choose another in Layers` · `Layers` |
+| Method | groups `Cell-level` · `Pseudobulk · Python ports` · `limma` `edgeR` `DESeq2` (` · needs raw counts`) · `Pseudobulk · Python port · pylimma (limma-voom)` · `… · edgepython (quasi-likelihood F-test)` · `… · pydeseq2 (Wald test)` · `Reads <layer> · <kind>` |
+| Samples | `Samples` · `Choose a column` · `donor · 4 samples` · `<column> · same as Group by` · `Suggested` · `Columns` · `4 vs 20 samples` · `6 contrasts · 4 to 20 samples per side` · ` · 212 cells without a sample left out` · tooltip `Pseudobulk samples · one per sample and group` |
+| estimate parts | ` · pylimma loads first, 8.6 MB` (edgepython, pydeseq2) |
+| Run | `Loading pylimma…` · `Can't load pylimma · <detail>` + `Retry` |
+| Run is off | `Set layers first` · `Needs log-normalized data · see Layers` · `Needs raw counts · see Layers` · `Choose a Samples column` · `Needs a sample column · this dataset has none` · `T cell has 12 cells · needs 30` · `Each side needs 2 samples · T cell has 1` · `… · T cell has 1, rest has 1` · `No contrast has 2 samples per side` |
+| a warning | `X is scaled · fold changes aren't meaningful` |
+| not tested | `Under 2 samples per side · not tested: B cell, pDC` · `Under 30 cells · not tested: Mast cell` · `Not tested: NK` · ` and 2 more` · toast ` · 2 contrasts not tested` |
+| Open in sclab | `Open in sclab ↗` · `Opens this dataset in the full app · the view is carried` · `… · temporary results aren't carried` · `Can't open in sclab · signed address` · `Open in sclab` (after `Too large to analyze in the browser · `) |
 
 ## Embed: redirects
 

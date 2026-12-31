@@ -1,14 +1,18 @@
 <!-- Header block of a result view (ResultView.dc.html): kind icon, name, time, icon actions (Open in History & tables in the
      inspector, Export menu, Code, Delete with a confirm) and a one-line parameter summary. Export: this contrast as CSV
      as the table shows it (search, cut-off or box, sort, visible columns), with its row count; every row of the contrast
-     too while the table shows fewer; all contrasts as Excel (a job, steps.exportExcel). -->
+     too while the table shows fewer; all contrasts as Excel (a job, steps.exportExcel; not in the viewer). A viewer
+     pseudobulk result: its samples per side after the settings (a second line in the inspector) and what wasn't tested
+     (viewer-first-slice.md §2.6, §3). -->
 <script lang="ts">
   import GlossaryText from '../common/GlossaryText.svelte';
   import { tick } from 'svelte';
   import type { ResultInfo } from '../../backend';
   import { xlsxSizeText } from '../../sizing';
   import { fmtInt } from '../../state/clock.svelte';
-  import { kindOf } from '../../state/resultKinds';
+  import { groupParts, kindOf } from '../../state/resultKinds';
+  import { notTestedLines } from '../../viewer/notTested';
+  import { VIEWER_TEXT as T } from '../../viewer/text';
   import { PE_TEXT } from '../../periodic';
   import { results } from '../../state/results.svelte';
   import { exportingText, steps } from '../../state/steps.svelte';
@@ -18,7 +22,7 @@
 
   let { info, size }: { info: ResultInfo; size: 'compact' | 'full' } = $props();
 
-  /** the published viewer: results read only (no History & tables, no export, no delete) */
+  /** the published viewer: results read only (no History & tables, no delete; export is CSV only) */
   const viewer = viewerMode.on;
 
   const kind = $derived(kindOf(info));
@@ -29,6 +33,14 @@
   const busyWhy = $derived(steps.job.export ? exportingText(steps.job.export) : 'Step running');
   const noDelete = $derived(ui.viewOnly ? 'View only' : busy ? busyWhy : '');
   const xlsxLabel = $derived(['All contrasts', 'Excel', xlsxSizeText(info.n_rows)].filter(Boolean).join(' · '));
+
+  /** "donor · 4 vs 20 samples": the contrast shown ('' not a viewer pseudobulk run) */
+  const samples = $derived.by(() => {
+    const key = info.params.sample_key;
+    const n = info.samples?.[results.view(info.key)?.group ?? info.groups[0]];
+    return info.temporary && key && n ? `${String(key)} · ${T.countLine(n[0], n[1])}` : '';
+  });
+  const notTested = $derived(info.temporary ? notTestedLines(info.skipped.map((s) => ({ group: groupParts(s.group).cnd, reason: s.reason }))) : []);
 
   const nRows = (n: number) => `${fmtInt(n)} ${n === 1 ? 'row' : 'rows'}`;
   const view = $derived(results.view(info.key));
@@ -135,7 +147,7 @@
         <Icon name="history" size={16} />
       </button>
     {/if}
-    {#if kind.exportable && !viewer}
+    {#if kind.exportable}
       <span class="popwrap" data-export="1">
         <button
           bind:this={trigger}
@@ -163,7 +175,9 @@
               {#if filtered}
                 <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
               {/if}
-              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
+              {#if !viewer}
+                <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
+              {/if}
             {/if}
           </div>
         {/if}
@@ -203,7 +217,13 @@
       </span>
     {/if}
   </div>
-  <p class="summary" title={kind.summary(info)}>{kind.summary(info)}</p>
+  {#if samples && full}
+    <p class="summary">{kind.summary(info)} · <span title={T.countTip} data-result-samples>{samples}</span></p>
+  {:else}
+    <p class="summary" title={kind.summary(info)}>{kind.summary(info)}</p>
+    {#if samples}<p class="summary whole" title={T.countTip} data-result-samples>{samples}</p>{/if}
+  {/if}
+  {#each notTested as l (l.text)}<p class="stale" title={l.title} data-result-nottested>{l.text}</p>{/each}
   {#if periodic?.stale}<p class="stale" data-stale>{PE_TEXT.stale(periodic.time_key)}</p>{/if}
 </header>
 
@@ -259,6 +279,10 @@
   }
   .full .summary {
     padding-right: 0;
+  }
+  /* the samples are never cut */
+  .summary.whole {
+    white-space: normal;
   }
   .stale {
     font-size: var(--sc-fs-sm);
