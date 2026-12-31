@@ -20,3 +20,5 @@ export { exportRecords, parseRecords, migrateCopies, sectionOf, entrySource, dif
 export { placeholder, duplicateOf, LINEAGE_SCHEMA } from '../src/lib/lineage';
 export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';
 export { default as ColumnPicker } from '../src/lib/ui/datasets/ColumnPicker.svelte';
+export { speciesField } from '../src/lib/state/speciesField.svelte';
+export { genomeStore } from '../src/lib/state/genomes.svelte';

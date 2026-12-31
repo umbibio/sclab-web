@@ -178,6 +178,41 @@ export const COMMON_NAMES: Record<string, string> = {
 /** The assistant's species list without a search: the spec's five, in its order (the user's own species first). */
 export const SHORT_LIST = ['builtin:homo-sapiens', 'builtin:mus-musculus', 'builtin:toxoplasma-gondii', 'builtin:plasmodium-falciparum', 'builtin:danio-rerio'];
 
+/** A stored species the library lacks, readable: a registry id's prefix dropped, hyphens as spaces
+ *  ("organism:Cryptosporidium-parvum" → "Cryptosporidium parvum", "builtin:homo-sapiens" → "Homo sapiens"); a name as it is. The raw id goes only in a tooltip. */
+export function speciesLabel(stored: string): string {
+  const s = String(stored ?? '').trim();
+  const m = /^(organism|builtin):(.+)$/.exec(s);
+  if (!m) return s;
+  const t = m[2].replace(/-\d+$/, '').replace(/[-_]+/g, ' ').trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : s;
+}
+
+/** A species of the library as the species searches list it (the common name '' when the app has none). */
+export interface SpeciesMatch {
+  id: string;
+  name: string;
+  common: string;
+  /** NCBI taxon ID (digits; '' none) */
+  taxon: string;
+}
+
+/** The species search of the Add genome assistant and Info › Species in sample (one matcher): up to 5 library species.
+ *  With text: the ones whose name or common name holds it (case ignored), in the library's order. Without: `first`
+ *  (ids, in that order), then the user's species, then `SHORT_LIST`, then the other built-ins. `exclude`: ids left out. */
+export function matchSpecies(reg: Pick<Registry, 'organisms'>, text: string, opts: { exclude?: Iterable<string>; first?: readonly string[] } = {}): SpeciesMatch[] {
+  const q = text.trim().toLowerCase();
+  const out = new Set(opts.exclude ?? []);
+  const first = opts.first ?? [];
+  const rank = (o: { id: string; source_kind?: string }) =>
+    first.includes(o.id) ? first.indexOf(o.id) - first.length - 1 : o.source_kind !== 'preset' ? -1 : SHORT_LIST.includes(o.id) ? SHORT_LIST.indexOf(o.id) : SHORT_LIST.length;
+  const all = reg.organisms
+    .filter((o) => !out.has(o.id))
+    .map((o) => ({ id: o.id, name: o.name, common: COMMON_NAMES[o.id] ?? '', taxon: o.taxon_id ? String(o.taxon_id) : '', rank: rank(o) }));
+  const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.common.includes(q)) : [...all].sort((a, b) => a.rank - b.rank);
+  return hits.slice(0, 5).map(({ id, name, common, taxon }) => ({ id, name, common, taxon }));
+}
+
 /** Assembly names the built-ins lack: sclab's presets name VEuPathDB genomes by their strain ("ME49"); the spec shows the
  *  assembly ("TGA4"). Display only; the registry entry is unchanged. */
 const ASSEMBLY_NAMES: Record<string, string> = { 'builtin:ME49': 'TGA4', 'builtin:GT1': 'TGGT1' };
