@@ -8,6 +8,21 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Added
+- Attach gene info: when gene IDs have genome prefixes (GRCh38_, mm10___, Pf_), Split genomes… gives each gene its genome and an ID without the prefix (gene_id, gene_genome; the dataset's gene IDs stay as they are). Each prefix gets a suggested genome to check, or extra sequences, or no genome; the split is in History and replays.
+- Attach gene info after a split, or on a file that has gene_id and gene_genome: one block per genome, matched on gene_id, with a match line in each block; extra sequences are skipped and counted.
+
+### Fixed
+- A term's tooltip no longer stays up after keyboard focus leaves it.
+- Add genome: Enter in Name adds the genome.
+
+### Changed
+- Uses sclab 0.5.0.dev117; kernel backends need that version or newer.
+- Attach gene info tags an Ensembl genome's genes in gene_genome by its hosted tables' name ("Homo_sapiens.GRCh38", before "HsapiensGRCh38"); VEuPathDB genomes are unchanged ("Pfalciparum3D7"). Earlier runs still read as the same genome.
+
+### Results may change
+- Attach gene info on a file that brings its own gene_genome column (sclab-reads): each genome's genes are the ones that column tags, not the ones found in its gene table, so a rerun can differ from an earlier one.
+
 ## 0.1.0-dev.66 · 2026-12-31
 
 ### Added

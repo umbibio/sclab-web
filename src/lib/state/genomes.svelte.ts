@@ -675,6 +675,13 @@ class GenomeForm {
     }
   }
 
+  /** Enter in the Name field: Add, when the entry is valid. True when it does. */
+  submit(): boolean {
+    if (!this.draft?.valid || this.busy) return false;
+    void this.add();
+    return true;
+  }
+
   close() {
     this.draft = null;
     this.done = null;

@@ -179,6 +179,8 @@ export interface Segment {
   mono?: boolean;
   muted?: boolean;
   title?: string;
+  /** a line break in the History cell (`text`: what plain text joins the lines with) */
+  br?: boolean;
 }
 export const segmentsText = (parts: Segment[]) => parts.map((x) => x.text).join('');
 

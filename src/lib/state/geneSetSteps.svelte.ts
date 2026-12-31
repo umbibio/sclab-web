@@ -33,6 +33,7 @@ import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
 import { results } from './results.svelte';
 import { runtime } from './runtime.svelte';
+import { splitGenomes } from './splitGenomes.svelte';
 import { steps } from './steps.svelte';
 
 export const GS_STEP = 'gene_set_scores';
@@ -487,7 +488,8 @@ class EnrichUi {
         const genes = text.trim() ? await library.parse(text) : [];
         let found: EnState['found'] = null;
         if (genes.length) {
-          const r = await runtime.backend.call('gene_sets.match', { genes });
+          const names = await splitGenomes.setNames();
+          const r = await runtime.backend.call('gene_sets.match', { genes, ...(names ? { var_names: names } : {}) });
           found = { found: genes.length - r.unmatched.length, n: genes.length };
         }
         if (this.of(key).paste !== text) return;

@@ -20,8 +20,9 @@ export interface GlossaryAnchor {
 }
 
 class GlossaryTooltip {
-  /** the entry on screen and where its anchor is (viewport px) */
-  shown = $state<{ entry: GlossaryEntry; at: GlossaryAnchor; owner: object } | null>(null);
+  /** the entry on screen and where its anchor is (viewport px); raw: `owner` is compared by identity, which a
+   *  $state proxy would break (the tooltip then stays up) */
+  shown = $state.raw<{ entry: GlossaryEntry; at: GlossaryAnchor; owner: object } | null>(null);
   private timer: ReturnType<typeof setTimeout> | undefined;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
   private pending: object | null = null;

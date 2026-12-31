@@ -41,6 +41,9 @@ History are not affected.
 | organism | only the CELLxGENE organism field of Dataset info | species (there) |
 | annotation release | a genome's gene annotation version, written as source and number ("ToxoDB 68", "Ensembl 113") | annotation version, GTF release |
 | gene ID pattern | how a genome's gene IDs start: a prefix ("TGME49_") or a regex written as /…/ | ID rule, regex (alone) |
+| genome prefix | the text a multi-genome reference puts before each gene ID to name its genome ("GRCh38_", "mm10___", "Pf_") | gene ID pattern (how the ID itself starts), tag, namespace |
+| split genomes | give each gene its genome and a prefix-free ID; the dataset stays one | separate, demultiplex, strip prefixes |
+| extra sequences | genes of no genome that a reference adds: markers, constructs | extras (as UI text), spike-ins, other |
 | Built-in / Mine | the app's own Genomes entries (read-only) / the user's | preset, default, custom, user entry |
 | fingerprint | a file's content hash, shortened | sha256 |
 | package | an optional Python package (Settings → Packages) | dep, feature, extra |

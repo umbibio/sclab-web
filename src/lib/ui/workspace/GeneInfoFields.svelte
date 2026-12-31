@@ -20,7 +20,11 @@
   import { GENE_OFFER_TEXT } from '../../geneCatalog';
   import ParamField from './ParamField.svelte';
   import TableDialog from './TableDialog.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import SplitGenomes from './SplitGenomes.svelte';
   import { dataset } from '../../state/dataset.svelte';
+  import { splitGenomes as sg } from '../../state/splitGenomes.svelte';
+  import { GENE_ID_COL, SPLIT_TEXT } from '../../splitGenomes';
   import type { TableChoice } from '../../state/tablebrowser.svelte';
 
   let { key, panel, values, locked }: { key: string; panel: PanelState; values: Record<string, unknown>; locked: boolean } = $props();
@@ -37,7 +41,22 @@
   const exists = $derived(gp.exists);
   const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
   // without gene info's own output columns (gene_id_status, biotype, …)
-  const matchOpts = $derived(gp.matchOptions(ps.key?.options ?? []));
+  // the split's gene_id stays listed, even where it equals the var names
+  const held = $derived(gp.held);
+  const matchOpts = $derived.by(() => {
+    const opts = gp.matchOptions(ps.key?.options ?? []);
+    const listed = opts.some((o: unknown) => (Array.isArray(o) ? o[1] : o) === GENE_ID_COL);
+    return held && !listed ? [...opts, [GENE_ID_COL, GENE_ID_COL] as [string, string]] : opts;
+  });
+  let change = $state<HTMLButtonElement>();
+  let quiet = $state(false);
+  $effect(() => {
+    if (sg.focus === 'change' && change) {
+      quiet = sg.quiet;
+      change.focus();
+      sg.focus = null;
+    }
+  });
   const rows = $derived(gp.summaryRows);
   const kernel = $derived(runtime.backend.kind === 'kernel');
   let over = $state<string | null>(null);
@@ -80,10 +99,14 @@
 </script>
 
 <div class="gi">
+  {#if gp.stale}<p class="sub warn" role="status" data-gi="stale">{gp.stale}</p>{/if}
+  <SplitGenomes id="p-{key}" {locked} />
   <div class="param">
     <div class="gh">
       <span class="lbl" id="p-{key}-gi-genomes">{T.genomes}</span>
-      {#if heading.text}<span class="from" title={heading.full}>{heading.text}</span>{/if}
+      {#if sg.changing}
+        <span class="from whole">{SPLIT_TEXT.byPrefix} · <button type="button" class="link" class:quiet onblur={() => (quiet = false)} data-sc="link" data-gi="change-split" aria-label={SPLIT_TEXT.changeName} aria-expanded={sg.open} bind:this={change} onclick={() => sg.toggle()}>{SPLIT_TEXT.change}</button></span>
+      {:else if heading.text}<span class="from" title={heading.full}>{heading.text}</span>{/if}
     </div>
     {#if idx.line}
       <p class="idx" role="status" data-gi="index-line">
@@ -144,6 +167,7 @@
             </select>
           </div>
           {#each lines as l, i (i)}<p class="sub" class:warn={l.warn} data-gi="line">{l.text}</p>{/each}
+          {#if held && match}<p class="sub" class:warn={match.warn} data-gi="match">{match.text}</p>{/if}
 
           {#if v === 'file'}
             <div class="row">
@@ -190,7 +214,7 @@
             {/each}
             {#if d.gene && !d.aliases}<p class="sub" data-gi="no-aliases">{T.noAliases}</p>{/if}
             {#if d.reading}<p class="sub" data-gi="reading">{d.reading}</p>{/if}
-            {#if match}<p class="sub" class:warn={match.warn} data-gi="match">{match.text}</p>{/if}
+            {#if match && !held}<p class="sub" class:warn={match.warn} data-gi="match">{match.text}</p>{/if}
             {#if d.error}
               <p class="err" role="alert" data-gi="error">
                 <span>{d.error.text}</span>
@@ -221,8 +245,9 @@
           {/if}
         </section>
       {/each}
-      {#if gp.noGenome || gp.multi}
+      {#if gp.extra || gp.noGenome || gp.multi}
         <section class="blk">
+          {#if gp.extra}<p class="sub" data-gi="extra" title={gp.extra.ids}><GlossaryText text={gp.extra.text} /></p>{/if}
           {#if gp.noGenome}<p class="sub" data-gi="no-genome" title={gp.noGenome.ids}>{gp.noGenome.text}</p>{/if}
           {#if gp.multi}<p class="sub" data-gi="multi" title={gp.multi.ids}>{gp.multi.text}</p>{/if}
         </section>
@@ -232,7 +257,7 @@
 
   {#if matchOpts.length > 1 && schema?.params.find((p) => p.name === 'key')}
     {@const onP = schema.params.find((p) => p.name === 'key')!}
-    <ParamField step={key} p={onP} ps={{ ...ps.key, options: matchOpts, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(x) => steps.setValue(key, 'key', x)} />
+    <ParamField step={key} p={onP} ps={{ ...ps.key, options: matchOpts, label: T.matchOn }} value={gp.matchKey} {locked} onchange={(x) => gp.setMatchKey(key, x)} />
   {/if}
 
   {#if cols.length}
@@ -331,6 +356,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+  }
+  /* not clipped: overflow hidden leaves one edge of Change's focus ring, a bar before it */
+  .from.whole {
+    overflow: visible;
+  }
+  .link.quiet:focus-visible {
+    outline-color: transparent !important;
   }
   .idx {
     margin: 0;

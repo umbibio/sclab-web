@@ -6,12 +6,15 @@
 // the Gene IDs block. Each block's genes are counted before Run by table membership (gene_info.members): a hosted
 // release's two tables are fetched on select into memory (not over 20 MB together; saved to Files at Run).
 // Strings: GI_TEXT (geneInfoStep.ts). The panel: ui/workspace/GeneInfoFields.svelte.
+// After Split genomes, or with a file that has gene_id and gene_genome (docs/contracts/split-genomes.md): a block per
+// genome of gene_genome, matched on gene_id, the extra sequences and the genes in no genome skipped.
 import { BackendError, type GeneInfoMembers, type GeneInfoSniff } from '../backend';
 import { FILES_TEXT, resourceSize, type LibraryFile } from '../files';
 import { GENE_OFFER_TEXT } from '../geneCatalog';
 import { genomeCodes, genomeForCode, genomeShort, genomeTag, veupathDownloads, veupathLinks, veupathOf } from '../geneInfoGenomes';
 import { downloadHosted, fetchIndex, fetchMeta, geneInfoHost, geneInfoUrl, hostedFor, indexWhy, type HostedGenome, type HostedIndex, type HostedRelease } from '../geneIndex';
 import { genomeById, type ResolvedGenome } from '../genomes';
+import { GENE_ID_COL, resolveGenome, SPLIT_OPTIONS, SPLIT_TEXT, splitKind, splitStale } from '../splitGenomes';
 import { TABLE_ID_COLUMNS } from '../geneIds';
 import { componentView, groupTitle } from '../references';
 import { URL_ARGS_TEXT } from '../urlArgs';
@@ -27,6 +30,7 @@ import { genomeStore } from './genomes.svelte';
 import { datasetOrg } from './organism.svelte';
 import { library } from './references.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
+import { splitGenomes, type Holding } from './splitGenomes.svelte';
 import { steps, type RunPart } from './steps.svelte';
 import { showGenesWithStatus } from './tables.svelte';
 
@@ -162,6 +166,8 @@ class GeneInfoPanel {
   unticked = $state<Record<string, string[]>>({});
   /** hosted releases with their meta.json read (by stem; 'failed': not readable, the index's entry is used) */
   metas = $state<Record<string, HostedRelease | 'loading' | 'failed'>>({});
+  /** datasets whose `Match on` the user chose (split: else preset to gene_id) */
+  private keyChosen = $state<Record<string, boolean>>({});
   private asked = '';
   private indexAsked = false;
   private seq = 0;
@@ -170,6 +176,27 @@ class GeneInfoPanel {
   /** opens the Genes table on a status (History & tables › Genes' Genes filter; per genome: not yet, sclab dev113
    *  records no genome per gene) */
   showStatus: (status: Exclude<IdStatus, 'same'>, genome: string | null) => void = (s, g) => showGenesWithStatus(s, g);
+
+  /** the split's or the file's genomes (null: neither, or not read yet) */
+  get held(): Holding | null {
+    const kind = splitKind(dataset.summary);
+    return kind && splitGenomes.held?.kind === kind ? splitGenomes.held : null;
+  }
+
+  /** `Match on`: the step's `key`; with the split's columns gene_id until the user chooses */
+  get matchKey(): string | null {
+    const own = (steps.values[this.stepKey]?.key as string | null | undefined) ?? null;
+    return this.held && !this.keyChosen[this.ds] ? GENE_ID_COL : own;
+  }
+  setMatchKey(key: string, value: unknown) {
+    this.keyChosen[this.ds] = true;
+    steps.setValue(key, 'key', value);
+  }
+
+  /** a split after the last Attach gene info run */
+  get stale(): string {
+    return splitStale(dataset.summary) ? SPLIT_TEXT.stale : '';
+  }
 
   private get ds(): string {
     return dataset.summary?.name ?? '';
@@ -192,9 +219,11 @@ class GeneInfoPanel {
     // the blocks come from Info › Alignment › Reference: read the dataset's info (once per dataset; the blocks follow)
     void dsInfo.ensure();
     void datasetOrg.refresh();
-    const blocks = this.blocks.filter((b) => b.genome && this.value(b) !== 'none');
+    const genes = steps.values[this.stepKey]?.genes;
+    splitGenomes.setMask(typeof genes === 'string' && genes ? genes : null);
+    const blocks = this.blocks.filter((b) => b.tag && this.value(b) !== 'none');
     const srcs = blocks.map((b) => this.countSource(b));
-    const key = JSON.stringify([s.name, s.n_vars, s.live_id ?? '', s.var_columns, geneInfoMark(s.history), (steps.values[this.stepKey]?.key as string | null) ?? null, srcs]);
+    const key = JSON.stringify([s.name, s.n_vars, s.live_id ?? '', s.var_columns, geneInfoMark(s.history), this.matchKey, srcs]);
     if (key === this.asked) return;
     this.asked = key;
     const ready = srcs.filter((x): x is CountSource => !!x);
@@ -211,7 +240,7 @@ class GeneInfoPanel {
             const f = x.stem ? this.fetched.get(x.stem) : null;
             return { genome: x.genome, path: x.path ?? null, aliases: x.aliases ?? null, id_column: x.id_column ?? null, genes: x.genes, gene_ids: f ? f.geneIds : null, alias_rows: f ? f.aliasRows : null };
           }),
-          key: (steps.values[this.stepKey]?.key as string | null) ?? null,
+          key: this.matchKey,
         });
       } catch {
         members = null;
@@ -295,6 +324,7 @@ class GeneInfoPanel {
 
   /** "from Human + P. falciparum" | "guessed from gene IDs" | '' */
   get heading(): { text: string; full: string } {
+    if (this.held?.kind === 'split') return { text: SPLIT_TEXT.byPrefix, full: SPLIT_TEXT.byPrefix };
     const ref = this.reference;
     if (ref) return { text: T.fromRef(ref.name), full: ref.name };
     return this.guessedGenome ? { text: T.guessed, full: T.guessed } : { text: '', full: '' };
@@ -315,6 +345,12 @@ class GeneInfoPanel {
     const idx = this.index.data;
     const genes = steps.values[this.stepKey]?.genes;
     const mask = typeof genes === 'string' && genes ? genes : null;
+    // the genome's code; an earlier run's spelling of it ("HsapiensGRCh38") is kept, as gene_genome holds it
+    const runs = geneInfoRuns(dataset.summary?.history);
+    const tagOf = (g: ResolvedGenome) => {
+      const codes = genomeCodes(g);
+      return runs.findLast((r) => r.only && codes.includes(r.only))?.only ?? (codes[0] || g.id);
+    };
     const make = (g: ResolvedGenome, aligned: string | null): Block => {
       const hosted = hostedFor(idx, reg, g.id);
       return {
@@ -325,11 +361,25 @@ class GeneInfoPanel {
         nGenes: null,
         aligned,
         mask,
-        tag: genomeCodes(g)[0] || g.id,
+        tag: tagOf(g),
         hosted,
         veupath: veupathOf(reg, g, hosted?.site ? { site: hosted.site, code: hosted.code } : undefined),
       };
     };
+    const held = this.held;
+    if (held) {
+      // a block per genome of gene_genome; the reference only says what it was aligned to
+      const used = new Set<string>();
+      return held.genomes.map(({ value, n }): Block => {
+        const g = resolveGenome(reg, value);
+        const comp = g ? ref?.components.find((c) => c.genome === g.id) : undefined;
+        const b: Block = g && !used.has(g.id)
+          ? make(g, comp ? componentView(reg, comp).release : '')
+          : { key: value, genome: g, title: value, short: value, nGenes: null, aligned: null, mask, tag: '', hosted: null, veupath: null };
+        if (g) used.add(g.id);
+        return { ...b, tag: value, nGenes: n };
+      });
+    }
     if (ref) {
       const out: Block[] = [];
       for (const c of ref.components) {
@@ -347,7 +397,7 @@ class GeneInfoPanel {
   /** a genome block's genes by table membership (null: not counted) */
   private counted(b: Block): { n: number; conflicts: number } | null {
     const c = this.counts;
-    if (!b.genome || !c?.members || c.key !== this.asked) return null;
+    if (!b.tag || !c?.members || c.key !== this.asked) return null;
     const i = c.blocks.indexOf(b.tag);
     const r = i < 0 ? null : c.members.blocks[i];
     return r && r.n_genes != null ? { n: r.n_genes, conflicts: r.n_conflict } : null;
@@ -355,30 +405,38 @@ class GeneInfoPanel {
 
   /** a block's genes (null: not known yet) */
   genes(b: Block): number | null {
+    if (this.held) return b.nGenes;
     return b.genome ? (this.counted(b)?.n ?? null) : b.nGenes;
   }
 
   /** a block heading's muted line: "5,720 genes · by gene table" (" · within <column>" with a `genes` mask);
    *  a hosted release not fetched: "Counting…", "Counted at Run · can't reach <host>", "… · 24 MB to download" */
   genesLine(b: Block): string {
+    // split, or from the file: known at once, whatever the source
+    const held = this.held;
+    if (held) return [`${n(b.nGenes ?? 0)} ${b.nGenes === 1 ? 'gene' : 'genes'}`, held.kind === 'split' ? SPLIT_TEXT.blockByPrefix : SPLIT_TEXT.blockFromFile, b.mask ? T.within(b.mask) : ''].filter(Boolean).join(' · ');
     const v = this.value(b);
     if (v === 'none') return '';
-    const r = this.release(b, v);
-    if (r && !this.inFiles(r.stem).gene) {
-      const st = this.fetches[r.stem];
-      if (st === 'loading' || st === undefined) return T.counting;
-      if (st === 'failed') return `${T.countedAtRun} · ${T.cantReachHost(geneInfoHost())}`;
-      if (st === 'big') {
-        const m = this.metas[r.stem];
-        const full = typeof m === 'object' ? m : r;
-        return `${T.countedAtRun} · ${T.toDownload(resourceSize((full.genes.size ?? 0) + (full.aliases?.size ?? 0)))}`;
-      }
-    }
+    const waiting = this.waiting(b, v);
+    if (waiting) return waiting;
     const k = this.genes(b);
     if (k == null) return '';
     const count = `${n(k)} ${k === 1 ? 'gene' : 'genes'}`;
     if (!b.genome) return count;
     return [count, T.byTable, b.mask ? T.within(b.mask) : ''].filter(Boolean).join(' · ');
+  }
+
+  /** a hosted release not fetched: "Counting…" or "Counted at Run · …" ('': counted by its tables) */
+  private waiting(b: Block, v = this.value(b)): string {
+    const r = this.release(b, v);
+    if (!r || this.inFiles(r.stem).gene) return '';
+    const st = this.fetches[r.stem];
+    if (st === 'loading' || st === undefined) return T.counting;
+    if (st === 'failed') return `${T.countedAtRun} · ${T.cantReachHost(geneInfoHost())}`;
+    if (st !== 'big') return '';
+    const m = this.metas[r.stem];
+    const full = typeof m === 'object' ? m : r;
+    return `${T.countedAtRun} · ${T.toDownload(resourceSize((full.genes.size ?? 0) + (full.aliases?.size ?? 0)))}`;
   }
 
   /** the IDs tooltip: at most 10, then "+ 302 more" */
@@ -388,13 +446,27 @@ class GeneInfoPanel {
 
   /** genes in no genome's table: "312 genes in no genome · skipped", the IDs as its tooltip (every block counted) */
   get noGenome(): { text: string; ids: string } | null {
+    const held = this.held;
+    if (held) {
+      // SPLIT_OPTIONS.lackingGene 'no_genome': the genes a release lacks are counted here too
+      const lacking = SPLIT_OPTIONS.lackingGene === 'no_genome' ? this.blocks.reduce((k, b) => k + Math.max(0, (b.nGenes ?? 0) - (this.counted(b)?.n ?? b.nGenes ?? 0)), 0) : 0;
+      const k = held.none.n + lacking;
+      return k ? { text: T.noGenome(k), ids: this.idsTip({ n: k, ids: held.none.ids }) } : null;
+    }
     const c = this.counts;
     if (!c?.members || !c.all || c.key !== this.asked || !c.members.none.n) return null;
     return { text: T.noGenome(c.members.none.n), ids: this.idsTip(c.members.none) };
   }
 
+  /** after a split: "2 extra sequences · skipped" */
+  get extra(): { text: string; ids: string } | null {
+    const e = this.held?.extra;
+    return e?.n ? { text: SPLIT_TEXT.extraSkipped(e.n), ids: this.idsTip(e) } : null;
+  }
+
   /** genes two genomes have (sclab's conflicts): "4 genes in 2 genomes · first match kept", the IDs as its tooltip */
   get multi(): { text: string; ids: string } | null {
+    if (this.held) return null;
     const c = this.counts;
     const m = c?.key === this.asked ? c.members?.multi : null;
     if (!m?.n) return null;
@@ -403,7 +475,7 @@ class GeneInfoPanel {
 
   /** a genome given 0 genes: the block's blocker ("No genes match 3D7", "… · check the file" under a file) */
   noGenes(b: Block): string | null {
-    if (!b.genome || this.counted(b)?.n !== 0) return null;
+    if (!b.tag || this.counted(b)?.n !== 0 || (this.held && !b.nGenes)) return null;
     const v = this.value(b);
     return v === 'file' || v.startsWith('files:') ? `${T.noGenes(b.short)} · ${T.checkFile}` : T.noGenes(b.short);
   }
@@ -700,14 +772,15 @@ class GeneInfoPanel {
 
   private async checkPaths(b: Block, gene: string, aliases: string | null, table: boolean) {
     // several genomes: each block's heading counts its genes (gene_info.members); the match line is one genome's
-    if (this.blocks.length > 1) {
+    // (split: each block's match line counts by gene_info.members)
+    if (this.held || this.blocks.length > 1) {
       this.patch(b, { match: null });
       return;
     }
     try {
       // on the genome's genes (its tables', as the run): "6,100 of 6,105 genes matched", not of the whole dataset
       const idc = table ? this.idColumn(gene) : null;
-      const args = { path: gene, aliases, key: (steps.values[this.stepKey]?.key as string | null) ?? null, id_column: idc };
+      const args = { path: gene, aliases, key: this.matchKey, id_column: idc };
       const genome = this.genomeArg(b, gene, idc, aliases) || null;
       let r = await runtime.backend.call('gene_info.check', { ...args, genome });
       // a custom table whose ID column isn't known yet: as its run will (genomeArg), on all genes
@@ -730,7 +803,7 @@ class GeneInfoPanel {
    *  whose ID column is none of the gene ID columns, without an alias table (sclab: "genome= needs a gene table with a
    *  gene_id column"; it runs on all genes, as before genome=) */
   private genomeArg(b: Block, path: string, idColumn: string | null | undefined, aliases: string | null | undefined): string {
-    if (!b.tag || aliases || this.blocks.length > 1) return b.tag;
+    if (!b.tag || aliases || this.held || this.blocks.length > 1) return b.tag;
     const ids = TABLE_ID_COLUMNS as readonly string[];
     const d = this.drop(b).gene;
     const header = d?.path === path && d.format === 'table' ? (d.columns ?? null) : null;
@@ -740,7 +813,17 @@ class GeneInfoPanel {
 
   /** "5,691 of 5,720 genes matched", amber under half with "· check the genome and release" */
   matchLine(b: Block): { text: string; warn: boolean } | null {
-    const m = this.drop(b).match;
+    const held = !!this.held;
+    let m = this.drop(b).match;
+    if (held) {
+      // every block: the genes of its genome that its tables have
+      const v = this.value(b);
+      if (v === 'none') return null;
+      const waiting = this.waiting(b, v);
+      if (waiting) return { text: waiting, warn: false };
+      const c = this.counted(b);
+      m = c && b.nGenes ? { matched: Math.min(c.n, b.nGenes), total: b.nGenes } : null;
+    }
     if (!m || !m.total) return null;
     const warn = m.matched / m.total < 0.5;
     return { text: T.matched(m.matched, m.total) + (warn ? T.checkGenome : ''), warn };
@@ -951,6 +1034,7 @@ class GeneInfoPanel {
         genes: b.mask,
         genome: this.genomeArg(b, r.gene, r.idColumn, r.aliases),
         id_column: r.idColumn,
+        ...(this.held ? { key: this.matchKey } : {}),
       };
       parts.push({ tag: b.short, over, line: T.attaching(b.short), chip: '', independent: false });
       i++;
@@ -987,7 +1071,7 @@ class GeneInfoPanel {
   get summaryRows(): { key: string; label: string; counts: Record<IdStatus, number>; low: string }[] {
     const reg = genomeStore.reg;
     const runs = latestByGenome(dataset.summary?.history).filter((r) => r.counts);
-    const order = this.blocks.map((b) => (b.genome ? genomeCodes(b.genome).map((c) => c.toLowerCase()) : []));
+    const order = this.blocks.map((b) => [b.tag, ...(b.genome ? genomeCodes(b.genome) : [])].map((c) => c.toLowerCase()));
     const at = (r: GeneInfoRun) => {
       const i = order.findIndex((codes) => codes.includes(r.genome.toLowerCase()));
       return i < 0 ? order.length : i;
@@ -1015,6 +1099,7 @@ class GeneInfoPanel {
     this.unticked = {};
     this.metas = {};
     this.resolved = {};
+    this.keyChosen = {};
   }
 }
 

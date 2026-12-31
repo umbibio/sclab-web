@@ -18,9 +18,12 @@ export function ensemblCode(g: Pick<ResolvedGenome, 'organism_name' | 'name'>): 
   return sp && g.name ? `${sp[0].toUpperCase()}${sp.slice(1)}.${g.name}` : '';
 }
 
-/** The codes a registry genome may go by in hosted tables and VEuPathDB file names. */
+/** The codes a registry genome may go by in hosted tables and VEuPathDB file names, its source's first: the code of
+ *  its hosted tables, written in var gene_genome ("Pfalciparum3D7"; "Homo_sapiens.GRCh38"). VEuPathDB's for a VEuPathDB
+ *  genome (none given: a VEuPathDB species'), else Ensembl's. */
 export function genomeCodes(g: ResolvedGenome): string[] {
-  return [veupathCode(g), ensemblCode(g)].filter(Boolean);
+  const veupath = g.source === 'VEuPathDB' || (!g.source && !!veupathSite(g.organism));
+  return (veupath ? [veupathCode(g), ensemblCode(g)] : [ensemblCode(g), veupathCode(g)]).filter(Boolean);
 }
 
 /** The registry genome a stem's genome names ("Pfalciparum3D7", "Homo_sapiens.GRCh38"), compared without case; or

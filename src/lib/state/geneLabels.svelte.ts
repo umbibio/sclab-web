@@ -6,6 +6,7 @@ import { untrack } from 'svelte';
 import { runtime } from './runtime.svelte';
 import { dataset } from './dataset.svelte';
 import { geneInfoMark } from './geneInfoStep';
+import { splitKind, splitMark } from '../splitGenomes';
 import {
   LabelIndex,
   geneHistory,
@@ -124,7 +125,7 @@ class GeneLabels {
    *  info run (a re-run rewrites gene_id_status / gene_id_current with the same columns). */
   async refresh(force = false) {
     const s = dataset.summary;
-    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${(s.var_columns ?? []).join(',')}|${geneInfoMark(s.history)}` : '';
+    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${(s.var_columns ?? []).join(',')}|${geneInfoMark(s.history)}|${splitMark(s.history)}` : '';
     if (key === this.key && !force) return;
     this.key = key;
     const n = ++this.seq;
@@ -137,7 +138,7 @@ class GeneLabels {
       if (n !== this.seq) return;
       const kind = info.id_kind?.kind ?? geneIdKind(info.sample).kind; // sclab's decision; ours only without it (mock, older sclab)
       const saved = info.saved ?? null;
-      const cols = pickLabelCols(kind, info.columns, saved);
+      const cols = pickLabelCols(kind, info.columns, saved, splitKind(s) === 'split');
       let index: LabelIndex | null = null;
       // gene id statuses (specs gene-aliases.md §4): read even when no label column is in use
       const status = info.columns.some((c) => c.name === STATUS_COL);

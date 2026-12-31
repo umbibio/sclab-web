@@ -4,6 +4,7 @@
      Cells: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
      again when the view or the dataset changes; while a step runs, Python is busy: the last page stays. -->
 <script lang="ts">
+  import { GENE_ID_COL } from '../../splitGenomes';
   import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
@@ -90,7 +91,8 @@
     return shown.columns.map((c, i) => {
       const fmt = text(c.kind, c.dtype);
       // the current id reads as an id (specs gene-aliases.md §3)
-      const mono = i === 0 || c.kind === 'gene' || (frame === 'var' && c.name === CURRENT_COL);
+      // the current id, and the split's ID without its prefix (specs split-genomes.md §4), read as ids
+      const mono = i === 0 || c.kind === 'gene' || (frame === 'var' && (c.name === CURRENT_COL || c.name === GENE_ID_COL));
       const label = c.name;
       // Genes: the gene cell carries a renamed / ambiguous id's mark and the gene's tooltip (specs gene-aliases.md §4)
       const gene = frame === 'var' && i === 0 && !!geneLabels.index;

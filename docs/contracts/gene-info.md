@@ -139,6 +139,7 @@ As built (`gene_info.py` `_descriptions` / `_scan_attributes` / `table`, `mockGe
 
 Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the step panel). State:
 `state/geneInfoPanel.svelte.ts`; panel: `ui/workspace/GeneInfoFields.svelte`; strings: `GI_TEXT` (geneInfoStep.ts).
+Gene IDs with genome prefixes, and the blocks after a split or from a file's gene_genome: [split-genomes.md](split-genomes.md).
 
 - **Blocks:** one per component genome of Info › Alignment › Reference, else the genome guessed from the gene IDs,
   else `All genes` (no hosted releases: the index carries no gene IDs to rank by overlap). The panel reads the
@@ -190,7 +191,8 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
 - **Records (sclab dev114):** var.labels' `id_targets` come from `var["gene_id_targets"]` (";"-joined; none without
   the column); `id_release` per gene from the runs with status counts in History order: a `genome` run over the genes
   `var["gene_genome"]` tags with it, an earlier run over its `genes` (else all genes). History's line of a genome run
-  adds `5,720 tagged · 4 conflicts` (provenance `n_tagged` / `n_conflict`; conflicts only when any). "N columns"
+  adds `5,720 tagged · 4 conflicts` (provenance `n_tagged`, over a split's or a file's gene_genome `n_selected`;
+  `n_conflict`, conflicts only when any). "N columns"
   leaves out gene_id_current / _status / _targets and gene_genome (`geneInfoRecords.ts`).
   Info › Gene info lists the latest run per genome from its provenance, with or without an alias table (none:
   Aliases `—`, no counts); the Gene IDs rows only the runs with status counts. A recorded genome shows as the library

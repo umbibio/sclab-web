@@ -1624,6 +1624,11 @@ def _feature_installed(feature: str) -> bool:
     return bool(hit.iloc[0]) if len(hit) else importlib.util.find_spec(feature) is not None
 
 
+# Steps with their own UI, not in the step list or the catalog: Edit Dataset Info (the Datasets page's Info editor,
+# docs/contracts/dataset-info.md) and Split genomes (inside Attach gene info, docs/contracts/split-genomes.md)
+_NOT_LISTED = (dataset_info.STEP, "split_genomes")
+
+
 @method("steps.list")
 def steps_list():
     """The steps in the active workflow's order (sclab lists the steps of its slots first, the
@@ -1632,8 +1637,7 @@ def steps_list():
     session = _session()
     out = []
     for st in session.steps():
-        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel
-        if st.get("hidden") or st.get("name") == dataset_info.STEP:
+        if st.get("hidden") or st.get("name") in _NOT_LISTED:
             continue
         st["label"] = _STEP_LABELS.get(st.get("name"), st.get("label"))
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
@@ -1953,7 +1957,7 @@ def _registry_steps() -> list[dict]:
                 schema = step_schema(m.load() if isinstance(m, LazyStep) else m)
             except Exception:  # its module won't import here: not installed
                 continue
-            if schema.get("hidden") or schema.get("name") == dataset_info.STEP:
+            if schema.get("hidden") or schema.get("name") in _NOT_LISTED:
                 continue
             schema["label"] = _STEP_LABELS.get(schema.get("name"), schema.get("label"))
             out.append({**schema, "available": True, "unavailable": None, "needs": [], "install": None, "slots": []})
@@ -2506,10 +2510,11 @@ def _unstage(params: dict | None) -> tuple[dict | None, dict]:
 
 def _as_sclab(step: str, params: dict | None) -> tuple[dict | None, dict]:
     """A step's params as sclab gets them, and ``{name: value as sent}`` of those replaced: staged gene sets for their
-    stubs (_unstage), and Gene Set Scores' ``registry``, the Genomes page's document, without the entries sclab refuses
-    (still a document: History records it and a replay or the generated code loads it over the built-ins)."""
+    stubs (_unstage), and the ``registry`` of Gene Set Scores and Split genomes, the Genomes page's document, without the
+    entries sclab refuses (still a document: History records it and a replay or the generated code loads it over the
+    built-ins)."""
     params, sent = _unstage(params)
-    if step == "gene_set_scores" and isinstance(doc := (params or {}).get("registry"), dict):
+    if step in ("gene_set_scores", "split_genomes") and isinstance(doc := (params or {}).get("registry"), dict):
         sent = {**sent, "registry": doc}
         params = {**params, "registry": genomes._accepted(doc)[0]}
     return params, sent
@@ -3173,6 +3178,12 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
     """``guess_genomes`` with the user's registry: of a file's gene ``ids`` (and GTF/GFF ``header``), else of the open
     dataset (sclab_web.genomes.guess): ``{"guesses": [...]}``."""
     return {"guesses": genomes.guess(doc, S.adata if ids is None else None, ids, header)}
+
+
+@method("genomes.detect_prefixes")
+def genomes_detect_prefixes(registry: dict | None = None, reference: str | None = None):
+    """The genome prefixes of the open dataset's gene names (sclab_web.genomes.detect_prefixes): ``{"rows"}``."""
+    return {"rows": genomes.detect_prefixes(registry, S.adata, reference)}
 
 
 @method("genomes.summary")

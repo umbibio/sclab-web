@@ -3,7 +3,7 @@
 // column gene_genome; dev113 and before: `genes`, a boolean var column, null for all genes) and records, with an alias
 // table or a genome, `provenance` = {genome, alignment_release, gene_info: {source, release, n, sha}, aliases: {source,
 // release, n, sha} (null: none), status_counts: {same, renamed, ambiguous, unknown} (with aliases), n_tagged,
-// n_conflict (with a genome)}. The panel's Gene IDs block, the History rows,
+// n_conflict (with a genome; over a split's or a file's gene_genome instead n_selected, selected_by "tag")}. The panel's Gene IDs block, the History rows,
 // Info › Alignment's Gene info row, About and the tooltips' release all read these records: the dataset stores History
 // only. Pure (node tests).
 import type { HistoryEntry } from '../backend';
@@ -41,8 +41,8 @@ export interface GeneInfoRun {
   genes: string | null;
   /** params.genome (sclab dev114): the run handled only this genome's genes, var["gene_genome"] == it (null: none) */
   only: string | null;
-  /** provenance.n_tagged / n_conflict (with params.genome): the genes tagged with the genome, those skipped as another
-   *  genome's (null: not recorded) */
+  /** provenance.n_tagged (or n_selected) / n_conflict (with params.genome): the genes tagged with the genome, those
+   *  skipped as another genome's (null: not recorded) */
   tagged: number | null;
   conflicts: number | null;
   /** the release the data was aligned to, as recorded ('' none) */
@@ -136,7 +136,8 @@ export function runFromParams(p: Record<string, unknown>, index = 0, time: strin
     genome: prov ? str(prov.genome) || 'default' : '',
     genes: str(p.genes) || null,
     only: str(p.genome) || null,
-    tagged: num(prov?.n_tagged),
+    // a run over an existing gene_genome (a split, sclab-reads) tags nothing: n_selected, the genome's genes
+    tagged: num(prov?.n_tagged) ?? num(prov?.n_selected),
     conflicts: num(prov?.n_conflict),
     aligned: str(prov?.alignment_release) || str(p.alignment_release),
     geneInfo: sourceRecord(obj(prov?.gene_info), path, str(p.path_file)),
@@ -159,6 +160,13 @@ export function geneInfoRuns(history: readonly HistoryEntry[] | null | undefined
   return out;
 }
 
+/** A genome code for comparison: Ensembl's "Homo_sapiens.GRCh38" and the compact "HsapiensGRCh38" (runs
+ *  of earlier versions) are one genome. */
+const sameCode = (code: string) => {
+  const m = /^([A-Za-z])[a-z]+_([a-z]+)\.(.+)$/.exec(code);
+  return (m ? m[1] + m[2] + m[3] : code).replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+};
+
 /** The latest run per genome (by provenance genome; a run on all genes, with neither `genes` nor `genome`, replaces
  *  every earlier one; runs without provenance (a plain table: no alias table, no genome) are left out; a genome run
  *  without aliases is kept, its counts null), in the order the genomes were first attached. */
@@ -167,7 +175,7 @@ export function latestByGenome(history: readonly HistoryEntry[] | null | undefin
   for (const r of geneInfoRuns(history)) {
     if (!r.genome) continue;
     if (!r.genes && !r.only) at.clear(); // all genes: replaces what earlier runs wrote
-    at.set(r.genome, r);
+    at.set(sameCode(r.genome), r);
   }
   return [...at.values()];
 }

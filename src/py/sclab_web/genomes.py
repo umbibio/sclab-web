@@ -173,6 +173,21 @@ def load(doc: Any) -> dict:
     return {"registry": _g().load(ok).to_dict(), "errors": errors}
 
 
+def detect_prefixes(doc: Any, adata=None, reference: str | None = None) -> list:
+    """sclab's ``detect_prefixes`` (dev117) over the open dataset's gene names and ``var`` (its ``genome`` column), with
+    the user's registry; a ``reference`` it lacks is left out. [] without a dataset, or with an sclab without it."""
+    fn = getattr(_g(), "detect_prefixes", None)
+    if fn is None or adata is None:
+        return []
+    reg = registry(doc)
+    try:
+        return fn(adata.var_names, reg, var=adata.var, reference=reference)
+    except (ValueError, KeyError):
+        if reference is None:
+            raise
+        return fn(adata.var_names, reg, var=adata.var)
+
+
 def registry(doc: Any):
     """sclab's ``Registry`` of the app's document (refused entries left out); None without a document."""
     if not isinstance(doc, dict):

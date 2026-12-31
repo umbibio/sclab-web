@@ -3,6 +3,7 @@
 //   genes=ids      ME49-like ids (TGME49_…): the genome guessed from them
 //   genes=aliases  ids, with gene_id_current / gene_id_status / gene_id_targets as an alias table run leaves them
 //   genes=mixed    made-up human ids (ENSG9…) then ME49-like ones, with the reference "Human + T. gondii (mock)" set
+// `prefixes=` (below) takes over: gene IDs with genome prefixes.
 // The ids match the fake gene info host's tables (scripts/gene-host-fixtures.mjs; npm run dev:gene-info).
 import type { ReferenceEntry } from '../genomes';
 
@@ -19,6 +20,29 @@ export function parseMockGenes(search: string): MockGenes | null {
 
 /** this page's `genes=` */
 export const urlMockGenes = (): MockGenes | null => (typeof location === 'undefined' ? null : parseMockGenes(location.search ?? ''));
+
+/** Split genomes' layouts (specs split-genomes.md §11; made-up IDs, mockSplitGenomes.prefixGenes): `prefixes=two` (human
+ *  and Pf prefixes, two markers), `barnyard` (with a genome column, one value unknown), `one` ("Hs-" before every ID),
+ *  `none`, `unassigned`, `same` (two prefixes, one genome), `repeat` (the same, IDs repeating), `reads` (sclab-reads:
+ *  gene_id and gene_genome in the file, no prefixes), `ownid` (`two` with a gene_id column of the file's own);
+ *  `split=1`: already split; `attached=1`: gene info attached. */
+export type MockPrefixes = 'two' | 'barnyard' | 'one' | 'none' | 'unassigned' | 'same' | 'repeat' | 'reads' | 'ownid';
+const PREFIXES: readonly MockPrefixes[] = ['two', 'barnyard', 'one', 'none', 'unassigned', 'same', 'repeat', 'reads', 'ownid'];
+
+export interface MockPrefixLayout {
+  kind: MockPrefixes;
+  split: boolean;
+  attached: boolean;
+}
+
+/** `prefixes=` of a mock URL's query, with `split=` and `attached=` (null: not given, or not one of PREFIXES) */
+export function parseMockPrefixes(search: string): MockPrefixLayout | null {
+  const q = new URLSearchParams(search);
+  const v = q.get('backend') === 'mock' ? q.get('prefixes') : null;
+  return v && (PREFIXES as readonly string[]).includes(v) ? { kind: v as MockPrefixes, split: q.get('split') === '1', attached: q.get('attached') === '1' } : null;
+}
+
+export const urlMockPrefixes = (): MockPrefixLayout | null => (typeof location === 'undefined' ? null : parseMockPrefixes(location.search ?? ''));
 
 /** genes=mixed: the first MIXED_HUMAN genes are human-like */
 export const MIXED_HUMAN = 3000;

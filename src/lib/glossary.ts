@@ -65,6 +65,9 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'assembly', expansion: 'assembly', meaning: 'A genome sequence version, such as GRCh38', match: /\b[Aa]ssembl(?:y|ies)\b/ },
   { term: 'strain', expansion: 'strain', meaning: 'A genetic variant within a species, such as ME49', match: /\b[Ss]trains?\b/ },
   { term: 'gene ID pattern', expansion: 'gene ID pattern', meaning: "How a genome's gene IDs start · used to guess the genome", match: /\b[Gg]ene ID patterns?\b/ },
+  // split-genomes.md §7 (final)
+  { term: 'genome prefix', expansion: 'genome prefix', meaning: 'Text before each gene ID that names its genome · added when genomes share one reference', match: /\b[Gg]enome prefix(es)?\b/ },
+  { term: 'extra sequences', expansion: 'extra sequences', meaning: 'Genes of no genome, such as a marker or a construct · gene info skips them', match: /\b[Ee]xtra sequences?\b/ },
   // time-and-pca-steps.md §0 (final)
   { term: 'periodic', expansion: 'periodic time', meaning: 'A time that wraps · the end meets the start', match: /\b[Pp]eriodic\b/ },
   { term: 'cosinor', expansion: 'cosinor test', meaning: 'Fits a cosine wave to each gene along a periodic time · tests the fit', match: /\b[Cc]osinor\b/ },

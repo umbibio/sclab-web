@@ -56,8 +56,11 @@ import { parseLineage, type LineageRecord } from '../lineage';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, recordTables, tableProblem, validateGeneSet } from './mockGeneSets';
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
-import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
-import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes } from './mockGeneSwitch';
+import { merge as mergeGenomes, PRESETS, readDoc as readGenomesDoc } from '../genomes';
+import { genomeCodes } from '../geneInfoGenomes';
+import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes, urlMockPrefixes, type MockPrefixLayout } from './mockGeneSwitch';
+import { detectPrefixes, prefixGenes, splitRun } from './mockSplitGenomes';
+import { GENOME_COL, isSplit, SPLIT_STEP_TITLE, suggestion, tagsGiven, type SplitParams } from '../splitGenomes';
 import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import { geneIdLabels } from './mockGeneIdLabels';
@@ -231,7 +234,7 @@ function mockObs(): MockFrame {
  *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
  *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
  *  (IDs without names: the gene info offer). Set before the dataset opens. */
-export const mockGeneLayout = { ids: false, names: true, aliases: false, mixed: false };
+export const mockGeneLayout = { ids: false, names: true, aliases: false, mixed: false, prefixes: null as MockPrefixLayout | null };
 /** A synthetic GFF3 / GTF of the mock's genes (files.add of an annotation URL): one gene per var name, ID SYNG000001…,
  *  Name the var name, and the mock's descriptions where a gene has one (GFF3 description=, GTF gene_description: Make
  *  gene table's Description row). */
@@ -268,6 +271,7 @@ const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
 /** Switch the layout (and the summary's var columns). `aliases` (ids with names): gene_id_current, gene_id_status and
  *  gene_id_targets too, as Attach gene info with an alias table leaves them (sclab 0.5.0.dev114). */
 export function setMockGeneLayout(ids: boolean, names = true, aliases = false, mixed = false) {
+  mockGeneLayout.prefixes = null;
   mockGeneLayout.ids = ids;
   mockGeneLayout.names = names;
   mockGeneLayout.aliases = ids && names && aliases;
@@ -283,14 +287,31 @@ export function setMockGeneLayout(ids: boolean, names = true, aliases = false, m
   if (g && g !== 'symbols') setMockGeneLayout(true, true, g === 'aliases', g === 'mixed');
 }
 
+/** Split genomes' layouts (mockSplitGenomes.prefixGenes; null: back to the default): gene IDs with genome prefixes, the
+ *  file's columns (`split`, `attached`: applied at open). */
+export function setMockPrefixes(layout: MockPrefixLayout | null) {
+  setMockGeneLayout(false);
+  if (!layout) return;
+  mockGeneLayout.prefixes = layout;
+  MOCK_SUMMARY.var_columns = [...prefixGenes(layout.kind, 0).columns.map((c) => c.name), 'highly_variable', 'means'];
+  BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
+}
+{
+  const p = urlMockPrefixes();
+  if (p) setMockPrefixes(p);
+}
+
 /** adata.var: one row per gene (the MOCK_GENES first), the columns MOCK_SUMMARY lists. */
 function mockVar(): MockFrame {
   const rnd = mockRandom(23);
   const n = MOCK_SUMMARY.n_vars;
-  const index = Array.from({ length: n }, (_, i) => (mockGeneLayout.mixed && i < MIXED_HUMAN ? mixedHumanId(i) : mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
+  const prefixed = mockGeneLayout.prefixes ? prefixGenes(mockGeneLayout.prefixes.kind, n) : null;
+  const index = prefixed?.index ?? Array.from({ length: n }, (_, i) => (mockGeneLayout.mixed && i < MIXED_HUMAN ? mixedHumanId(i) : mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
   // the named genes are the well-expressed ones
   const means = Array.from({ length: n }, (_, i) => +(i < MOCK_GENES.length ? 1 + 3 * rnd() : 5 * rnd() ** 4).toFixed(4));
   const cols: MockFrame['cols'] = MOCK_SUMMARY.var_columns.map((name) => {
+    const own = prefixed?.columns.find((c) => c.name === name);
+    if (own) return { name, kind: 'text', dtype: name === GENOME_COL || name === 'genome' ? 'category' : 'object', values: own.values };
     if (name === 'gene_ids') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => `ENSG00000${String(100000 + i * 37).padStart(6, '0')}`) };
     if (name === 'highly_variable') return { name, kind: 'text', dtype: 'bool', values: means.map((m) => (m > 0.5 && rnd() < 0.5 ? 'True' : 'False')) };
     if (name === 'means') return { name, kind: 'number', dtype: 'float64', values: means };
@@ -1696,6 +1717,8 @@ export class MockBackend implements Backend {
         sum = attachAliases(v as never, { name: fileNameOf(path), text }, at != null ? { name: fileNameOf(String(values.aliases)), text: at } : null, {
           genes: values.genes || null,
           genome: (values.genome as string | null | undefined) || null,
+          key: (values.key as string | null | undefined) || null,
+          byTag: tagsGiven(MOCK_SUMMARY.history),
           columns: values.columns as string[] | undefined,
           id_column: (values.id_column as string | null | undefined) ?? null,
           on_conflict: String(values.on_conflict ?? 'replace'),
@@ -1712,7 +1735,7 @@ export class MockBackend implements Backend {
       }
       MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
       this.geneInfoDirty = true;
-      const { n_tagged: _t, n_conflict: _c, ...rest } = sum; // sclab records them in the provenance only
+      const { n_tagged: _t, n_conflict: _c, n_selected: _s, selected_by: _b, ...rest } = sum; // sclab records them in the provenance only
       return { ...values, ...rest, strip_version: false };
     }
     const out = geneInfoRun(values, text, v as never);
@@ -1722,6 +1745,61 @@ export class MockBackend implements Backend {
   }
   /** var columns Attach gene info added (dropped on open) */
   private geneInfoDirty = false;
+  /** History holds a split's entries (dropped on open) */
+  private splitDirty = false;
+
+  /** genomes.detect_prefixes on the mock's var names (mockSplitGenomes) */
+  private detectPrefixes(p: { registry?: unknown; reference?: string | null }) {
+    const user = p.registry ? readGenomesDoc(p.registry) : null;
+    const reg = user ? mergeGenomes(user, PRESETS) : PRESETS;
+    const v = this.vf();
+    const column = v.cols.find((c) => c.name === 'genome');
+    const reference = user?.references?.find((r) => r.id === p.reference)?.components.map((c) => c.genome) ?? [];
+    return { rows: detectPrefixes(v.index.map(String), reg, column ? column.values.map((x) => (x == null ? null : String(x))) : null, reference) };
+  }
+
+  /** the step split_genomes (mockSplitGenomes): var gene_id and gene_genome, and the History entry */
+  private splitStep(params: SplitParams): HistoryEntry {
+    const v = this.vf();
+    let recorded: Record<string, unknown>;
+    try {
+      const user = params.registry ? readGenomesDoc(params.registry) : null;
+      const before = MOCK_SUMMARY.history.findLast((e) => isSplit(e.step) && (e.status ?? 'success') === 'success');
+      recorded = splitRun(v as never, params, user ? mergeGenomes(user, PRESETS) : PRESETS, before?.params ?? null);
+    } catch (e) {
+      throw valueError(e instanceof Error ? e.message : String(e));
+    }
+    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
+    this.geneInfoDirty = true;
+    this.splitDirty = true;
+    const shape: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+    const entry: HistoryEntry = { step: SPLIT_STEP_TITLE, params: recorded, status: 'success', time: new Date().toISOString(), shape_before: shape, shape_after: shape };
+    MOCK_SUMMARY.history.push(entry);
+    return entry;
+  }
+
+  /** prefixes=…&split=1&attached=1: the dataset as if split, with gene info attached (History) */
+  private openPrefixes() {
+    const layout = mockGeneLayout.prefixes;
+    if (!layout) return;
+    if (layout.split) {
+      const rows = this.detectPrefixes({}).rows;
+      const prefixes: Record<string, string | null> = {};
+      for (const r of rows) {
+        const named = suggestion(PRESETS, r)?.genome;
+        if (named) prefixes[r.prefix] = genomeCodes(named)[0] || named.id;
+        else if (r.prefix) prefixes[r.prefix] = null;
+        else prefixes[''] = 'extra';
+      }
+      const column = rows.find((r) => r.column)?.column;
+      if (rows.some((r) => r.needs_split)) this.splitStep({ prefixes, ...(column ? { genome_column: column } : {}) });
+    }
+    if (layout.attached) {
+      const shape: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+      MOCK_SUMMARY.history.push({ step: GENE_INFO_TITLE, params: { genome: 'GRCh38', ...(layout.split ? { key: 'gene_id' } : {}) }, status: 'success', time: new Date().toISOString(), shape_before: shape, shape_after: shape });
+      this.splitDirty = true;
+    }
+  }
 
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
@@ -1731,13 +1809,15 @@ export class MockBackend implements Backend {
   private varIds = false;
   private varNames = true;
   private varAliases = false;
+  private varPrefixes: MockPrefixLayout | null = null;
   /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
   private vf(): MockFrame {
-    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names || this.varAliases !== mockGeneLayout.aliases) {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names || this.varAliases !== mockGeneLayout.aliases || this.varPrefixes !== mockGeneLayout.prefixes) {
       this.varFrame = mockVar();
       this.varIds = mockGeneLayout.ids;
       this.varNames = mockGeneLayout.names;
       this.varAliases = mockGeneLayout.aliases;
+      this.varPrefixes = mockGeneLayout.prefixes;
     }
     return this.varFrame;
   }
@@ -2167,6 +2247,11 @@ export class MockBackend implements Backend {
       MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !(c.name in gsc));
       delete MOCK_SUMMARY.gene_set_columns;
       this.framesDirty = true;
+    }
+    // a split's (and prefixes=…) History entries
+    if (this.splitDirty) {
+      MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...(JSON.parse(JSON.stringify(BASE_HISTORY)) as HistoryEntry[]));
+      this.splitDirty = false;
     }
     if (this.geneInfoDirty) {
       MOCK_SUMMARY.var_columns = [...BASE_VAR];
@@ -3175,6 +3260,7 @@ export class MockBackend implements Backend {
         this.openExpression(name, p);
         // genes=mixed (mockGeneSwitch): the host + parasite reference set in the dataset's info
         if (mockGeneLayout.mixed) this.dsInfo.write({ reference: MOCK_HOST_PARASITE.id });
+        this.openPrefixes();
         result = { ...MOCK_SUMMARY, name, ...this.exprSummary() };
         break;
       }
@@ -3421,6 +3507,13 @@ export class MockBackend implements Backend {
         // Combine calls: sclab's hidden step (it combines obs columns, so it runs on a Zarr not loaded)
         if (p.step === COMBINE_STEP.name) {
           result = { ...(await this.combineRun(p.params ?? {}, opts)), plot: this.runPlot(p.step, p.slot) };
+          break;
+        }
+        // Split genomes (sclab's recorded step, not in the step list): gene columns only, so it runs on a Zarr not loaded
+        if (isSplit(p.step)) {
+          await this.work(600, 'Split genomes', opts);
+          const entry = this.splitStep((p.params ?? {}) as SplitParams);
+          result = { summary: this.summary(), entry, plot: null };
           break;
         }
         // sclab refuses the steps that read X while it is not loaded
@@ -3756,9 +3849,13 @@ export class MockBackend implements Backend {
             return { genome: b.genome, gene: { name: 'missing.tsv', text: '' } };
           }
         });
-        result = membersOf(v as never, blocks);
+        result = membersOf(v as never, blocks, p.key ?? null);
         break;
       }
+      case 'genomes.detect_prefixes':
+        await sleep(10);
+        result = this.detectPrefixes(p);
+        break;
       case 'gene_info.check': {
         const text = this.tables.get(String(p.path));
         const at = p.aliases ? this.tables.get(String(p.aliases)) : null;
@@ -3768,7 +3865,7 @@ export class MockBackend implements Backend {
         }
         const v = this.vf();
         try {
-          const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genome: p.genome ?? null, id_column: p.id_column ?? null, inplace: false });
+          const s = attachAliases(v as never, { name: fileNameOf(String(p.path)), text }, at != null ? { name: fileNameOf(String(p.aliases)), text: at } : null, { genome: p.genome ?? null, id_column: p.id_column ?? null, key: p.key ?? null, byTag: tagsGiven(MOCK_SUMMARY.history), inplace: false });
           result = { matched: s.matched as number, total: s.total as number, status_counts: (s.status_counts as never) ?? null, error: null };
         } catch (e) {
           result = { matched: 0, total: 0, status_counts: null, error: e instanceof Error ? e.message : String(e) };
@@ -4179,6 +4276,8 @@ export class MockBackend implements Backend {
           await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
           // Attach gene info writes its columns again (its recorded params)
           if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
+          // Split genomes applies its recorded rows as they are (nothing detected again)
+          if (isSplit(e.step)) this.splitStep({ ...(e.params ?? {}) } as unknown as SplitParams);
           // Edit Dataset Info writes its fields again
           if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);
         }

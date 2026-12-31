@@ -111,8 +111,11 @@ def test_release_per_genome(opened):
     run(opened)  # all genes, PlasmoDB 72
     (opened / "ToxoDB-68_Psynthetic.genes.tsv").write_bytes((opened / "PlasmoDB-72_Psynthetic.genes.tsv").read_bytes())
     var = rpc.S.adata.var
-    # another genome already holds SYN_0001 and SYN_0002: this genome's run skips them as conflicts
-    var["gene_genome"] = pd.Categorical(["Other", "Other"] + [None] * (len(GENES) - 2))
+    # another genome already holds SYN_0001 and SYN_0002 (its own run, of the same release): this genome's run skips
+    # them as conflicts. Set by hand, gene_genome would read as the file's (sclab dev117: it then selects the genes)
+    pd.DataFrame({"gene_id": GENES[:2], "symbol": ["AAA1", "BBB1"]}).to_csv(
+        opened / "PlasmoDB-72_Other.genes.tsv", sep="\t", index=False)
+    run(opened, path=str(opened / "PlasmoDB-72_Other.genes.tsv"), aliases="", genome="Other", columns=["symbol"])
     run(opened, path=str(opened / "ToxoDB-68_Psynthetic.genes.tsv"), genome="Psynthetic")
     var = rpc.S.adata.var
     tags = var["gene_genome"].astype(object).tolist()

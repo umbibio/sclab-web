@@ -9,6 +9,7 @@
 // the workflow. An item's key mirrors where sclab keeps its values: a step's first slot (and the step outside the
 // workflow) uses the step's own values, keyed by the step's name; a further slot ("Neighbors · integrated") keeps its
 // own, keyed by its slot id. History entries name the slot only when it is not the step's first (sclab's rule).
+import { isSplit, SPLIT_TEXT } from '../splitGenomes';
 import { PE_TEXT, PERIODIC_STEP } from '../periodic';
 import { PC_STEPS } from '../pcs';
 import {
@@ -728,6 +729,7 @@ class Steps {
   historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
     if (slotLabel) return slotLabel;
     if (step === STEP_MAKE) return MAKE_LABEL;
+    if (isSplit(step)) return SPLIT_TEXT.title;
     if (PC_STEPS[step]) return PC_STEPS[step]; // hidden steps: not in steps.list
     const s = this.schemaOf(step);
     if (!s) return step;

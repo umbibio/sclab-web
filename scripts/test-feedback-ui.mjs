@@ -311,7 +311,7 @@ ui.screen = 'workspace';
   // the Genomes page's terms (docs/contracts/genomes.md §9)
   eq([firstTerm('NCBI taxon ID')?.term, firstTerm('Genome assembly')?.term, firstTerm('Strain')?.term, firstTerm('Gene ID patterns')?.term], ['taxon ID', 'assembly', 'strain', 'gene ID pattern'], 'the Genomes terms in their labels');
   // the final list (Mockups, docs/contracts/glossary.md): these are final text, the rest of the registry is marked draft
-  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE', 'taxon ID', 'assembly', 'strain', 'gene ID pattern', 'periodic', 'cosinor', 'Harmonics', 'Amplitude', 'Peak time', 'gene tag', 'Bandwidth', 'zone', 'real time', 'Onset / Offset', 'PC subset', 'loading', 'Same', 'Renamed', 'Ambiguous', 'Unknown', 'alias table', 'Aligned to'];
+  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE', 'taxon ID', 'assembly', 'strain', 'gene ID pattern', 'genome prefix', 'extra sequences', 'periodic', 'cosinor', 'Harmonics', 'Amplitude', 'Peak time', 'gene tag', 'Bandwidth', 'zone', 'real time', 'Onset / Offset', 'PC subset', 'loading', 'Same', 'Renamed', 'Ambiguous', 'Unknown', 'alias table', 'Aligned to'];
   eq(GLOSSARY.filter((e) => !e.draft).map((e) => e.term), FINAL, 'the final terms, in the final file\'s order');
   ok(GLOSSARY.filter((e) => e.draft).every((e) => !FINAL.includes(e.term)), 'only the unlisted rows are drafts');
   eq(new Set(GLOSSARY.map((e) => e.term)).size, GLOSSARY.length, 'terms are unique');
@@ -421,6 +421,28 @@ ui.screen = 'workspace';
   glossaryTip.focus(owner, e, at);
   eq(glossaryTip.shown?.entry.term, 'HVG', 'focus: at once');
   glossaryTip.hide();
+
+  // the browser's build of the store ($state proxies what it holds there, not in the SSR build above): the tooltip
+  // still knows its owner, so it goes when focus moves on
+  const dom = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'glossary-dom-'));
+  await build({
+    configFile: false,
+    root,
+    logLevel: 'warn',
+    publicDir: false,
+    plugins: [svelte()],
+    resolve: { conditions: ['browser'] },
+    build: { outDir: dom, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/state/glossary.svelte.ts'), formats: ['es'], fileName: () => 'tip.mjs' } },
+  });
+  const tip = (await import(pathToFileURL(join(dom, 'tip.mjs')).href)).glossaryTip;
+  tip.focus(owner, e, at);
+  eq(tip.isShown(owner), true, 'browser build: the owner has its tooltip');
+  tip.drop(owner);
+  eq(tip.shown, null, 'browser build: focus left, the tooltip goes');
+  tip.focus(owner, e, at);
+  tip.leave(owner);
+  await sleep(LEAVE_MS + 50);
+  eq(tip.shown, null, 'browser build: pointer left, the tooltip goes');
   section('1c glossary');
 }
 

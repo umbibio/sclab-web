@@ -19,6 +19,7 @@ import { isSctype, sctypeSegments } from '../../state/sctype';
 import { geneInfoSegments, isGeneInfo } from '../../state/geneInfoStep';
 import { geneInfoRunSegments, runFromParams } from '../../state/geneInfoRecords';
 import { genomeShort } from '../../geneInfoGenomes';
+import { historyLines, isSplit, splitRecord } from '../../splitGenomes';
 import { genomeStore } from '../../state/genomes.svelte';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
@@ -166,6 +167,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoRowSegments(p) : null) ??
+  (isSplit(step) && p ? splitRowSegments(p) : null) ??
   gsSegments(step, p) ??
   plain(pcHistory(step, p, widthOf(dataset.summary, 'X_pca'))) ??
   restSegments(step, pcRowParams(p) ?? p, root);
@@ -181,6 +183,10 @@ function geneInfoRowSegments(p: Record<string, unknown>): Segment[] {
   const sha = file?.sha256 ?? r.pathSha ?? '';
   return geneInfoRunSegments(r, { genome: genomeShort(genomeStore.reg, r.genome), file, hosted: !!(sha && files.bySha.get(sha)?.meta?.hosted) });
 }
+
+/** Split genomes' params (specs split-genomes.md §4): a line per prefix, "GRCh38_ → GRCh38 · 59,886 genes". */
+const splitRowSegments = (p: Record<string, unknown>): Segment[] =>
+  historyLines(genomeStore.reg, splitRecord(p)).flatMap((l, i): Segment[] => [...(i ? [{ text: ', ', br: true }] : []), { text: l.prefix, mono: true }, { text: l.text }]);
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>

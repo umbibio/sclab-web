@@ -81,6 +81,8 @@ headers and controls show the tooltip on hover without an underline.
 | assembly | assembly | A genome sequence version, such as GRCh38 | final | Info page "Genome assembly" (genomes.md §9) |
 | strain | strain | A genetic variant within a species, such as ME49 | final | Genomes page "Strain" (genomes.md §9) |
 | gene ID pattern | gene ID pattern | How a genome's gene IDs start · used to guess the genome | final | Genomes page "Gene ID patterns" (genomes.md §9) |
+| genome prefix | genome prefix | Text before each gene ID that names its genome · added when genomes share one reference | final | Attach gene info's folded line; the `Prefix` header of Split genomes (split-genomes.md) |
+| extra sequences | extra sequences | Genes of no genome, such as a marker or a construct · gene info skips them | final | Split genomes' Genome select; "2 extra sequences · skipped"; Genomes page |
 | periodic | periodic time | A time that wraps · the end meets the start | final | Periodic genes: step, catalog, result name (time-and-pca-steps §0) |
 | cosinor | cosinor test | Fits a cosine wave to each gene along a periodic time · tests the fit | final | Periodic genes (time-and-pca-steps §0) |
 | Harmonics | harmonics | Waves per cycle the fit can use · 1 is a single cosine | final | Periodic genes "Harmonics" (time-and-pca-steps §0) |

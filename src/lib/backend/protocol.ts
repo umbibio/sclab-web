@@ -5,6 +5,7 @@ import type { CopyMeta, CopySource } from '../storage/copies';
 import type { S3Location } from '../storage/s3';
 import type { S3Auth } from '../storage/s3auth';
 import type { FileKind, FileMeta, FilePreview, FileUse, LibraryFile } from '../files';
+import type { PrefixRow } from '../splitGenomes';
 
 export type { FileKind, FileMeta, FilePreview, FileUse, LibraryFile } from '../files';
 
@@ -2638,6 +2639,11 @@ export interface Methods {
    *  column); the first block keeps a gene, a later one or another genome's tag (var gene_genome) counts it as a
    *  conflict. `none`: genes of no block, not tagged; `multi`: conflicts (`ids` the first 10). */
   'gene_info.members': { params: { blocks: GeneInfoMemberSource[]; key?: string | null }; result: GeneInfoMembers };
+  /** Split genomes (docs/contracts/split-genomes.md; sclab.genomes.detect_prefixes, dev117; [] with an earlier sclab):
+   *  the genome prefixes of the open dataset's gene IDs (and var's `genome` column), one row per prefix, then one for the
+   *  genes without ('', the only row when there is nothing to split). `registry`: the user's entries; `reference`: the
+   *  dataset's reference id. */
+  'genomes.detect_prefixes': { params: { registry?: GenomesFileWire | null; reference?: string | null }; result: { rows: PrefixRow[] } };
   /** A dropped file's match line: sclab's attach_gene_info dry run of gene info `path` with alias table `aliases` on
    *  `genome`'s genes (its tables'; null: all): matched (same + renamed with gene info), total, status_counts (null
    *  without aliases). */

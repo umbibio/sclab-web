@@ -115,7 +115,7 @@
           {#if r.index !== null}<ViewsLink entry={r.index} />{/if}
         </td>
         <td class="params">
-          {#each r.parts as part, j (j)}{#if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
+          {#each r.parts as part, j (j)}{#if part.br}<br />{:else if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
           {#if r.outside}<span class="nrepro">{LAB.notReproducible}</span>{/if}
           {#if refs.length}
             <span class="refs"
@@ -157,7 +157,7 @@
               {/if}
             </td>
             <td class="params">
-              {#each r.parts as part, j (j)}{#if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
+              {#each r.parts as part, j (j)}{#if part.br}<br />{:else if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
             </td>
             <td class="stat">
               <span class="badge {r.status}" title={r.error ?? undefined}>

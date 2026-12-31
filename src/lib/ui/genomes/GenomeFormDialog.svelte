@@ -8,16 +8,18 @@
 
   let { d }: { d: GenomeDraft } = $props();
 
-  function esc(e: KeyboardEvent) {
+  function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       genomeForm.close();
+    } else if (e.key === 'Enter' && !e.isComposing && e.target instanceof HTMLInputElement && e.target.name === 'genome-name') {
+      if (genomeForm.submit()) e.preventDefault();
     }
   }
 </script>
 
-<svelte:window onkeydowncapture={esc} />
+<svelte:window onkeydowncapture={keys} />
 
 <div class="scrim">
   <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-genome-form-title" tabindex="-1" data-genome-form-dialog>
