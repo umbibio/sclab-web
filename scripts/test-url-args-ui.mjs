@@ -867,7 +867,6 @@ await runtime.boot();
       if (method === 'dataset_info.get') return Promise.resolve({ info: { title: 'Recorded <atlas>' } });
       return call.call(this, method, ...rest);
     };
-    // an address not opened before (a known one takes its record's name)
     const NEW = 'https://data.example.org/cxg/titled.h5ad';
     answers.set(NEW, { status: 200, text: 'OK', len: 20_000_000 });
     await linkTo(`open=${enc(NEW)}&title=Linked`);
@@ -877,6 +876,56 @@ await runtime.boot();
     await opened(prev, 'recorded title');
     await until(() => datasets.current.name === 'Recorded <atlas>', 'the recorded title, not the link’s');
     runtime.backend.call = call;
+  }
+  // a file this browser knows: the link's title wins over the record's name, whether the record is found before the
+  // title is applied or after it (lineage.read held, so both orders are run)
+  {
+    const { records } = U;
+    const KNOWN = 'https://data.example.org/cxg/known.h5ad';
+    answers.set(KNOWN, { status: 200, text: 'OK', len: 20_000_000 });
+    const call = runtime.backend.call;
+    const openAs = async (title, late) => {
+      let release = null;
+      if (late) {
+        const gate = new Promise((r) => (release = r));
+        runtime.backend.call = function (method, ...rest) {
+          const out = () => call.call(this, method, ...rest);
+          return method === 'lineage.read' ? gate.then(out) : out();
+        };
+      }
+      await linkTo(title === null ? `open=${enc(KNOWN)}` : `open=${enc(KNOWN)}&title=${enc(title)}`);
+      prev = datasets.currentId;
+      await urlArgs.open();
+      if (dataset.pending) await openPending(null);
+      await opened(prev, `known file, ${title}`);
+      if (release) {
+        if (title !== null) await until(() => datasets.current.name === title, `${title} applied before the record is found`);
+        release();
+      }
+      await records.idle();
+      await new Promise((r) => setTimeout(r, 100));
+      runtime.backend.call = call;
+      return [datasets.current.name, records.of(datasets.current)?.name];
+    };
+    eq(await openAs('First name', false), ['First name', 'First name'], 'a new file: the title, its record named so');
+    /** a later visit: the records stay, the session's datasets don't */
+    const later = () => Object.assign(datasets, { list: [], currentId: null, lastId: null });
+    later();
+    eq(await openAs('Second name', true), ['Second name', 'Second name'], 'recognized after the title: not renamed back');
+    later();
+    eq(await openAs('Third name', false), ['Third name', 'Third name'], 'recognized before the title: the title');
+    later();
+    eq(await openAs(null, true), ['Third name', 'Third name'], 'no title: the record’s name, as before');
+    // in the same visit, read again into its Not loaded row (linked to the record from the start)
+    const row = datasets.currentId;
+    await linkTo(`open=${enc(URL2)}`);
+    prev = datasets.currentId;
+    await urlArgs.open();
+    if (dataset.pending) await openPending(null);
+    await opened(prev, 'another file');
+    await records.idle();
+    eq(await openAs('Fourth name', true), ['Fourth name', 'Fourth name'], 'read again: the title');
+    ok(datasets.currentId === row, 'into its row');
   }
   // basis naming the default embedding (X_umap here), as the key or without X_: shown and held, never emptied
   for (const basis of ['X_umap', 'umap']) {

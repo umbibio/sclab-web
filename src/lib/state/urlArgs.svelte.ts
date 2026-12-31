@@ -473,9 +473,9 @@ class UrlArgs {
       const applying = viewLinks.maybeApply();
       if (applying) await applying;
       const name = (t: string) => t.replace(/[/\\]/g, '-');
-      await datasets.setName(rec.id, name(plan.title));
+      await datasets.nameFromLink(rec.id, name(plan.title));
       const recorded = await recordedTitle();
-      if (recorded && datasets.currentId === rec.id) await datasets.setName(rec.id, name(recorded));
+      if (recorded && datasets.currentId === rec.id) await datasets.nameFromLink(rec.id, name(recorded));
     }
   }
 }

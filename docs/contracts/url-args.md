@@ -183,8 +183,8 @@ X_tsne, celltype` (the view links' note; at most 5 names, each cut to 40 charact
 naming the embedding the first plot shows anyway (the default) is held there too. `title` becomes the dataset's name (the record's, as a rename: the switcher,
 the Datasets list, the stored record; `/` and `\` made `-`); a view link in the same address applies first, under the file's
 name. Data whose dataset info records a title takes that one instead (read once open). The dataset's id, its
-fingerprint and where it is stored don't depend on the name. A file this browser already knows may keep the name its
-record has.
+fingerprint and where it is stored don't depend on the name. For a file this browser already knows, the link's title
+wins over the name its record has, and the record takes it; without `title=` the record's name stands.
 
 The app writes no `?open` links of its own: Copy link gives the app's address with the view (`view-links.md`), whose
 readable `name=` carries the title.
