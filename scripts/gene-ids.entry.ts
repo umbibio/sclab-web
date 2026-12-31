@@ -3,7 +3,7 @@
 export { render } from 'svelte/server';
 export * as L from '../src/lib/state/geneLabels';
 export { statusChoice, statusOfValue, statusValue } from '../src/lib/state/geneIdFilter';
-export { geneIdLabels } from '../src/lib/backend/mockGeneInfo';
+export { geneIdLabels } from '../src/lib/backend/mockGeneIdLabels';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { dataset } from '../src/lib/state/dataset.svelte';
 export { steps } from '../src/lib/state/steps.svelte';

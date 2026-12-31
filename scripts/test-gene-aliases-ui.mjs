@@ -14,13 +14,13 @@
 //   - a replay refused when the alias table is gone; Add gene info… opens the panel; Workflows "Hosted · latest".
 //
 //   node scripts/test-gene-aliases-ui.mjs
-import { createHash } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import * as FX from './gene-host-fixtures.mjs';
+import { buildFixtures, idOf } from './gene-host-fixtures.mjs';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
@@ -55,7 +55,7 @@ globalThis.document = {
 };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, dsInfo, steps, openPending, toasts, files, library, datasetOrg, geneLabels, geneInfoUi, geneOffer, geneInfoPanel: gp, GI_TEXT: T, GENE_INFO_STEP, latestByGenome, setGeneInfoUrl, setMockGeneLayout, MOCK_SUMMARY, valueText } = U;
+const { render, runtime, dataset, dsInfo, steps, openPending, toasts, files, library, datasetOrg, geneLabels, geneInfoUi, geneOffer, geneInfoPanel: gp, GI_TEXT: T, GENE_INFO_STEP, latestByGenome, setGeneInfoUrl, setMockGeneLayout, MOCK_SUMMARY, MOCK_HOST_PARASITE, valueText } = U;
 const { GeneInfoFields, StepPanel } = U;
 
 let n = 0;
@@ -85,7 +85,9 @@ const until = async (cond, what, ms = 30000) => {
 };
 const clean = (h) => h.replace(/<!--[^]*?-->/g, '').replace(/ class="svelte-[a-z0-9]+"/g, '').replace(/ svelte-[a-z0-9]+/g, '').replace(/class="svelte-[a-z0-9]+ /g, 'class="');
 const fmt = (x) => x.toLocaleString('en-US');
-const idOf = (i) => `TGME49_${200000 + i * 7}`;
+// toasts pushed since a mark (by id: shown toasts expire and are capped, so counting them shifts under load)
+const toastMark = () => Math.max(0, ...toasts.msgs.map((m) => m.id));
+const toastsSince = (id) => toasts.msgs.filter((m) => m.id > id);
 
 async function open(name) {
   await dataset.prepare({ kind: 'url', url: `http://example.test/${name}` });
@@ -107,55 +109,10 @@ const fields = () => clean(render(GeneInfoFields, { props: { key, panel: steps.p
 const blocks = () => gp.blocks;
 const B = () => blocks()[0];
 
-// ================================================================ synthetic hosted tables (made-up ids and names)
-// genome ME49 in the mock: the dataset's ids idOf(0..N-1). Release 68: idOf(i) for i < SAME are current; i in
-// [SAME, SAME+REN) were renamed to made-up new ids; i in [SAME+REN, SAME+REN+AMB) split in two; the rest unknown.
-const SAME = 6000;
-const REN = 100;
-const AMB = 5;
-const newId = (i, k = 0) => `TGME49_9${String(i).padStart(5, '0')}${k}`;
-const genesRows = [['gene_id', 'name', 'description', 'biotype']];
-for (let i = 0; i < SAME; i++) genesRows.push([idOf(i), `syn${i}`, `made-up protein ${i}`, 'protein_coding']);
-for (let i = SAME; i < SAME + REN; i++) genesRows.push([newId(i), `ren${i}`, `renamed protein ${i}`, 'protein_coding']);
-for (let i = SAME + REN; i < SAME + REN + AMB; i++) genesRows.push([newId(i, 1), `a${i}`, 'split a', 'protein_coding'], [newId(i, 2), `b${i}`, 'split b', 'protein_coding']);
-const aliasRows = [['alias', 'gene_id', 'kind', 'source']];
-for (let i = SAME; i < SAME + REN; i++) aliasRows.push([idOf(i), newId(i), 'old_id', 'ToxoDB']);
-for (let i = SAME + REN; i < SAME + REN + AMB; i++) aliasRows.push([idOf(i), newId(i, 1), 'old_id', 'ToxoDB'], [idOf(i), newId(i, 2), 'old_id', 'ToxoDB']);
-const tsv = (rows) => rows.map((r) => r.join('\t')).join('\n') + '\n';
-const genesGz = gzipSync(Buffer.from(tsv(genesRows)));
-const aliasesGz = gzipSync(Buffer.from(tsv(aliasRows)));
-const sha = (b) => createHash('sha256').update(b).digest('hex');
-const S68 = 'ToxoDB-68_TgondiiME49';
-const S67 = 'ToxoDB-67_TgondiiME49';
-const S66 = 'ToxoDB-66_TgondiiME49';
-const emptyAliasesGz = gzipSync(Buffer.from('alias\tgene_id\tkind\tsource\n'));
-// the hosted shapes (index.json, <Stem>.meta.json); a made-up Ensembl genome the registry lacks
-const index = {
-  genomes: [
-    { source: 'ToxoDB', genome: 'TgondiiME49', latest: 68, releases: [{ release: 66, stem: S66 }, { release: 68, stem: S68 }, { release: 67, stem: S67 }] },
-    { source: 'Ensembl', genome: 'Madeup_species.SYN1', latest: 116, releases: [{ release: 116, stem: 'Ensembl-116_Madeup_species.SYN1' }] },
-    { source: 'ToxoDB', genome: 'TgondiiBROKEN', releases: [{ release: 68 }] },
-  ],
-};
-const metaOf = (stem, release, aliasCounts, aliasesBody) => ({
-  stem,
-  source: 'ToxoDB',
-  release,
-  genome: 'TgondiiME49',
-  assembly: null,
-  sources: [{ url: 'https://example.test/made-up.gff', bytes: 123, sha256: sha(Buffer.from('x')) }],
-  counts: { genes: genesRows.length - 1, aliases: aliasCounts, ambiguous_aliases: AMB, aliases_dropped_unknown_gene: 0 },
-  licence: 'CC BY 4.0',
-  files: { [`${stem}.genes.tsv.gz`]: sha(genesGz), [`${stem}.aliases.tsv.gz`]: sha(aliasesBody) },
-  built: '2026-12-30',
-});
-const metas = {
-  [S68]: metaOf(S68, 68, { total: aliasRows.length - 1, symbol: 0, old_id: aliasRows.length - 1, synonym: 0 }, aliasesGz),
-  // no GeneAliases upstream: an empty alias table (header only)
-  [S67]: metaOf(S67, 67, { total: 0, symbol: 0, old_id: 0, synonym: 0 }, emptyAliasesGz),
-  // symbols only: no old IDs
-  [S66]: metaOf(S66, 66, { total: 12, symbol: 12, old_id: 0, synonym: 0 }, aliasesGz),
-};
+// ================================================================ synthetic hosted tables (gene-host-fixtures.mjs)
+const { genesRows, aliasRows, genesGz, aliasesGz, emptyAliasesGz, index, metas } = buildFixtures();
+const { SAME, REN, AMB, newId, S68, S67, S66, tsv, sha } = FX;
+void emptyAliasesGz;
 const hits = { genes: 0, aliases: 0, index: 0, meta: 0, head: 0 };
 let indexDown = false;
 let noHead = false;
@@ -257,6 +214,7 @@ try {
     await until(() => gp.fetches[S68] === 'failed', 'fetch failed');
     eq(gp.genesLine(B()), `Counted at Run · can't reach ${HOST}`, 'a failed fetch: "Counted at Run · can\'t reach <host>"');
     eq([steps.reasons(key).blocked, gp.noGenome, gp.multi], [null, null, null], 'not counted: not blocked, no last-block lines (decided at Run)');
+    eq(gp.estimateText, T.downloads(U.resourceSize(genesGz.length + aliasesGz.length)), 'not fetched: the estimate shows what\'s left to download');
     filesDown = false;
     bigHead = true;
     gp.reset();
@@ -267,6 +225,7 @@ try {
     eq(gp.genesLine(B()), `Counted at Run · ${T.toDownload(U.resourceSize(30 * 1024 * 1024))}`, 'over 20 MB together (HEAD sizes): "Counted at Run · 30 MB to download"');
     eq(hits.genes + hits.aliases, fetchedBefore + 1, 'over 20 MB: nothing fetched (the one before: the failed genes table)');
     eq(steps.reasons(key).blocked, null, 'over 20 MB: Run on');
+    eq(gp.estimateText, T.downloads(U.resourceSize(30 * 1024 * 1024)), 'over 20 MB: "Downloads 30 MB"');
     bigHead = false;
     gp.reset();
     section('fetch on select: Counting…, can\'t reach, over 20 MB');
@@ -355,11 +314,11 @@ try {
     await until(() => gp.release(b).genes.size != null, 'meta 68 again');
     const fetched = { ...hits };
 
-    const before = toasts.items.length;
+    const before = toastMark();
     const lines = new Set();
     const poll = setInterval(() => steps.job?.lastLine && lines.add(steps.job.lastLine), 3);
     const ran1 = await steps.run(key);
-    if (!ran1) console.log('RUN', JSON.stringify(steps.runs[key]), toasts.items.slice(before).map((x) => x.text));
+    if (!ran1) console.log('RUN', JSON.stringify(steps.runs[key]), toastsSince(before).map((x) => x.text));
     ok(ran1, 'Attach gene info ran');
     clearInterval(poll);
     eq([hits.genes, hits.aliases], [fetched.genes, fetched.aliases], 'Run: the tables fetched on select, no second download');
@@ -370,7 +329,7 @@ try {
     eq([gf.kind, gf.organisms, gf.meta?.gene_info], ['gene_table', ['builtin:ME49'], { role: 'gene_info', genome: 'builtin:ME49', release: 'ToxoDB 68', stem: S68 }], 'Files: gene info, the genome tag, its release');
     eq(af.meta?.gene_info?.role, 'aliases', 'the alias table tagged aliases');
     eq(gf.meta?.hosted?.license, 'CC BY 4.0', 'hosted meta: the licence');
-    const toast = toasts.items.slice(before).find((x) => x.text.startsWith('Attached'));
+    const toast = toastsSince(before).find((x) => x.text.startsWith('Attached'));
     eq(toast?.text, `Attached 3 columns to ${fmt(SAME + REN)} genes · ${REN} renamed · ${AMB} ambiguous`, 'the toast: counts, zero parts left out (no unknown: genes in no table are not handled)');
     eq(toast?.act?.label, T.showGenes, 'the toast: Show genes');
     let shown = null;
@@ -565,7 +524,7 @@ try {
 
     const plan = steps.plans[GENE_INFO_STEP];
     const n0 = dataset.summary.history.length;
-    const before = toasts.items.length;
+    const before = toastMark();
     ok(await steps.run(key), 'ran: one job');
     const ran = dataset.summary.history.slice(n0);
     const pfAli = files.list.find((f) => f.name === 'SynDB-3_Pfalciparum3D7.aliases.tsv');
@@ -576,7 +535,7 @@ try {
     const gg = () => v.cols.find((c) => c.name === 'gene_genome')?.values ?? [];
     const tally = () => [gg().filter((x) => x === 'Pfalciparum3D7').length, gg().filter((x) => x === 'TgondiiME49').length, gg().filter((x) => x == null).length];
     eq(tally(), [half + 1, nTg, none], 'gene_genome: each genome\'s genes; the shared gene 3D7\'s; the rest NA');
-    ok(toasts.items.slice(before).some((x) => x.text.startsWith('Attached 3 columns to ')), 'one toast for the job');
+    ok(toastsSince(before).some((x) => x.text.startsWith('Attached 3 columns to ')), 'one toast for the job');
     eq(gp.summaryRows[0]?.label, '3D7', 'Gene IDs: 3D7 first, in block order');
     ok(!gp.summaryRows.some((r) => r.key === String(n0 + 1)), 'Gene IDs: no row of the run without aliases (no status counts)');
     await until(() => (gp.ensure(), gp.counts?.members && gp.counts.key && gp.genes(tg) === nTg), 'genes per genome again');
@@ -591,6 +550,20 @@ try {
     v = runtime.backend.vf();
     eq(tally(), after, 'replay: gene_genome written again, the same genes');
     section('two genomes: genes per genome, blockers, two runs (aliases \'\'), conflicts, replay');
+  }
+
+  // ================================================================ the mock's genes=mixed (dev, UX shots): human + ME49
+  {
+    setMockGeneLayout(true, true, false, true);
+    library.putRef(MOCK_HOST_PARASITE);
+    await open('mixed.h5ad');
+    await dsInfo.ensure();
+    await until(() => dsInfo.info.reference === MOCK_HOST_PARASITE.id, 'genes=mixed: the reference set on open');
+    await until(() => (gp.ensure(), blocks().length === 2), 'two blocks');
+    eq(gp.heading.text, `from ${MOCK_HOST_PARASITE.name}`, 'genes=mixed: the genomes from the reference');
+    eq(blocks().map((b) => b.short), ['GRCh38', 'ME49'], 'genes=mixed: a block per genome, human first');
+    setMockGeneLayout(true);
+    section('genes=mixed: the host + parasite reference, both genomes');
   }
 } finally {
   srv.close();

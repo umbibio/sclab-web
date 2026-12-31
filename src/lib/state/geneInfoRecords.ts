@@ -160,12 +160,12 @@ export function geneInfoRuns(history: readonly HistoryEntry[] | null | undefined
 }
 
 /** The latest run per genome (by provenance genome; a run on all genes, with neither `genes` nor `genome`, replaces
- *  every earlier one; runs without status counts (no alias table) are left out), in the order the genomes were first
- *  attached. */
+ *  every earlier one; runs without provenance (a plain table: no alias table, no genome) are left out; a genome run
+ *  without aliases is kept, its counts null), in the order the genomes were first attached. */
 export function latestByGenome(history: readonly HistoryEntry[] | null | undefined): GeneInfoRun[] {
   const at = new Map<string, GeneInfoRun>();
   for (const r of geneInfoRuns(history)) {
-    if (!r.counts) continue;
+    if (!r.genome) continue;
     if (!r.genes && !r.only) at.clear(); // all genes: replaces what earlier runs wrote
     at.set(r.genome, r);
   }

@@ -57,8 +57,10 @@ import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, re
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
+import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes } from './mockGeneSwitch';
 import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
-import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneIdLabels, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
+import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
+import { geneIdLabels } from './mockGeneIdLabels';
 import {
   defaultAnalyze,
   exactNote,
@@ -229,7 +231,7 @@ function mockObs(): MockFrame {
  *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
  *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
  *  (IDs without names: the gene info offer). Set before the dataset opens. */
-export const mockGeneLayout = { ids: false, names: true, aliases: false };
+export const mockGeneLayout = { ids: false, names: true, aliases: false, mixed: false };
 /** A synthetic GFF3 / GTF of the mock's genes (files.add of an annotation URL): one gene per var name, ID SYNG000001…,
  *  Name the var name, and the mock's descriptions where a gene has one (GFF3 description=, GTF gene_description: Make
  *  gene table's Description row). */
@@ -265,20 +267,27 @@ const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
 /** Switch the layout (and the summary's var columns). `aliases` (ids with names): gene_id_current, gene_id_status and
  *  gene_id_targets too, as Attach gene info with an alias table leaves them (sclab 0.5.0.dev114). */
-export function setMockGeneLayout(ids: boolean, names = true, aliases = false) {
+export function setMockGeneLayout(ids: boolean, names = true, aliases = false, mixed = false) {
   mockGeneLayout.ids = ids;
   mockGeneLayout.names = names;
   mockGeneLayout.aliases = ids && names && aliases;
+  mockGeneLayout.mixed = ids && mixed;
   MOCK_SUMMARY.var_columns = ids && !names ? MOCK_ID_COLS.filter((c) => c !== 'symbol' && c !== 'description') : [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
   if (mockGeneLayout.aliases) MOCK_SUMMARY.var_columns.push('gene_id_current', 'gene_id_status', 'gene_id_targets');
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
+}
+
+// the layout from the URL (?backend=mock&genes=ids|aliases|mixed; mockGeneSwitch.ts)
+{
+  const g = urlMockGenes();
+  if (g && g !== 'symbols') setMockGeneLayout(true, true, g === 'aliases', g === 'mixed');
 }
 
 /** adata.var: one row per gene (the MOCK_GENES first), the columns MOCK_SUMMARY lists. */
 function mockVar(): MockFrame {
   const rnd = mockRandom(23);
   const n = MOCK_SUMMARY.n_vars;
-  const index = Array.from({ length: n }, (_, i) => (mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
+  const index = Array.from({ length: n }, (_, i) => (mockGeneLayout.mixed && i < MIXED_HUMAN ? mixedHumanId(i) : mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
   // the named genes are the well-expressed ones
   const means = Array.from({ length: n }, (_, i) => +(i < MOCK_GENES.length ? 1 + 3 * rnd() : 5 * rnd() ** 4).toFixed(4));
   const cols: MockFrame['cols'] = MOCK_SUMMARY.var_columns.map((name) => {
@@ -3163,6 +3172,8 @@ export class MockBackend implements Backend {
         // a file with no X or no counts layer (mockExpression): the choice sent, else the backend's defaults (then the
         // old warning toast, for "nox")
         this.openExpression(name, p);
+        // genes=mixed (mockGeneSwitch): the host + parasite reference set in the dataset's info
+        if (mockGeneLayout.mixed && !this.dsInfo.get(null, []).info?.reference) this.dsInfo.write({ reference: MOCK_HOST_PARASITE.id });
         result = { ...MOCK_SUMMARY, name, ...this.exprSummary() };
         break;
       }

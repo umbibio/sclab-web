@@ -147,7 +147,7 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   a table's gene_id always current; a version on one side matches). `gene_info.members` counts each block in block
   order, within the step's `genes` (a boolean var column) when set: the first block keeps a gene, a later one or a
   gene `var["gene_genome"]` gives another genome counts as a conflict. Heading: `5,720 genes · by gene table`
-  (`· within <column>` with `genes`); last block: `312 genes in no genome · skipped`, `4 genes in 2 genomes · skipped`,
+  (`· within <column>` with `genes`); last block: `312 genes in no genome · skipped`, `4 genes in 2 genomes · first match kept`,
   IDs (at most 10, then `+ N more`) in the tooltip, shown once every block is counted. A genome of 0 genes blocks Run
   (`No genes match <genome>`; `· check the file` under a file). One genome counts the same way. The match line (dry
   run over all genes) shows with one block only.
@@ -159,7 +159,8 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   tables, sha256 checked) into memory, read in the browser (gene ids, alias rows) and counted (`Counting…`). A failed
   fetch: `Counted at Run · can't reach <host>` (host from the build's URL), not blocked before Run; over 20 MB together
   by the HEAD sizes: no fetch, `Counted at Run · N MB to download`. Run saves the fetched bytes to Files (no second
-  download; the estimate leaves them out).
+  download). The estimate shows what's left to download: `Downloads N MB` (the tables not yet fetched) while any
+  remains, `Under 5 s` once every table is fetched (Mockups d).
 - **Hosted index:** `<base>/index.json` and `<base>/<Stem>/<Stem>.genes.tsv.gz` / `.aliases.tsv.gz`; the base comes
   from the build (`VITE_SCLAB_GENE_INFO_URL`; empty: no index, nothing fetched). `index.json`: `{genomes: [{source,
   genome, latest, releases: [{release, stem}]}]}`; a VEuPathDB source is the site, the genome its organism code
@@ -180,3 +181,17 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   `var["gene_genome"]` tags with it, an earlier run over its `genes` (else all genes). History's line of a genome run
   adds `5,720 tagged · 4 conflicts` (provenance `n_tagged` / `n_conflict`; conflicts only when any). "N columns"
   leaves out gene_id_current / _status / _targets and gene_genome (`geneInfoRecords.ts`).
+  Info › Gene info lists the latest run per genome from its provenance, with or without an alias table (none:
+  Aliases `—`, no counts); the Gene IDs rows only the runs with status counts. A recorded genome shows as the library
+  genome's short label (`genomeShort`; by code, else by id), never the code (Mockups a, h).
+- **Dev host** (synthetic data only, `scripts/gene-host-fixtures.mjs`): `npm run dev:gene-host` serves index.json,
+  meta.json and the tables at `http://127.0.0.1:8787/v1` (ToxoDB 68 full, 67 empty alias table, 66 symbols only, a
+  made-up Ensembl genome, an entry without a stem, Ensembl 116/115 human with made-up ENSG ids); `npm run
+  dev:gene-info` starts it and `vite` with `VITE_SCLAB_GENE_INFO_URL` pointed at it. States at
+  `/_mode?tables=ok|slow|fail|big&index=ok|down&hosted=all|human|toxo|none` (or `?reset`; flags `--tables=…
+  --index=… --hosted=… --slow=<s>`, `--host-port=` for dev:gene-info): slow streams each table over 8 s, fail answers
+  503 to a table GET, big makes HEAD say 15 MB a table (`big,slow` both), index down answers 404, hosted narrows the
+  index's genomes. Reload the app after a switch.
+  The mock's genes from the URL: `?backend=mock&genes=ids` (ME49-like ids: ME49 guessed), `genes=aliases` (ids with
+  an alias run's id columns), `genes=mixed` (made-up human ids, then ME49's, with the reference `Human + T. gondii
+  (mock)`), default `symbols` (`backend/mockGeneSwitch.ts`).

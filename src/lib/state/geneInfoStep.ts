@@ -49,7 +49,8 @@ export const GI_TEXT = {
   countedAtRun: 'Counted at Run',
   toDownload: (size: string) => `${size} to download`,
   cantReachHost: (host: string) => `can't reach ${host}`,
-  multi: (k: number) => `${n(k)} ${k === 1 ? 'gene' : 'genes'} in 2 genomes · skipped`,
+  /** genes two genomes' tables have: the first block keeps them, later ones count a conflict */
+  multi: (k: number) => `${n(k)} ${k === 1 ? 'gene' : 'genes'} in 2 genomes · first match kept`,
   /** the IDs tooltip: at most 10, then "+ 6 more" */
   more: (k: number) => `+ ${n(k)} more`,
   noGenes: (short: string) => `No genes match ${short}`,

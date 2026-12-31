@@ -19,6 +19,7 @@ export { GI_TEXT, GENE_INFO_STEP } from '../src/lib/state/geneInfoStep';
 export { geneInfoRuns, latestByGenome } from '../src/lib/state/geneInfoRecords';
 export { setGeneInfoUrl, parseIndex } from '../src/lib/geneIndex';
 export { setMockGeneLayout, MOCK_SUMMARY } from '../src/lib/backend/mock';
+export { MOCK_HOST_PARASITE } from '../src/lib/backend/mockGeneSwitch';
 export { valueText } from '../src/lib/ui/workflows/valueText';
 export { default as GeneInfoFields } from '../src/lib/ui/workspace/GeneInfoFields.svelte';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';

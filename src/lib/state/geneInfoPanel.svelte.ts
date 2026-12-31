@@ -390,7 +390,7 @@ class GeneInfoPanel {
     return { text: T.noGenome(c.members.none.n), ids: this.idsTip(c.members.none) };
   }
 
-  /** genes two genomes have (sclab's conflicts): "4 genes in 2 genomes · skipped", the IDs as its tooltip */
+  /** genes two genomes have (sclab's conflicts): "4 genes in 2 genomes · first match kept", the IDs as its tooltip */
   get multi(): { text: string; ids: string } | null {
     const c = this.counts;
     const m = c?.key === this.asked ? c.members?.multi : null;
@@ -935,10 +935,11 @@ class GeneInfoPanel {
     return { text, act: firstStatus ? { label: T.showGenes, run: () => this.showStatus(firstStatus, null) } : null };
   }
 
-  /** The Gene IDs block: the last run per genome, in block order ("All genes" for a run on all genes). */
+  /** The Gene IDs block: the last run per genome with status counts (an alias table), in block order ("All genes"
+   *  for a run on all genes). */
   get summaryRows(): { key: string; label: string; counts: Record<IdStatus, number>; low: string }[] {
     const reg = genomeStore.reg;
-    const runs = latestByGenome(dataset.summary?.history);
+    const runs = latestByGenome(dataset.summary?.history).filter((r) => r.counts);
     const order = this.blocks.map((b) => (b.genome ? genomeCodes(b.genome).map((c) => c.toLowerCase()) : []));
     const at = (r: GeneInfoRun) => {
       const i = order.findIndex((codes) => codes.includes(r.genome.toLowerCase()));

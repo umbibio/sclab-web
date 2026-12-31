@@ -135,6 +135,7 @@ const short = (c) => genomeShort(genomeStore.reg, c);
 const GR = short('Homo_sapiens.GRCh38');
 const P3 = short('Pfalciparum3D7');
 eq([GR, P3], ['GRCh38', '3D7'], 'the genomes\' short labels');
+eq([short('builtin:ME49'), short('TgondiiME49')], ['ME49', 'ME49'], 'a genome recorded by its id (no code): the short label too, never the id');
 
 // ================================================================ History lines
 {
@@ -202,11 +203,15 @@ eq([GR, P3], ['GRCh38', '3D7'], 'the genomes\' short labels');
   eq(latestByGenome(h).map((r) => r.genome), ['Homo_sapiens.GRCh38', 'Pfalciparum3D7'], 'the latest per genome (a plain table left out)');
   {
     // sclab dev114: genome= runs (genes null) don't replace the other genomes; a genome run without aliases (no status
-    // counts) is left out, as before
+    // counts) is kept with its provenance (Mockups h)
     const byGenome = (e, extra = {}) => ({ ...e, params: { ...e.params, genes: null, genome: e.params.provenance.genome, ...extra } });
     const pfNoAli = byGenome(pf, { aliases: null, provenance: { ...pf.params.provenance, aliases: null, status_counts: undefined, n_tagged: 5700, n_conflict: 0 } });
     eq(latestByGenome([byGenome(grch), byGenome(pf)]).map((r) => r.genome), ['Homo_sapiens.GRCh38', 'Pfalciparum3D7'], 'genome runs: one per genome, none replaces another');
-    eq(latestByGenome([byGenome(grch), pfNoAli]).map((r) => r.genome), ['Homo_sapiens.GRCh38'], 'a genome run without aliases: left out');
+    eq(latestByGenome([byGenome(grch), pfNoAli]).map((r) => [r.genome, r.counts]), [['Homo_sapiens.GRCh38', grch.params.provenance.status_counts], ['Pfalciparum3D7', null]], 'a genome run without aliases: kept, no counts (provenance doesn\'t depend on aliases)');
+    const noAliRows = geneInfoInfoRows(latestByGenome([byGenome(grch), pfNoAli]), short);
+    eq([noAliRows[1].aliases, noAliRows[1].counts, noAliRows[1].fold, noAliRows[1].geneInfo.text], [null, null, '', 'PlasmoDB 72'], 'Info › Gene info: the run without aliases listed (Aliases "—", no counts)');
+    const noAliHtml = clean(render(GeneInfoRow, { props: { runs: latestByGenome([byGenome(grch), pfNoAli]), open: true } }).body);
+    eq((noAliHtml.match(/<span class="muted">—<\/span>/g) ?? []).length >= 1 && /PlasmoDB 72/.test(noAliHtml), true, 'the Info table renders it: Gene info, Aliases "—"');
     const all = { ...grch, params: { ...grch.params, genes: null, provenance: { ...grch.params.provenance, genome: 'default' } } };
     eq(latestByGenome([byGenome(grch), byGenome(pf), all]).map((r) => r.genome), ['default'], 'a run on all genes (no genes, no genome) replaces every earlier one');
   }

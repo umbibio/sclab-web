@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:gene-host": "node scripts/dev-gene-host.mjs",
+    "dev:gene-info": "node scripts/dev-gene-info.mjs",
     "dev:embed": "vite -c vite.embed.config.ts",
     "dev:viewer": "SCLAB_VIEWER_JSON=scripts/dev-viewer.json vite",
     "build": "vite build",
@@ -72,6 +74,7 @@
     "test:gene-table": "node scripts/test-gene-table-ui.mjs",
     "test:gene-info": "node scripts/test-gene-info-ui.mjs",
     "test:gene-aliases": "node scripts/test-gene-aliases-ui.mjs",
+    "test:gene-host": "node scripts/test-gene-host.mjs",
     "test:gene-info-records": "node scripts/test-gene-info-records.mjs",
     "test:gene-find": "node scripts/test-gene-find.mjs",
     "test:gene-catalog": "node scripts/test-gene-catalog.mjs && node scripts/test-gene-offer-ui.mjs",

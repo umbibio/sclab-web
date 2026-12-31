@@ -23,11 +23,12 @@ export function genomeCodes(g: ResolvedGenome): string[] {
   return [veupathCode(g), ensemblCode(g)].filter(Boolean);
 }
 
-/** The registry genome a stem's genome names ("Pfalciparum3D7", "Homo_sapiens.GRCh38"), compared without case. */
+/** The registry genome a stem's genome names ("Pfalciparum3D7", "Homo_sapiens.GRCh38"), compared without case; or
+ *  its id (a run's genome= for a library genome with no code records the id). */
 export function genomeForCode(reg: Registry, code: string): ResolvedGenome | null {
   const c = code.toLowerCase();
   if (!c) return null;
-  return reg.genomes.find((g) => genomeCodes(g).some((x) => x.toLowerCase() === c)) ?? null;
+  return reg.genomes.find((g) => genomeCodes(g).some((x) => x.toLowerCase() === c)) ?? reg.genomes.find((g) => g.id.toLowerCase() === c) ?? null;
 }
 
 /** A genome's short label ("GRCh38", "3D7"), as the gene set groups show it. */
