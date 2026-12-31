@@ -108,8 +108,11 @@ export const SPLIT_TEXT = {
   replaces: 'Replaces the earlier split',
   // the tail of a gene list's match line, when it matched var gene_id
   matchedOn: (key: string | null | undefined) => (key === GENE_ID_COL ? ` · matched on ${GENE_ID_COL}` : ''),
-  // History's fragment for the name column the split wrote (specs split-genomes.md "User answers"); none when kept
+  // History's head fragment for the name column the split wrote (specs split-genomes.md "User answers"); none when kept
   addsName: ` · adds ${GENE_NAME_COL}`,
+  // History's head line: "2 genomes · 4,399 + 3,105 genes · 2 extra sequences"
+  historyHead: (perGenome: number[], extras: number) =>
+    `${n(perGenome.length)} ${perGenome.length === 1 ? 'genome' : 'genomes'} · ${perGenome.map(n).join(' + ')} ${perGenome.reduce((s, k) => s + k, 0) === 1 ? 'gene' : 'genes'}${extras ? ` · ${n(extras)} extra ${extras === 1 ? 'sequence' : 'sequences'}` : ''}`,
   replacesFileId: `Replaces the file's ${GENE_ID_COL} column`,
   infoAttached: 'Gene info is attached · rerun Attach gene info after this',
   busy: 'Unavailable while a step runs',
@@ -352,7 +355,8 @@ const targetLabel = (reg: Registry, r: SplitRecordRow) =>
   r.genome === EXTRA ? 'extra sequences' : splitGenomeLabel(reg, !resolveGenome(reg, r.genome) && resolveGenome(reg, r.id) ? r.id! : r.genome!);
 
 /** A History line per row (spec §4): the prefix, the genome as its short label, the genes; "Not a prefix" rows (not
- *  recorded) and "No prefix" without a genome left out. Then the name column, when the run wrote it (prefix ''). */
+ *  recorded) and "No prefix" without a genome left out. Above them, when counts were recorded, a head line (prefix ''):
+ *  "2 genomes · 4,399 + 3,105 genes · 2 extra sequences · adds gene_name" (no "adds" when an existing column was kept). */
 export function historyLines(reg: Registry, record: SplitRecord): { prefix: string; text: string }[] {
   const lines = record.rows
     .filter((r) => r.prefix !== '' || r.genome !== null)
@@ -363,9 +367,10 @@ export function historyLines(reg: Registry, record: SplitRecord): { prefix: stri
       if (r.genome === null) return { prefix: head, text: `${count} · no genome${tail}` };
       return { prefix: head, text: ` → ${targetLabel(reg, r)}${count}${tail}` };
     });
-  if (!record.added.includes(GENE_NAME_COL) || !lines.length) return lines;
-  const last = lines[lines.length - 1];
-  return [...lines.slice(0, -1), { ...last, text: last.text + SPLIT_TEXT.addsName }];
+  if (!record.counts) return lines; // no counts recorded: the prefix lines only
+  const inGenome = Object.entries(record.counts).filter(([code, k]) => code !== EXTRA && k > 0).map(([, k]) => k);
+  const head = SPLIT_TEXT.historyHead(inGenome, record.nExtra ?? record.counts[EXTRA] ?? 0) + (record.added.includes(GENE_NAME_COL) ? SPLIT_TEXT.addsName : '');
+  return [{ prefix: '', text: head }, ...lines];
 }
 
 /** The toast from the recorded counts. */

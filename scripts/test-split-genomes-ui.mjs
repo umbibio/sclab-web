@@ -157,6 +157,7 @@ const toastsSince = (id) => toasts.msgs.filter((m) => m.id > id);
     duplicates: { n: 212, examples: ['ENSG90000000001'] },
   });
   eq(SG.historyLines(PRESETS, rec).map((l) => l.prefix + l.text), [
+    '2 genomes · 59,986 + 5,720 genes · 3 extra sequences',
     'GRCh38_ → GRCh38 · 59,886 genes',
     'mm10___ · 32,285 genes · no genome',
     'Pf_ → 3D7 · 5,720 genes',
@@ -219,8 +220,9 @@ const toastsSince = (id) => toasts.msgs.filter((m) => m.id > id);
 
   // the History line and what wrote gene_name
   const named_ = { step: 'Split Genomes', status: 'success', params: splitRec };
-  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).at(-1).text.endsWith(' · adds gene_name'), true, 'History names the column as a fragment');
-  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).some((l) => l.text === 'Adds gene_name'), false, 'no separate line');
+  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec))[0].text.endsWith(' · adds gene_name'), true, 'History head names the column');
+  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).slice(1).some((l) => l.text.includes('gene_name')), false, 'not on a prefix line');
+  eq(SG.historyLines(PRESETS, SG.splitRecord({ ...splitRec, added: ['gene_id', 'gene_genome'] }))[0].text.includes('adds'), false, 'kept column: no adds');
   eq([SG.wroteNameColumn([named_]), SG.wroteNameColumn([{ ...named_, params: { added: ['gene_id', 'gene_genome'] } }]), SG.wroteNameColumn([])], [true, false, false], 'wroteNameColumn');
 
   // "Names from": the split's column, also when the prefixed var_names read as symbols; a saved choice and the symbols
@@ -523,9 +525,9 @@ try {
     eq(entry.params.counts, { 'Homo_sapiens.GRCh38': host, Pfalciparum3D7: tail, extra: 2 }, 'counts');
     eq([entry.params.n_unmapped, entry.params.n_extra, entry.params.duplicates], [0, 2, { n: 0, examples: [] }], 'n_unmapped, n_extra, duplicates');
     eq(steps.historyLabel(entry.step), 'Split genomes', 'History step');
-    eq(rowParams(entry.step, entry.params), `GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes · adds gene_name`, 'History params');
+    eq(rowParams(entry.step, entry.params), `2 genomes · ${fmt(host)} + ${fmt(tail)} genes · 2 extra sequences · adds gene_name, GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes`, 'History params');
     const parts = rowParamSegments(entry.step, entry.params);
-    eq(parts.filter((p) => p.br).length, 2, 'a line per row, the name column a fragment of the last');
+    eq(parts.filter((p) => p.br).length, 3, 'a head line, then a line per row');
     eq(parts.filter((p) => p.mono).map((p) => p.text), ['GRCh38_', 'Pf_', 'no prefix'], 'prefix monospace');
     await columns.ensure('var');
     const by = Object.fromEntries(columns.rows('var').map((r) => [r.name, r.by]));
