@@ -18,6 +18,7 @@ export const KEYS = {
   next: ']',
   newTab: 'Mod+click',
   invert: 'I',
+  color: 'C',
 } as const;
 export type KeyId = keyof typeof KEYS;
 
@@ -68,6 +69,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     id: 'plot',
     title: 'Plot',
     rows: [
+      r('Choose the color column', KEYS.color),
       r('Zoom', 'Wheel'),
       r('Open in a new plot tab (gene shortcut, preset)', KEYS.newTab),
       r("Open a gene shortcut's menu", '↓ (on the shortcut)'),
@@ -129,12 +131,27 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   },
 ];
 
+/** Plain keys kept for plot controls still to come (specs/control-shortcuts.md §5), not handled yet: a plain key opens
+ *  a plot control, the control's first letter where free; never Shift, Alt or Mod with a letter; digits are for plot
+ *  tabs. Nothing else may take them. With "Single-key shortcuts" off (Settings › Keyboard) they will do nothing, as
+ *  "C" and "I". */
+export const RESERVED_KEYS: readonly { key: string; control: string }[] = [
+  { key: 'E', control: 'Embedding (Basis)' },
+  { key: 'D', control: 'Dimensions' },
+  { key: 'S', control: 'Size (2D, 3D) · Split by (violins, Genes tabs)' },
+  { key: 'B', control: 'Box select' },
+  { key: 'L', control: 'Lasso select' },
+  { key: '1–9', control: 'Plot tabs (1 = the main plot)' },
+];
+
 /** The list's texts (the dialog, Settings › Keyboard, the catalog item). */
 export const SHORTCUTS_TEXT = {
   title: 'Keyboard shortcuts',
   filter: 'Filter shortcuts',
   none: 'No shortcuts match',
   foot: "Shortcuts don't work while typing in a field, except in the Sample editor",
+  /** Settings › Keyboard: the switch for the plain-letter keys (WCAG 2.1.4) */
+  singleKeys: 'Single-key shortcuts',
   close: 'Close',
   /** the Ctrl K catalog's group that holds "Keyboard shortcuts" */
   catalogGroup: 'Help',

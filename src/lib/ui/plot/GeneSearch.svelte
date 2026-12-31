@@ -7,6 +7,7 @@
      rule (plots.pickGene: color the cell plot; on a Genes tab change its gene; on a figure go to the main plot). -->
 <script lang="ts">
   import { withKeys } from '../../util/shortcuts';
+  import { isGeneSearchKey, overlayOpen } from '../../util/keys';
   import { onDestroy } from 'svelte';
   import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
   import { plots } from '../../state/plots.svelte';
@@ -120,15 +121,21 @@
     }
   }
 
-  // "/" outside a text field focuses the search
+  // "/" outside a text field focuses the search; not behind an open menu, listbox or dialog (util/keys isGeneSearchKey)
   function docKey(e: KeyboardEvent) {
-    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || locked) return;
-    const t = e.target as HTMLElement | null;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.key !== '/' || !isGeneSearchKey(e, { overlay: overlayOpen(), locked })) return;
     e.preventDefault();
     input?.focus();
     open = true;
   }
+  // the Color column picker's "Search genes for '…'": the text, focus and its matches
+  $effect(() => {
+    const a = geneSearch.asked;
+    if (!a || locked) return;
+    geneSearch.asked = null;
+    input?.focus();
+    type(a.q);
+  });
   function docDown(e: PointerEvent) {
     if (open && wrap && !wrap.contains(e.target as Node)) open = false;
   }

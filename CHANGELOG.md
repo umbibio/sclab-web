@@ -10,6 +10,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Added
 - Workflows page: Use this workflow, also with no data open. The workflow in use is tagged In use in the list (the Default tag is gone); with a dataset open, it switches as the step row's picker does and keeps changed values.
+- Press C (or click Color above the plot) to choose the color column from a searchable list; with no column matching, its last row searches genes. Settings › Keyboard has a Single-key shortcuts switch (on by default) that turns off the letter keys C and I.
 
 ### Fixed
 - Datasets: Start over… is back in the dataset's ⋯ menu
@@ -19,6 +20,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: a 3D first plot no longer leaves Python waiting under "Still loading". The same when the first plot is a Genes plot, or shows a message instead of a plot.
 - A wrapped line above a 3D plot (the cell count) is no longer cut off.
 - Start over works after a reload · a dataset keeps its original file
+- / no longer moves to the gene search while a dialog or menu is open.
 
 ## 0.1.0-dev.65 · 2026-12-30
 
