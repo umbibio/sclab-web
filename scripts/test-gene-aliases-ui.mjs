@@ -14,7 +14,7 @@
 //   - a replay refused when the alias table is gone; Add gene info… opens the panel; Workflows "Hosted · latest".
 //
 //   node scripts/test-gene-aliases-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -381,6 +381,14 @@ try {
     const h2 = fields();
     has(h2, `>${T.idsHeading}</span>`, 'the Gene IDs block');
     has(h2, `aria-label="Show ${REN} renamed IDs in the Genes table"`, 'a count link\'s name');
+    // Mockups' fix: zeros are plain muted text, not links; the genome column carries its full name as a title
+    has(h2, '<td class="sc-num zero">0</td>', 'a zero count: plain text in a muted cell');
+    {
+      const ids = h2.slice(h2.indexOf('<table class="ids"'), h2.indexOf('</table>', h2.indexOf('<table class="ids"')));
+      ok(!/<button[^>]*>0<\/button>/.test(ids), 'no zero is a link');
+      ok(/<th scope="row" title="[^"]+">/.test(ids), 'the genome cell: its name as a title (shown in full when cut)');
+    }
+    section('Gene IDs table: zeros, genome title');
     has(h2, `${T.attached('ToxoDB 68')}</p>`, '"ToxoDB 68 attached · Run replaces it"');
     has(h2, 'ToxoDB 68 · latest · in Files</option>', 'the option: in Files');
     eq(gp.estimateText, T.under5, 'in Files: "Under 5 s"');
@@ -603,6 +611,27 @@ try {
     ok(!JSON.stringify(gp.links(me)).includes('Ensembl'), 'no Ensembl release in ToxoDB links');
     setMockGeneLayout(true);
     section('genes=mixed: the host + parasite reference, both genomes');
+  }
+
+  // ================================================================ CSS (Mockups' fixes for the docked inspector)
+  {
+    const src = readFileSync(join(root, 'src/lib/ui/workspace/GeneInfoFields.svelte'), 'utf8');
+    const css = src.slice(src.indexOf('<style>'));
+    const rule = (sel) => {
+      const at = css.indexOf(`\n  ${sel} {`);
+      return at < 0 ? '' : css.slice(at, css.indexOf('}', at));
+    };
+    const narrow = css.slice(css.indexOf('@container (max-width: 359.98px)'));
+    const nbt = narrow.slice(narrow.indexOf('.bt {'), narrow.indexOf('}', narrow.indexOf('.bt {')));
+    ok(narrow.indexOf('.bt {') > 0 && narrow.indexOf('.bt {') < narrow.indexOf('\n  }') && nbt.includes('flex-direction: column'), 'a block under 360 px: the genes count on its own line under the genome name');
+    ok(/data-gi="genes"/.test(src) && /<span class="muted num" data-gi="genes">/.test(src), 'the genes count is muted');
+    ok(rule('.ids').includes('width: 100%'), 'the Gene IDs table: as wide as the panel, never wider');
+    ok(rule('.ids tr > :last-child').includes('padding-right: var(--sc-s-3)'), 'the Gene IDs table: the blocks\' inner padding on the right (Unknown off the edge)');
+    ok(rule('.ids tr > :first-child').includes('padding-left: var(--sc-s-3)'), '... and on the left');
+    const gcol = rule(".ids th[scope='row']");
+    ok(['min-width: 0', 'overflow: hidden', 'text-overflow: ellipsis', 'max-width: 0'].every((d) => gcol.includes(d)), 'the genome column shrinks first (min-width 0, ellipsis)');
+    ok(rule('.ids td.zero').includes('color: var(--sc-muted)'), 'zeros muted');
+    section('CSS: block heading under 360 px, Gene IDs table');
   }
 } finally {
   srv.close();

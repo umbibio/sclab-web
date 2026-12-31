@@ -280,7 +280,7 @@
         <tbody>
           {#each rows as r (r.key)}
             <tr>
-              <th scope="row">{r.label}</th>
+              <th scope="row" title={r.label}>{r.label}</th>
               {#each ID_STATUSES as s (s)}
                 {@const k = r.counts[s]}
                 <td class="sc-num" class:zero={!k}>
@@ -407,6 +407,11 @@
     .row.src {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--sc-s-half);
+    }
+    /* the genes count on its own muted line under the genome name, not wrapped beside it */
+    .bt {
+      flex-direction: column;
+      gap: 0;
     }
   }
   .muted,
@@ -562,7 +567,9 @@
     background: var(--sc-surface-sunk);
     color: var(--sc-muted);
   }
+  /* as wide as the panel, never wider: the genome column shrinks first (cut, the full name in its title) */
   .ids {
+    width: 100%;
     border-collapse: collapse;
     font-size: var(--sc-fs-sm);
   }
@@ -570,9 +577,22 @@
   .ids td {
     padding: var(--sc-s-half) var(--sc-s-2);
     text-align: right;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  /* the blocks' inner padding at both ends, so Unknown keeps off the right edge */
+  .ids tr > :first-child {
+    padding-left: var(--sc-s-3);
+  }
+  .ids tr > :last-child {
+    padding-right: var(--sc-s-3);
+  }
   .ids th[scope='row'] {
+    width: 100%;
+    min-width: 0;
+    max-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: left;
     font-weight: var(--sc-fw-medium);
   }

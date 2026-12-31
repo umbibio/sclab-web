@@ -153,6 +153,11 @@ Extends §1 and replaces the Add gene info dialog (`Add gene info…` opens the 
   IDs (at most 10, then `+ N more`) in the tooltip, shown once every block is counted. A genome of 0 genes blocks Run
   (`No genes match <genome>`; `· check the file` under a file). One genome counts the same way. The match line (dry
   run with `genome=`: of the genome's genes, `6,100 of 6,105 genes matched`) shows with one block only.
+- **Narrow panel (the docked inspector, a block under 360 px):** the heading's genes count goes on its own muted line
+  under the genome name; the Gene info select goes under its label. The Gene IDs table is as wide as the panel, never
+  wider, with the blocks' inner padding at both ends; the genome column shrinks first (ellipsis, full name as its
+  title); zeros are muted text, non-zero Renamed / Ambiguous / Unknown counts links. Tables with a gene id's mark
+  (History & tables › Genes) size the ID column to the longest ID plus 16 px for the mark, so the mark never cuts the ID.
 - **Runs:** `genome=` the block's genome code (VEuPathDB / Ensembl code, e.g. `Pfalciparum3D7`; '' for All genes),
   every param given (a session keeps the last run's values: a block without an alias table passes `aliases: ''`).
   sclab tags the genome's genes in the categorical `var["gene_genome"]` and records `n_tagged` / `n_conflict` in the

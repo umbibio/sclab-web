@@ -71,13 +71,15 @@
     return isInt(dtype) || Number.isInteger(v) ? fmtInt(v) : fmtNum(v);
   };
 
-  /** Track widths from the label and the page's text, kept from page to page (columns don't jump). */
+  /** Track widths from the label and the page's text, kept from page to page (columns don't jump). `mark`: room after
+   *  the text for a gene id's mark (GeneIdMark: 4 px gap + 12 px), so the mark never cuts the id. */
   const widths = new Map<string, number>();
-  function width(name: string, mono: boolean, label: string, values: string[]): string {
+  const MARK_W = 16;
+  function width(name: string, mono: boolean, label: string, values: string[], mark = 0): string {
     const ch = mono ? 7.4 : 8;
     let n = label.length * 7 + 18; // header: 12 px semibold plus the sort arrow
-    for (const s of values) n = Math.max(n, s.length * ch + 4);
-    const w = Math.round(Math.min(320, Math.max(56, n, widths.get(name) ?? 0)));
+    for (const s of values) n = Math.max(n, s.length * ch + 4 + mark);
+    const w = Math.round(Math.min(320 + mark, Math.max(56, n, widths.get(name) ?? 0)));
     widths.set(name, w);
     return `${w}px`;
   }
@@ -96,7 +98,7 @@
         name: c.name,
         label,
         at: i,
-        w: width(c.name, mono, label, rows.map((r) => fmt(r[i]))),
+        w: width(c.name, mono, label, rows.map((r) => fmt(r[i])), gene ? MARK_W : 0),
         right: c.kind === 'number',
         mono,
         text: fmt,

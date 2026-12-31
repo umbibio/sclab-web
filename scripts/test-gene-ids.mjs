@@ -261,6 +261,12 @@ await geneLabels.refresh(true);
   tables.keep('var', page, tables.tag('var'));
   const f = clean(render(FrameTab, { props: { frame: 'var' } }).body);
   has(f, `${REN}</span><span class="gid renamed" role="img" aria-label="Renamed ID"`, 'the gene cell: the mark after the id');
+  {
+    // the mark never costs the ID (UX shot 11a): the ID column is the longest ID plus 16 px for the mark
+    const track = Number(/class="row head" style="grid-template-columns:(\d+)px/.exec(f)?.[1]);
+    const longest = Math.max(...page.rows.map((r) => String(r[0]).length));
+    ok(track >= Math.round(longest * 7.4 + 4 + 16), `the ID column fits the longest ID and its mark (${track} px, ${longest} chars)`);
+  }
   has(f, `title="LYZ · ${REN}\nlysozyme · now ${CUR}\nRenamed ID · gene info from PlasmoDB 72"`, 'the gene cell\'s tooltip');
   has(f, `<span role="cell" class="cell mono">${CUR}</span>`, 'gene_id_current in mono');
   has(f, `of ${c.renamed.toLocaleString('en-US')}`, 'the footer counts the filtered rows');
