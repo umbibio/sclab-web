@@ -8,6 +8,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Changed
+- Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
+
 ## 0.1.0-dev.67 · 2026-12-31
 
 ### Added

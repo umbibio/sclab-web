@@ -119,7 +119,8 @@ Removed features are refused at the source, not only left out of the layout (`sr
   (`datasets.add`), view only can't be turned off, `?demo` not read.
 
 Pin to Views keeps the views in this browser only: localStorage `sclab.viewer.views.<id>` (sclab's view specs), never
-in the data. The Code is the generated script (Copy, Download .py), reading the data from `code_url` (else the address
+in the data. A dataset by address (`#src=`) uses `sclab.viewer.views.src.<hash>`, a hash of the address without its
+query; the shared `sclab.viewer.views.src` of earlier versions moves to the first address opened. The Code is the generated script (Copy, Download .py), reading the data from `code_url` (else the address
 loaded): `dataset.open` gets it as its `origin`.
 
 Markdown (`description_md`): every character escaped first, so raw HTML shows as text; then paragraphs, `- ` lists,

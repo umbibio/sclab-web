@@ -416,6 +416,23 @@ function steps() {
   viewerMode.dataset = config.datasets[1];
   eq(viewerPins.read(), [], "another dataset's pins are its own");
   viewerMode.dataset = config.datasets[0];
+
+  // a dataset by address: its own key per address (the query left out); the old shared key moves to the first one read
+  const src = viewerMode.src;
+  viewerMode.dataset = { id: 'src', title: 'a', url: 'https://data.example.org/a.zarr' };
+  viewerMode.src = 'https://data.example.org/a.zarr?sig=1';
+  const keyA = viewerPins.key();
+  viewerMode.src = 'https://DATA.example.org/a.zarr/?sig=2';
+  eq(viewerPins.key(), keyA, 'the pins key: the address without its query, trailing slash or host case');
+  ok(keyA.startsWith(`${PINS_KEY}src.`) && !keyA.includes('example'), '… a hash, the address not in it');
+  store.set(`${PINS_KEY}src`, JSON.stringify([{ name: 'Old view' }]));
+  eq(viewerPins.read().map((v) => v.name), ['Old view'], 'the shared #src pins move to the first address read');
+  eq([store.get(`${PINS_KEY}src`) ?? null, JSON.parse(store.get(keyA))[0].name], [null, 'Old view'], '… moved, not copied');
+  viewerMode.src = 'https://data.example.org/b.zarr';
+  ok(viewerPins.key() !== keyA, 'another address: another key');
+  eq(viewerPins.read(), [], '… with no pins of the first');
+  viewerMode.src = src;
+  viewerMode.dataset = config.datasets[0];
   section('Figures, Copy citation, Copy link, Pin to Views');
 }
 
