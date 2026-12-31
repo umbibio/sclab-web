@@ -176,6 +176,7 @@
     "smoke:viewer": "node scripts/smoke-viewer.mjs",
     "smoke:assets": "node scripts/smoke-assets.mjs",
     "test:feedback-ui": "node scripts/test-feedback-ui.mjs",
+    "test:install-ui": "node scripts/test-install-ui.mjs",
     "test:tips-targets": "node scripts/test-tips-targets.mjs",
     "test:plot-row": "node scripts/test-plot-row.mjs",
     "test:table-export-ui": "node scripts/test-table-export-ui.mjs",

@@ -3,6 +3,7 @@ import '@fontsource-variable/jetbrains-mono';
 import './styles/tokens.css';
 import './styles/base.css';
 import { mount } from 'svelte';
+import { install } from './lib/state/install.svelte';
 import { theme } from './lib/theme/theme.svelte';
 import { datasetUrl, loadViewerConfig } from './lib/viewer/config';
 import { decideStart, frameEnv } from './lib/viewer/frameGuard';
@@ -11,6 +12,8 @@ import PageNotice from './lib/ui/viewer/PageNotice.svelte';
 
 // the saved theme goes on <html> before anything renders, so the first paint is already themed
 theme.init();
+// the browser offers an install early, often before the app's modules have loaded: listen from the start
+install.init(window);
 
 /**
  * A viewer.json at the deploy root makes this the published dataset viewer (docs/contracts/viewer.md); without one,

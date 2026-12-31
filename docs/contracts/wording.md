@@ -495,3 +495,14 @@ chips read it too. The tag still shows the item's `taxon_id` when it has one.
 | the field at rest (`organism:Cryptosporidium-parvum`) | `Cryptosporidium parvum` · muted `· not in your library`; tooltip `organism:Cryptosporidium-parvum` |
 | the link under the row: adds it as Mine (the readable name, the item's taxon ID), as a new species is added; the tail goes | `Add to library` |
 | × | `Removed Cryptosporidium parvum` · `Undo` |
+
+## Settings › General: Install app
+
+`INSTALL_TEXT` in `src/lib/state/install.svelte.ts`. The row shows only while the browser offers an install and the app
+isn't running installed.
+
+| Text | Where |
+| --- | --- |
+| `Install app` | the row's label |
+| `Install…` | its button: the browser's install prompt |
+| `Opens in its own window · still needs a connection` | its help line |

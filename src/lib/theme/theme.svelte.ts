@@ -20,11 +20,22 @@ function save(id: string) {
   }
 }
 
+/** The page's theme-color (an installed window's title bar) follows the top bar as it renders; a tag with
+ *  data-sclab-fixed keeps its own colour (a deploy that marks itself, such as an amber dev build). */
+function followTitleBar(root: HTMLElement) {
+  const doc = root.ownerDocument;
+  const meta = doc?.querySelector('meta[name="theme-color"]');
+  if (!meta || meta.hasAttribute('data-sclab-fixed')) return;
+  const color = doc.defaultView?.getComputedStyle(root).getPropertyValue('--sc-top-bg').trim();
+  if (color) meta.setAttribute('content', color);
+}
+
 /** Put every custom property of the theme on the root element. */
 export function applyTheme(id: string, root: HTMLElement = document.documentElement) {
   const v = themeVars(id);
   for (const k of Object.keys(v)) root.style.setProperty('--sc-' + k, v[k]);
   root.dataset.theme = id;
+  followTitleBar(root);
 }
 
 class ThemeState {
