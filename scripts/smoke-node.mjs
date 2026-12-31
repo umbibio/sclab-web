@@ -435,4 +435,47 @@ a.write_h5ad("/data/pca.h5ad")
     throw new Error(`missing workflow: ${JSON.stringify({ missing: wl.missing, active: wl.active?.key, n: noPlugin.history.length })}`);
   console.log('workflow not installed here: opened with', wl.active.name);
 }
+// an .h5ad written by anndata < 0.8 (no encoding-type on its root; here 0.6's compound obs/var/obsm) can't be read
+// lazily: view only all the same, read whole; a gene's values, then Layer roles and Preprocess
+{
+  await py.runPythonAsync(`
+import h5py, numpy as np
+rng = np.random.default_rng(0)
+counts = rng.poisson(1.0, (200, 60)).astype(np.float32)
+counts[:, 0] += 1
+x = ((counts - counts.mean(0)) / (counts.std(0) + 1e-6)).astype(np.float32)
+var = np.zeros(60, dtype=[("index", "S8")])
+var["index"] = [f"g{i}".encode() for i in range(60)]
+obs = np.zeros(200, dtype=[("index", "S8")])
+obs["index"] = [f"c{i}".encode() for i in range(200)]
+obsm = np.zeros(200, dtype=[("X_umap", "f4", (2,))])
+obsm["X_umap"] = rng.normal(size=(200, 2))
+with h5py.File("/data/old.h5ad", "w") as f:
+    for key, value in (("X", x), ("obs", obs), ("var", var), ("obsm", obsm), ("raw.X", counts), ("raw.var", var)):
+        f.create_dataset(key, data=value)
+`);
+  const info = await call('dataset.inspect', { path: '/data/old.h5ad' });
+  const s = await call('dataset.open', { path: '/data/old.h5ad', name: 'old.h5ad', roles: {}, analyze: null });
+  const c = await call('plot.color', { gene: 'g1' });
+  if (info.n_obs !== 200 || info.obsm.join() !== 'X_umap' || !s.roles_pending || s.lazy || c.kind !== 'numeric')
+    throw new Error(`old h5ad view only: ${JSON.stringify([info.n_obs, info.obsm, s.roles_pending, s.lazy, c.kind])}`);
+  await call('step.run', { step: 'set_layer_roles', params: { roles: { X: 'scaled', raw: 'counts' }, analyze: 'raw' } });
+  await call('step.run', { step: 'preprocess', params: {} });
+  const after = await call('dataset.summary');
+  if (after.roles_pending || after.history.map((h) => h.step).join() !== 'set_layer_roles,Preprocess')
+    throw new Error(`old h5ad after Layer roles: ${JSON.stringify([after.roles_pending, after.history.map((h) => h.step)])}`);
+  lap(`anndata < 0.8: view only, then ${after.expression.text} (${mb()})`);
+  // keys with "/" (a Visium library id, an obsm key): anndata refuses them; the copy writes them renamed and reads them back
+  await py.runPythonAsync(`
+from sclab_web import rpc as _r
+_a = _r.S.adata
+_a.uns["spatial"] = {"lib/1": {"spot": 1.5}}
+_a.obsm["X/spatial"] = _a.obsm["X_umap"].copy()
+`);
+  await call('snapshot.write', { path: '/snap/slash.h5ad' });
+  const back = await call('snapshot.read', { path: '/snap/slash.h5ad' });
+  const lib = py.runPython('list(_r.S.adata.uns["spatial"])[0]');
+  if (lib !== 'lib/1' || !back.obsm.some((o) => o.key === 'X/spatial')) throw new Error(`keys with "/": ${JSON.stringify([lib, back.obsm])}`);
+  console.log('keys with "/": saved and read back');
+}
 console.log('SMOKE OK');

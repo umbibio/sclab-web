@@ -28,7 +28,7 @@ import sys
 import time
 from typing import Any
 
-from . import files, genomes, live, rpc, serverfiles, warm
+from . import files, genomes, live, rpc, serverfiles, slash_keys, warm
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -154,7 +154,7 @@ def save_temp():
     t0 = time.perf_counter()
     rel, p = _new_temp(".h5ad")
     try:
-        S.adata.write_h5ad(p, compression="gzip")
+        slash_keys.writable(S.adata).write_h5ad(p, compression="gzip")
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(p)
@@ -280,11 +280,11 @@ def save_server(path: str, fmt: str = "h5ad", replace: bool = False):
 
             os.mkdir(tmp)  # the folder's permission shows here, before the write
             os.rmdir(tmp)
-            write_web_zarr(S.adata, tmp)
+            write_web_zarr(slash_keys.writable(S.adata), tmp)
         else:
             with open(tmp, "wb"):
                 pass
-            S.adata.write_h5ad(tmp, compression="gzip")
+            slash_keys.writable(S.adata).write_h5ad(tmp, compression="gzip")
         if os.path.lexists(p):
             old = os.path.join(folder, f".old-{uuid.uuid4().hex[:8]}.{name}")
             os.replace(p, old)

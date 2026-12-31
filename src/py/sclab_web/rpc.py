@@ -26,7 +26,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, csv_safe, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, match_on, pcs, periodic
+from . import citations, csv_safe, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, match_on, pcs, periodic, slash_keys
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -142,29 +142,42 @@ def _a_step(fn):
 def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
-    not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). Never on an X of None
-    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles, None when they
-    name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform layer are
-    added to it."""
+    not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). View only with the data in
+    memory (an .h5ad of anndata < 0.8): sclab is told there are no counts and fills no X, as for a lazy read. Never on
+    an X of None otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles,
+    None when they name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform
+    layer are added to it."""
     from sclab.session import Session
 
     from . import plugins
 
     plugins.load()  # before sclab builds the steps (once per process)
     periodic.register()  # likewise
-    expression.check_x(adata, lazy)
+    # view only with everything in memory: nothing of sclab's set-up may touch the data before Layer roles
+    held = expression.pending(adata) and expression._lazy_group(adata) is None
+    expression.check_x(adata, lazy or held)
     missing = None
     if isinstance(workflow, str):
         workflow, missing = _host_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
     if S.source_format:  # sclab dev104: the load line says format= when the name doesn't
         kw["source_format"] = S.source_format
-    counts_layer = expression.DEFAULT if lazy else expression.session_counts(adata)
+    counts_layer = None if held else expression.DEFAULT if lazy else expression.session_counts(adata)
     if counts_layer is not expression.DEFAULT:
         kw["counts_layer"] = counts_layer
     _release_table()
-    with _sclab_counts_warnings() as no_raw:
-        S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    # no X: sclab would fill one from a layer (or refuse: can't tell which); it gets one only while it builds
+    stand_in = held and adata.X is None
+    if stand_in:
+        from sclab.utils import layer_keys
+
+        adata.X = adata.layers[layer_keys(adata)[0]]
+    try:
+        with _sclab_counts_warnings() as no_raw:
+            S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    finally:
+        if stand_in:
+            adata.X = None
     S.session._web_no_raw = bool(no_raw)
     S.session._web_wf_missing = missing
     expression.add_steps(S.session)
@@ -195,7 +208,8 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
                   format: str | None = None):
     """Read ``path`` and build its Session with the layer roles (sclab_web.expression.plan): given ones applied before
     the Session; none, the recorded ones (a file saved with them); no matrix to analyze: view only, read lazily
-    (S.store: the open file). ``read``: the reader (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
+    (S.store: the open file), or whole for an .h5ad of anndata < 0.8, which can't be (no S.store). ``read``: the reader
+    (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
     its name (sclab dev103's ``format=``), else None (by the suffix)."""
     from sclab.io import read_adata
 
@@ -205,19 +219,30 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
     plan = expression.plan(has_x, recorded, roles, analyze, facts=lambda: expression.file_roles(path))
     # the lineage record sclab makes for a raw file names it as the app shows it (a staged path's name may differ)
     file_name = S.name or None
+    kw = {"max_barcodes": cap} if cap else {}
     if plan["analyze"] is None:
-        adata, store = expression.read_lazy(path, file_name, fmt)
-        if why := _no_matrix(store):
+        adata = store = None
+        if fmt or not expression.old_h5ad(path):
+            try:
+                adata, store = expression.read_lazy(path, file_name, fmt)
+            except ValueError as e:
+                if fmt or str(e) != expression.SCLAB_OLD_LAYOUT:
+                    raise
+        if store is None:  # anndata < 0.8: the whole file in memory, view only all the same
+            _check_h5ad_matrix(path)
+            adata = read_adata(path, file_name=file_name, **kw)
+        elif why := _no_matrix(store):
             if hasattr(store, "close"):
                 store.close()
             raise ValueError(why)
         S.store = store
+        slash_keys.restore(adata)
         choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
         expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
         _new_session(adata, workflow, lazy=True)
         return adata
-    kw = {"max_barcodes": cap} if cap else {}
     adata = read(path) if read is not None else read_adata(path, file_name=file_name, **kw, **_format_kw(fmt))
+    slash_keys.restore(adata)
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
@@ -684,6 +709,16 @@ def _matrix_info(name: str, node) -> dict | None:
     return None
 
 
+def _h5ad_shape(node):
+    """The shape of an h5ad's matrix element: a dataset's, a sparse group's (anndata < 0.7: ``h5sparse_shape``)."""
+    import h5py
+
+    if not isinstance(node, h5py.Group):
+        return node.shape
+    shape = node.attrs.get("shape")
+    return node.attrs.get("h5sparse_shape") if shape is None else shape
+
+
 @method("dataset.inspect")
 def dataset_inspect(path: str, format: str | None = None):
     """Cheap facts for the size check: shape, non-zeros per matrix, format. Reads headers only. ``format``: "zarr" for
@@ -729,7 +764,7 @@ def dataset_inspect(path: str, format: str | None = None):
             if x is not None:
                 ds = x if isinstance(x, h5py.Dataset) else x.get("data")
                 comp = getattr(ds, "compression", None)
-                shape = x.attrs.get("shape") if isinstance(x, h5py.Group) else x.shape
+                shape = _h5ad_shape(x)
                 if shape is not None:
                     info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
                 m = _matrix_info("X", x)
@@ -741,10 +776,12 @@ def dataset_inspect(path: str, format: str | None = None):
                     info["matrices"].append(m)
                     if info["n_obs"] is None:  # no X: the first layer gives the shape
                         node = f["layers"][k]
-                        shape = node.attrs.get("shape") if isinstance(node, h5py.Group) else node.shape
+                        shape = _h5ad_shape(node)
                         if shape is not None:
                             info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
-            info["obsm"] = list(f.get("obsm", {}).keys())
+            obsm = f.get("obsm", {})
+            # anndata < 0.7: one compound dataset, a field per entry
+            info["obsm"] = list(obsm.dtype.names or ()) if isinstance(obsm, h5py.Dataset) else list(obsm.keys())
             if expr := expression.file_info(f):  # what X and the layers hold: the size check's Layer roles
                 info["expression"] = expr
             info["format"] = "h5ad"
@@ -924,7 +961,7 @@ def snapshot_write(path: str):
     """Write the open dataset to ``path`` (uncompressed h5ad: fast to write and read back)."""
     _need_loaded()
     t0 = time.perf_counter()
-    S.adata.write_h5ad(path)
+    slash_keys.writable(S.adata).write_h5ad(path)
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -935,7 +972,7 @@ def dataset_export_h5ad(path: str):
     size, slower to write than the uncompressed snapshots."""
     _need_loaded()
     t0 = time.perf_counter()
-    S.adata.write_h5ad(path, compression="gzip")
+    slash_keys.writable(S.adata).write_h5ad(path, compression="gzip")
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -959,7 +996,7 @@ def dataset_export_zarr(path: str):
 
     _need_loaded()
     t0 = time.perf_counter()
-    write_web_zarr(S.adata, path)
+    write_web_zarr(slash_keys.writable(S.adata), path)
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -1088,6 +1125,7 @@ def dataset_summary():
 # sclab's reason for a step (or a read) that needs X loaded (sclab._io.LOAD_FIRST)
 _LOAD_FIRST = "Load the data into memory first"
 _SPARSE = ("csr_matrix", "csc_matrix")
+_NO_X = "No expression matrix · the file has no X and no layers"
 
 
 def _is_zarr(path) -> bool:
@@ -1125,6 +1163,16 @@ def _no_matrix(group) -> str | None:
     from sclab.io import peek_sclab
 
     return peek_sclab(group)["x"]["reason"]  # the open group, left open (sclab dev102)
+
+
+def _check_h5ad_matrix(path: str) -> None:
+    """:func:`_no_matrix`'s refusal for an .h5ad about to be read whole (ValueError). In sclab's words, said here:
+    its peek_sclab can't read anndata < 0.7's compound obs."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        if not _x_and_layers(f):
+            raise ValueError(_NO_X)
 
 
 def _lazy_no_matrix() -> str | None:
@@ -1320,7 +1368,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.source, S.max_barcodes, S.source_format = S.name, None, "zarr"
         _zarr_format(path, format)  # refuses another format
         # a large store: signed once loaded
-        adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr")
+        adata = slash_keys.restore(read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr"))
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
         local = not str(path).startswith(("http://", "https://"))  # a URL: a request per sampled block
         plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze,
@@ -1381,6 +1429,7 @@ def _loaded(s, plan: dict) -> None:
     then the counts layer: the roles' (None: no raw counts), else sclab's."""
     if getattr(s, "_web_loaded", False):
         return
+    slash_keys.restore(s.adata)  # the layers' names, now they are there
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(s.adata, plan["roles"], plan["analyze"])
@@ -5508,7 +5557,7 @@ def _gene_values(adata, gene: str, layer: str):
         raise LookupError(f"layer '{layer}' missing")
     X = adata.X if layer == "X" else adata.layers[layer]
     if X is None:
-        raise LookupError("X missing")
+        raise LookupError(expression.SET_ROLES_FIRST if expression.pending(adata) else "X missing")
     if sp.issparse(X):
         if X.format == "csr":
             # CSR: one pass over the indices beats scipy's column slicing
@@ -7029,6 +7078,7 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None, format
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}), **_format_kw(_zarr_format(path, format)))
+    slash_keys.restore(adata)
     if adata.X is None:  # a file with no X: its recorded roles (a layer as X), never a choice made here
         n = expression.note(adata)
         if n is None or n["analyze"] not in adata.layers:

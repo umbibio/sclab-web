@@ -11,6 +11,11 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Added
 - Links can name their dataset: add title= to an ?open= or viewer #src= address, and copied links show a readable name= (and keep the title).
 
+### Fixed
+- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
+- .h5ad files written by anndata before 0.7 no longer fail at the size check when they have embeddings.
+- Datasets with "/" in a name (a Visium library in uns, an embedding, a metadata column) can be saved again. In the saved file "/" reads %2F for other tools; this app restores the names.
+
 ## 0.1.0-dev.67 · 2026-12-31
 
 ### Added

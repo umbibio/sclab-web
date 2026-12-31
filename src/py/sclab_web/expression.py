@@ -37,6 +37,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import slash_keys
+
 # ---------------------------------------------------------------- the words (placeholders until the designer's; one place)
 
 ROLES_STEP = "set_layer_roles"
@@ -565,7 +567,7 @@ def _store_from_sclab(group) -> bool:
     """Saved by sclab or sclab-web: a step history, or recorded layer roles, in uns["sclab"]."""
     try:
         u = group["uns"]["sclab"] if "uns" in group and "sclab" in group["uns"] else None
-        return u is not None and ("history" in u or UNS_KEY in u)
+        return u is not None and ("history" in u or UNS_KEY in u or slash_keys.RECORD in u)
     except Exception:  # noqa: BLE001
         return False
 
@@ -1053,6 +1055,24 @@ def _stored_note(group) -> dict | None:
         uns = {"sclab": {UNS_KEY: raw}}
 
     return note(_A())
+
+
+# sclab's refusal of a lazy read of an .h5ad written by anndata < 0.8 (sclab._io._read_in_parts)
+SCLAB_OLD_LAYOUT = "lazy=True needs a store written by anndata >= 0.8"
+
+
+def old_h5ad(path: str) -> bool:
+    """An .h5ad written by anndata < 0.8 (no ``encoding-type`` "anndata" on its root, sclab's own test): sclab can't
+    read it lazily. False for anything else, or a file h5py can't open (the read says why)."""
+    if not str(path).lower().endswith(".h5ad"):
+        return False
+    try:
+        import h5py
+
+        with h5py.File(path, "r") as f:
+            return f.attrs.get("encoding-type") != "anndata"
+    except OSError:
+        return False
 
 
 def read_lazy(path: str, file_name: str | None = None, format: str | None = None):
