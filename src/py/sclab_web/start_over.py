@@ -21,6 +21,7 @@ What rpc's ``dataset.start_over`` and ``start_over.columns`` use, kept apart so 
 
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
@@ -28,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from . import slash_keys
 
 #: the History entry of a start over (the app shows it as is; its params: kept, id)
 STEP = "Started over"
@@ -182,8 +185,11 @@ def save(params: dict, kept: pd.DataFrame | None) -> Path | None:
         except OSError:
             pass
     tmp = path.with_suffix(".tmp")
+    names = slash_keys.renames(kept.columns)  # HDF5 takes "/" as a path
     with h5py.File(tmp, "w") as f:
-        write_elem(f, "kept", kept)
+        write_elem(f, "kept", slash_keys.rename_frame(kept, names))
+        if names:
+            f.attrs[slash_keys.RECORD] = json.dumps(names)
     os.replace(tmp, path)
     return path
 
@@ -197,7 +203,8 @@ def load(sid) -> pd.DataFrame | None:
 
     read_elem, _ = _elem_io()
     with h5py.File(path, "r") as f:
-        return read_elem(f["kept"])
+        names = json.loads(f.attrs.get(slash_keys.RECORD, "{}"))
+        return slash_keys.rename_frame(read_elem(f["kept"]), {new: old for old, new in names.items()})
 
 
 def replay(obs: pd.DataFrame, params: dict) -> None:

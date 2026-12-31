@@ -37,6 +37,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import slash_keys
+
 # ---------------------------------------------------------------- the words (placeholders until the designer's; one place)
 
 ROLES_STEP = "set_layer_roles"
@@ -565,7 +567,7 @@ def _store_from_sclab(group) -> bool:
     """Saved by sclab or sclab-web: a step history, or recorded layer roles, in uns["sclab"]."""
     try:
         u = group["uns"]["sclab"] if "uns" in group and "sclab" in group["uns"] else None
-        return u is not None and ("history" in u or UNS_KEY in u)
+        return u is not None and ("history" in u or UNS_KEY in u or slash_keys.RECORD in u)
     except Exception:  # noqa: BLE001
         return False
 

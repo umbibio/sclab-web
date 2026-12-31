@@ -26,7 +26,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, csv_safe, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, match_on, pcs, periodic
+from . import citations, csv_safe, dataset_info, expression, gene_info, genomes, hdf5_header, lineage, match_on, pcs, periodic, slash_keys
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -144,10 +144,9 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
     not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). View only with the data in
     memory (an .h5ad of anndata < 0.8): sclab is told there are no counts and fills no X, as for a lazy read. Never on
-    an X of None
-    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles, None when they
-    name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform layer are
-    added to it."""
+    an X of None otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles,
+    None when they name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform
+    layer are added to it."""
     from sclab.session import Session
 
     from . import plugins
@@ -209,7 +208,8 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
                   format: str | None = None):
     """Read ``path`` and build its Session with the layer roles (sclab_web.expression.plan): given ones applied before
     the Session; none, the recorded ones (a file saved with them); no matrix to analyze: view only, read lazily
-    (S.store: the open file), or whole for an .h5ad of anndata < 0.8, which can't be (no S.store). ``read``: the reader (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
+    (S.store: the open file), or whole for an .h5ad of anndata < 0.8, which can't be (no S.store). ``read``: the reader
+    (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
     its name (sclab dev103's ``format=``), else None (by the suffix)."""
     from sclab.io import read_adata
 
@@ -236,11 +236,13 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
                 store.close()
             raise ValueError(why)
         S.store = store
+        slash_keys.restore(adata)
         choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
         expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
         _new_session(adata, workflow, lazy=True)
         return adata
     adata = read(path) if read is not None else read_adata(path, file_name=file_name, **kw, **_format_kw(fmt))
+    slash_keys.restore(adata)
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
@@ -959,7 +961,7 @@ def snapshot_write(path: str):
     """Write the open dataset to ``path`` (uncompressed h5ad: fast to write and read back)."""
     _need_loaded()
     t0 = time.perf_counter()
-    S.adata.write_h5ad(path)
+    slash_keys.writable(S.adata).write_h5ad(path)
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -970,7 +972,7 @@ def dataset_export_h5ad(path: str):
     size, slower to write than the uncompressed snapshots."""
     _need_loaded()
     t0 = time.perf_counter()
-    S.adata.write_h5ad(path, compression="gzip")
+    slash_keys.writable(S.adata).write_h5ad(path, compression="gzip")
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -994,7 +996,7 @@ def dataset_export_zarr(path: str):
 
     _need_loaded()
     t0 = time.perf_counter()
-    write_web_zarr(S.adata, path)
+    write_web_zarr(slash_keys.writable(S.adata), path)
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -1366,7 +1368,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.source, S.max_barcodes, S.source_format = S.name, None, "zarr"
         _zarr_format(path, format)  # refuses another format
         # a large store: signed once loaded
-        adata = read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr")
+        adata = slash_keys.restore(read_adata(path, lazy=True, sign=lineage.sign_lazy(path), format="zarr"))
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
         local = not str(path).startswith(("http://", "https://"))  # a URL: a request per sampled block
         plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze,
@@ -1427,6 +1429,7 @@ def _loaded(s, plan: dict) -> None:
     then the counts layer: the roles' (None: no raw counts), else sclab's."""
     if getattr(s, "_web_loaded", False):
         return
+    slash_keys.restore(s.adata)  # the layers' names, now they are there
     if plan["explicit"]:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(s.adata, plan["roles"], plan["analyze"])
@@ -7075,6 +7078,7 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None, format
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}), **_format_kw(_zarr_format(path, format)))
+    slash_keys.restore(adata)
     if adata.X is None:  # a file with no X: its recorded roles (a layer as X), never a choice made here
         n = expression.note(adata)
         if n is None or n["analyze"] not in adata.layers:

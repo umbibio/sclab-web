@@ -465,5 +465,17 @@ with h5py.File("/data/old.h5ad", "w") as f:
   if (after.roles_pending || after.history.map((h) => h.step).join() !== 'set_layer_roles,Preprocess')
     throw new Error(`old h5ad after Layer roles: ${JSON.stringify([after.roles_pending, after.history.map((h) => h.step)])}`);
   lap(`anndata < 0.8: view only, then ${after.expression.text} (${mb()})`);
+  // keys with "/" (a Visium library id, an obsm key): anndata refuses them; the copy writes them renamed and reads them back
+  await py.runPythonAsync(`
+from sclab_web import rpc as _r
+_a = _r.S.adata
+_a.uns["spatial"] = {"lib/1": {"spot": 1.5}}
+_a.obsm["X/spatial"] = _a.obsm["X_umap"].copy()
+`);
+  await call('snapshot.write', { path: '/snap/slash.h5ad' });
+  const back = await call('snapshot.read', { path: '/snap/slash.h5ad' });
+  const lib = py.runPython('list(_r.S.adata.uns["spatial"])[0]');
+  if (lib !== 'lib/1' || !back.obsm.some((o) => o.key === 'X/spatial')) throw new Error(`keys with "/": ${JSON.stringify([lib, back.obsm])}`);
+  console.log('keys with "/": saved and read back');
 }
 console.log('SMOKE OK');
