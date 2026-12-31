@@ -8,6 +8,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+## 0.1.0-dev.66 · 2026-12-31
+
 ### Added
 - Open page: This computer browses folders you add (Chrome and Edge on a computer; read only, never uploaded): breadcrumbs, Datasets only, sorting, Open on each row. A dataset opened from there opens again from its folder (Open source again, Start over, Resume), also after a reload; on a Jupyter kernel its files upload on Open.
 - Attach gene info: one block per genome of the dataset's reference (else the genome guessed from gene IDs, else All genes), each with its Gene info: a hosted release (the latest preselected), a table in Files, a file dropped in (a GFF, a gene table, VEuPathDB's _GeneAliases.txt) or None. A hosted release's tables are fetched when chosen, to count its genes, and saved to Files when you Run.
