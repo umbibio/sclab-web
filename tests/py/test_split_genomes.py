@@ -87,8 +87,10 @@ def test_not_listed(data):
     open_file(data)
     assert not hidden & {s["name"] for s in [*call("steps.list"), *call("workflow.extra")]}
     wf = 'name = "w"\n' + "".join(f'[[steps]]\nstep = "{name}"\n' for name in sorted(hidden))
-    call("workflow.set", toml=wf, keep=False)
+    r = call("workflow.set", toml=wf, keep=False)
     assert not hidden & {s["name"] for s in call("steps.list")}
+    # a hidden registered step is no "not installed" step (Session.steps() leaves it out)
+    assert not [w for w in r["warnings"] if "split_genomes" in w or "Split genomes" in w], r["warnings"]
 
 
 def test_split_attach_replay(data, tmp_path):

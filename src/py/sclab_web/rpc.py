@@ -1863,7 +1863,7 @@ def workflow_set(key: str | None = None, toml: str | None = None, keep: bool = T
     if wf is not None:
         schemas = session.steps()
         labels = {st["name"]: st["label"] for st in schemas}
-        warnings = [_problem_text(wf, p, labels) for p in wf.validate(schemas) if p["level"] == "warning"]
+        warnings = [_problem_text(wf, p, labels) for p in _validate(wf, schemas) if p["level"] == "warning"]
         if toml is not None and keep:
             S.custom[wf.name] = toml
     return {"workflow": _active_info(), "steps": steps_list(), "warnings": warnings}
@@ -1909,6 +1909,16 @@ def workflow_export(name: str, values: dict | None = None):
         labels = {st["name"]: st["label"] for st in schemas}
         raise ValueError(" · ".join(_problem_text(wf, p, labels) for p in errors))
     return {"toml": wf.to_toml()}
+
+
+def _validate(wf, schemas) -> list:
+    """``wf.validate(schemas)`` without the false "not installed" warning for a hidden step (Split genomes):
+    ``Session.steps()`` leaves hidden steps out, yet they are registered and run (sclab fixes this after dev119)."""
+    hidden = _hidden_steps()
+    return [
+        p for p in wf.validate(schemas)
+        if not (p["slot"] is not None and wf.steps[p["slot"]].step in hidden and "not installed" in p["message"])
+    ]
 
 
 def _problem_text(wf, p: dict, labels: dict) -> str:
@@ -1997,7 +2007,7 @@ def _checked(wf, schemas: list | None = None) -> dict:
     issues = [
         {"slot": p["slot"], "field": p["field"], "level": p["level"],
          "message": p["message"].replace(": ignored", " · ignored")}
-        for p in wf.validate(schemas)
+        for p in _validate(wf, schemas)
     ]
     return {"draft": wf.to_dict(), "issues": issues, "toml": wf.to_toml()}
 
