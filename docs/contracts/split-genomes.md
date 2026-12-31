@@ -48,7 +48,7 @@ without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: 
   dataset's own (the spec has no words for that case).
 - `Names from` is preset to `gene_name` when a split in History wrote it (`added`), unless a column or None is saved;
   a `symbol` column covering more than half the genes (Attach gene info) comes first.
-- History ends with the line `Adds gene_name`; the Columns panel says `Written by Split genomes` for each `added` column.
+- History's last line ends with the fragment ` · adds gene_name` (none when an existing name column was kept); the Columns panel says `Written by Split genomes` for each `added` column.
 
 ## Gene lists on gene_id
 

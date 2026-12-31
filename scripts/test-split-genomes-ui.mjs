@@ -219,7 +219,8 @@ const toastsSince = (id) => toasts.msgs.filter((m) => m.id > id);
 
   // the History line and what wrote gene_name
   const named_ = { step: 'Split Genomes', status: 'success', params: splitRec };
-  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).at(-1), { prefix: '', text: 'Adds gene_name' }, 'History names the column');
+  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).at(-1).text.endsWith(' · adds gene_name'), true, 'History names the column as a fragment');
+  eq(SG.historyLines(PRESETS, SG.splitRecord(splitRec)).some((l) => l.text === 'Adds gene_name'), false, 'no separate line');
   eq([SG.wroteNameColumn([named_]), SG.wroteNameColumn([{ ...named_, params: { added: ['gene_id', 'gene_genome'] } }]), SG.wroteNameColumn([])], [true, false, false], 'wroteNameColumn');
 
   // "Names from": the split's column, also when the prefixed var_names read as symbols; a saved choice and the symbols
@@ -522,9 +523,9 @@ try {
     eq(entry.params.counts, { 'Homo_sapiens.GRCh38': host, Pfalciparum3D7: tail, extra: 2 }, 'counts');
     eq([entry.params.n_unmapped, entry.params.n_extra, entry.params.duplicates], [0, 2, { n: 0, examples: [] }], 'n_unmapped, n_extra, duplicates');
     eq(steps.historyLabel(entry.step), 'Split genomes', 'History step');
-    eq(rowParams(entry.step, entry.params), `GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes, Adds gene_name`, 'History params');
+    eq(rowParams(entry.step, entry.params), `GRCh38_ → GRCh38 · ${fmt(host)} genes, Pf_ → 3D7 · ${fmt(tail)} genes, no prefix → extra sequences · 2 genes · adds gene_name`, 'History params');
     const parts = rowParamSegments(entry.step, entry.params);
-    eq(parts.filter((p) => p.br).length, 3, 'a line per row, then the name column');
+    eq(parts.filter((p) => p.br).length, 2, 'a line per row, the name column a fragment of the last');
     eq(parts.filter((p) => p.mono).map((p) => p.text), ['GRCh38_', 'Pf_', 'no prefix'], 'prefix monospace');
     await columns.ensure('var');
     const by = Object.fromEntries(columns.rows('var').map((r) => [r.name, r.by]));

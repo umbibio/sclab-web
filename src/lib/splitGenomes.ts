@@ -108,8 +108,8 @@ export const SPLIT_TEXT = {
   replaces: 'Replaces the earlier split',
   // the tail of a gene list's match line, when it matched var gene_id
   matchedOn: (key: string | null | undefined) => (key === GENE_ID_COL ? ` · matched on ${GENE_ID_COL}` : ''),
-  // History's line for the name column the split wrote (invented: the spec has none)
-  addsName: `Adds ${GENE_NAME_COL}`,
+  // History's fragment for the name column the split wrote (specs split-genomes.md "User answers"); none when kept
+  addsName: ` · adds ${GENE_NAME_COL}`,
   replacesFileId: `Replaces the file's ${GENE_ID_COL} column`,
   infoAttached: 'Gene info is attached · rerun Attach gene info after this',
   busy: 'Unavailable while a step runs',
@@ -363,7 +363,9 @@ export function historyLines(reg: Registry, record: SplitRecord): { prefix: stri
       if (r.genome === null) return { prefix: head, text: `${count} · no genome${tail}` };
       return { prefix: head, text: ` → ${targetLabel(reg, r)}${count}${tail}` };
     });
-  return record.added.includes(GENE_NAME_COL) ? [...lines, { prefix: '', text: SPLIT_TEXT.addsName }] : lines;
+  if (!record.added.includes(GENE_NAME_COL) || !lines.length) return lines;
+  const last = lines[lines.length - 1];
+  return [...lines.slice(0, -1), { ...last, text: last.text + SPLIT_TEXT.addsName }];
 }
 
 /** The toast from the recorded counts. */
