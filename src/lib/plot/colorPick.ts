@@ -16,7 +16,7 @@ export const COLOR_PICK_TEXT = {
   genes: (q: string) => `Search genes for '${q}'`,
   colored: (col: string) => `Colored by ${col}`,
   removed: 'Color removed',
-  locked: 'Locked while drawing a path',
+  locked: 'Locked while drawing a path · finish drawing first',
   current: 'current',
 } as const;
 

@@ -19,7 +19,7 @@
   import { selectRun } from '../../state/selectRun.svelte';
   import { ui } from '../../state/ui.svelte';
   import { isColorKey, isInvertKey, colorKeyOk, overlayOpen, plotKeyBlocked } from '../../util/keys';
-  import { withKeys } from '../../util/shortcuts';
+  import { keyHint } from '../../util/shortcuts';
   import { keyPrefs } from '../../state/shortcuts.svelte';
   import { colorPick, plotColorable } from '../../state/colorPick.svelte';
   import { COLOR_PICK_TEXT, colorCut, pickAnchor } from '../../plot/colorPick';
@@ -403,7 +403,7 @@
             aria-expanded={colorPick.open}
             aria-keyshortcuts={keyPrefs.single ? 'C' : undefined}
             aria-disabled={colorLocked || undefined}
-            title={colorLocked ? COLOR_PICK_TEXT.locked : withKeys(COLOR_PICK_TEXT.name, 'color')}
+            title={colorLocked ? COLOR_PICK_TEXT.locked : keyHint(COLOR_PICK_TEXT.name, 'color', keyPrefs.single)}
             onclick={clickColor}
             onfocus={colorFocus}
             onblur={() => (colorFocusCut = false)}

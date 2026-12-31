@@ -153,7 +153,9 @@ Space, then ← → to reorder" (vertical lists: ↑ ↓, the queue); the combin
 - **`/`** has the same guards (Shift allowed: some layouts type `/` with it), so it no longer moves focus to the gene
   search behind an open dialog or menu.
 - **Settings › Keyboard: `Single-key shortcuts`** (on by default; WCAG 2.1.4), kept in browser storage
-  (`sclab.singleKeys.off`). Off: `C`, `I` and the reserved letters below do nothing; `/`, `?` and `[ ]` stay.
+  (`sclab.singleKeys.off`). Off: `C`, `I` and the reserved letters below do nothing, and their tooltips drop the key
+  (`Color column`, `Invert selection`; util/shortcuts.ts `keyHint`); `/`, `?` and `[ ]` stay, hints included.
+- **Locked while drawing a path:** the Color part is faint, tooltip `Locked while drawing a path · finish drawing first`.
 - **Reserved, not built** (util/shortcuts.ts `RESERVED_KEYS`): `E` embedding (Basis) · `D` Dimensions · `S` Size (2D,
   3D) or Split by (violins, Genes tabs) · `B` Box select · `L` Lasso select · `1`–`9` plot tabs (`1` the main plot).
   Rules: a plain key opens a plot control, its first letter where free; never Shift, Alt or Mod with a letter; digits

@@ -210,6 +210,13 @@ export const keysText = (keys: string, mac = isMac()): string => keyParts(keys, 
 /** A tooltip with its keys: "Run · ⌘↵" (Mac), "Run · Ctrl+Enter". */
 export const withKeys = (label: string, id: KeyId, mac = isMac()): string => `${label} · ${keysText(KEYS[id], mac)}`;
 
+/** The single-key shortcuts (plain letters) that Settings › Keyboard "Single-key shortcuts" turns off. "/", "?" and
+ *  "[ ]" stay on, so their hints stay. */
+export const SINGLE_KEY_IDS: readonly KeyId[] = ['invert', 'color'];
+
+/** A tooltip's key hint as `withKeys`, but a single-key shortcut's hint drops while they are off ("Color column"). */
+export const keyHint = (label: string, id: KeyId, single: boolean, mac = isMac()): string => (!single && SINGLE_KEY_IDS.includes(id) ? label : withKeys(label, id, mac));
+
 /** The groups with the rows that match `q` (action, group, keys as drawn or as written); groups left empty drop. */
 export function filterShortcuts(q: string, mac = isMac(), groups: readonly ShortcutGroup[] = SHORTCUT_GROUPS): ShortcutGroup[] {
   const s = q.trim().toLowerCase();

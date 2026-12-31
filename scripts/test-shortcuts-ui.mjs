@@ -37,6 +37,7 @@ const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, runtime, dataset, steps, ui, openPending, workflows, editor, plots, MAIN, selection, selMode, plotData } = U;
 const { shortcutsDialog, openShortcuts, SHORTCUTS_TEXT, legendPick, SEL_MODE_TEXT } = U;
 const { ShortcutsDialog, SettingsPage, StepCatalog, CellPlot, SelectionChip, SlotStrip, Rail } = U;
+const { SelectPanel } = U;
 const { PlotArea, colorPick, plotColorable, keyPrefs, SINGLE_KEYS_OFF, geneSearch, pseudotime, colorKeyOk, isInvertKey, plotKeyBlocked, pickKey } = U;
 
 let n = 0;
@@ -224,6 +225,17 @@ eq([attr(b, 'data-color-btn', 'title'), attr(b, 'data-color-btn', 'aria-haspopup
 platform('MacIntel');
 eq(attr(cbtn(area()), 'data-color-btn', 'title'), 'Color column · C', 'Mac: "Color column · C"');
 platform('Linux x86_64');
+// Single-key shortcuts off: the single-key hints drop their key (Color, Invert); "/" keeps its hint
+const invBtn = () => /<button[^>]*>Invert<\/button>/.exec(html(SelectPanel))?.[0] ?? '';
+selection.apply({ op: 'set', shape: { type: 'cats', column: 'leiden', values: [leiden.categories[0]], text: 'leiden = 0' }, on: 'leiden', exact: true }, cells(0));
+eq(tagAttr(invBtn(), 'title'), 'Invert selection · I', 'on: "Invert selection · I"');
+keyPrefs.setSingle(false);
+h = area();
+eq([attr(cbtn(h), 'data-color-btn', 'title'), attr(cbtn(h), 'data-color-btn', 'aria-keyshortcuts'), tagAttr(invBtn(), 'title')], ['Color column', null, 'Invert selection'], 'off: "Color column", no aria-keyshortcuts, "Invert selection"');
+ok(/<kbd title="Search genes · \/"/.test(h), 'off: the gene search keeps "Search genes · /"');
+keyPrefs.setSingle(true);
+eq([attr(cbtn(area()), 'data-color-btn', 'title'), tagAttr(invBtn(), 'title')], ['Color column · C', 'Invert selection · I'], 'on again: the keys are back');
+selection.clear();
 ok(!/data-color-picker/.test(h), 'closed: no popover');
 ok(/<span class="ps[ "][^>]*>Data /.test(h) && /<span class="ps[ "][^>]*>Size /.test(h) && !/<button[^>]*>Data /.test(h), 'Data, Dimensions and Size stay text');
 
@@ -308,7 +320,7 @@ ok(/const guards = \(\) => \(\{ single: keyPrefs\.single, overlay: overlayOpen\(
 // drawing a path: the button off, "Locked while drawing a path"; C nothing
 pseudotime.drawing = { key: 'pt', basis: plots.mainControls.data_key, dims: [0, 1], strokes: [], prev: null };
 b = cbtn(area());
-eq([attr(b, 'data-color-btn', 'aria-disabled'), attr(b, 'data-color-btn', 'title')], ['true', 'Locked while drawing a path'], 'drawing: the button off, "Locked while drawing a path"');
+eq([attr(b, 'data-color-btn', 'aria-disabled'), attr(b, 'data-color-btn', 'title')], ['true', 'Locked while drawing a path · finish drawing first'], 'drawing: the button off, "Locked while drawing a path · finish drawing first"');
 eq(okNow({ drawing: !!pseudotime.drawing }), false, 'drawing: C does nothing');
 pseudotime.drawing = null;
 // 1D, a Genes tab, a figure: no button, C does nothing

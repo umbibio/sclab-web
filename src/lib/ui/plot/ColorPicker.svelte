@@ -235,9 +235,12 @@
   .hair {
     border-top: 1px solid var(--sc-line-soft);
   }
+  /* the footer: on the surface with a hairline above, so the list ends above it */
   .count {
+    position: relative;
     padding: var(--sc-s-1) var(--sc-s-3);
     border-top: 1px solid var(--sc-line-soft);
+    background: var(--sc-surface);
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
     font-variant-numeric: tabular-nums;

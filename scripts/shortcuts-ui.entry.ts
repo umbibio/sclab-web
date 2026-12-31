@@ -32,3 +32,4 @@ export { geneSearch } from '../src/lib/state/geneSearch.svelte';
 export { pseudotime } from '../src/lib/state/pseudotime.svelte';
 export { colorKeyOk, isInvertKey, plotKeyBlocked } from '../src/lib/util/keys';
 export { pickKey } from '../src/lib/plot/colorPick';
+export { default as SelectPanel } from '../src/lib/ui/select/SelectPanel.svelte';
