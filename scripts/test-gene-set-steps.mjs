@@ -54,6 +54,7 @@ const until = async (cond, what, ms = 30000) => {
 const decode = (h) => h.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const text = (h) => decode(h.replace(/<!--[^>]*-->/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 const panelText = () => text(render(StepPanel, { props: {} }).body).replace(/\u00a0/g, ' ');
+const panelHtml = () => render(StepPanel, { props: {} }).body.replace(/\u00a0/g, ' ');
 const has = (t, s, what) => eq(t.includes(s), true, `${what}: "${s}"`);
 const lastToast = () => toasts.msgs.at(-1)?.text ?? '';
 const settle = async (key) => {
@@ -124,7 +125,7 @@ has(t, 'Nothing · needs a reference', 'Writes');
 eq(steps.reasons(GS).blocked, 'Needs a reference', 'no reference: Run');
 
 await library.putRef({ id: 'reference:hp', name: 'Human + T. gondii', components: [{ genome: 'builtin:GRCh38', annotation: null }, { genome: 'builtin:ME49', annotation: null }], extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP'] }] });
-eq(await library.putSet({ id: 'gene_set:Mitochondrial', name: 'Mitochondrial', kind: 'qc', component: 'builtin:GRCh38', genes: ['MT-CO1', 'MT-ND1'], source: { kind: 'custom' } }, ['MT-*']), '', 'a QC set');
+eq(await library.putSet({ id: 'gene_set:Mitochondrial', name: 'Mitochondrial', kind: 'qc', component: 'builtin:GRCh38', genes: ['MT-CO1', 'CD14'], source: { kind: 'custom' } }, ['MT-*']), '', 'a QC set');
 eq(await library.putSet({ id: 'gene_set:Apicoplast', name: 'Apicoplast', kind: 'qc', component: 'builtin:ME49', genes: ['CD3E', 'LYZ', 'NKG7'], source: { kind: 'custom' } }), '', 'a QC set of the parasite');
 eq(await library.putSet({ id: 'gene_set:Bradyzoite markers', name: 'Bradyzoite markers', kind: 'enrichment', component: 'builtin:ME49', genes: ['CD3E', 'CD8A', 'MS4A1', 'GNLY'], source: { kind: 'custom' } }), '', 'an enrichment set');
 const w = await mock.call('step.run', { step: 'dataset_info', params: { info: { reference: 'reference:hp' } } });
@@ -170,6 +171,32 @@ geneSetsUi.setGenome(GS, false);
 await settle(GS);
 eq(await steps.run(GS), true, 'a second run');
 eq(lastToast(), 'Gene sets · 2 columns replaced', 'replaced only');
+
+// a genome with zero matches (Score each genome): its muted line, no columns of it, the run goes ahead for the others
+{
+  const apico = library.doc.gene_sets.find((x) => x.id === 'gene_set:Apicoplast');
+  await library.putSet({ ...apico, genes: ['TG1', 'TG2', 'TG3'] });
+  geneSetsUi.setGenome(GS, true);
+  geneSetsUi.apply(GS);
+  await settle(GS);
+  eq(steps.panels[GS].genome_skips, [{ genome: 'builtin:ME49', total: 3, sets: ['gene_set:Apicoplast'], column: true }], 'the genome skipped');
+  has(panelText(), 'T. gondii · 0 of 3 genes found · skipped', 'its line');
+  eq(panelText().includes('pct_counts_builtin_ME49'), false, 'Writes: without its columns');
+  has(panelText(), 'pct_counts_builtin_GRCh38', 'Writes: the others');
+  eq(steps.reasons(GS).blocked, null, 'Run on');
+  const obs = MOCK_SUMMARY.obs, columns = MOCK_SUMMARY.gene_set_columns;
+  MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !/Apicoplast|ME49/.test(c.name));
+  MOCK_SUMMARY.gene_set_columns = {};
+  eq(await steps.run(GS), true, 'it runs');
+  eq(MOCK_SUMMARY.obs.filter((c) => /Apicoplast|ME49/.test(c.name)), [], 'no column of the skipped genome');
+  eq(Object.keys(dataset.summary.history.at(-1).params.columns).length, 5, 'History keeps what sclab records');
+  eq(lastToast(), 'Gene sets · 3 columns replaced', 'the toast counts what was written');
+  MOCK_SUMMARY.obs = obs; // as they were, for what follows
+  MOCK_SUMMARY.gene_set_columns = columns;
+  await library.putSet(apico);
+  geneSetsUi.apply(GS);
+  await settle(GS);
+}
 
 // ---------------------------------------------------------------- sclab dev97+: gene tables by reference, their sources
 {
@@ -363,11 +390,13 @@ for (const [name, sel] of [['gene_set_scores', GS], ['enrichment', EN]]) {
   await settle(sel);
   eq([steps.panels[sel].match_on.set, steps.panels[sel].match_on.auto, steps.values[sel].gene_key], [true, null, 'gene_ids'], `${name}: held, Auto still the var_names`);
   const before = MOCK_SUMMARY.history.length;
-  eq(await steps.run(sel), false, `${name}: no gene found`);
-  eq(MOCK_SUMMARY.history.length, before, `${name}: nothing recorded`);
   const none = `0 of ${m.total} genes found · matched on gene_ids · try another Match on column`;
-  eq([steps.runs[sel].st, JSON.stringify(steps.runs[sel]).includes(none)], ['failed', true], `${name}: the error`);
+  eq([steps.reasons(sel).blocked, steps.panels[sel].no_match, steps.canRun(sel)], [none, none, false], `${name}: Run is off`);
   has(panelText(), none, `${name}: in the panel`);
+  eq(panelHtml().includes(`title="${none}"`), true, `${name}: the Run button's tooltip`);
+  // the backend refuses it too (a queued run): the step error, the job card's
+  const refused = await runtime.backend.call('step.run', { step: name, params: { ...steps.values[sel] } }).then(() => '', (e) => e.message);
+  eq([refused, MOCK_SUMMARY.history.length], [none, before], `${name}: refused, nothing recorded`);
 
   // Auto again: the column it resolves to is recorded, with the counts History leaves out
   steps.unsetValue(sel, 'gene_key');

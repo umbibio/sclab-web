@@ -1190,8 +1190,21 @@ export interface MatchOn {
   counts: [string | null, number][];
 }
 
+/** Gene Set Scores with "Score each genome": a genome with zero matches. `total`: its sets' genes, else its gene
+ *  table's size, else null; `sets`: the ids of its sets left out; `column`: its own "%" column left out */
+export interface GenomeSkip {
+  genome: string;
+  total: number | null;
+  sets: string[];
+  column: boolean;
+}
+
 export interface PanelState {
   match_on?: MatchOn;
+  genome_skips?: GenomeSkip[];
+  /** a gene list step's run would find none of its genes: Run is off with this as its tooltip (also `reason`, when
+   *  nothing else blocks) */
+  no_match?: string;
   params: Record<string, ParamState>;
   /** can't run in this environment (missing package, notebook-only): grey chip, banner */
   unavailable: string | null;

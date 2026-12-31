@@ -809,17 +809,17 @@ try {
     sg.toggle();
     await until(() => sg.idSource, 'preview');
     eq(sg.idSource, { column: 'gene_ids', fallback: 3 }, 'what the run would do');
-    has(text(fields()), 'Adds gene_id, gene_genome, gene_name · ids from gene_ids · 3 from gene names · the dataset', 'under the table');
+    has(text(fields()), 'Adds gene_id, gene_genome, gene_name · IDs from gene_ids · 3 IDs from gene names · the dataset', 'under the table');
     ok(!('id_column' in sg.params()), "not sent: sclab's auto");
     ok(await sg.run(), 'split');
     const entry = JSON.parse(JSON.stringify(dataset.summary.history.at(-1)));
     eq([entry.params.id_column, entry.params.n_id_fallback, entry.params.name_source], ['gene_ids', 3, null], 'recorded');
-    ok(SG.historyLines(genomeStore.reg, SG.splitRecord(entry.params))[0].text.endsWith(' · adds gene_name · ids from gene_ids · 3 from gene names'), 'History head');
+    ok(SG.historyLines(genomeStore.reg, SG.splitRecord(entry.params))[0].text.endsWith(' · adds gene_name · IDs from gene_ids · 3 IDs from gene names'), 'History head');
     eq([(await col('gene_id'))[3], (await col('gene_name'))[3]], ['ENSG90000000003', 'SYN3'], 'the ID and the name, both without the prefix');
     eq((await col('gene_id'))[0], 'SYN0', 'no usable ID: from the name');
     eq(SG.splitRecord({ id_column: null, n_id_fallback: 0 }).ids, null, 'from var_names: no fragment');
     eq(SG.splitRecord({ id_column: 'auto' }).ids, null, 'a parameter not run yet: no fragment');
-    eq(SG.SPLIT_TEXT.adds(['gene_id'], { column: 'gene_ids', fallback: 0 }), "Adds gene_id · ids from gene_ids · the dataset's gene IDs stay as they are", 'no fallback: no count');
+    eq(SG.SPLIT_TEXT.adds(['gene_id'], { column: 'gene_ids', fallback: 0 }), "Adds gene_id · IDs from gene_ids · the dataset's gene IDs stay as they are", 'no fallback: no count');
 
     // an entry recorded before id_column replays on var_names
     const { id_column: _c, n_id_fallback: _n, name_source: _s, ...old } = entry.params;

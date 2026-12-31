@@ -69,15 +69,17 @@ export function pctValues(n: number, name: string): number[] {
   return Array.from({ length: n }, () => Math.round(Math.min(100, scale * -Math.log(1 - rnd() * 0.999)) * 100) / 100);
 }
 
-/** The run's columns ({column: id}) and its toast; `existing` the obs columns before */
-export function gsRun(params: Record<string, unknown>, existing: ReadonlySet<string>): { columns: Record<string, string>; done: string } {
+/** The run's columns ({column: id}), those written (`off`: the ids of a genome with zero matches aren't) and its
+ *  toast; `existing` the obs columns before */
+export function gsRun(params: Record<string, unknown>, existing: ReadonlySet<string>, off: ReadonlySet<string> = new Set()): { columns: Record<string, string>; written: string[]; done: string } {
   const ids = scoredIds(params);
   const cols = scoreColumns(ids);
   const columns = Object.fromEntries(cols.map((c, i) => [c, ids[i]]));
-  const rep = cols.filter((c) => existing.has(c)).length;
-  const added = cols.length - rep;
+  const written = cols.filter((_, i) => !off.has(ids[i]));
+  const rep = written.filter((c) => existing.has(c)).length;
+  const added = written.length - rep;
   const parts = [added ? `${plural(added, 'column')} added` : '', rep ? (added ? `${fmt(rep)} replaced` : `${plural(rep, 'column')} replaced`) : ''].filter(Boolean);
-  return { columns, done: `Gene sets · ${parts.join(' · ')}` };
+  return { columns, written, done: `Gene sets · ${parts.join(' · ')}` };
 }
 
 // ---------------------------------------------------------------- QC filters

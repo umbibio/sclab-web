@@ -2,7 +2,7 @@
 // dataset's reference (Dataset info's `reference`, a reference of the library), its QC sets and collections, what Run
 // sends beside the panel's values (QC's `qc_filters`; Enrichment's collections staged through gene_sets.stage), the
 // Run reasons sclab doesn't give, and the gene set columns' labels ("% Mitochondrial"). Strings: src/lib/geneSetSteps.ts.
-import type { GeneSetWire, QcFilterStat, ResultInfo } from '../backend';
+import type { GeneSetWire, GenomeSkip, QcFilterStat, ResultInfo } from '../backend';
 import {
   collShort,
   enrichReason,
@@ -126,6 +126,17 @@ class GeneSetsUi {
       .map((s) => ({ id: s.id, label: pctLabel(s.name) }));
     const existing = new Set((dataset.summary?.obs ?? []).map((o) => o.name));
     return writesOf(sets, this.genomeOn(key) ? genomeColumns(ctx.ref) : null, existing);
+  }
+
+  /** The genomes with zero matches a run would skip (Score each genome) */
+  skips(key: string): GenomeSkip[] {
+    return this.genomeOn(key) ? (steps.panels[key]?.genome_skips ?? []) : [];
+  }
+
+  /** Writes as shown: without the columns of a genome with zero matches */
+  written(key: string, ctx: RefContext | null): WriteLine[] {
+    const off = new Set(this.skips(key).flatMap((s) => [...s.sets, ...(s.column ? [s.genome] : [])]));
+    return this.writes(key, ctx).filter((w) => !off.has(w.id));
   }
 
   toggle(key: string, id: string) {

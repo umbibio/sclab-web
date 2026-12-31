@@ -153,10 +153,12 @@ def test_scores_per_genome(opened, prepared):
     state = call("step.panel_state", step="gene_set_scores", params=params)
     assert not state["reason"] and state["params"]["registry"]["value"] == doc
     r = call("step.run", step="gene_set_scores", params=params)
-    assert r["done"] == "Gene sets · 3 columns added"
-    assert r["summary"]["gene_set_columns"] == {"pct_counts_builtin_GRCh38": "builtin:GRCh38",
-                                                "pct_counts_genome_LAB": "genome:LAB",
+    # none of these gene names is a human ID: that genome has zero matches and gets no column
+    assert state["genome_skips"] == [{"genome": "builtin:GRCh38", "total": None, "sets": [], "column": True}]
+    assert r["done"] == "Gene sets · 2 columns added"
+    assert r["summary"]["gene_set_columns"] == {"pct_counts_genome_LAB": "genome:LAB",
                                                 "pct_counts_extra_GFP": "extra:GFP"}
+    assert "pct_counts_builtin_GRCh38" not in rpc.S.adata.obs
     obs, counts = rpc.S.adata.obs, rpc.S.adata.layers["counts"].toarray()
     lab_genes = list(range(10, 20))  # a prefix takes a digit after it: gene10 ... gene19
     assert np.allclose(obs["pct_counts_genome_LAB"], counts[:, lab_genes].sum(1) / counts.sum(1) * 100)
@@ -378,8 +380,10 @@ def test_gene_table_made_from_gff3_by_id_gets_a_source(opened, tmp_path, lab_par
     tsv = tmp_path / "ens_genes.tsv"
     tsv.write_text(made["text"])
     table = _app_table(made["text"])
+    # with a set that is found: a run that finds nothing in any genome is refused, and these IDs are in none
+    found = {**lab_params, "sets": [gene_set("gene_set:S", [1], kind="qc")]}
     for source in (tsv, gff):
-        r = call("step.run", step="gene_set_scores", params={**lab_params, "gene_tables": {"genome:LAB": table},
+        r = call("step.run", step="gene_set_scores", params={**found, "gene_tables": {"genome:LAB": table},
                                                             "gene_table_sources": {"genome:LAB": str(source)}})
         assert r["entry"]["params"]["gene_tables"]["genome:LAB"] == {"source": str(source), "n": 2,
                                                                      "sha": gene_table_sha(table)}
@@ -389,7 +393,7 @@ def test_gene_table_made_from_gff3_by_id_gets_a_source(opened, tmp_path, lab_par
     table = _app_table(only_id)
     got = {}
     for source in (tsv, gff):
-        r = call("step.run", step="gene_set_scores", params={**lab_params, "gene_tables": {"genome:LAB": table},
+        r = call("step.run", step="gene_set_scores", params={**found, "gene_tables": {"genome:LAB": table},
                                                             "gene_table_sources": {"genome:LAB": str(source)}})
         got[source.name] = r["entry"]["params"]["gene_tables"]["genome:LAB"]["source"]
     assert got == {"ens_genes.tsv": str(tsv), "ens.gff3": None}

@@ -34,12 +34,12 @@ without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: 
   `symbol`, `gene_symbols`, `Name` or `feature_name` the dataset has (a `gene_name` an earlier split wrote is replaced),
   except from such a column (not `gene_name`) prefixed as the names are: then `gene_name` is that column without its
   prefix, and the summary's `name_source` names it (dev122).
-- **Gene IDs from a column** (dev122, `id_column`; pending Mockups review): the app sends none, so sclab's `"auto"`
+- **Gene IDs from a column** (dev122, `id_column`): the app sends none, so sclab's `"auto"`
   applies: `var["gene_ids"]`, when over half the mapped genes have the same prefixes there, gives `gene_id` (its ID
   without the prefix) and `gene_name` comes from the names; a gene without a usable ID takes its name (`n_id_fallback`).
   Recorded `id_column` (the column used; None: var_names) and `n_id_fallback`; an entry without them replays on
-  var_names, as it ran. The app has no control for it; the line under the table and History's head say `ids from
-  gene_ids` (and `3 from gene names`) only when it happens. Note: sclab's `read_adata` makes a file's `gene_ids` column
+  var_names, as it ran. The app has no control for it; the line under the table and History's head say `IDs from
+  gene_ids` (and `3 IDs from gene names`) only when it happens. Note: sclab's `read_adata` makes a file's `gene_ids` column
   the var_names (and drops the old index), so a file opened in the app has no such column.
 - **History entry** (description `Split Genomes`) and `uns["sclab"]["split_genomes"]`: `prefixes {prefix:
   {genome, code} | "extra" | null}` (sclab normalises the codes sent), `genome_column`, `rows [{prefix, target, n}]`,

@@ -9,7 +9,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
-- Gene Set Scores, Enrichment, scType and PCA enrichment have Match on: the column of gene IDs or names the listed genes are looked up in. Auto picks the one most of them are in; each choice shows how many genes it finds. A run that finds none stops and says so.
+- Gene Set Scores, Enrichment, scType and PCA enrichment have Match on: the column of gene IDs or names the listed genes are looked up in. Auto picks the one most of them are in; each choice shows how many genes it finds. A run that would find none is off and says why.
+- Gene Set Scores with Score each genome: a genome none of whose genes are found is skipped, with a line naming it, and the others are scored.
 - Split genomes writes gene names from a prefixed gene_symbols or feature_name column when the gene IDs carry the prefixes.
 - Attach gene info: when gene IDs have genome prefixes (GRCh38_, mm10___, Pf_), Split genomes… gives each gene its genome and an ID without the prefix (gene_id, gene_genome; the dataset's gene IDs stay as they are). Each prefix gets a suggested genome to check, or extra sequences, or no genome; the split is in History and replays.
 - Split genomes also writes gene names without the prefix (gene_name; a name column the dataset has is kept) and "Names from" is preset to it.
@@ -27,6 +28,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Results may change
 - Attach gene info on a file that brings its own gene_genome column (sclab-reads): each genome's genes are the ones that column tags, not the ones found in its gene table, so a rerun can differ from an earlier one.
 - Gene Set Scores, Enrichment, PCA enrichment and scType now choose the column genes match on by how many of the listed genes each column has (Match on), not always the gene IDs: a list of symbols can now match a symbol column, and one of IDs gene_id. A rerun can differ; replaying an earlier History matches as it did.
+- Gene Set Scores with Score each genome no longer writes a column of zeros for a genome, or its gene sets, that the data has none of; this also applies when an earlier History is replayed.
 
 ## 0.1.0-dev.66 · 2026-12-31
 

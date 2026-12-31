@@ -22,7 +22,11 @@ export const MATCH_TEXT = {
   option: (label: string, found: number, total: number) => `${label} · ${n(found)} of ${n(total)}`,
   /** the tail of a match line: nothing for the var_names (null) */
   on,
-  none: (total: number, key: unknown) => `0 of ${n(total)} genes found${on(key)} · try another Match on column`,
+  /** a run that finds none of its genes. The advice, in order: "Match case" on (`caseFound`: what it would find with
+   *  it off), none with no other column to choose (`onlyColumn`), else another column */
+  none: (total: number, key: unknown, o: { matchCase?: boolean; caseFound?: number; onlyColumn?: boolean } = {}) =>
+    `0 of ${n(total)} genes found${on(key)}` +
+    (o.matchCase ? ` · try Match case off${o.caseFound ? ` · ${n(o.caseFound)} found with Match case off` : ''}` : o.onlyColumn ? '' : ' · try another Match on column'),
 };
 
 const countOf = (m: MatchOn, key: unknown): number | undefined => m.counts.find(([k]) => k === key)?.[1];

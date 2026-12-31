@@ -510,9 +510,13 @@ The `gene_key` param of Gene sets, Enrichment, scType and PCA enrichment (sclab 
 | a column | `symbol · 96 of 120` (`var_names (index) · 0 of 120`) |
 | a match line (pasted genes, scType, History of scType and PCA enrichment), any column but the var names | `… · matched on symbol` |
 | History of Gene sets and Enrichment | `gene_key=symbol` (nothing for the var names; the match counts are not shown) |
-| a run that finds none of its genes (step error, job card; scType's Run reason) | `0 of 120 genes found · matched on symbol · try another Match on column` (no `matched on` for the var names) |
+| a run that finds none of its genes: Run is off with this as its tooltip and in the panel; a queued run's step error and job card | `0 of 120 genes found · matched on symbol · try another Match on column` (no `matched on` for the var names) |
+| the same, scType with "Match case" on (comes first) | `0 of 120 genes found · matched on symbol · try Match case off · 96 found with Match case off` (no count when none is found with it off either) |
+| the same, with no other column to choose | `0 of 120 genes found` |
+| Score each genome, under Match on: a genome with zero matches | `T. gondii · 0 of 40 genes found · skipped` (its sets' genes, else its gene table's size; `T. gondii · 0 genes found · skipped` with neither) |
+| Score each genome, nothing in any genome and no gene set | `0 genes found in any genome · check the gene IDs or the reference` |
 
-## Split genomes: gene IDs from a column (pending Mockups review)
+## Split genomes: gene IDs from a column
 
 sclab dev122 takes `gene_id` from a prefixed var column (`gene_ids`) when the gene names are symbols
 (docs/contracts/split-genomes.md). Said only when it happens. `SPLIT_TEXT.idsFrom` / `fromNames` in
@@ -520,6 +524,6 @@ sclab dev122 takes `gene_id` from a prefixed var column (`gene_ids`) when the ge
 
 | When | Text |
 | --- | --- |
-| the line under the prefix table | `Adds gene_id, gene_genome, gene_name · ids from gene_ids · the dataset's gene IDs stay as they are` |
-| History's head line | `2 genomes · 4,399 + 3,105 genes · adds gene_name · ids from gene_ids` |
-| some genes have no usable ID there (both lines) | `… · ids from gene_ids · 3 from gene names` |
+| the line under the prefix table | `Adds gene_id, gene_genome, gene_name · IDs from gene_ids · the dataset's gene IDs stay as they are` |
+| History's head line | `2 genomes · 4,399 + 3,105 genes · adds gene_name · IDs from gene_ids` |
+| some genes have no usable ID there (both lines) | `… · IDs from gene_ids · 3 IDs from gene names` (`1 ID from gene names`) |

@@ -18,6 +18,10 @@ export const GS_TEXT = {
   genomeHint: 'Adds % of counts per genome and extra sequence',
   needsRef: 'Needs a reference',
   writes: 'Writes',
+  /** Score each genome: a genome with zero matches, under Match on */
+  skipped: (genome: string, total: number | null) => `${genome} · ${total ? `0 of ${fmt(total)}` : '0'} genes found · skipped`,
+  /** Run is off: nothing matches in any genome and there is no gene set to count */
+  noGenomeGenes: '0 genes found in any genome · check the gene IDs or the reference',
   replaces: 'replaces',
   replacesTip: 'This column exists · Run overwrites it',
   noneSet: 'Nothing · choose a gene set',

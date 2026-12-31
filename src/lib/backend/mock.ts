@@ -56,7 +56,7 @@ import { parseLineage, type LineageRecord } from '../lineage';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, recordTables, tableProblem, validateGeneSet } from './mockGeneSets';
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
-import { bestKey, matchPanel, matchRun } from './mockMatchOn';
+import { bestKey, genomeSkips, matchColumns, matchPanel, matchRun, noMatch } from './mockMatchOn';
 import { MATCH_PARAM, MATCH_STEPS, MATCH_TEXT } from '../matchOn';
 import { merge as mergeGenomes, PRESETS, readDoc as readGenomesDoc } from '../genomes';
 import { genomeCodes } from '../geneInfoGenomes';
@@ -1795,7 +1795,8 @@ export class MockBackend implements Backend {
     const values = this.staged.resolve(params) ?? {};
     if (MATCH_PARAM in values) this.matchHeld.set(own, { value: values[MATCH_PARAM] as string | null });
     const r = matchRun(this.vf(), step, values, this.matchHeld.get(own), !!splitKind(MOCK_SUMMARY));
-    if (r.n_listed && !r.n_matched) throw valueError(MATCH_TEXT.none(r.n_listed, r.key));
+    const none = noMatch(this.vf(), step, values, r.key, 1 + matchColumns(this.vf()).length);
+    if (none) throw valueError(none);
     return { gene_key: r.key, n_listed: r.n_listed, n_matched: r.n_matched };
   }
 
@@ -1875,13 +1876,16 @@ export class MockBackend implements Backend {
   /** Gene Set Scores' run: its % columns in obs (gene_set_columns), the History params' `columns`, the toast */
   private geneSetScores(params: Record<string, unknown>, entry: HistoryEntry): string {
     const obs = (this.obsFrame ??= mockObs());
-    const r = gsRun(params, new Set(MOCK_SUMMARY.obs.map((o) => o.name)));
-    for (const col of Object.keys(r.columns)) {
+    // a genome with zero matches gets no column (rpc takes sclab's zeros out); History keeps sclab's columns
+    const skips = genomeSkips(this.vf(), params, (entry.params?.gene_key ?? null) as string | null)?.skipped ?? [];
+    const off = new Set(skips.flatMap((s) => [...s.sets, ...(s.column ? [s.genome] : [])]));
+    const r = gsRun(params, new Set(MOCK_SUMMARY.obs.map((o) => o.name)), off);
+    for (const col of r.written) {
       obs.cols = obs.cols.filter((c) => c.name !== col);
       obs.cols.push({ name: col, kind: 'number', dtype: 'float32', values: pctValues(obs.index.length, col) });
       MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'numeric', dtype: 'float32' }];
     }
-    MOCK_SUMMARY.gene_set_columns = { ...(MOCK_SUMMARY.gene_set_columns ?? {}), ...r.columns };
+    MOCK_SUMMARY.gene_set_columns = { ...(MOCK_SUMMARY.gene_set_columns ?? {}), ...Object.fromEntries(r.written.map((c) => [c, r.columns[c]])) };
     this.framesDirty = true;
     // sclab dev97: the gene tables by reference ({source, n, sha}), gene_table_sources not recorded
     entry.params = { ...Object.fromEntries(Object.entries(recordTables(entry.params ?? {})).filter(([k]) => k !== 'registry')), columns: r.columns };

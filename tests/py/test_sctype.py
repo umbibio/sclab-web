@@ -79,10 +79,9 @@ def test_panel_columns_gmt_case(opened):
     assert st["sctype"]["summary"] == "Gene sets · 3 sets" and st["sctype"]["match"] == "18 of 18 marker genes found"
     assert panel(opened, "lower.csv")["sctype"]["match"] == "18 of 18 marker genes found"  # case ignored by default
     st = panel(opened, "lower.csv", match_case=True)
-    assert st["sctype"]["match"] == "Only 0 of 18 marker genes found · check symbols vs Ensembl IDs" and st["sctype"]["match_low"]
-    # sclab dev121 (Match on): the run that would find none says so as every gene list step does
-    assert st["reason"] == ("0 of 18 genes found · try another Match on column" if "gene_key" in st["params"]
-                            else "No marker genes found · check symbols vs Ensembl IDs")
+    assert st["sctype"]["match"] == "Only 0 of 18 marker genes found" and st["sctype"]["match_low"]
+    # the run that would find none says so as every gene list step does; "Match case" on is what to change
+    assert st["reason"] == "0 of 18 genes found · try Match case off · 18 found with Match case off"
     st = panel(opened, "bad.csv", markers_format="sctype_db")
     assert st["reason"] == "Choose the format"
     assert st["sctype"]["unreadable"].startswith("Can't read as scType DB · no column(s) "), st["sctype"]

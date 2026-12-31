@@ -367,9 +367,11 @@
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
+  /** Run off because the listed genes aren't there: the reason is its tooltip too */
+  const noMatch = $derived(panel?.no_match && reasons.blocked === panel.no_match ? panel.no_match : '');
   /** "Run · ⌘↵" (the shortcuts list's keys); while a step runs "Runs after PCA · ⌘↵" */
   const runTip = $derived(
-    hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
+    hostLocked || gpBlock || noMatch || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
   );
   /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {

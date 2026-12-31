@@ -29,7 +29,9 @@
   const lock = $derived(writeLock());
   const subset = $derived(pcaViews.parsed.error ? [] : pcaViews.parsed.pcs);
   const running = $derived(pcaViews.running);
-  const off = $derived(!!lock || !pcaViews.chosen().length || pcaViews.alphaValue === null || pcaViews.testedPcs() === undefined);
+  // the collections' genes aren't in the data: Run is off with the reason, as in a step's panel
+  const noMatch = $derived(pcaViews.chosen().length ? (pcaViews.matchPanel?.no_match ?? '') : '');
+  const off = $derived(!!lock || !!noMatch || !pcaViews.chosen().length || pcaViews.alphaValue === null || pcaViews.testedPcs() === undefined);
   const note = $derived(
     !ctx
       ? { text: GS_TEXT.noRef, link: GS_TEXT.openGenomes, onlink: () => ui.goto('genomes') }
@@ -127,7 +129,7 @@
     <input class="field short sc-num" class:bad={pcaViews.alphaValue === null} data-sc="field" type="text" inputmode="decimal" name="pca-alpha" value={pcaViews.alpha} disabled={running !== null} oninput={(e) => (pcaViews.alpha = e.currentTarget.value)} />
   </label>
   <div class="run">
-    <button type="button" class="btn" data-sc="btn-primary" disabled={off} title={lock || undefined} onclick={() => void pcaViews.enrich()}>{PCA_TEXT.enrich}</button>
+    <button type="button" class="btn" data-sc="btn-primary" disabled={off} title={lock || noMatch || undefined} onclick={() => void pcaViews.enrich()}>{PCA_TEXT.enrich}</button>
     {#if running !== null}
       <span class="muted sc-num" role="status">{PCA_TEXT.running(elapsed(clock.since(running)))}</span>
     {:else if pcaViews.stopped !== null}
@@ -136,6 +138,7 @@
       <span class="muted">{PCA_TEXT.estimate}</span>
     {/if}
   </div>
+  {#if noMatch}<p class="muted" role="status">{noMatch}</p>{/if}
 </section>
 
 <style>

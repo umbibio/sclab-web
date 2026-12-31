@@ -94,6 +94,8 @@ def test_gene_set_scores(data):
     assert state["params"]["gene_key"]["value"] is None
     check_options(panel("gene_set_scores", params={"sets": sets}, unset=["gene_key"]), 6, "symbol")
 
+    state = panel("gene_set_scores", params={"sets": sets, "gene_key": None})  # Run is off, saying why
+    assert state["reason"] == state["no_match"] == "0 of 6 genes found · try another Match on column"
     with pytest.raises(ValueError, match="^0 of 6 genes found · try another Match on column$"):
         call("step.run", step="gene_set_scores", params={"sets": sets, "gene_key": None})
     assert not rpc.S.adata.obs.columns.str.startswith("pct_counts_").any()
@@ -129,6 +131,8 @@ def test_enrichment(data):
     state = panel("enrichment", params=params)
     check_options(state, 13, "symbol")  # the collection's sets and the list, each gene once
     assert counts(state) == {None: 0, "symbol": 12}
+    state = panel("enrichment", params={**params, "gene_key": None})
+    assert state["reason"] == state["no_match"] == "0 of 13 genes found · try another Match on column"
     with pytest.raises(ValueError, match="^0 of 13 genes found · try another Match on column$"):
         call("step.run", step="enrichment", params={**params, "gene_key": None})
     call("step.panel_state", step="enrichment", unset=["gene_key"])
@@ -150,12 +154,103 @@ def test_sctype(data, tmp_path):
     assert state["sctype"]["match"] == "5 of 6 marker genes found · matched on symbol"
     state = panel("sctype", params={**params, "gene_key": None})
     assert state["reason"] == "0 of 6 genes found · try another Match on column"
-    assert state["sctype"]["match"] == "Only 0 of 6 marker genes found · check symbols vs Ensembl IDs"
+    assert state["sctype"]["match"] == "Only 0 of 6 marker genes found"
     with pytest.raises(ValueError, match="^0 of 6 genes found · try another Match on column$"):
         call("step.run", step="sctype", params={**params, "gene_key": None})
     markers.write_text("gene,cell_type\nNOPE1,T\nNOPE2,T\n")
     state = panel("sctype", params={**params, "gene_key": "symbol"})
     assert state["reason"] == "0 of 2 genes found · matched on symbol · try another Match on column"
+
+    # "Match case" on: that advice first, with what it would find when it is off
+    markers.write_text("gene,cell_type\n" + "".join(f"{g.lower()},T\n" for g in LIST))
+    case = {**params, "gene_key": "symbol", "match_case": True}
+    none = "0 of 6 genes found · matched on symbol · try Match case off · 5 found with Match case off"
+    assert panel("sctype", params=case)["reason"] == none
+    with pytest.raises(ValueError, match=f"^{none}$"):
+        call("step.run", step="sctype", params=case)
+    markers.write_text("gene,cell_type\nnope1,T\n")  # none either way: no count
+    assert panel("sctype", params=case)["reason"] == "0 of 1 genes found · matched on symbol · try Match case off"
+
+
+def test_one_column_has_no_advice(tmp_path):
+    """No var column to choose instead: the message ends with what was found."""
+    a = ad.AnnData(sp.csr_matrix(np.ones((4, 3), np.float32)), obs=pd.DataFrame(index=[f"c{i}" for i in range(4)]),
+                   var=pd.DataFrame(index=SYMBOLS[:3]))
+    a.layers["counts"] = a.X.copy()
+    path = tmp_path / "bare.h5ad"
+    a.write_h5ad(path)
+    open_data(path)
+    sets = [syn_set("Syn", NOWHERE, kind="qc")]
+    assert panel("gene_set_scores", params={"sets": sets})["reason"] == "0 of 2 genes found"
+    with pytest.raises(ValueError, match="^0 of 2 genes found$"):
+        call("step.run", step="gene_set_scores", params={"sets": sets})
+    rpc.S.__init__()
+
+
+def two_genomes(human_prefix="SYN", other_prefix="TG_"):
+    """A reference of two genomes told apart by ID prefixes, and the registry it is in."""
+    def genome(i, prefix):
+        return {"id": f"genome:{i}", "name": i, "organism": "organism:Tg", "id_patterns": [{"prefix": prefix}]}
+
+    ref = {"id": "reference:two", "name": "Two", "extras": [],
+           "components": [{"genome": "genome:H", "annotation": None}, {"genome": "genome:T", "annotation": None}]}
+    doc = {"version": 2, "organisms": [{"id": "organism:Tg", "name": "Toxoplasma lab", "taxon_id": "5811"}], "strains": [],
+           "genomes": [genome("H", human_prefix), genome("T", other_prefix)], "annotations": [], "references": [ref],
+           "deleted": {}}
+    return {"reference": "reference:two", "registry": doc}
+
+
+def genome_set(i, genome, genes):
+    return {**syn_set(i, genes, kind="qc"), "component": f"genome:{genome}"}
+
+
+def obs_scores():
+    return [c for c in rpc.S.adata.obs.columns if c.startswith("pct_counts_")]
+
+
+def test_score_each_genome_skips_a_genome(tmp_path):
+    a = ad.AnnData(sp.csr_matrix(np.random.default_rng(0).poisson(2.0, (8, 6)).astype(np.float32)),
+                   obs=pd.DataFrame(index=[f"c{i}" for i in range(8)]), var=pd.DataFrame(index=SYMBOLS[:6]))
+    a.layers["counts"] = a.X.copy()
+    path = tmp_path / "one.h5ad"
+    a.write_h5ad(path)
+    open_data(path)
+    params = {"sets": [genome_set("h", "H", SYMBOLS[:2]), genome_set("t", "T", ["TG1", "TG2"])], **two_genomes()}
+    state = panel("gene_set_scores", params=params)
+    assert state["genome_skips"] == [{"genome": "genome:T", "total": 2, "sets": ["gene_set:t"], "column": True}]
+    assert not state["reason"] and "no_match" not in state
+    r = run("gene_set_scores", params)
+    assert r["done"] == "Gene sets · 2 columns added"
+    assert obs_scores() == list(r["summary"]["gene_set_columns"]) == ["pct_counts_gene_set_h", "pct_counts_genome_H"]
+    assert len(r["entry"]["params"]["columns"]) == 4  # sclab's record, the same on any data
+    history = r["summary"]["history"]
+    open_data(path)
+    replayed = call("session.replay", entries=history)
+    assert obs_scores() == list(replayed["gene_set_columns"]) == ["pct_counts_gene_set_h", "pct_counts_genome_H"]
+
+    # a column an earlier run wrote keeps its values
+    open_data(path)
+    rpc.S.adata.obs["pct_counts_genome_T"] = 7.0
+    r = run("gene_set_scores", params)
+    assert (rpc.S.adata.obs["pct_counts_genome_T"] == 7.0).all() and r["done"] == "Gene sets · 2 columns added"
+
+    # the genome has genes but its sets none: the sets are left out, its own column stays
+    open_data(path)
+    other = {"sets": [genome_set("h", "H", ["NOPE1"]), genome_set("t", "T", SYMBOLS[4:6])],
+             **two_genomes("SYN", "SYN5")}
+    state = panel("gene_set_scores", params=other)
+    assert state["genome_skips"] == [{"genome": "genome:H", "total": 1, "sets": ["gene_set:h"], "column": False},
+                                     ] and not state["reason"]
+
+    # nothing in any genome: Run is off
+    nowhere = {"sets": [genome_set("t", "T", ["TG1", "TG2"])], **two_genomes("HUM_", "TG_")}
+    state = panel("gene_set_scores", params=nowhere)
+    assert state["reason"] == state["no_match"] == "0 of 2 genes found"
+    with pytest.raises(ValueError, match="^0 of 2 genes found$"):
+        call("step.run", step="gene_set_scores", params=nowhere)
+    bare = {"sets": None, **two_genomes("HUM_", "TG_")}
+    assert panel("gene_set_scores", params=bare)["reason"] == "0 genes found in any genome · check the gene IDs or the reference"
+    rpc.S.__init__()
 
 
 def test_pc_enrichment(data):

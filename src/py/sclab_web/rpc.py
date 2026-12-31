@@ -169,6 +169,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     S.session._web_wf_missing = missing
     expression.add_steps(S.session)
     pcs.add_steps(S.session)
+    match_on.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -2217,6 +2218,7 @@ def _rebuild_steps(session) -> None:
     session.refresh_steps()
     expression.add_steps(session)
     pcs.add_steps(session)
+    match_on.add_steps(session)
 
 
 @method("packages.offer")
@@ -2490,6 +2492,10 @@ def _hold_match(step: str, params: dict | None, slot: str | None) -> None:
         match_on.hold(_session(), step, slot)
 
 
+def _all_values(state: dict) -> dict:
+    return {k: p.get("value") for k, p in (state.get("params") or {}).items()}
+
+
 def _shown_values(state: dict) -> dict:
     """The panel's values, hidden params left out (a run does not pass the omitted ones)."""
     return {k: p.get("value") for k, p in (state.get("params") or {}).items() if p.get("visible", True) is not False}
@@ -2498,34 +2504,64 @@ def _shown_values(state: dict) -> dict:
 def _match_panel(step: str, slot: str | None, state: dict) -> None:
     """``match_on`` of a step's panel with a "Match on" param: ``{set`` (it holds a value; else it follows sclab's
     default, the app's Auto), ``auto`` (the column Auto resolves to, None the var_names), ``total`` (the genes listed;
-    0: none yet) and ``counts`` ([column, genes matched] per option)}."""
-    p = (state.get("params") or {}).get(match_on.KEY)
-    if p is None or step not in match_on.STEPS or S.adata is None:
+    0: none yet) and ``counts`` ([column, genes matched] per option)}. A run that would find none of its genes:
+    ``no_match`` (the message), also ``reason`` when nothing else blocks. Gene Set Scores' ``genome_skips`` with
+    "Score each genome" (match_on.genome_skips)."""
+    if step not in match_on.STEPS or S.adata is None:
         return
+    p = (state.get("params") or {}).get(match_on.KEY)
     session, values = _session(), _shown_values(state)
-    total, counts = match_on.counts(S.adata, step, values, [v for _, v in p.get("options") or []])
-    state["match_on"] = {
-        "set": match_on.is_held(session, step, slot),
-        "auto": match_on.auto(session, step, slot, S.adata, values, p.get("value")) if total else None,
-        "total": total,
-        "counts": [[k, n] for k, n in counts.items()],
-    }
+    key, options = (p.get("value"), [v for _, v in p.get("options") or []]) if p else (None, [None])
+    total, counts = 0, {}
+    if p is not None:
+        total, counts = match_on.counts(S.adata, step, values, options)
+        state["match_on"] = {
+            "set": match_on.is_held(session, step, slot),
+            "auto": match_on.auto(session, step, slot, S.adata, values, key) if total else None,
+            "total": total,
+            "counts": [[k, n] for k, n in counts.items()],
+        }
+    skips = match_on.genome_skips(S.adata, _all_values(state), key) if step == "gene_set_scores" else None
+    none = None
+    if skips is not None:
+        state["genome_skips"] = skips["skipped"]
+        if skips["blocked"]:
+            none = (match_on.no_match(S.adata, step, values, skips["listed"], key, len(options)) if skips["listed"]
+                    else match_on.NO_GENOME_GENES)
+    elif total and counts.get(key) == 0:
+        none = match_on.no_match(S.adata, step, values, total, key, len(options))
+    if none is None:
+        return
+    state["no_match"] = none  # Run is off: the app's tooltip, and its PCA enrichment block
+    reason = state.get("reason") or ""
+    if not reason or reason.startswith("None of the marker genes"):
+        state["reason"] = none
 
 
 def _refuse_no_match(session, step: str, params: dict | None, slot: str | None) -> None:
     """A gene list step that would find none of its genes: refused before anything changes, naming the column (sclab
-    runs it and writes zeros). A list with no genes keeps sclab's own reason."""
+    runs it and writes zeros). A list with no genes keeps sclab's own reason. With "Score each genome", only when
+    nothing matches in any genome."""
     if step not in match_on.STEPS or S.adata is None or _lazy_store() is not None:
         return
     state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
     p = (state.get("params") or {}).get(match_on.KEY)
     reason = state.get("reason") or ""
-    if p is None or (reason and not reason.startswith("None of the marker genes")):
+    if reason and not reason.startswith("None of the marker genes"):
         return
-    key = p.get("value")
-    total, counts = match_on.counts(S.adata, step, _shown_values(state), [key])
+    key, n_columns = (p.get("value"), len(p.get("options") or [])) if p else (None, 1)
+    skips = match_on.genome_skips(S.adata, _all_values(state), key) if step == "gene_set_scores" else None
+    if skips is not None:
+        if skips["blocked"]:
+            raise ValueError(match_on.no_match(S.adata, step, _shown_values(state), skips["listed"], key, n_columns)
+                             if skips["listed"] else match_on.NO_GENOME_GENES)
+        return
+    if p is None:
+        return
+    values = _shown_values(state)
+    total, counts = match_on.counts(S.adata, step, values, [key])
     if total and counts.get(key) == 0:
-        raise ValueError(match_on.none_found(total, key))
+        raise ValueError(match_on.no_match(S.adata, step, values, total, key, n_columns))
 
 
 def _hold_replayed(session, entries: list) -> None:
@@ -3062,6 +3098,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
             raise ValueError(QC_NO_CELLS)
     _hold_match(step, params, slot)
     _refuse_no_match(session, step, params, slot)
+    match_on.forget_skipped(session)
     n = len(session.processor.step_history)
     attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
     scores_before = set(S.adata.obs.columns) if step == "gene_set_scores" and S.adata is not None else set()
@@ -3075,6 +3112,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
+    skipped = match_on.drop_skipped(session)  # a genome with zero matches gets no column
     if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
         raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     if step == "qc" and qc_filters:
@@ -3089,7 +3127,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None, qc_
         out["done"] = done
     elif step == "qc" and qc_filters:
         out["done"] = f"QC · {_n(n_obs_before - S.adata.n_obs, 'cell')} removed"
-    elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry)):
+    elif step == "gene_set_scores" and (done := _scores_done(scores_before, entry, skipped)):
         out["done"] = done
     elif step == "enrichment" and (done := _enrichment_done(entry)):
         out["done"] = done
@@ -3112,9 +3150,10 @@ def _qc_filter(session, qc_filters: dict) -> None:
     _raise_if_failed(entry)
 
 
-def _scores_done(before: set, entry: dict | None) -> str | None:
-    """Gene Set Scores' toast: "Gene sets · 5 columns added · 2 replaced" (``before``: the obs columns before it)."""
-    columns = ((entry or {}).get("params") or {}).get("columns")
+def _scores_done(before: set, entry: dict | None, skipped: set = frozenset()) -> str | None:
+    """Gene Set Scores' toast: "Gene sets · 5 columns added · 2 replaced" (``before``: the obs columns before it;
+    ``skipped``: those of its columns not kept)."""
+    columns = [c for c in ((entry or {}).get("params") or {}).get("columns") or () if c not in skipped]
     if not columns:
         return None
     replaced = sum(c in before for c in columns)
@@ -3451,8 +3490,12 @@ def session_replay(entries: list):
     # the earlier Attach gene info (this app's own step, before sclab's): its entries to apply as sclab's
     entries = entries[: len(done)] + [resource_local(_file_renamed(gene_info.legacy(e))) for e in entries[len(done):]]
     t0 = time.perf_counter()
+    match_on.forget_skipped(session)
     if any(e.get("step") == _START_OVER for e in entries[len(done):]):
-        _replay_start_over(session, entries[len(done):])
+        try:
+            _replay_start_over(session, entries[len(done):])
+        finally:  # also the steps applied before one that stopped it
+            match_on.drop_skipped(session)
         _hold_replayed(session, entries[len(done):])
         print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
         return summary()
@@ -3463,6 +3506,8 @@ def session_replay(entries: list):
             if SCLAB_R_OFF in str(e):
                 raise UsesR(_r_text(str(e))) from e
             raise
+        finally:  # a genome with zero matches gets no column, as when it ran
+            match_on.drop_skipped(session)
     _hold_replayed(session, entries[len(done):])
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
@@ -6425,8 +6470,7 @@ def _adapt_sctype(state: dict) -> None:
         found = info.get("n_found")
         if found is not None and genes:
             low = found < genes / 2
-            out["match"] = (f"Only {found:,} of {genes:,} marker genes found · check symbols vs Ensembl IDs" if low
-                            else f"{found:,} of {genes:,} marker genes found")
+            out["match"] = f"{'Only ' if low else ''}{found:,} of {genes:,} marker genes found"
             out["match"] += match_on.matched_on(_sctype_key(values))
             out["match_low"] = low
     elif error:
@@ -6498,8 +6542,8 @@ def _adapt_sctype(state: dict) -> None:
     elif reason == "Needs log-normalized data (run Preprocess)":
         state["reason"] = expression.NEEDS_LOGNORM if ds.counts_layer not in layer_keys(adata) else SCTYPE_NEEDS_PREPROCESS
     elif reason.startswith("None of the marker genes of"):
-        state["reason"] = (match_on.none_found(genes, values["gene_key"]) if genes and "gene_key" in values
-                           else "No marker genes found · check symbols vs Ensembl IDs")
+        # an sclab before dev121, with no "Match on" (else _match_panel has said it already)
+        state["reason"] = match_on.no_match(S.adata, "sctype", values, genes or 0, _sctype_key(values), 1)
     elif reason == "Choose a 'Key added'":
         state["reason"] = "Column name required"
     if not state.get("reason") and isinstance(key, str) and key and not _SCTYPE_NAME.match(key):

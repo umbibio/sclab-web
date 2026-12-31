@@ -149,6 +149,7 @@
                 <select
                   class="field"
                   data-sc="field"
+                  name="{id}-sg-genome-{rowKey(r.prefix)}"
                   aria-label={T.selectName(r.prefix)}
                   aria-describedby={ev ? `${id}-sg-ev-${rowKey(r.prefix)}` : undefined}
                   disabled={off}

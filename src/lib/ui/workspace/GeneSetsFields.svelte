@@ -7,7 +7,7 @@
   import type { PanelState, ParamSchema } from '../../backend';
   import { GS_TEXT as T } from '../../geneSetSteps';
   import { dsInfo } from '../../state/datasetInfo.svelte';
-  import { geneSetsUi, refContext } from '../../state/geneSetSteps.svelte';
+  import { geneSetsUi, genomeName, refContext } from '../../state/geneSetSteps.svelte';
   import { library } from '../../state/references.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -23,7 +23,8 @@
   const groups = $derived(geneSetsUi.qcSets(ctx));
   const all = $derived(groups.flatMap((g) => g.sets));
   const nOn = $derived(all.filter((s) => geneSetsUi.ticked(key, s.id)).length);
-  const writes = $derived(geneSetsUi.writes(key, ctx));
+  const writes = $derived(geneSetsUi.written(key, ctx));
+  const skips = $derived(geneSetsUi.skips(key));
   const genomeOn = $derived(!!ctx && geneSetsUi.genomeOn(key));
   // the values follow the reference and the library (a set edited on the Genomes page)
   $effect(() => {
@@ -63,6 +64,12 @@
   </div>
 
   <StepMatchOn {key} {panel} {values} {locked} />
+
+  {#if skips.length}
+    <div role="status">
+      {#each skips as k (k.genome)}<p class="hint skip" data-gs="skipped">{T.skipped(genomeName(k.genome), k.total)}</p>{/each}
+    </div>
+  {/if}
 
   {#if layerP && panel.params.layer}
     <ParamField step={key} p={layerP} ps={panel.params.layer} value={values.layer} {locked} onchange={(v) => steps.setValue(key, 'layer', v)} />
@@ -113,6 +120,9 @@
   }
   .chk .off {
     color: var(--sc-faint);
+  }
+  .skip {
+    margin: 0;
   }
   .hint {
     color: var(--sc-muted);

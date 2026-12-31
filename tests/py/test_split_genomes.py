@@ -384,7 +384,7 @@ def test_sctype_match_line(data, tmp_path):
               "key_added": "sctype", "tissue": None, "gene_col": None, "celltype_col": None, "weight_col": None}
     open_file(data)
     before = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
-    assert before == "Only 0 of 6 marker genes found · check symbols vs Ensembl IDs"
+    assert before == "Only 0 of 6 marker genes found"
     split()
     after = call("step.panel_state", step="sctype", params=params)["sctype"]["match"]
     assert after == "6 of 6 marker genes found · matched on gene_id"

@@ -119,9 +119,9 @@ export const SPLIT_TEXT = {
   // History's head fragment for the name column the split wrote (specs split-genomes.md "User answers"); none when kept
   addsName: ` · adds ${GENE_NAME_COL}`,
   // gene_id taken from a var column (sclab dev122's id_column), and the genes whose ID still came from their name;
-  // both only when it happened (pending Mockups review)
-  idsFrom: (column: string) => ` · ids from ${column}`,
-  fromNames: (k: number) => ` · ${n(k)} from gene names`,
+  // both only when it happened
+  idsFrom: (column: string) => ` · IDs from ${column}`,
+  fromNames: (k: number) => ` · ${n(k)} ${k === 1 ? 'ID' : 'IDs'} from gene names`,
   // History's head line: "2 genomes · 4,399 + 3,105 genes · 2 extra sequences"
   historyHead: (perGenome: number[], extras: number) =>
     `${n(perGenome.length)} ${perGenome.length === 1 ? 'genome' : 'genomes'} · ${perGenome.map(n).join(' + ')} ${perGenome.reduce((s, k) => s + k, 0) === 1 ? 'gene' : 'genes'}${extras ? ` · ${n(extras)} extra ${extras === 1 ? 'sequence' : 'sequences'}` : ''}`,
