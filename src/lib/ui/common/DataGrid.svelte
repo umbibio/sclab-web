@@ -48,6 +48,12 @@
     /** keys on a box (arrows, Home, End, Shift+Space) */
     key?: (e: KeyboardEvent, pos: number) => void;
   }
+
+  /** Does a click on a check row toggle its box? Not when it ended a text drag (text selected), except with Shift: a
+   *  Shift+click is a range, whatever text the browser selected on the way. */
+  export function rowToggles(shift: boolean, selectedText: string): boolean {
+    return shift || !selectedText;
+  }
 </script>
 
 <script lang="ts">
@@ -114,7 +120,9 @@
     fit?: boolean;
   } = $props();
 
-  const grid = $derived([...(check ? ['var(--sc-s-8)'] : []), ...columns.map((c) => c.w)].join(' '));
+  // the checkbox column is 32 px with the row's left padding (which its cell carries, see the CSS)
+  const ckTrack = $derived(full ? 'calc(var(--sc-s-8) - var(--sc-s-4))' : 'calc(var(--sc-s-8) - var(--sc-s-2))');
+  const grid = $derived([...(check ? [ckTrack] : []), ...columns.map((c) => c.w)].join(' '));
   const ent = $derived(entity >= 0 && entity < columns.length ? columns[entity] : null);
 
   const sortLabel = (name: string) => (sort?.column === name ? (sort.desc ? 'descending' : 'ascending') : 'none');
@@ -123,12 +131,16 @@
   const cellTip = (c: GridColumn, r: Cell[]) => (c.tip && c.at >= 0 && r[c.at] !== null ? c.tip(r[c.at], r) || undefined : undefined);
   const cellTone = (c: GridColumn, r: Cell[]) => (c.tone && c.at >= 0 ? c.tone(r[c.at]) : '');
 
-  /** a row click toggles its box, unless it ended a text selection */
+  /** a row click toggles its box, unless it ended a text selection (a Shift+click always does: a range) */
   function rowClick(e: MouseEvent, pos: number) {
     if (!check) return;
     const sel = globalThis.getSelection?.();
-    if (sel && !sel.isCollapsed && sel.toString()) return;
+    if (!rowToggles(e.shiftKey, sel && !sel.isCollapsed ? sel.toString() : '')) return;
     check.toggle(pos, e.shiftKey);
+  }
+  /** Shift+mousedown on a row: no native text selection (it would extend from the last click across the rows) */
+  function rowDown(e: MouseEvent) {
+    if (e.shiftKey) e.preventDefault();
   }
   function boxKey(e: KeyboardEvent, pos: number) {
     if (!check) return;
@@ -158,7 +170,7 @@
 <div class="scroll" bind:this={scroller} class:dim>
   <div role="table" aria-label={label} aria-rowcount={total} class="tbl" class:full class:fit class:checks={!!check}>
     <div role="row" class="row head" style="grid-template-columns:{grid}">
-      {#if check}<span role="columnheader" class="hcell"></span>{/if}
+      {#if check}<span role="columnheader" class="hcell ckh"></span>{/if}
       {#each columns as c (c.name)}
         {@const term = firstTerm(c.title ?? c.label)}
         <span role="columnheader" aria-sort={sortLabel(c.name)} class="hcell" class:r={c.right}>
@@ -195,7 +207,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell {cellTone(c, r)}" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{@render content(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
             {/each}
           </button>
         {:else if check}
@@ -203,12 +215,12 @@
           {@const on = check.on(pos)}
           <!-- the row is the box's label: a click toggles it (the keyboard path is the box) -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-          <div role="row" class="row body click" aria-selected={on} data-pos={pos} style="grid-template-columns:{grid}" onclick={(e) => rowClick(e, pos)}>
+          <div role="row" class="row body click" aria-selected={on} data-pos={pos} style="grid-template-columns:{grid}" onmousedown={rowDown} onclick={(e) => rowClick(e, pos)}>
             <span role="cell" class="cell ck">
               <input type="checkbox" data-sc="check" name="row-{pos}" checked={on} aria-label={check.label(pos)} tabindex={pos === check.stop ? 0 : -1} onclick={(e) => (e.stopPropagation(), check.toggle(pos, e.shiftKey))} onkeydown={(e) => boxKey(e, pos)} />
             </span>
             {#each columns as c (c.name)}
-              <span role="cell" class="cell {cellTone(c, r)}" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{@render content(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
             {/each}
           </div>
         {:else}
@@ -220,7 +232,7 @@
                   >{cellText(c, r)}</button
                 >
               {:else}
-                <span role="cell" class="cell {cellTone(c, r)}" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{@render content(c, r)}</span>
+                <span role="cell" class="cell" class:r={c.right} class:sc-num={c.right} class:mono={cellMono(c, r)} class:muted={c.muted || cellTone(c, r) === 'muted'} class:warn={cellTone(c, r) === 'warn'} title={cellTip(c, r)}>{@render content(c, r)}</span>
               {/if}
             {/each}
           </div>
@@ -295,19 +307,46 @@
     margin-left: calc(-1 * var(--sc-s-4));
     padding-left: var(--sc-s-4);
   }
-  /* with the checkbox column, the column after it stays in view too (it covers the gap before it) */
+  /* with the checkbox column (32 px from the row's edge), the column after it stays in view too (it covers the gap
+     before it) */
   .tbl.checks .row > :nth-child(2) {
     position: sticky;
-    left: calc(var(--sc-s-2) + var(--sc-s-8));
+    left: var(--sc-s-8);
     z-index: 1;
     margin-left: calc(-1 * var(--sc-s-1));
     padding-left: var(--sc-s-1);
     background: inherit;
   }
   .tbl.full.checks .row > :nth-child(2) {
-    left: calc(var(--sc-s-4) + var(--sc-s-8));
     margin-left: calc(-1 * var(--sc-s-3));
     padding-left: var(--sc-s-3);
+  }
+  /* the sticky header cells cover the header's full height, opaque, so the columns scrolled under them don't show */
+  .tbl.checks .row.head > :first-child,
+  .tbl.checks .row.head > :nth-child(2) {
+    align-self: stretch;
+    align-items: center;
+    background: var(--sc-surface-2);
+  }
+  /* the box's cell too (the ID cell beside it is a text line, as tall as the text it covers) */
+  .tbl.checks .row.body > .ck {
+    align-self: stretch;
+  }
+  /* the focused row (its box has the keyboard focus): a ring inset across the row, over its sticky cells and under
+     the header; the box's own ring would be cut by its cell */
+  .tbl.checks .row.body {
+    position: relative;
+  }
+  .tbl.checks .row.body:has(.ck input:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 2px solid var(--sc-focus);
+    pointer-events: none;
+  }
+  .ck input:focus-visible {
+    outline: none !important;
   }
   /* as wide as the box, each column at least its minimum (a sideways scroll below that) */
   .tbl.fit {

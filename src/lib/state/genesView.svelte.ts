@@ -135,6 +135,8 @@ export class GenesView {
   anchor = -1;
   /** the list's tab stop (a position in `shown`) */
   cur = $state(0);
+  /** bumped to put the focus on the view's title (after Save from Edit) */
+  focusTitle = $state(0);
   private mRows = new Memo<GeneRow[]>();
   private mFind = new Memo<ReturnType<typeof findOf>>();
   private mHits = new Memo<Set<number> | null>();

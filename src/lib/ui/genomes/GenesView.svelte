@@ -117,10 +117,15 @@
     ];
     if (cols.name) out.push({ name: 'name', label: T.colName, at: 1, w: `clamp(96px, ${longest(rows.map((r) => r.name)) + 2}ch, 200px)`, right: false, mono: false, text: (x) => String(x ?? ''), marks: hl, tip: (x) => String(x ?? '') });
     if (cols.desc) out.push({ name: 'desc', label: T.colDescription, at: 2, w: 'minmax(200px, 1fr)', right: false, mono: false, text: (x) => String(x ?? ''), marks: hl, tip: (x) => String(x ?? '') });
-    if (cols.status) out.push({ name: 'status', label: T.colStatus, at: 3, w: '104px', right: false, mono: false, text: (x) => String(x ?? ''), tone: (x) => (x === T.statusWord.renamed ? 'muted' : x ? 'warn' : '') });
+    if (cols.status) out.push({ name: 'status', label: T.colStatus, at: 3, w: '104px', right: false, mono: false, text: (x) => String(x ?? ''), tone: (x) => (x === T.statusWord.renamed ? 'muted' : x ? 'warn' : ''), tip: statusTip });
     if (cols.current) out.push({ name: 'current', label: T.colCurrent, at: 4, w: idW, right: false, mono: true, muted: true, text: (x) => String(x ?? ''), marks: hl });
     return out;
   });
+  /** a status word's glossary hover */
+  const statusTip = (x: Cell) => {
+    const k = (['unknown', 'renamed', 'ambiguous'] as const).find((s) => T.statusWord[s] === x);
+    return k ? T.statusTip[k] : '';
+  };
   const geneCells = (i: number): Cell[] => {
     const r = gv!.rows[i];
     return [r.id, r.name, r.desc, r.status ? T.statusWord[r.status] : '', r.current, i];
@@ -177,6 +182,30 @@
   const picked = $derived(gv ? gv.picked.length : 0);
   const checks = $derived([...(picked < shown.length ? [{ on: false }] : []), ...(picked ? [{ on: true }] : [])]);
 
+  // ---- the ⋯ menu: after an action, and on Escape inside it, the focus goes back to ⋯
+  let moreEl = $state<HTMLButtonElement>();
+  function act(fn: () => unknown) {
+    v.menu = false;
+    moreEl?.focus();
+    void fn();
+  }
+  function menuKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    v.menu = false;
+    moreEl?.focus();
+  }
+
+  // ---- after Save from Edit: the focus to the title
+  let titleAsked = untrack(() => (gv ? gv.focusTitle : 0));
+  $effect(() => {
+    const n = gv?.focusTitle ?? 0;
+    if (n === titleAsked) return;
+    titleAsked = n;
+    void tick().then(() => titleEl?.focus());
+  });
+
   // ---- back
   async function back() {
     const s = gv?.src;
@@ -201,7 +230,7 @@
     <div class="titlerow">
       <h2 class="title" tabindex="-1" title={v.title} bind:this={titleEl} data-gv-title>{v.title}</h2>
       {#if gv?.editable}
-        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-gv-edit onclick={() => gv.set && pg.editSet(gv.set.id)}>{T.editView}</button>
+        <button type="button" class="btn btn-sm edit" data-sc="btn-secondary" data-gv-edit onclick={() => gv.set && pg.editSet(gv.set.id)}>{T.editView}</button>
       {/if}
     </div>
     <p class="mut line" data-gv-line>{v.line}</p>
@@ -231,24 +260,24 @@
     <span class="copyrow" class:push={!gv}>
       <button type="button" class="btn btn-sm copy" data-sc="btn-secondary" disabled={off} data-gv-copy onclick={() => void v.copyIds()}>{gv ? T.copyIds(off ? 0 : scope.rows.length) : T.copyTermIds(off ? 0 : scope.rows.length)}</button>
       <span class="rel">
-        <button type="button" class="btn btn-sm more" data-sc="btn-secondary" aria-label={T.copyActions} title={T.copyActions} aria-haspopup="menu" aria-expanded={v.menu} disabled={off} data-gv-menu onclick={() => (v.menu = !v.menu)}><Icon name="ellipsis" size={14} /></button>
+        <button type="button" class="btn btn-sm more" data-sc="btn-secondary" aria-label={T.copyActions} title={T.copyActions} aria-haspopup="menu" aria-expanded={v.menu} disabled={off} data-gv-menu bind:this={moreEl} onclick={() => (v.menu = !v.menu)}><Icon name="ellipsis" size={14} /></button>
         {#if v.menu && !off}
-          <div class="menu" role="menu" aria-label={T.copyActions} data-gv-menu-items>
+          <div class="menu" role="menu" tabindex="-1" aria-label={T.copyActions} data-gv-menu-items onkeydown={menuKey}>
             <span class="mhead" role="presentation" data-gv-scope>{scope.kind === 'selected' ? T.scopeSelected(scope.rows.length) : scope.kind === 'shown' ? T.scopeShown(scope.rows.length) : T.scopeAll(scope.rows.length)}</span>
             {#if gv}
-              {#if gv.cols.name}<button type="button" role="menuitem" data-gv-copy-names onclick={() => void gv.copyNames()}>{T.copyNames}</button>{/if}
-              {#if gv.cols.current}<button type="button" role="menuitem" data-gv-copy-current onclick={() => void gv.copyCurrent()}>{T.copyCurrent}</button>{/if}
+              {#if gv.cols.name}<button type="button" role="menuitem" data-gv-copy-names onclick={() => act(() => gv.copyNames())}>{T.copyNames}</button>{/if}
+              {#if gv.cols.current}<button type="button" role="menuitem" data-gv-copy-current onclick={() => act(() => gv.copyCurrent())}>{T.copyCurrent}</button>{/if}
               <span class="sep" role="separator"></span>
-              <button type="button" role="menuitem" data-gv-copy-table onclick={() => void gv.copyTable()}>{T.copyTable}</button>
+              <button type="button" role="menuitem" data-gv-copy-table onclick={() => act(() => gv.copyTable())}>{T.copyTable}</button>
               <span class="sep" role="separator"></span>
-              <button type="button" role="menuitem" data-gv-download onclick={() => gv.download()}>{T.downloadRows(scope.rows.length)}</button>
+              <button type="button" role="menuitem" data-gv-download onclick={() => act(() => gv.download())}>{T.downloadRows(scope.rows.length)}</button>
             {:else if tv}
-              <button type="button" role="menuitem" data-gv-copy-names onclick={() => void tv.copyNames()}>{T.copyNames}</button>
+              <button type="button" role="menuitem" data-gv-copy-names onclick={() => act(() => tv.copyNames())}>{T.copyNames}</button>
               <span class="sep" role="separator"></span>
-              <button type="button" role="menuitem" data-gv-copy-table onclick={() => void tv.copyTable()}>{T.copyTable}</button>
+              <button type="button" role="menuitem" data-gv-copy-table onclick={() => act(() => tv.copyTable())}>{T.copyTable}</button>
               <span class="sep" role="separator"></span>
-              <button type="button" role="menuitem" data-gv-download onclick={() => tv.download()}>{T.downloadTerms(scope.rows.length)}</button>
-              <button type="button" role="menuitem" data-gv-download-pairs onclick={() => tv.downloadPairs()}>{T.downloadPairs(scope.rows.length)}</button>
+              <button type="button" role="menuitem" data-gv-download onclick={() => act(() => tv.download())}>{T.downloadTerms(scope.rows.length)}</button>
+              <button type="button" role="menuitem" data-gv-download-pairs onclick={() => act(() => tv.downloadPairs())}>{T.downloadPairs(scope.rows.length)}</button>
             {/if}
           </div>
         {/if}
@@ -325,8 +354,10 @@
     align-self: stretch;
     min-width: 0;
   }
+  /* as wide as its text (its focus ring hugs it), cut with an ellipsis when the row is too narrow */
   .title {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
+    width: fit-content;
     min-width: 0;
     margin: 0;
     overflow: hidden;
@@ -344,6 +375,10 @@
   }
   .btn-sm {
     font-size: var(--sc-fs-sm);
+  }
+  .edit {
+    flex: none;
+    margin-left: auto;
   }
   .mut {
     color: var(--sc-muted);

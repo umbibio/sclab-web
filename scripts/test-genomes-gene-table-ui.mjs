@@ -13,7 +13,10 @@
 //   6. with an alias table: Renamed (mark, Current ID), Ambiguous, Unknown, the tooltips, Copy current IDs;
 //   7. Edit from the view (Save keeps the view, Delete leaves it), Escape's order;
 //   8. the gene table's states: missing (Load gene table), can't read, reading; No genes, No match;
-//   9. the pure rules: natural sort, blanks last, nextSort's cycle, slugs.
+//   9. the pure rules: natural sort, blanks last, nextSort's cycle, slugs;
+//  10. the check rows and the focus moves (UX check of 04a8db3): a Shift+click on a cell is a range whatever text got
+//      selected, the checkbox column 32 px, the sticky header cells opaque, the row's focus ring, the title as wide as
+//      its text, the focus back to ⋯ after a menu action or Escape, and to the title after Save from Edit.
 //
 //   node scripts/test-genomes-gene-table-ui.mjs
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -77,7 +80,7 @@ if (!globalThis.navigator) globalThis.navigator = {};
 Object.defineProperty(globalThis.navigator, 'clipboard', { value: clipboard, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, toasts, genomesPage: pg, library: lib, GenesView, TermsView, geneAliases, seedGenesView, rules: R, GenomesPage } = U;
+const { render, runtime, toasts, genomesPage: pg, library: lib, GenesView, TermsView, geneAliases, seedGenesView, rules: R, GenomesPage, rowToggles } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -118,6 +121,8 @@ await runtime.boot();
 const MARKERS = 'gene_set:mock-Bradyzoite-markers';
 const MITO = 'gene_set:mock-Mitochondrial';
 const BP = 'go:BP:mock.gaf';
+/** a set's genes view, rendered in section 7 (for section 10) */
+let viewPage = '';
 const toxoTable = () => Object.keys(lib.indexes).find((p) => p.endsWith('/ME49_genes.tsv'));
 
 // ================================================================ 1. the reference page: rows and the Genes link
@@ -452,6 +457,14 @@ let v;
   const ren = a.rows.find((r) => r.status === 'renamed');
   has(p, `Renamed ID · gene info from ToxoDB 68`, 'the Renamed tooltip line');
   has(p, 'Ambiguous ID · maps to ', 'the Ambiguous tooltip line');
+  // the status words' glossary hover (gene-aliases.md §8)
+  const stCells = (w) => [...p.matchAll(/<span role="cell" class="([^"]*)"([^>]*)>([A-Za-z]+)<\/span>/g)].filter((m) => m[3] === w);
+  const stTip = (w) => stCells(w).map((m) => /title="([^"]*)"/.exec(m[2])?.[1]);
+  eq([stCells('Renamed')[0][1], stCells('Ambiguous')[0][1], stCells('Unknown')[0][1]], ['cell muted', 'cell warn', 'cell warn'], 'Renamed muted, Ambiguous and Unknown amber');
+  eq(stTip('Renamed')[0], 'Renamed · renamed ID\nThe gene has another ID in the gene info release · the dataset keeps its own', "Renamed: the glossary's hover");
+  eq(stTip('Ambiguous')[0], 'Ambiguous · ambiguous ID\nThe old ID maps to several current genes · left without a name', "Ambiguous: the glossary's hover");
+  eq(stTip('Unknown')[0], 'Unknown · unknown ID\nThe ID is not in the gene info release or its alias table', "Unknown: the glossary's hover");
+  ok(stTip('Unknown').length === 3 && stTip('Renamed').length === 4, 'every status cell has it');
   ok(ren.current && ren.current !== ren.id, 'a renamed row: its current ID');
   a.search.set(ren.current);
   a.search.run();
@@ -474,6 +487,8 @@ let v;
   await seedGenesView({ genes: 'set', unknown: 3, aliases: false, table: 'ok' });
   await until(() => pg.level.tableState === 'ready', 'read');
   const e = pg.level;
+  viewPage = page();
+  const asked = e.focusTitle;
   e.search.set('SAG');
   e.search.run();
   e.sortBy('name');
@@ -482,6 +497,7 @@ let v;
   pg.gs.setText(e.set.genes.slice(0, 24).join('\n'));
   await pg.saveSet();
   eq([lastToast(), pg.level === e, e.search.text, e.sort, e.selected.size], ['Saved Bradyzoite markers · 24 genes', true, 'SAG', { column: 'name', desc: false }, 0], 'Save: the view shows the saved set; search and sort kept, selection cleared');
+  eq(e.focusTitle, asked + 1, 'Save: the view asks for the focus on its title');
   e.search.clear();
   eq(e.rows.length, 24, 'the saved genes');
   // Escape: the menu, then the search, never the view
@@ -495,6 +511,7 @@ let v;
   pg.editSet(MARKERS);
   pg.gs = null;
   eq(e.picked.length, 1, 'Cancel: the view as it was, selection included');
+  eq(e.focusTitle, asked + 1, 'Cancel: no title focus asked');
   pg.editSet(MARKERS);
   pg.deleteSet();
   eq([lastToast(), pg.level], ['Deleted Bradyzoite markers', null], 'Delete: back to the reference page');
@@ -556,6 +573,46 @@ let v;
   eq(R.resolveRows(['dup', 'B2', 'zz'], ix).map((r) => [r.id, r.status]), [['B2.3', ''], ['C3', ''], ['B2.3', ''], ['zz', 'unknown']], 'a repeated name: a row per gene; versions stripped; unknown as written');
   eq(R.resolveRows(['C3'], ix)[0].desc, 'd3', "the table's own description, without a ' · now' tail");
   section('the pure rules');
+}
+
+// ================================================================ 10. check rows and focus moves (UX check of 04a8db3)
+{
+  // a Shift+click on a cell: a range even when the browser selected text on the way (DataGrid's rowClick guard)
+  eq(rowToggles(false, ''), true, 'a click: toggles');
+  eq(rowToggles(false, 'TGME49_200010 SAG1 surface antigen'), false, 'the end of a text drag: no toggle');
+  eq(rowToggles(true, 'TGME49_200010 SAG1 surface antigen 145 chars of rows'), true, 'Shift+click with text selected: the range');
+  eq(rowToggles(true, ''), true, 'Shift+click: the range');
+  const dg = src('src/lib/ui/common/DataGrid.svelte');
+  ok(/onmousedown=\{rowDown\} onclick=\{\(e\) => rowClick\(e, pos\)\}/.test(dg), 'check rows: Shift+mousedown handled');
+  ok(/function rowDown\(e: MouseEvent\) \{\s*if \(e\.shiftKey\) e\.preventDefault\(\);/.test(dg), 'Shift+mousedown: no native text selection');
+  ok(/rowToggles\(e\.shiftKey, /.test(dg), 'rowClick goes by rowToggles');
+  // the checkbox column: 32 px from the row's edge (its cell carries the row's 8 px padding)
+  const p = viewPage;
+  ok(/class="row head" style="grid-template-columns:calc\(var\(--sc-s-8\) - var\(--sc-s-2\)\) /.test(p), 'the checkbox track: 32 px less the row padding');
+  ok(/\.tbl\.checks \.row > :nth-child\(2\) \{\s*position: sticky;\s*left: var\(--sc-s-8\);/.test(dg), 'ID sticks at 32 px');
+  // the sticky header cells: opaque, the header's full height
+  has(p, '<span role="columnheader" class="hcell ckh"></span>', 'the header checkbox cell');
+  ok(/\.tbl\.checks \.row\.head > :first-child,\s*\.tbl\.checks \.row\.head > :nth-child\(2\) \{\s*align-self: stretch;\s*align-items: center;\s*background: var\(--sc-surface-2\);/.test(dg), 'sticky header cells: opaque, full height');
+  // the focused row: an inset ring across the row (not the box's own, cut by its cell)
+  ok(/\.row\.body:has\(\.ck input:focus-visible\)::after \{[^}]*inset: 0;[^}]*border: 2px solid var\(--sc-focus\);/.test(dg), 'the focused row: a ring across it');
+  ok(/\.ck input:focus-visible \{\s*outline: none !important;/.test(dg), "the box's own ring off");
+  // the title: as wide as its text (its ring hugs it); Edit stays right
+  const gvs = src('src/lib/ui/genomes/GenesView.svelte');
+  ok(/\.title \{\s*flex: 0 1 auto;\s*width: fit-content;/.test(gvs), 'the title: fit-content');
+  ok(/\.edit \{\s*flex: none;\s*margin-left: auto;/.test(gvs), 'Edit: right of the title row');
+  has(p, 'class="btn btn-sm edit" data-sc="btn-secondary" data-gv-edit', 'Edit carries it');
+  // ⋯: every menu item acts through act() (menu closed, focus back to ⋯); Escape inside the menu does the same
+  const items = [...gvs.matchAll(/role="menuitem"[^>]*onclick=\{([^}]*\})/g)].map((m) => m[1]);
+  eq(items.length, 8, 'eight menu items (genes 4, terms 4)');
+  ok(items.every((h) => h.startsWith('() => act(')), 'every menu item: act()');
+  ok(/function act\(fn: \(\) => unknown\) \{\s*v\.menu = false;\s*moreEl\?\.focus\(\);\s*void fn\(\);/.test(gvs), 'act: the menu closes, the focus to ⋯, then the action');
+  ok(/data-gv-menu bind:this=\{moreEl\}/.test(gvs), '⋯ is moreEl');
+  ok(/data-gv-menu-items onkeydown=\{menuKey\}/.test(gvs), 'the menu handles its keys');
+  ok(/function menuKey\(e: KeyboardEvent\) \{\s*if \(e\.key !== 'Escape'\) return;[\s\S]*?e\.stopPropagation\(\);\s*v\.menu = false;\s*moreEl\?\.focus\(\);/.test(gvs), 'Escape on an item: the menu closes, the focus to ⋯');
+  // Save from Edit: the view's title takes the focus
+  ok(/const n = gv\?\.focusTitle \?\? 0;\s*if \(n === titleAsked\) return;\s*titleAsked = n;\s*void tick\(\)\.then\(\(\) => titleEl\?\.focus\(\)\);/.test(gvs), 'the view focuses its title when asked');
+  ok(/lv\.clearSelection\(\);\s*lv\.focusTitle\+\+;/.test(src('src/lib/state/genomesPage.svelte.ts')), 'saveSet asks for it');
+  section('check rows and focus moves');
 }
 
 console.log(`test-genomes-gene-table-ui: ${n} checks passed`);

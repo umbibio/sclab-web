@@ -14,3 +14,4 @@ export { seedGenesView, startGenesViewMock } from '../src/lib/state/genesViewMoc
 export { REF_TEXT } from '../src/lib/references';
 export * as rules from '../src/lib/genesView';
 export { default as GenomesPage } from '../src/lib/ui/genomes/GenomesPage.svelte';
+export { rowToggles } from '../src/lib/ui/common/DataGrid.svelte';

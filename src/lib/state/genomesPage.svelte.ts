@@ -983,9 +983,12 @@ class GenomesPage {
     }
     this.gs = null;
     this.tab = d.kind;
-    // the view of the set shows it saved: search and sort kept, selection cleared
+    // the view of the set shows it saved: search and sort kept, selection cleared, the focus on its title
     const lv = this.level;
-    if (d.mode === 'edit' && lv instanceof GenesView && lv.src.kind === 'set' && lv.src.set === id) lv.clearSelection();
+    if (d.mode === 'edit' && lv instanceof GenesView && lv.src.kind === 'set' && lv.src.set === id) {
+      lv.clearSelection();
+      lv.focusTitle++;
+    }
     toasts.push('success', d.mode === 'edit' ? T.savedSet(name, ck.n) : T.addedSet(name, ck.n));
   }
 

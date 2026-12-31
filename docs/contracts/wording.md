@@ -356,6 +356,7 @@ entries of `REF_TEXT` in `src/lib/references.ts`. Counts join their noun with a 
 | headers | `ID` · `Name` · `Description` · `Status` · `Current ID` · `Term` · `Genes` |
 | status words, marks | `Unknown` · `Renamed` · `Ambiguous` · marks `Renamed ID` · `Ambiguous ID` |
 | the ID tooltip's last line | `Unknown ID · not in ToxoDB 68` · `Renamed ID · gene info from ToxoDB 68` · `Ambiguous ID · maps to <ids>` |
+| a status word's tooltip (glossary.md's rows, gene-aliases.md §8; a plain title until the shared glossary hover) | `Unknown · unknown ID` / `The ID is not in the gene info release or its alias table` · `Renamed · renamed ID` / `The gene has another ID in the gene info release · the dataset keeps its own` · `Ambiguous · ambiguous ID` / `The old ID maps to several current genes · left without a name` |
 | copy button | `Copy 120 gene IDs` · `Copy gene IDs` (off) · `Copy 1,204 term IDs` · `Copy term IDs` (off) |
 | ⋯ menu | `Copy actions` · head `All 120 rows` · `Shown · 38` · `Selected · 3` · `Copy names` · `Copy current IDs` · `Copy table` · `Download CSV · 120 rows` · terms `Download CSV · 1,204 terms` · `Download term × gene · 1,204 terms` |
 | toasts | `Copied 120 gene IDs` · `Copied 1 gene ID` · `Copied 117 names · 3 genes have no name` · `Copied 117 current IDs · 3 genes have none` · `Copied 120 rows` · `Copied 1,204 term IDs` · `Downloaded GRCh38_Mitochondrial_genes.csv` · `Can't copy · clipboard blocked` · `Can't download <file> · <detail>` |
