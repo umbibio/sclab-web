@@ -1228,6 +1228,14 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   await newPage(location.hash);
   const link = new URL(viewLinks.build({ kind: 'plot', controls: { color: 'cell_type' } }, false, '').url).hash;
   ok(link.startsWith(`${all}&name=My%20atlas&v=1&view=`), `Copy link: src, title, roles, name, v, view (${link.slice(0, 120)})`);
+  // Open in sclab passes the title on, as text (none without title=: the page checks above)
+  viewer.appUrl = 'https://app.example.org';
+  const opened = () => viewer.appHref().split('#')[0];
+  eq(opened(), `https://app.example.org/?open=${SRC}&title=My%20atlas&roles=X:lognorm`, 'Open in sclab carries the #src title');
+  await newPage(`#src=${SRC}&title=${encodeURIComponent('<b>A & B</b> ' + 'x'.repeat(200))}`);
+  const passed = new URL(opened()).searchParams.get('title');
+  ok(passed === viewer.ds.title && passed.startsWith('<b>A & B</b> x') && passed.length === 120 && passed.endsWith('…'), `the title as shown: plain text, capped (${passed})`);
+  viewer.appUrl = '';
   viewLinks.dismiss();
   viewerMode.roles = '';
   Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });

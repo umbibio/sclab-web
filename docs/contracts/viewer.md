@@ -325,7 +325,7 @@ Python ports (pylimma, edgepython, pydeseq2) on the Raw counts layer, with a req
   `<dataset>-de-selection-vs-rest-<method>-temporary.csv`).
 - `Open in sclab ↗` (top bar) is built only when `VITE_SCLAB_APP_URL` (the full app's http(s) address, set at build
   time) is set. It links `<app>/?open=<address>[&title=…][&roles=…]#v=1&view=…`: the address by `#src` or the listed
-  dataset's file, the listed title, the Layers picks whose kind fits (else the link's own roles), and the plot or
+  dataset's file, the listed title (by `#src` with `title=`: the title shown), the Layers picks whose kind fits (else the link's own roles), and the plot or
   Genes tab last in front, without temporary columns or results. Over 8000 characters the selection is left out,
   then the view. Off for a signed address (`Can't open in sclab · signed address`). Also offered where the viewer
   can't do it: an analysis over the memory cap, an `.h5ad` over the size cap.

@@ -484,7 +484,7 @@ class Viewer {
     );
     const state = this.everDrawn && this.phase === 'ready' ? this.carriedState() : null;
     const views = state ? [true, false].map((withSel) => viewLinks.encode(state, withSel, this.fp)?.frag ?? null) : [];
-    return appLink({ app: this.appUrl, open, title: this.src ? undefined : this.ds?.title, roles, views });
+    return appLink({ app: this.appUrl, open, title: !this.src || this.src.title ? this.ds?.title : undefined, roles, views });
   }
 
   /** The view carried: the plot or Genes tab last in front, without temporary columns (null: nothing of it can be). */
