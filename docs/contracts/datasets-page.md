@@ -78,7 +78,8 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
   is added to the library as Mine (`{id, name, taxon_id?}`). The tag `NCBITaxon:<id>` reads the item's `taxon_id`, else
   the library's; Mine: a button that opens the Taxon ID field on a line under the row (focused; digits only, saved into
   the library and this dataset's item; Enter or Escape give focus back to the tag), "Add taxon ID" without one;
-  built-in: read-only. The species field is 320 px and doesn't shrink; Strain 200 px; Escape in Strain puts its value
+  built-in: read-only. The species field is 320 px and doesn't shrink; its list 440 to 520 px from the field's
+  left edge (past 520 the common name is cut, never the scientific name; the row's tooltip has it all); Strain 200 px; Escape in Strain puts its value
   back and stays in the view. Saved items: `{organism: <species id>, strain?, taxon_id?}`
   (`taxon_id` the bare number as text; sclab 0.5.0.dev114 keeps the key, the pinned dev112 round-trips it). Text not
   picked is never saved (blur, Tab, Escape put the stored name back; Escape never reaches the page). Picking another

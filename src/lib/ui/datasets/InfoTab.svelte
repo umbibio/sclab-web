@@ -184,13 +184,13 @@
     id={optId(i, k)}
     aria-selected={k === hi}
     aria-label={m ? X.rowName(m.name, m.common, m.taxon) : undefined}
-    title={opt.kind === 'lookup' ? X.lookUpTip(q) : undefined}
+    title={opt.kind === 'lookup' ? X.lookUpTip(q) : m ? [m.name, m.common, m.taxon ? X.tag(m.taxon) : ''].filter(Boolean).join(' · ') : undefined}
     data-spf-opt={opt.kind}
     onpointerdown={(e) => e.preventDefault()}
     onclick={() => void spf.choose(row, opt)}
   >
     {#if m}
-      <span class="nm">{m.name}{#if m.common}<span class="muted">&nbsp;· {m.common}</span>{/if}</span>
+      <span class="sp"><span class="sci">{m.name}</span>{#if m.common}<span class="cn muted">&nbsp;· {m.common}</span>{/if}</span>
       {#if m.taxon}<span class="rt muted mono">{X.tag(m.taxon)}</span>{/if}
     {:else if opt.kind === 'lookup'}
       <span class="nm">{X.lookUp(q)}</span>
@@ -611,8 +611,9 @@
     z-index: 5;
     top: calc(100% + var(--sc-s-1));
     left: 0;
-    width: 100%;
-    min-width: 320px;
+    width: max-content;
+    min-width: 440px;
+    max-width: 520px;
     max-height: 320px;
     overflow-y: auto;
     padding: var(--sc-s-1);
@@ -661,6 +662,23 @@
   }
   .rt {
     flex: none;
+  }
+  /* a species row: the scientific name is never cut; past the list's 520 px the common name is (the row's tooltip has
+     it all) */
+  .sp {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    white-space: nowrap;
+  }
+  .sci {
+    flex: none;
+  }
+  .cn {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mono {
     font-family: var(--sc-font-mono);

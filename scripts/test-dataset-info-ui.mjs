@@ -442,10 +442,11 @@ const rec = datasets.current;
   spf.openList(row(), 0);
   h = tab();
   eq(count(h, 'data-spf-opt="lib"'), 5, '5 library rows');
-  has(h, '<span class="muted">\u00a0· human</span>', 'the common name muted');
+  has(h, '<span class="cn muted">\u00a0· human</span>', 'the common name muted');
+  has(h, 'title="Homo sapiens · human · NCBITaxon:9606"', "the row's tooltip: the full text");
   has(h, '<span class="rt muted mono">NCBITaxon:9606</span>', 'the taxon ID at the right');
   has(h, 'aria-label="Homo sapiens, human, NCBITaxon 9606"', "a row's accessible name");
-  ok(/<button[^>]*aria-selected="true"[^>]*data-spf-opt="lib"[^>]*>\s*<span class="nm">Homo sapiens/.test(h), 'the first library row highlighted');
+  ok(/<button[^>]*aria-selected="true"[^>]*data-spf-opt="lib"[^>]*>\s*<span class="sp"><span class="sci">Homo sapiens/.test(h), 'the first library row highlighted');
   has(h, 'aria-activedescendant="spf-opt-0-0"', 'aria-activedescendant');
   hasnt(h, 'data-spf-opt="lookup"', 'no text: no Look up row');
 
@@ -535,7 +536,7 @@ const rec = datasets.current;
   has(h, 'role="group" aria-labelledby="spf-head-1"', 'the head labels its group');
   eq(count(h, 'data-spf-opt="ncbi"'), 5, 'up to 5 results');
   hasnt(text(h), 'Iowa II', 'species rank only (no strain)');
-  hasnt(h, '<span class="nm">Cryptosporidium</span>', 'no genus');
+  hasnt(h, '<span class="sci">Cryptosporidium</span>', 'no genus');
   has(text(h), '5 of 7 · type more to narrow', 'the count line');
   has(h, 'aria-label="Cryptomeria japonica, Japanese cedar, NCBITaxon 3369"', 'a result: name, common name, taxon ID');
   const v = spf.view(row());
@@ -721,6 +722,11 @@ const rec = datasets.current;
     has(rule('.spwrap'), 'width: 320px;', 'its width');
     has(rule('.strain'), 'flex: 0 0 200px;', 'Strain: its own width');
     has(rule('.txrow'), 'white-space: nowrap;', 'the taxon line: no wrap');
+    // the list: 440 to 520 px from the field's left edge; the scientific name never cut, the common name cut past 520
+    for (const d of ['left: 0;', 'width: max-content;', 'min-width: 440px;', 'max-width: 520px;']) has(rule('.splist'), d, `the list: ${d}`);
+    has(rule('.sci'), 'flex: none;', 'the scientific name: never shrinks');
+    for (const d of ['min-width: 0;', 'overflow: hidden;', 'text-overflow: ellipsis;']) has(rule('.cn'), d, `the common name: ${d}`);
+    has(rule('.sp'), 'white-space: nowrap;', 'one line');
     has(tab(), 'class="field strain"', 'Strain uses it');
   }
 
