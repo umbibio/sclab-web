@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { colorKeyOk, isCatalogToggle, isColorKey, isGeneSearchKey, isHelpKey, isInteractiveTarget, isInvertKey, isMac, isModClick, isPlainKey, isTypingTarget, keyLabel, labelEscape, modLabel, overlayOpen, pathKey, plotKeyBlocked } from '../src/lib/util/keys.ts';
 import { filterShortcuts, KEYS, keyParts, keysText, RESERVED_KEYS, SHORTCUT_GROUPS, SHORTCUTS_TEXT, withKeys } from '../src/lib/util/shortcuts.ts';
-import { COLOR_PICK_TEXT, pickAria, pickChoice, pickIsCurrent, pickKey, pickList, pickMeta, pickSaid } from '../src/lib/plot/colorPick.ts';
+import { COLOR_PICK_TEXT, colorCut, PICK_GAP, PICK_W, pickAnchor, pickAria, pickChoice, pickIsCurrent, pickKey, pickList, pickMeta, pickSaid } from '../src/lib/plot/colorPick.ts';
 import { gapSlot, grabSlot, REORDER_TEXT, reorderBlur, reorderKey, slotAt, slotIsNoop, slotTarget } from '../src/lib/util/reorder.ts';
 import { moveRow } from '../src/lib/state/columns.ts';
 import { dragMode, wheelZoom } from '../src/lib/plot/camera3d.ts';
@@ -340,7 +340,8 @@ eq([L.count, L.start, L.heads], ['3 of 6\u00a0columns', 0, false], '"3 of 6 colu
 eq(names(pickList(cols, 'CELL', null)), ['cell_type', 'is_cell', 'total_cell_counts'], 'case ignored');
 eq(names(pickList(cols, 'mito', null)), ['pct_counts_gene_set_Mitochondrial'], 'a gene set matches on its label');
 eq(names(pickList(cols, 'pct_', null)), ['pct_counts_gene_set_Mitochondrial'], '... or its column name');
-eq(names(pickList(cols, 'non', null)), ['None'], '"None" shows when the text matches it');
+L = pickList(cols, 'none', 'leiden');
+eq([names(L), L.noMatch, L.count, L.start], [['None', 'genes:none'], true, '0 of 6\u00a0columns', 0], '"none": None (not a column: "0 of 6 columns"), then "No columns match" and the gene search row; the highlight on None');
 L = pickList(cols, 'CD3E', 'leiden');
 eq([names(L), L.noMatch, L.count, L.start], [["genes:CD3E"], true, '0 of 6\u00a0columns', 0], 'no column matches: "No columns match", then the gene search row, highlighted');
 eq(names(pickList(cols, 'gen', null)), ['n_genes', 'pct_counts_gene_set_Mitochondrial'], 'a column matches: no gene search row');
@@ -356,5 +357,21 @@ eq([pickKey({ key: 'Enter' }, 0, 3), pickKey({ key: 'Escape' }, 0, 3), pickKey({
 eq([pickKey({ key: 'Enter', ctrlKey: true }, 0, 3), pickKey({ key: 'Enter', isComposing: true }, 0, 3), pickKey({ key: 'c' }, 0, 3)], [null, null, null], 'Mod+Enter is the step\'s, IME Enter and letters type');
 const picker = read('src/lib/ui/plot/ColorPicker.svelte');
 ok(/if \(a\.do === 'close'\) \{[^}]*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*colorPick\.close\(true\);/.test(picker), 'the picker: Escape stops there (the plot keeps its selection, a peeking inspector stays)');
+
+// ---- where the popover goes (pickAnchor): 4 px under the Color part, or under the state text's start when cut off
+const rowB = { left: 100, right: 1300, top: 50, bottom: 82, width: 1200 };
+const textB = { left: 281, right: 560, top: 57, bottom: 75 };
+eq([PICK_W, PICK_GAP], [280, 4], '280 px wide, 4 px gap');
+eq(pickAnchor(rowB, { left: 420, right: 520, top: 57, bottom: 75 }, textB), { left: 320, top: 29 }, 'in view: left-aligned with the button, 4 px under the button (not under the row)');
+eq(colorCut({ left: 524, right: 640, top: 57, bottom: 75 }, textB), true, 'the button starts in the text but overflows its end: cut');
+eq(pickAnchor(rowB, { left: 524, right: 640, top: 57, bottom: 75 }, textB), { left: 181, top: 29 }, 'cut (starts inside, hidden by the ellipsis): at the state text\'s start');
+eq(pickAnchor(rowB, { left: 600, right: 700, top: 57, bottom: 75 }, textB), { left: 181, top: 29 }, 'wholly past the end: at the state text\'s start');
+eq(pickAnchor(rowB, { left: 1250, right: 1290, top: 57, bottom: 75 }, { ...textB, right: 1295 }), { left: 920, top: 29 }, 'kept inside the row (its right edge)');
+eq(pickAnchor({ ...rowB, width: 200 }, { left: 150, right: 200, top: 57, bottom: 75 }, textB), { left: 0, top: 29 }, 'a row narrower than the popover: at its left edge');
+const paSrc = read('src/lib/ui/workspace/PlotArea.svelte');
+ok(/pickAnchor\(row, colorBtn\?\.getBoundingClientRect\(\), pstateEl\?\.getBoundingClientRect\(\)\)/.test(paSrc) && /pickPlace = `left:\$\{a\.left\}px;top:\$\{a\.top\}px;`/.test(paSrc), 'PlotArea places the popover with pickAnchor (left and top)');
+ok(!/top: calc\(100%/.test(read('src/lib/ui/plot/ColorPicker.svelte')), 'the popover takes its top from pickAnchor, not under the whole row');
+ok(/\.psbtn:focus-visible \{\s*outline-offset: -2px;/.test(paSrc) && /\.pstate\.cutfocus \{\s*outline: 2px solid var\(--sc-focus\);/.test(paSrc) && /onfocus=\{colorFocus\}/.test(paSrc), 'the focus ring: inside the button (the state text clips), around the state text when the part is cut off');
+ok(/\.psbtn:not\(\[aria-disabled='true'\]\):hover/.test(paSrc) && /\.psbtn\[aria-disabled='true'\] strong \{\s*color: var\(--sc-faint\);/.test(paSrc), 'locked: faint, no hover');
 
 console.log(`test-keys: ${n} checks passed`);

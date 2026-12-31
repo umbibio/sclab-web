@@ -1,5 +1,5 @@
 <!-- The plot's Color column picker (specs/control-shortcuts.md §2, §6; state/colorPick.svelte.ts, plot/colorPick.ts):
-     a 280 px popover under the plot bar's Color button (PlotArea places it). The Select tab's + Add filter look: the
+     a 280 px popover 4 px under the plot bar's Color button (PlotArea places it: plot/colorPick.ts pickAnchor). The Select tab's + Add filter look: the
      search on top, then the rows (max 240 px, scrolls; type icon, name in mono, meta; the current one checked), then
      "38 of 126 columns". "None" first; with Gene Set Scores columns the heads "Columns" and "Gene sets". No column
      matching: "No columns match", then "Search genes for '…'". ↓ ↑ move, Enter applies, Escape and Tab close with no
@@ -135,7 +135,6 @@
   .pop {
     position: absolute;
     z-index: 45;
-    top: calc(100% + var(--sc-s-1));
     width: 280px;
     box-sizing: border-box;
     border: 1px solid var(--sc-line);

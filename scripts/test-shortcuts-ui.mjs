@@ -282,6 +282,13 @@ const popG = h.slice(h.indexOf('data-color-picker'));
 os = opts(popG);
 ok(text(popG).includes('No columns match') && os.length === 1 && optName(os[0]) === "Search genes for 'CD3E'" && /aria-selected="true"/.test(os[0]), "no column matches: \"No columns match\", then \"Search genes for 'CD3E'\", highlighted");
 ok(/class="hair[ "]/.test(popG), 'after a hairline');
+// "none": None is a row, not a column
+colorPick.type('none');
+h = area();
+const popN = h.slice(h.indexOf('data-color-picker'));
+eq(opts(popN).map(optName), ['None', "Search genes for 'none'"], '"none": None, then the gene search row');
+ok(text(popN).includes('No columns match') && text(popN).includes(`0 of ${dataset.summary.obs.length} columns`), '"none": "No columns match", "0 of N columns"');
+colorPick.type('CD3E');
 colorPick.choose(colorPick.list.rows[0]);
 eq([colorPick.open, geneSearch.asked?.q, plots.shownControls.color], [false, 'CD3E', numCol], 'Enter: the picker closes, the gene search takes the text, the color unchanged');
 const gsrc = src('src/lib/ui/plot/GeneSearch.svelte');

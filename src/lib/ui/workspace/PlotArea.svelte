@@ -22,7 +22,7 @@
   import { withKeys } from '../../util/shortcuts';
   import { keyPrefs } from '../../state/shortcuts.svelte';
   import { colorPick, plotColorable } from '../../state/colorPick.svelte';
-  import { COLOR_PICK_TEXT } from '../../plot/colorPick';
+  import { COLOR_PICK_TEXT, colorCut, pickAnchor } from '../../plot/colorPick';
   import { plotDrawn } from '../../plot/firstDraw';
   import ColorPicker from '../plot/ColorPicker.svelte';
   import { tick } from 'svelte';
@@ -286,14 +286,20 @@
   const colorLocked = $derived(!!pseudotime.drawing);
   /** the plot in view has a Color (2D, 3D cell plot) and, in the viewer tier, has drawn */
   const colorOn = $derived(plotColorable(stateC, dataset.summary) && (!tier || drawnOnce));
-  /** 4 px under the Color part, left-aligned with it (the start of the state text when it is cut off), kept in the row */
+  /** 4 px under the Color part, left-aligned with it (under the state text, at its start, when the part is cut off by
+   *  the ellipsis), kept in the row (plot/colorPick.ts pickAnchor) */
   function placePick() {
     const row = selRow?.getBoundingClientRect();
     if (!row) return;
-    const b = colorBtn?.getBoundingClientRect();
-    const p = pstateEl?.getBoundingClientRect();
-    const x = b && p ? (b.left >= p.right ? p.left : b.left) : (p?.left ?? row.left);
-    pickPlace = `left:${Math.max(0, Math.min(x - row.left, row.width - 280))}px;`;
+    if (pstateEl) pstateEl.scrollLeft = 0;
+    const a = pickAnchor(row, colorBtn?.getBoundingClientRect(), pstateEl?.getBoundingClientRect());
+    pickPlace = `left:${a.left}px;top:${a.top}px;`;
+  }
+  /** Tab onto a Color part the ellipsis hides: the state text keeps its start in view and shows the focus ring itself */
+  let colorFocusCut = $state(false);
+  function colorFocus() {
+    if (pstateEl) pstateEl.scrollLeft = 0;
+    colorFocusCut = colorCut(colorBtn?.getBoundingClientRect(), pstateEl?.getBoundingClientRect());
   }
   function openPick(from: { focus?: () => void } | null) {
     placePick();
@@ -387,7 +393,7 @@
     {#if tier && selCount > 0}
       <button type="button" class="btn btn-sm devsrest" data-sc="btn-secondary" data-de-vs-rest use:needsPython onclick={() => analyze.openFor('de', 'selection')}>{VIEWER_TEXT.deVsRest}</button>
     {/if}
-    <p class="pstate" aria-label="Plot state" title={stateText} bind:this={pstateEl}>
+    <p class="pstate" class:cutfocus={colorFocusCut} aria-label="Plot state" title={stateText} bind:this={pstateEl}>
       {#each stateParts as [l, v, mono] (l)}{#if l === 'Color' && colorOn}<button
             type="button"
             class="ps psbtn"
@@ -399,6 +405,8 @@
             aria-disabled={colorLocked || undefined}
             title={colorLocked ? COLOR_PICK_TEXT.locked : withKeys(COLOR_PICK_TEXT.name, 'color')}
             onclick={clickColor}
+            onfocus={colorFocus}
+            onblur={() => (colorFocusCut = false)}
             onkeydown={colorBtnKey}>{l} <strong class:mono>{v}</strong></button
           >{:else}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/if}{/each}
     </p>
@@ -684,12 +692,24 @@
   .psbtn + .ps {
     margin-left: calc(var(--sc-s-4) - var(--sc-s-1));
   }
-  .psbtn:hover,
+  .psbtn:not([aria-disabled='true']):hover,
   .psbtn:focus-visible,
   .psbtn[aria-expanded='true'] {
     background: var(--sc-surface-sunk);
   }
-  .psbtn[aria-disabled='true'] {
+  /* the state text clips its overflow at the button's height: the ring goes inside (as tabs and segments do) */
+  .psbtn:focus-visible {
+    outline-offset: -2px;
+  }
+  /* the ellipsis hides the focused Color part: the ring goes around the state text instead */
+  .pstate.cutfocus {
+    outline: 2px solid var(--sc-focus);
+    outline-offset: 2px;
+  }
+  /* locked while drawing a path: off, no hover */
+  .psbtn[aria-disabled='true'],
+  .psbtn[aria-disabled='true'] strong {
+    color: var(--sc-faint);
     cursor: not-allowed;
   }
   .ptadd {

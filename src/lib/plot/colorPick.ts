@@ -40,7 +40,7 @@ export interface PickList {
   setsAt: number;
   /** "38 of 126 columns" */
   count: string;
-  /** search text and no column matches: "No columns match", then the gene search row */
+  /** search text and no column matches ("None" is not a column): "No columns match", then the gene search row */
   noMatch: boolean;
   /** the row highlighted to start: the current column (no search text), else the first row */
   start: number;
@@ -69,7 +69,8 @@ export function pickList(cols: readonly PickColumn[], q: string, current: PickCu
   const hits = [...starts, ...has];
   const none = 'none'.includes(s);
   const rows: PickRow[] = [...(none ? [{ kind: 'none' } as PickRow] : []), ...hits.map((col) => ({ kind: 'col', col }) as PickRow)];
-  const noMatch = !rows.length;
+  // "None" is not a column: typing "none" lists it, then "No columns match" and the gene search row
+  const noMatch = !hits.length;
   if (noMatch) rows.push({ kind: 'genes', q: q.trim() });
   return { rows, heads: false, setsAt: -1, count: COLOR_PICK_TEXT.count(hits.length, total), noMatch, start: 0 };
 }
@@ -115,4 +116,21 @@ export function pickKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean; 
   // Mod+Enter is the step's Run, as in any field
   if (k === 'Enter' && !e.ctrlKey && !e.metaKey) return n ? { do: 'apply' } : null;
   return null;
+}
+
+/** The popover's width (px) and its gap under the Color part (px). */
+export const PICK_W = 280;
+export const PICK_GAP = 4;
+type Box = { left: number; right: number; top: number; bottom: number };
+
+/** The Color part is cut off by the state text's ellipsis (not wholly in view). */
+export const colorCut = (btn: Box | null | undefined, text: Box | null | undefined): boolean => !!btn && !!text && (btn.right > text.right || btn.left < text.left);
+
+/** Where the popover goes, in the plot row's coordinates: 4 px under the Color part, left-aligned with it; when the part
+ *  is cut off, under the state text, at its start. Kept inside the row (280 px wide). */
+export function pickAnchor(row: Box & { width: number }, btn: Box | null | undefined, text: Box | null | undefined, w = PICK_W): { left: number; top: number } {
+  const at = btn && !colorCut(btn, text) ? btn : (text ?? btn);
+  const x = at ? at.left : row.left;
+  const y = at ? at.bottom : row.bottom;
+  return { left: Math.max(0, Math.min(x - row.left, row.width - w)), top: y - row.top + PICK_GAP };
 }
