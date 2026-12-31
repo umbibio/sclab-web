@@ -32,6 +32,7 @@ import {
   exportLibrary,
   fastaNames,
   fileSlug,
+  isCollection,
   GCA,
   GCF,
   newRefId,
@@ -55,6 +56,7 @@ import { datasets } from './datasets.svelte';
 import { datasetsPage } from './datasetsPage.svelte';
 import { files } from './files.svelte';
 import { FindGenes } from './geneFind.svelte';
+import { GenesView, TermsView, type LevelView } from './genesView.svelte';
 import { genomeStore } from './genomes.svelte';
 import { library, readAnnotation, type ReadAnnotation } from './references.svelte';
 import { toErrorInfo } from './runtime.svelte';
@@ -365,6 +367,31 @@ export class Assistant {
 
 // ---------------------------------------------------------------- the gene set dialog
 
+/** "Load gene table" (the gene set dialog's Find genes, the genes view): the chosen file (a gene table, or a GFF / GTF
+ *  made into one as the assistant does) kept in Files and set as the component's release's gene table. false: not
+ *  loaded (a toast says why). */
+export async function loadGeneTable(c: Component | null, f: Blob & { name: string }): Promise<boolean> {
+  const id = c?.annotation;
+  const ann = id ? annotationById(genomeStore.reg, id) : null;
+  if (!ann) return false;
+  try {
+    let path: string;
+    if (/\.(gff3?|gtf)(\.gz)?$/i.test(f.name)) path = (await readAnnotation({ file: f })).path;
+    else {
+      // the check reads the table as text: a .tsv.gz is kept unzipped
+      let file = f;
+      if (/\.gz$/i.test(f.name)) file = new File([await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).blob()], f.name.slice(0, -3));
+      path = (await files.call('files.add', { file, name: file.name, kind: 'gene_table' })).file.path;
+      await files.load();
+    }
+    await genomeStore.put('annotations', { ...toSclab('annotations', ann), table: path });
+    return true;
+  } catch (e) {
+    toasts.push('error', T.cantRead(f.name, firstLine(e)));
+    return false;
+  }
+}
+
 const NO_CHECK: GeneCheck = { n: 0, genes: [], kept: [], missing: [], prefixes: [] };
 
 /** New / Edit gene set. The list is checked by sclab (parse_gene_list, match against the component's gene table) as it
@@ -441,24 +468,10 @@ export class SetDraft {
   /** "Load gene table": the chosen file (a gene table, or a GFF / GTF made into one as the assistant does) kept in Files
    *  and set as the component's release's gene table. */
   async loadTable(f: Blob & { name: string }) {
-    const id = this.componentEntry?.annotation;
-    const ann = id ? annotationById(genomeStore.reg, id) : null;
-    if (!ann || this.loadingTable) return;
+    if (this.loadingTable || !this.canLoadTable) return;
     this.loadingTable = true;
     try {
-      let path: string;
-      if (/\.(gff3?|gtf)(\.gz)?$/i.test(f.name)) path = (await readAnnotation({ file: f })).path;
-      else {
-        // the check reads the table as text: a .tsv.gz is kept unzipped
-        let file = f;
-        if (/\.gz$/i.test(f.name)) file = new File([await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).blob()], f.name.slice(0, -3));
-        path = (await files.call('files.add', { file, name: file.name, kind: 'gene_table' })).file.path;
-        await files.load();
-      }
-      await genomeStore.put('annotations', { ...toSclab('annotations', ann), table: path });
-      await this.recheck();
-    } catch (e) {
-      toasts.push('error', T.cantRead(f.name, firstLine(e)));
+      if (await loadGeneTable(this.componentEntry, f)) await this.recheck();
     } finally {
       this.loadingTable = false;
     }
@@ -588,6 +601,16 @@ class GenomesPage {
   gafd = $state.raw<GafDraft | null>(null);
   confirm = $state(false);
   importing = $state.raw<LibraryImport | null>(null);
+  /** the genes view (a set's, a term's, a component's genes) or a GO collection's terms, over the reference page */
+  level = $state.raw<LevelView | null>(null);
+  /** under a term's genes: the terms table it was opened from (Back returns to it) */
+  parent = $state.raw<TermsView | null>(null);
+  /** the views opened while this reference is open (their search and sort kept), by key */
+  private views = new Map<string, LevelView>();
+  /** "Load gene table" in the genes view is reading the chosen file */
+  loadingTable = $state(false);
+  /** the reference page's scroll (kept while the genes view covers it) */
+  refScroll = 0;
 
   get reg(): Registry {
     return genomeStore.reg;
@@ -627,6 +650,8 @@ class GenomesPage {
     this.view = 'ref';
     this.menu = '';
     this.tab = 'qc';
+    this.refScroll = 0;
+    this.closeLevels();
     const r = this.ref;
     if (r) library.loadRef(this.reg, r);
   }
@@ -634,6 +659,83 @@ class GenomesPage {
   backToLib() {
     this.view = 'lib';
     this.menu = '';
+    this.closeLevels();
+  }
+
+  // ------------------------------------------------------------ the genes view
+
+  private closeLevels() {
+    this.level?.leave();
+    this.parent?.leave();
+    this.level = null;
+    this.parent = null;
+    this.views.clear();
+  }
+
+  private reuse<V extends LevelView>(key: string, make: () => V): V {
+    const got = this.views.get(key);
+    if (got) return got as V;
+    const v = make();
+    this.views.set(key, v);
+    return v;
+  }
+
+  private show(v: LevelView, parent: TermsView | null = null) {
+    this.menu = '';
+    this.level = v;
+    this.parent = parent;
+    v.open();
+  }
+
+  /** A gene set row: its genes; a GO collection's: its terms. */
+  openSet(id: string) {
+    const s = library.sets.find((x) => x.id === id);
+    if (!s || !this.sel) return;
+    if (isCollection(s)) this.show(this.reuse(`terms:${id}`, () => new TermsView(id, this.sel)));
+    else this.show(this.reuse(`set:${id}`, () => new GenesView({ kind: 'set', set: id }, this.sel)));
+  }
+
+  /** a terms row: the term's genes (Back returns to the terms) */
+  openTerm(term: string) {
+    const t = this.level;
+    if (!(t instanceof TermsView)) return;
+    t.lastTerm = term;
+    t.leave();
+    this.show(this.reuse(`term:${t.coll}:${term}`, () => new GenesView({ kind: 'term', coll: t.coll, term }, this.sel)), t);
+  }
+
+  /** Components' Genes link: the component's gene table */
+  openComponent(genome: string) {
+    if (!this.sel) return;
+    this.show(this.reuse(`component:${genome}`, () => new GenesView({ kind: 'component', genome }, this.sel)));
+  }
+
+  /** ← back: from a term to its terms, else to the reference page. The view left loses its selection. */
+  levelBack() {
+    const v = this.level;
+    if (!v) return;
+    v.leave();
+    const p = this.parent;
+    this.parent = null;
+    this.level = p && p.alive ? p : null;
+  }
+
+  /** the set shown was deleted or replaced elsewhere (Import, another tab): back to the reference page */
+  dropGone() {
+    if (this.level && !this.level.alive) this.closeLevels();
+  }
+
+  /** Load gene table in the genes view */
+  async loadLevelTable(f: Blob & { name: string }) {
+    const v = this.level;
+    if (!(v instanceof GenesView) || this.loadingTable) return;
+    const c = v.ref?.components.find((x) => x.genome === v.genome) ?? null;
+    this.loadingTable = true;
+    try {
+      if (await loadGeneTable(c, f)) v.open();
+    } finally {
+      this.loadingTable = false;
+    }
   }
 
   toggleMenu(m: Menu) {
@@ -643,6 +745,7 @@ class GenomesPage {
   /** Escape: the open menu, then the dialog (its Find genes field's text first), then the assistant. true when something
    *  closed or cleared. */
   escape(): boolean {
+    const lv = this.level;
     if (this.menu) this.menu = '';
     else if (this.gs) {
       if (!this.gs.find.escape()) this.gs = null;
@@ -652,6 +755,13 @@ class GenomesPage {
     else if (this.confirm) this.confirm = false;
     else if (this.importing) this.importing = null;
     else if (this.wiz) this.wiz = null;
+    // the genes view: its menu, then its search's text; it never leaves the view
+    else if (lv?.menu) {
+      // the window's capture handler runs before the menu's own: the view puts the focus back on ⋯
+      lv.menu = false;
+      lv.focusMore++;
+    }
+    else if (lv && lv.search.clear()) return true;
     else return false;
     return true;
   }
@@ -757,6 +867,7 @@ class GenomesPage {
     const name = T.copyName(r.name);
     const copy: Reference = { ...structuredClone(r), id: newRefId('reference', name, this.refIds), name };
     void library.putRef(copy);
+    this.closeLevels();
     this.sel = copy.id;
     toasts.push('success', T.duplicated(name));
   }
@@ -783,6 +894,7 @@ class GenomesPage {
     void library.removeRef(r.id);
     this.view = 'lib';
     this.sel = '';
+    this.closeLevels();
     toasts.push('success', T.deleted(r.name));
   }
 
@@ -870,6 +982,12 @@ class GenomesPage {
     }
     this.gs = null;
     this.tab = d.kind;
+    // the view of the set shows it saved: search and sort kept, selection cleared, the focus on its title
+    const lv = this.level;
+    if (d.mode === 'edit' && lv instanceof GenesView && lv.src.kind === 'set' && lv.src.set === id) {
+      lv.clearSelection();
+      lv.focusTitle++;
+    }
     toasts.push('success', d.mode === 'edit' ? T.savedSet(name, ck.n) : T.addedSet(name, ck.n));
   }
 
@@ -878,6 +996,8 @@ class GenomesPage {
     if (!d || d.mode !== 'edit') return;
     void library.removeSet(d.id);
     this.gs = null;
+    const lv = this.level;
+    if (lv instanceof GenesView && lv.src.kind === 'set' && lv.src.set === d.id) this.closeLevels();
     toasts.push('success', T.deleted(d.name.trim()));
   }
 
@@ -940,6 +1060,7 @@ class GenomesPage {
     await library.replaceAll(r.doc);
     if (r.user !== genomeStore.user) await genomeStore.replaceAll(r.user);
     this.view = 'lib';
+    this.closeLevels();
     toasts.push('success', T.imported(r.imported, r.skipped, r.replaced));
   }
 
@@ -955,6 +1076,8 @@ class GenomesPage {
     this.gafd = null;
     this.confirm = false;
     this.importing = null;
+    this.closeLevels();
+    this.loadingTable = false;
   }
 }
 

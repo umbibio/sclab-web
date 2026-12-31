@@ -85,9 +85,17 @@ function lower(t: FindTable, f: FindField): string[] {
   return (c[f] ??= column(t, f).map((s) => s.toLowerCase()));
 }
 
-/** The table's rows (their order) a plain query matches. */
-export function searchPlain(t: FindTable, q: Query, fields: FindFields): number[] {
-  const cols = FIND_FIELDS.filter((f) => fields[f]).map((f) => lower(t, f));
+const loweredExtra = new WeakMap<readonly string[], string[]>();
+
+/** The table's rows (their order) a plain query matches. `extra`: more columns searched, parallel to the rows (the
+ *  Genomes genes view's current IDs). */
+export function searchPlain(t: FindTable, q: Query, fields: FindFields, extra: readonly (readonly string[])[] = []): number[] {
+  const more = extra.map((c) => {
+    let l = loweredExtra.get(c);
+    if (!l) loweredExtra.set(c, (l = c.map((s) => s.toLowerCase())));
+    return l;
+  });
+  const cols = [...FIND_FIELDS.filter((f) => fields[f]).map((f) => lower(t, f)), ...more];
   const has = (i: number, term: Term) => {
     for (const c of cols) if (c[i] && find(c[i], term)) return true;
     return false;

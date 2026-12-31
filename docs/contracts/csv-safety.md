@@ -34,6 +34,9 @@ one of them.
 | Enrichment Export TSV | `enrichment.tsvText` |
 | Datasets Export list… | `records.listCsv` |
 | Copy genes (Periodic genes, enrichment, PCA) | `lineList` |
+| Copy gene IDs / names / current IDs, Copy term IDs / names (Genomes) | `lineList` |
+| Copy table (Genomes) | `tsvCell` |
+| Download CSV, Download term × gene (Genomes) | `resultViews.tableCsv` |
 | DE Excel export | rpc `result.xlsx_write` (`csv_safe.excel_entry`) |
 
 In Excel files the same rule also covers array formulas (`{=…}`, over 12 characters), which the writer would otherwise

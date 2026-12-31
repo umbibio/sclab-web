@@ -340,6 +340,31 @@ Build spec: HANDOFF "Find genes in the gene set dialog" (2026-12-29); the texts 
 | over 2,000 matches (amber) | `2,431 match · check the pattern before adding` |
 | the search took over 2 s | `Search stopped after 2 s · simplify the pattern` |
 
+## Genes view
+
+Build spec: `layouts/specs/genomes-gene-table.md` (2026-12-30, with its Download section); the texts are the genes view
+entries of `REF_TEXT` in `src/lib/references.ts`. Counts join their noun with a no-break space (`fmtCount`).
+
+| Where | Text |
+| --- | --- |
+| back link | `← Toxoplasma ME49` (the reference) · `← GO · biological process` (from a term) |
+| title row | `Edit` (a custom set) |
+| the component's Genes link, accessible name | `Show 8,322 genes of ME49` |
+| the search field | `Search genes` · terms `Filter terms`; the `?` is Find genes' lines |
+| count line | `120 genes` · `38 of 120 genes` · tail ` · 4 renamed · 1 ambiguous · 3 unknown` (zero parts left out) · `1,204 terms` · `38 of 1,204 terms` · `Reading` · `Unclosed quote` |
+| selection | `3 selected` · `All` · `None` (`Select all Genes`, `Clear Genes`) |
+| headers | `ID` · `Name` · `Description` · `Status` · `Current ID` · `Term` · `Genes` |
+| status words, marks | `Unknown` · `Renamed` · `Ambiguous` · marks `Renamed ID` · `Ambiguous ID` |
+| the ID tooltip's last line | `Unknown ID · not in ToxoDB 68` · `Renamed ID · gene info from ToxoDB 68` · `Ambiguous ID · maps to <ids>` |
+| a status word's tooltip on gene set and component pages (glossary.md's rows, gene-aliases.md §8, with "this list" for "the dataset"; a plain title until the shared glossary hover) | `Unknown · unknown ID` / `The ID is not in the gene info release or its alias table` · `Renamed · renamed ID` / `The gene has another ID in the gene info release · this list keeps its own` · `Ambiguous · ambiguous ID` / `The old ID maps to several current genes · left without a name` |
+| copy button | `Copy 120 gene IDs` · `Copy gene IDs` (off) · `Copy 1,204 term IDs` · `Copy term IDs` (off) |
+| ⋯ menu | `Copy actions` · head `All 120 rows` · `Shown · 38` · `Selected · 3` · `Copy names` · `Copy current IDs` · `Copy table` · `Download CSV · 120 rows` · terms `Download CSV · 1,204 terms` · `Download term × gene · 1,204 terms` |
+| toasts | `Copied 120 gene IDs` · `Copied 1 gene ID` · `Copied 117 names · 3 genes have no name` · `Copied 117 current IDs · 3 genes have none` · `Copied 120 rows` · `Copied 1,204 term IDs` · `Downloaded GRCh38_Mitochondrial_genes.csv` · `Can't copy · clipboard blocked` · `Can't download <file> · <detail>` |
+| under the header | `No genes` · `No match` |
+| the gene table | `ME49's gene table isn't loaded` · `Load gene table` · `Can't read ME49_genes.tsv · <reason>` |
+| file names (not UI text) | `GRCh38_Mitochondrial_genes.csv` · `<reference>_<component>_genes.csv` · `<reference>_GO-0006915_genes.csv` · invented: `<reference>_<collection>_terms.csv`, `<reference>_<collection>_term_genes.csv` |
+| TSV / CSV headers (not UI text) | `gene_id` · `symbol` · `gene_id_current` · `gene_id_status` · `description` · `term_id` · `term` · `n_genes` |
+
 ## Plot legend: NA row
 
 A click selects the cells without a value, with the modifiers, in every plot.

@@ -2,14 +2,15 @@
      library"): the library (Add genome, ⋯ Library actions: Import library… / Export library…; the empty state; one
      row per reference: Name with its muted summary, Genes, Gene sets, Used by; a click opens it), a reference (← Genomes,
      its name in place, ⋯ Genome actions: Duplicate / Export… / Delete; Components with Add genome ▾ and Add extra
-     sequences…; Gene sets with New gene set, Import… ▾ and the tabs QC | Enrichment), the confirms (Delete, Import
+     sequences…; Gene sets with New gene set, Import… ▾ and the tabs QC | Enrichment: a row opens its genes,
+     GenesView.svelte, the pen edits a custom set; a component's Genes count opens its gene table), the confirms (Delete, Import
      library). Components: one row per genome, and one per extra sequence (its marker tag); Genes are the reference's (its
      gene table's rows). With a dataset open, a line under Components gives the share of its genes found in the
      reference, amber with the count of the others under 90% (sclab's assign_summary). The assistant and the dialogs: AddGenomeAssistant,
      GeneSetDialog, ExtraSequencesDialog, GafDialog. Built-in species are not listed here, only suggested in the
      assistant. State: state/genomesPage.svelte.ts. -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf, datasetLine } from '../../references';
   import { genomesPage as pg } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
@@ -18,6 +19,7 @@
   import ExtraSequencesDialog from './ExtraSequencesDialog.svelte';
   import GafDialog from './GafDialog.svelte';
   import GeneSetDialog from './GeneSetDialog.svelte';
+  import GenesView from './GenesView.svelte';
 
   let importInput = $state<HTMLInputElement>();
   let listInput = $state<HTMLInputElement>();
@@ -30,6 +32,16 @@
   const ref = $derived(pg.view === 'ref' ? pg.ref : null);
   const reg = $derived(pg.reg);
   const others = $derived(ref ? library.refs.filter((r) => r.id !== ref.id) : []);
+  /** the genes view over the reference page (a set, a term, a component's genes, a collection's terms) */
+  const level = $derived(ref && pg.level?.alive ? pg.level : null);
+  $effect(() => {
+    if (pg.level && !pg.level.alive) untrack(() => pg.dropGone());
+  });
+  /** the reference page's scroll, back where it was after the genes view */
+  let rbody = $state<HTMLElement>();
+  $effect(() => {
+    if (rbody) rbody.scrollTop = untrack(() => pg.refScroll);
+  });
 
   function pick(input: HTMLInputElement | undefined, then: (f: File) => void) {
     const f = input?.files?.[0];
@@ -48,12 +60,21 @@
       pg.openRef(id);
     }
   }
+  function setKey(e: KeyboardEvent, id: string) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pg.openSet(id);
+    }
+  }
 </script>
 
 <svelte:window onkeydowncapture={esc} />
 
 <div class="root" data-genomes-page>
-  {#if ref}
+  {#if level}
+    {#key level}<GenesView v={level} />{/key}
+  {:else if ref}
     {@const genes = refGenes(reg, ref, library.doc.tables)}
     {@const sum = library.summary(ref)}
     {@const line = sum?.rows ? datasetLine(sum.dataset, sum.rows) : null}
@@ -76,7 +97,7 @@
       </div>
       <span class="mut" data-ref-line>{T.refLine(genes, used)}</span>
     </header>
-    <div class="rbody">
+    <div class="rbody" bind:this={rbody} onscroll={(e) => (pg.refScroll = e.currentTarget.scrollTop)}>
       <section class="sec" aria-labelledby="gn-components">
         <h2 id="gn-components">{T.components}</h2>
         <div role="table" aria-label={T.components} class="tbl comps" data-ref-components>
@@ -96,7 +117,9 @@
               <span role="cell" class:mut={!v.strain}>{v.strain || T.dash}</span>
               <span role="cell">{v.assembly}</span>
               <span role="cell" class:mut={!v.release}>{v.release || T.dash}</span>
-              <span role="cell" class="num" data-ref-genes>{info ? info.genes.toLocaleString('en-US') : T.dash}</span>
+              <span role="cell" class="num" data-ref-genes
+                >{#if info && v.table}<button type="button" class="link num-link" data-sc="link" aria-label={T.showGenes(info.genes, v.tag)} data-ref-genes-link={c.genome} onclick={() => pg.openComponent(c.genome)}>{info.genes.toLocaleString('en-US')}</button>{:else}{T.dash}{/if}</span
+              >
               <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\.\d+$/, '').replace(/\d+$/, '')}…` : T.dash}</span>
             </div>
           {/each}
@@ -172,19 +195,20 @@
             {:else}
               <div role="table" aria-label={groupTitle(v)} class="tbl sets">
                 {#each items as s (s.id)}
+                  <!-- a click, Enter or Space opens the set's genes (a collection's terms); the pen edits a custom set -->
                   {#if isCollection(s) || s.source.kind !== 'custom'}
-                    <div role="row" class="tr" data-set={s.id}>
+                    <div role="row" class="tr click" data-sc="row" tabindex="0" aria-label={s.name} data-set={s.id} onclick={() => pg.openSet(s.id)} onkeydown={(e) => setKey(e, s.id)}>
                       <span role="cell" class="nm">{s.name}</span>
                       <span role="cell" class="mut sm">{isCollection(s) ? collectionRule(s) : setRule(s.genes)}</span>
                       <span role="cell" class="num">{isCollection(s) ? T.terms(s.sets.length) : T.genes(s.genes.length)}</span>
                       <span role="cell"></span>
                     </div>
                   {:else}
-                    <div role="row" class="tr click" data-sc="row" tabindex="-1" data-set={s.id} onclick={() => pg.editSet(s.id)} onkeydown={(e) => e.key === 'Enter' && pg.editSet(s.id)}>
+                    <div role="row" class="tr click" data-sc="row" tabindex="0" aria-label={s.name} data-set={s.id} onclick={() => pg.openSet(s.id)} onkeydown={(e) => setKey(e, s.id)}>
                       <span role="cell" class="nm">{s.name}</span>
                       <span role="cell" class="mut sm">{setRule(library.rule(s.id))}</span>
                       <span role="cell" class="num">{T.genes(s.genes.length)}</span>
-                      <span role="cell" class="end"><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.edit(s.name)} title="Edit" onclick={(e) => (e.stopPropagation(), pg.editSet(s.id))}><Icon name="pen" size={14} /></button></span>
+                      <span role="cell" class="end"><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.edit(s.name)} title={T.edit(s.name)} data-set-edit={s.id} onclick={(e) => (e.stopPropagation(), pg.editSet(s.id))}><Icon name="pen" size={14} /></button></span>
                     </div>
                   {/if}
                 {/each}
@@ -518,6 +542,12 @@
   .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  .num-link {
+    min-height: 0;
+    padding: 0;
+    color: var(--sc-link);
+    font-size: inherit;
   }
   .rhead {
     flex: 0 0 auto;
