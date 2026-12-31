@@ -226,7 +226,7 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
             try:
                 adata, store = expression.read_lazy(path, file_name, fmt)
             except ValueError as e:
-                if fmt or str(e) != expression.SCLAB_OLD_LAYOUT:
+                if fmt or expression.SCLAB_OLD_LAYOUT not in str(e):
                     raise
         if store is None:  # anndata < 0.8: the whole file in memory, view only all the same
             _check_h5ad_matrix(path)

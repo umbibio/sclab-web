@@ -1058,7 +1058,7 @@ def _stored_note(group) -> dict | None:
 
 
 # sclab's refusal of a lazy read of an .h5ad written by anndata < 0.8 (sclab._io._read_in_parts)
-SCLAB_OLD_LAYOUT = "lazy=True needs a store written by anndata >= 0.8"
+SCLAB_OLD_LAYOUT = "lazy=True needs a store written by anndata"  # sclab dev129: ">= 0.7"
 
 
 def old_h5ad(path: str) -> bool:
