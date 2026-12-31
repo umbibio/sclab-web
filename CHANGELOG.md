@@ -17,7 +17,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Add genome: Enter in Name adds the genome.
 
 ### Changed
-- Uses sclab 0.5.0.dev117; kernel backends need that version or newer.
+- Uses sclab 0.5.0.dev118; kernel backends need that version or newer.
 - Attach gene info tags an Ensembl genome's genes in gene_genome by its hosted tables' name ("Homo_sapiens.GRCh38", before "HsapiensGRCh38"); VEuPathDB genomes are unchanged ("Pfalciparum3D7"). Earlier runs still read as the same genome.
 
 ### Results may change
