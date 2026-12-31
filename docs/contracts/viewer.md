@@ -162,7 +162,8 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 - `#src=<address>` (the query as a fallback, bounded as the embed reads it): checked before any request with the
   app's `?open` rules (https only) and the embed's address guard (public hosts, the blocked lists). No `src`: the
   listed datasets as above. The view link rides beside it: `#src=<address>&name=<dataset name>&v=1&view=…`
-  (`name`: for people, never read; `view-links.md`); `?dataset` is dropped.
+  (`name`: for people, never read; `view-links.md`); `?dataset` is dropped. Once a view link is read, the address bar
+  keeps `src=` (and `title=`), so a reload opens the same dataset.
 - `title=<name>` beside `src` (`#src=<address>&title=PBMC%203k`; the embed's `title` too): the dataset's displayed
   name in place of the file name (top bar, About, the Boot screen, `Open this dataset?` with the file name under it).
   Plain text as `?open`'s (`url-args.md`): trimmed, white space collapsed, control characters out, at most 120

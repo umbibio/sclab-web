@@ -1094,6 +1094,40 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   section('title=');
 }
 
+// ---------------------------------------------------------------- a view link opened on a new page: src= (and title=) stay
+
+{
+  const H5 = `${HOST}synthetic_3k.h5ad`;
+  /** a new page at `hash`: nothing of the last one (no dataset, no src yet) */
+  const newPage = async (hash) => {
+    viewLinks.dismiss();
+    viewerMode.src = '';
+    viewerMode.dataset = null;
+    runtime.backend = new LazyBackend(() => backendFactories.pyodide());
+    python.reset();
+    Object.assign(viewer, { src: null, ds: null, firstPaint: false, phase: 'boot', ask: null, error: null, final: false });
+    Object.assign(location, { search: '', hash, href: `${ORIGIN}/${hash}` });
+    await viewer.start(location);
+  };
+  viewerMode.signed = false;
+  const view = `v=1&name=x&view=${new URLSearchParams(U.encodeFragment({ kind: 'plot', name: 'small-csc', fp: '', plot: { color: 'cell_type' } })).get('view')}`;
+  for (const [src, kept] of [
+    [`#src=${SRC}`, `#src=${SRC}`],
+    [`#src=${SRC}&title=My%20atlas`, `#src=${SRC}&title=My%20atlas`],
+    [`#src=${H5}&title=My%20cells`, `#src=${H5}&title=My%20cells`],
+  ]) {
+    await newPage(`${src}&${view}`);
+    eq([location.hash, !!viewLinks.pending], [kept, true], `${src}&view=…: the view read, src and title kept in the address`);
+    // the reload: the same dataset under the same name
+    await newPage(location.hash);
+    eq([location.hash, viewer.src?.shown, viewer.ds?.title], [kept, src.includes('synthetic') ? H5 : SRC, src.includes('title=') ? decodeURIComponent(src.split('title=')[1]) : 'small-csc'], `${kept}: reloaded`);
+    if (viewer.ask) await viewer.answer(false);
+  }
+  viewLinks.dismiss();
+  Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
+  section('reload after a view link');
+}
+
 // ---------------------------------------------------------------- the app's path without by_address
 
 {

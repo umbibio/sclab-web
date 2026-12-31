@@ -212,7 +212,6 @@ class Viewer {
    *  .h5ad is asked first. */
   private async startSrc(choice: SrcChoice): Promise<void> {
     let c = choice;
-    viewLinks.start();
     tips.suppressed = true;
     ui.setViewOnly(true);
     if (c.kind === 'refused') return this.fail(c.text, true);
@@ -225,6 +224,8 @@ class Viewer {
     // the address as given (Copy link's `src`, unless signed); Python may stage it at its address for Python
     viewerMode.setSrc(c.kind === 'zarr' ? addQuery(c.url, c.query) : c.url, { signed: c.signed, stage: [pyAddress(c.url)], name: c.name });
     this.select(srcDataset(c, 0, 0));
+    // once the address and its name are known: reading a view link clears the fragment but for `src=` and `title=`
+    viewLinks.start();
     if (c.kind === 'h5ad') return this.askH5ad(c);
     return this.openZarr(c);
   }
