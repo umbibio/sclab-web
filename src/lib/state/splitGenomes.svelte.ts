@@ -12,6 +12,7 @@ import {
   GENE_ID_COL,
   GENE_NAME_COL,
   GENOME_COL,
+  type IdSource,
   lastSplit,
   needsSplit,
   NO_GENOME,
@@ -61,6 +62,8 @@ class SplitGenomesPanel {
   /** what the run would do about a name column, as sclab says (detect_prefixes' `name_column`): "gene_name" (it
    *  writes it), "kept existing <column>"; null: not asked yet */
   nameColumn = $state.raw<string | null>(null);
+  /** where the run would take gene_id from, when not the var_names (detect_prefixes' `id_column`) */
+  private idPreview = $state.raw<IdSource | null>(null);
   open = $state(false);
   /** the user's choice per prefix */
   picked = $state<Record<string, string>>({});
@@ -112,7 +115,7 @@ class SplitGenomesPanel {
     if (detect !== this.detectKey) {
       this.detectKey = detect;
       // a file with its genomes in gene_genome (sclab-reads) has nothing to split
-      if (kind === 'file') this.rows = [];
+      if (kind === 'file') [this.rows, this.idPreview] = [[], null];
       else void this.detect(reference);
     }
     const held = JSON.stringify([data, kind, s.var_columns, this.mask]);
@@ -132,16 +135,24 @@ class SplitGenomesPanel {
     const seq = ++this.seq;
     let rows: PrefixRow[] = [];
     let nameColumn: string | null = null;
+    let ids: IdSource | null = null;
     try {
       const r = await runtime.backend.call(DETECT_PREFIXES, { registry: genomeStore.forBackend, reference });
       rows = r.rows ?? [];
       nameColumn = r.name_column ?? null;
+      ids = r.id_column ? { column: r.id_column, fallback: r.n_id_fallback ?? 0 } : null;
     } catch {
       rows = []; // a backend without the detection: nothing shows
     }
     if (seq !== this.seq) return;
     this.rows = rows;
     this.nameColumn = nameColumn;
+    this.idPreview = ids;
+  }
+
+  /** where gene_id comes from, when not the var_names: the split's record, once split; else what a split would do */
+  get idSource(): IdSource | null {
+    return this.changing ? (lastSplit(dataset.summary?.history)?.record.ids ?? null) : this.idPreview;
   }
 
   /** the var columns the run writes (the line under the table) */
@@ -343,6 +354,7 @@ class SplitGenomesPanel {
     this.cancel();
     this.rows = [];
     this.nameColumn = null;
+    this.idPreview = null;
     this.held = null;
     this.ids = null;
     this.focus = null;

@@ -58,6 +58,8 @@
   import GeneSetsFields from './GeneSetsFields.svelte';
   import EnrichmentFields from './EnrichmentFields.svelte';
   import PeriodicFields from './PeriodicFields.svelte';
+  import StepMatchOn from './StepMatchOn.svelte';
+  import { MATCH_PARAM, MATCH_STEPS } from '../../matchOn';
   import PcStepNotes from './PcStepNotes.svelte';
   import { PERIODIC_STEP } from '../../periodic';
   import { genesChoice, genesRank } from '../../timeGenes';
@@ -416,6 +418,8 @@
     {#if sctBy === 'clusters' && sct.has_clusters}
       <ParamField step={name} {p} ps={panelParams[p.name]} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
     {/if}
+  {:else if p.name === MATCH_PARAM && MATCH_STEPS.includes(schema?.name ?? '')}
+    {#if panel}<StepMatchOn key={name} {panel} values={vals} locked={ctlOff} />{/if}
   {:else if sct && p.name === 'neighbors_key' && sctBy === 'clusters'}
     <!-- Cells only -->
   {:else if schema?.name === 'gene_expression' && p.name === 'gene_input'}

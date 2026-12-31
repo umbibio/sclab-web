@@ -108,6 +108,29 @@ With no DE result, sclab's own reason shows instead ("Run Differential Expressio
 - The toast is "Enrichment · 42 significant terms", or "Enrichment · no significant terms".
 - The result opens in its plot tab. "View results" on the strip opens it too.
 
+## Match on
+
+Gene sets, Enrichment, scType and PCA enrichment have the param `gene_key` (sclab dev121), labelled "Match on": the
+var_names (None) or a text / categorical var column, by default the one most of the listed genes are in (of `gene_id`,
+the first name column and the var_names). Strings: wording.md, "Match on"; form: `ui/workspace/MatchOnField.svelte`.
+
+- **Auto** is the form's first option: the param unset, so sclab's default follows the genes listed. It is never sent or
+  recorded; History and replay have the column.
+- **rpc** (`sclab_web.match_on`): a panel with the param also answers `match_on {set, auto, total, counts}`: whether
+  the step holds a column (else Auto), what Auto resolves to, the distinct genes listed (0: none yet) and per option
+  column how many of them it matches. scType's are of its markers file.
+- A replay's panel holds the recorded column (None for an entry from before `gene_key`): rpc sets it on the session after
+  `session.replay`, until it is unset (Auto).
+- A run that would find none of its genes is refused before anything changes (sclab itself writes zeros and says so in
+  the run message). A list with no genes keeps the empty-set reason.
+- `n_listed` and `n_matched`, recorded by sclab's steps, are not settings: History leaves them out, and a replay of
+  what already ran is not run again for them.
+- `gene_sets.match {genes, key?}` and `genes.tagged {column, key?}` take the column (the pasted genes' count, the
+  tags' genes); without `key`, the one the genes match most.
+- A workflow export leaves `gene_key` out: it names a column of the data.
+- PCA enrichment (the app's step, `sclab_web.pcs`) declares the param as sclab's steps do; the PCA view's block asks
+  `step.panel_state` for it. It records no match counts.
+
 ## Results
 
 `results.list` has kind `enrichment` with `enrichment: EnrichmentInfo`:

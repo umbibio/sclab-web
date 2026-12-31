@@ -14,6 +14,7 @@
   import { setRule } from '../../references';
   import CheckGroups from './CheckGroups.svelte';
   import ParamField from './ParamField.svelte';
+  import StepMatchOn from './StepMatchOn.svelte';
 
   let { key, panel, values, locked }: { key: string; panel: PanelState; values: Record<string, unknown>; locked: boolean } = $props();
 
@@ -60,6 +61,8 @@
     </label>
     <span class="hint">{T.genomeHint}</span>
   </div>
+
+  <StepMatchOn {key} {panel} {values} {locked} />
 
   {#if layerP && panel.params.layer}
     <ParamField step={key} p={layerP} ps={panel.params.layer} value={values.layer} {locked} onchange={(v) => steps.setValue(key, 'layer', v)} />

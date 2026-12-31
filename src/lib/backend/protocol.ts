@@ -1180,7 +1180,18 @@ export interface ParamState {
   resources?: ResourceChoice[];
 }
 
+/** "Match on" (rpc, a step with `gene_key`; sclab dev121): whether the step holds a column (else it follows sclab's
+ *  default, the form's "Auto"), the column Auto resolves to (null: the var_names, or nothing listed), the genes listed
+ *  (0: none yet) and, per option column (null: the var_names), how many of them it matches. */
+export interface MatchOn {
+  set: boolean;
+  auto: string | null;
+  total: number;
+  counts: [string | null, number][];
+}
+
 export interface PanelState {
+  match_on?: MatchOn;
   params: Record<string, ParamState>;
   /** can't run in this environment (missing package, notebook-only): grey chip, banner */
   unavailable: string | null;
@@ -2349,7 +2360,7 @@ export interface Methods {
   /** Periodic genes: the shown genes' peak times. */
   'periodic.peaks': { params: { group: string; query?: string | null; label_cols?: string[] | null }; result: PeriodicPeaks };
   /** The genes a true/false var column tags. */
-  'genes.tagged': { params: { column: string }; result: { genes: string[] } };
+  'genes.tagged': { params: { column: string; key?: string | null }; result: { genes: string[] } };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score'; off?: number[] } };
   /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order, only genes
@@ -2643,8 +2654,10 @@ export interface Methods {
    *  the genome prefixes of the open dataset's gene IDs (and var's `genome` column), one row per prefix, then one for the
    *  genes without ('', the only row when there is nothing to split). `registry`: the user's entries; `reference`: the
    *  dataset's reference id. `name_column` (dev120): what a split would do about a name column, "gene_name" (it writes
-   *  it) or "kept existing <column>"; null: nothing to split, or an earlier sclab. */
-  'genomes.detect_prefixes': { params: { registry?: GenomesFileWire | null; reference?: string | null }; result: { rows: PrefixRow[]; name_column?: string | null } };
+   *  it) or "kept existing <column>"; null: nothing to split, or an earlier sclab. `id_column` (dev122): the var column
+   *  a split would take gene_id from (null: the var_names); `n_id_fallback`: the genes whose ID would still come from
+   *  their name. */
+  'genomes.detect_prefixes': { params: { registry?: GenomesFileWire | null; reference?: string | null }; result: { rows: PrefixRow[]; name_column?: string | null; id_column?: string | null; n_id_fallback?: number } };
   /** A dropped file's match line: sclab's attach_gene_info dry run of gene info `path` with alias table `aliases` on
    *  `genome`'s genes (its tables'; null: all): matched (same + renamed with gene info), total, status_counts (null
    *  without aliases). */
@@ -2753,7 +2766,7 @@ export interface Methods {
   'gene_sets.parse': { params: { text: string }; result: { genes: string[] } };
   /** match: which `var_names` the list names (versions stripped both ways), the list's genes naming none. No
    *  `var_names`: the open dataset's. */
-  'gene_sets.match': { params: { genes: string[]; var_names?: string[] | null; by_gene_id?: boolean }; result: { matched: string[]; unmatched: string[]; key?: string } };
+  'gene_sets.match': { params: { genes: string[]; var_names?: string[] | null; by_gene_id?: boolean; key?: string | null }; result: { matched: string[]; unmatched: string[]; key?: string } };
   /** Keep a gene set or collection in Python under `key` (the app's: id and a hash of the content), so step.panel_state
    *  and step.run take `{"$staged": key}` for it instead of its MBs on every edit. For this Python process only; an
    *  unknown key raises KeyError "Gene sets not staged · <key>". */

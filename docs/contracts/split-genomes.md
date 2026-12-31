@@ -7,19 +7,20 @@ Code: rules, strings (`SPLIT_TEXT`) and sclab's names `lib/splitGenomes.ts`; sta
 panel `ui/workspace/SplitGenomes.svelte`; blocks after a split `state/geneInfoPanel.svelte.ts`; mock
 `backend/mockSplitGenomes.ts`. Test: `npm run test:split-genomes-ui`.
 
-## What the app asks of sclab (0.5.0.dev120)
+## What the app asks of sclab (0.5.0.dev122)
 
 The names are in `lib/splitGenomes.ts` (`DETECT_PREFIXES`, `SPLIT_STEP`, the columns, the params). With an sclab
 without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: `tests/py/test_split_genomes.py`,
 `npm run smoke:split-genomes`.
 
-- **Detection** `genomes.detect_prefixes {registry, reference}` → `{rows, name_column}`: rpc (`sclab_web.genomes.detect_prefixes`)
+- **Detection** `genomes.detect_prefixes {registry, reference}` → `{rows, name_column, id_column, n_id_fallback}`: rpc (`sclab_web.genomes.detect_prefixes`)
   calls `sclab.genomes.detect_prefixes(adata.var_names, registry, var=adata.var, reference=)`. A row:
   `{prefix, genome, n, examples, how, needs_split, column}`, by `n`, then one for the genes without a prefix
   (`prefix` ''); that one alone: nothing to split; no genes: `[]`. `prefix` includes its separator. `genome` is a
   registry id or null. `how`: `genome column`, `id pattern`, `common prefix` or `none`; `column`: the var column
   (`genome`) behind a `genome column` row. `name_column`: what a split would do about a name column, `gene_name` or
-  `kept existing <column>`, from `split_genomes(adata, {}, inplace=False, on_conflict="replace")`.
+  `kept existing <column>`; `id_column`, `n_id_fallback`: below. All three from `split_genomes(adata, {prefix: a
+  made-up code}, inplace=False, on_conflict="replace")` over the detected prefixes (`genomes.split_preview`).
 - **Step** `split_genomes` (recorded; hidden by sclab, the catalog's `hidden` key, so not in the step list, the
   workflow editor or the catalog; it runs with `step.run` and replays): `prefixes {prefix: code | "extra" | null}` (a
   "Not a prefix" row is left out), `genome_column` (a `genome column` row's `column`), `reference`, `registry`,
@@ -30,7 +31,16 @@ without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: 
   `var["gene_extra_flag"]`, which sclab-reads sets on a file's extras; its prefix mapped to `extra` by that run) follows
   the new mapping. A split never writes `gene_extra_flag`.
 - **Name column**: `var["gene_name"]`, each name without its mapped prefix. sclab writes none over a `gene_name`,
-  `symbol`, `gene_symbols`, `Name` or `feature_name` the dataset has (a `gene_name` an earlier split wrote is replaced).
+  `symbol`, `gene_symbols`, `Name` or `feature_name` the dataset has (a `gene_name` an earlier split wrote is replaced),
+  except from such a column (not `gene_name`) prefixed as the names are: then `gene_name` is that column without its
+  prefix, and the summary's `name_source` names it (dev122).
+- **Gene IDs from a column** (dev122, `id_column`; pending Mockups review): the app sends none, so sclab's `"auto"`
+  applies: `var["gene_ids"]`, when over half the mapped genes have the same prefixes there, gives `gene_id` (its ID
+  without the prefix) and `gene_name` comes from the names; a gene without a usable ID takes its name (`n_id_fallback`).
+  Recorded `id_column` (the column used; None: var_names) and `n_id_fallback`; an entry without them replays on
+  var_names, as it ran. The app has no control for it; the line under the table and History's head say `ids from
+  gene_ids` (and `3 from gene names`) only when it happens. Note: sclab's `read_adata` makes a file's `gene_ids` column
+  the var_names (and drops the old index), so a file opened in the app has no such column.
 - **History entry** (description `Split Genomes`) and `uns["sclab"]["split_genomes"]`: `prefixes {prefix:
   {genome, code} | "extra" | null}` (sclab normalises the codes sent), `genome_column`, `rows [{prefix, target, n}]`,
   `counts {code: genes}`, `n_unmapped`, `n_extra`, `duplicates {n, examples}` (n: genes whose gene_id repeats, the whole
@@ -52,14 +62,14 @@ without `detect_prefixes`, rpc answers no rows and nothing shows. Real backend: 
 
 ## Gene lists on gene_id
 
-`sclab.gene_sets.match_key(adata)` is `gene_id` with var gene_id and gene_genome (sclab-reads' or a split's). Gene Set
-Scores, Enrichment, PCA enrichment and scType then match on it and record History's `gene_key` (not shown; an entry
-without it replays on var_names). The app's own matching asks Python:
+After a split (or on sclab-reads' columns) `gene_id` is one of the columns "Match on" picks from: the steps take the one
+most of the listed genes are in (enrichment.md, "Match on"), so sets of unprefixed IDs match on `gene_id`. The app's own
+matching asks Python:
 
-- `gene_sets.match {genes, var_names?, by_gene_id?}` → `{matched, unmatched, key?}`: without `var_names`, on the open
-  dataset's `key` (absent: its var_names); `matched` are var_names.
-- `genes.tagged {column}`: the tagged genes' `var[key]` values (the steps match lists on it only).
-- The pasted list's `N of M genes found` and scType's marker line end `· matched on gene_id`.
+- `gene_sets.match {genes, var_names?, by_gene_id?, key?}` → `{matched, unmatched, key?}`: without `var_names`, on the
+  open dataset's `key` column (absent: its var_names); `matched` are var_names.
+- `genes.tagged {column, key?}`: the tagged genes' `var[key]` values (the steps match lists on it only).
+- The pasted list's `N of M genes found` and scType's marker line end `· matched on <column>`, except for the var_names.
 
 ## When it shows
 
@@ -127,5 +137,6 @@ var `gene_id` with no `gene_genome`: under the table, amber, `Replaces the file'
 
 ## Mock
 
-`?backend=mock&prefixes=two|barnyard|one|none|unassigned|same|repeat|reads|ownid`, `&split=1` (already split),
+`?backend=mock&prefixes=two|barnyard|one|none|unassigned|same|repeat|reads|ownid|tenx` (`tenx`: symbols with prefixed
+IDs in gene_ids), `&split=1` (already split),
 `&attached=1` (gene info in History). Made-up IDs only.

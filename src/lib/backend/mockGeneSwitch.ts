@@ -26,8 +26,8 @@ export const urlMockGenes = (): MockGenes | null => (typeof location === 'undefi
  *  `none`, `unassigned`, `same` (two prefixes, one genome), `repeat` (the same, IDs repeating), `reads` (sclab-reads:
  *  gene_id and gene_genome in the file, no prefixes), `ownid` (`two` with a gene_id column of the file's own);
  *  `split=1`: already split; `attached=1`: gene info attached. */
-export type MockPrefixes = 'two' | 'barnyard' | 'one' | 'none' | 'unassigned' | 'same' | 'repeat' | 'reads' | 'ownid';
-const PREFIXES: readonly MockPrefixes[] = ['two', 'barnyard', 'one', 'none', 'unassigned', 'same', 'repeat', 'reads', 'ownid'];
+export type MockPrefixes = 'two' | 'barnyard' | 'one' | 'none' | 'unassigned' | 'same' | 'repeat' | 'reads' | 'ownid' | 'tenx';
+const PREFIXES: readonly MockPrefixes[] = ['two', 'barnyard', 'one', 'none', 'unassigned', 'same', 'repeat', 'reads', 'ownid', 'tenx'];
 
 export interface MockPrefixLayout {
   kind: MockPrefixes;

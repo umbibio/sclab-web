@@ -462,7 +462,7 @@ class EnrichUi {
   }
   private async readTag(key: string, column: string) {
     try {
-      const { genes } = await runtime.backend.call('genes.tagged', { column });
+      const { genes } = await runtime.backend.call('genes.tagged', { column, ...this.matchOn(key) });
       if (!(column in this.of(key).tags)) return;
       this.put(key, { tags: { ...this.of(key).tags, [column]: genes } });
       this.applyLists(key);
@@ -482,18 +482,24 @@ class EnrichUi {
     }
     await Promise.all(Object.keys(kept).map((c) => this.readTag(key, c)));
   }
+  /** "Match on" as the panel resolved it, for the pasted genes' count and the tags' genes; {} before the panel has
+   *  counted (the backend then takes the column they match most) */
+  private matchOn(key: string): { key?: string | null } {
+    const panel = steps.panels[key];
+    return panel?.match_on?.total ? { key: (panel.params.gene_key?.value ?? null) as string | null } : {};
+  }
   setPaste(key: string, text: string) {
     this.put(key, { paste: text });
     clearTimeout(this.pasteTimer);
     this.pasteTimer = setTimeout(() => void this.countPaste(key, text), 300);
   }
-  /** the pasted genes, and how many the dataset has (on var gene_id where the steps match it) */
+  /** the pasted genes, and how many the dataset has (on the column the step matches on) */
   private async countPaste(key: string, text: string) {
     try {
       const genes = text.trim() ? await library.parse(text) : [];
       let found: EnState['found'] = null;
       if (genes.length) {
-        const r = await runtime.backend.call('gene_sets.match', { genes, ...(SPLIT_OPTIONS.setsByGeneId ? {} : { by_gene_id: false }) });
+        const r = await runtime.backend.call('gene_sets.match', { genes, ...(SPLIT_OPTIONS.setsByGeneId ? this.matchOn(key) : { by_gene_id: false }) });
         found = { found: genes.length - r.unmatched.length, n: genes.length, key: r.key ?? null };
       }
       if (this.of(key).paste !== text) return;
@@ -506,7 +512,7 @@ class EnrichUi {
   /** counted and read again once the dataset's genes are matched on another column (a split since): the pasted
    *  genes' count, and the ticked tags' genes (sent as the steps match them) */
   async rematch(key: string) {
-    const mark = `${splitMark(dataset.summary?.history)}|${dataset.summary?.name ?? ''}`;
+    const mark = `${splitMark(dataset.summary?.history)}|${dataset.summary?.name ?? ''}|${JSON.stringify(this.matchOn(key))}`;
     const s = this.st[key];
     if (!s || this.matched[key] === mark) return this.refreshTags(key);
     this.matched[key] = mark;

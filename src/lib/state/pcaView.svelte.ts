@@ -1,7 +1,8 @@
 // The PCA view (docs/contracts/pca-tools.md): the numbers it reads (pca.summary / pca.loadings / pca.enrichment,
 // computed on demand), the PC subset field, and the three runs that write (Save subset, Delete, Enrich), each a job
 // with its History entry (steps.runBasic). The inspector's compact view and the full one share this state.
-import type { GeneSetWire, PcaEnrichment, PcaLoadings, PcaSummary, PcSubset } from '../backend';
+import type { GeneSetWire, PanelState, PcaEnrichment, PcaLoadings, PcaSummary, PcSubset } from '../backend';
+import { MATCH_PARAM } from '../matchOn';
 import { parsePcs, PCA_TEXT, pcsRanges } from '../pcs';
 import { dataset } from './dataset.svelte';
 import { openEnrichment } from './enrichmentView.svelte';
@@ -63,6 +64,12 @@ class PcaViews {
   coll = $state<Record<string, boolean> | null>(null);
   /** the PCA panel lists every saved subset ("Show all 5"; "Show fewer" undoes it) */
   allSaved = $state(false);
+  /** "Match on" of the next run: the column picked (null: the var_names), undefined while not picked (Auto, or what a
+   *  replay holds), and the step panel's answer for the collections chosen */
+  matchPick = $state<string | null | undefined>(undefined);
+  matchPanel = $state.raw<PanelState | null>(null);
+  private matchSeq = 0;
+  private staged = new Set<string>();
   /** a term row open: "<sign>|<set_id>" */
   open = $state('');
   /** the Enrich job running (its start, ms), or how long a stopped one ran (s) */
@@ -210,6 +217,32 @@ class PcaViews {
     return error || !pcs.length ? undefined : pcs;
   }
 
+  /** The "Match on" options and counts of the collections chosen (step.panel_state); the block runs without them. */
+  async refreshMatch(unset: string[] = []): Promise<void> {
+    const n = ++this.matchSeq;
+    const chosen = this.chosen();
+    if (!chosen.length || !this.n || steps.busy || runtime.status !== 'ready') return;
+    try {
+      for (const c of chosen) {
+        if (this.staged.has(c.stage)) continue;
+        await runtime.backend.call('gene_sets.stage', { key: c.stage, item: c.item as unknown as GeneSetWire });
+        this.staged.add(c.stage);
+      }
+      const params = { collections: chosen.map((c) => ({ $staged: c.stage })), ...(this.matchPick !== undefined ? { [MATCH_PARAM]: this.matchPick } : {}) };
+      const st = await runtime.backend.call('step.panel_state', { step: ENRICH_STEP, params, ...(unset.length ? { unset } : {}) });
+      if (n === this.matchSeq) this.matchPanel = st;
+    } catch {
+      this.staged.clear(); // a restarted Python has lost what was staged
+    }
+  }
+  /** a column, or undefined for Auto */
+  pickMatch(v: string | null | undefined) {
+    this.matchPick = v;
+    const m = this.matchPanel?.match_on;
+    if (m) this.matchPanel = { ...this.matchPanel!, match_on: { ...m, set: v !== undefined } };
+    void this.refreshMatch(v === undefined ? [MATCH_PARAM] : []);
+  }
+
   async enrich(): Promise<void> {
     const pcs = this.testedPcs();
     const chosen = this.chosen();
@@ -223,7 +256,8 @@ class PcaViews {
       // staged anew each time: a restarted Python has lost what was staged
       for (const c of chosen) await runtime.backend.call('gene_sets.stage', { key: c.stage, item: c.item as unknown as GeneSetWire });
       const collections = chosen.map((c) => ({ $staged: c.stage }));
-      const ok = await steps.runBasic(ENRICH_STEP, { collections, pcs, n: this.nTop, alpha }, 'PCA enrichment');
+      const match = this.matchPick !== undefined ? { [MATCH_PARAM]: this.matchPick } : {};
+      const ok = await steps.runBasic(ENRICH_STEP, { collections, pcs, n: this.nTop, alpha, ...match }, 'PCA enrichment');
       if (!ok) {
         const last = steps.attempts.length > attempts ? steps.attempts[steps.attempts.length - 1] : null;
         if (last?.status !== 'failed') this.stopped = Math.floor((Date.now() - started) / 1000);
@@ -252,6 +286,10 @@ class PcaViews {
     this.found = null;
     this.error = '';
     this.coll = null;
+    this.matchPick = undefined;
+    this.matchPanel = null;
+    this.matchSeq++;
+    this.staged.clear();
     this.open = '';
     this.allSaved = false;
     this.choice = 'one';

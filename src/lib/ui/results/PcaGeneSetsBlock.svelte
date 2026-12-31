@@ -2,9 +2,14 @@
      opens its genes), Open enrichment, and the fields of the next run (Enrichment's collections and staging). A row's name
      is cut before its numbers; `compact` leaves the gene count to the tooltip and the opened row. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { PcaEnrichment } from '../../backend';
   import { EN_TEXT, GS_TEXT } from '../../geneSetSteps';
   import { PCA_TEXT } from '../../pcs';
+  import { MATCH_PARAM } from '../../matchOn';
+  import { dataset } from '../../state/dataset.svelte';
+  import { results } from '../../state/results.svelte';
+  import { steps } from '../../state/steps.svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { enrichmentViews } from '../../state/enrichmentView.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
@@ -13,6 +18,7 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import CheckGroups from '../workspace/CheckGroups.svelte';
+  import MatchOnField from '../workspace/MatchOnField.svelte';
 
   let { compact = false }: { compact?: boolean } = $props();
 
@@ -38,6 +44,13 @@
     ['subset', PCA_TEXT.subsetOpt(subset.length), subset.length > 0],
     ['all', PCA_TEXT.allOpt(pcaViews.n), true],
   ]);
+  // "Match on": counted again for other collections or other data
+  const matchPs = $derived(pcaViews.matchPanel?.params[MATCH_PARAM]);
+  const matchSig = $derived(`${pcaViews.chosen().map((c) => c.stage).join()}|${dataset.summary?.name ?? ''}|${results.gen}|${steps.busy}`);
+  $effect(() => {
+    void matchSig;
+    untrack(() => void pcaViews.refreshMatch());
+  });
   const rowId = (sign: PcaEnrichment['poles'][number]['sign'], id: string) => `${sign}|${id}`;
 </script>
 
@@ -98,6 +111,17 @@
     onset={(ids, on) => pcaViews.setColls(ids, on)}
     {note}
   />
+  {#if matchPs}
+    <MatchOnField
+      step="pca"
+      ps={matchPs}
+      value={pcaViews.matchPick !== undefined ? pcaViews.matchPick : matchPs.value}
+      match={pcaViews.matchPanel?.match_on}
+      held={pcaViews.matchPick !== undefined || !!pcaViews.matchPanel?.match_on?.set}
+      locked={running !== null}
+      onpick={(v) => pcaViews.pickMatch(v)}
+    />
+  {/if}
   <label class="fld">
     <span class="lbl">{PCA_TEXT.alpha}</span>
     <input class="field short sc-num" class:bad={pcaViews.alphaValue === null} data-sc="field" type="text" inputmode="decimal" name="pca-alpha" value={pcaViews.alpha} disabled={running !== null} oninput={(e) => (pcaViews.alpha = e.currentTarget.value)} />

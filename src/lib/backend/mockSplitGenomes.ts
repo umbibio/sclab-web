@@ -101,12 +101,51 @@ function splitExtras(v: VarFrame, before: Record<string, unknown> | null): boole
   });
 }
 
-/** What the split does about a name column (sclab's summary `name_column`): "gene_name", it writes it; "kept existing
- *  <column>". A gene_name an earlier split wrote (`before`: its recorded params) is its own, not the file's. */
-export function nameColumn(v: VarFrame, before: Record<string, unknown> | null = null): string {
+/** The name columns the dataset has; a gene_name an earlier split wrote (`before`: its recorded params) is its own, not
+ *  the file's. */
+function keptNames(v: VarFrame, before: Record<string, unknown> | null): string[] {
   const mine = Array.isArray(before?.added) && before.added.includes(GENE_NAME_COL);
-  const kept = NAME_COLUMNS.find((c) => !(mine && c === GENE_NAME_COL) && colOf(v, c));
-  return kept ? `kept existing ${kept}` : GENE_NAME_COL;
+  return NAME_COLUMNS.filter((c) => !(mine && c === GENE_NAME_COL) && colOf(v, c));
+}
+
+type Targets = Record<string, { genome: string | null; code: string } | typeof EXTRA | null>;
+
+/** A var column with each value's prefix stripped where it maps to the genome of the gene's own (`keys`: its prefix in
+ *  var_names), as sclab: `fallback` the mapped genes whose value lacks it (their `out` is null); `carries`: fewer than
+ *  half of the mapped genes do. */
+function stripColumn(values: readonly unknown[], keys: (string | null)[], targets: Targets, column: readonly unknown[] | undefined) {
+  const genome = (p: string | null) => {
+    const t = p === null ? null : targets[p];
+    return !t ? null : t === EXTRA ? EXTRA : t.code;
+  };
+  let mapped = 0;
+  const fallback: boolean[] = [];
+  const out = values.map((x, i) => {
+    const value = text(x);
+    const own = value === null ? null : prefixOf(value, i, targets, column);
+    const want = genome(keys[i]);
+    const agree = want !== null && genome(own) === want;
+    fallback.push(want !== null && !agree);
+    if (want !== null) mapped++;
+    return want === null ? value : agree ? value!.slice(own!.length) : null;
+  });
+  const lacking = fallback.filter(Boolean).length;
+  return { out, lacking, carries: mapped > 0 && lacking < 0.5 * mapped };
+}
+
+/** What splitting the detected prefixes would write (rpc split_preview): `name_column` ("gene_name", or "kept existing
+ *  <column>"), `id_column` and `n_id_fallback`. */
+export function splitPreview(v: VarFrame, rows: readonly PrefixRow[], reg: Registry, before: Record<string, unknown> | null = null) {
+  const prefixes: Record<string, SplitTarget> = Object.fromEntries(rows.filter((r) => r.prefix).map((r, i) => [r.prefix, { genome: null, code: `prefix${i}` }]));
+  const column = rows.find((r) => r.prefix && r.column)?.column ?? null;
+  const copy = { index: v.index, cols: [...v.cols] } as VarFrame;
+  const run = splitRun(copy, { prefixes, genome_column: column, name_column: true, on_conflict: 'replace' }, reg, before);
+  const added = run.added as string[];
+  return {
+    name_column: added.includes(GENE_NAME_COL) ? GENE_NAME_COL : `kept existing ${keptNames(v, before)[0]}`,
+    id_column: run.id_column as string | null,
+    n_id_fallback: run.n_id_fallback as number,
+  };
 }
 
 /** The step (sclab split_genomes): var gene_id (the ID without its prefix, for a gene given a genome or "extra"; whole
@@ -117,7 +156,7 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
   const tagsBefore = colOf(v, GENOME_COL)?.values;
   const idsBefore = colOf(v, GENE_ID_COL)?.values;
   if ((tagsBefore || idsBefore) && p.on_conflict !== 'replace') throw new Error(`adata.var already has '${tagsBefore ? GENOME_COL : GENE_ID_COL}': pass on_conflict='replace'`);
-  const targets: Record<string, { genome: string | null; code: string } | typeof EXTRA | null> = Object.fromEntries(
+  const targets: Targets = Object.fromEntries(
     Object.entries((p.prefixes ?? {}) as Record<string, SplitTarget>).map(([k, t]) => {
       if (t === null || t === EXTRA) return [k, t];
       return [k, typeof t === 'string' ? { genome: resolveGenome(reg, t)?.id ?? null, code: t } : { genome: t.genome ?? null, code: t.code! }];
@@ -127,15 +166,22 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
   const column = p.genome_column ? colOf(v, p.genome_column)?.values : undefined;
   if (p.genome_column && !column) throw new Error(`genome_column: adata.var has no column '${p.genome_column}'`);
   const n: Record<string, number> = Object.fromEntries(Object.keys(targets).map((k) => [k, 0]));
+  const keys = v.index.map((id, i) => prefixOf(id, i, targets, column));
+  // gene_id from a column of unique IDs prefixed as the names (sclab dev122's id_column; 'auto', the default: gene_ids)
+  const asked = p.id_column === undefined ? 'auto' : p.id_column;
+  let idColumn = asked === 'auto' ? (colOf(v, 'gene_ids') ? 'gene_ids' : null) : asked;
+  if (idColumn !== null && !colOf(v, idColumn)) throw new Error(`id_column: adata.var has no column '${idColumn}'`);
+  const fromIds = idColumn === null ? null : stripColumn(colOf(v, idColumn)!.values, keys, targets, column);
+  if (asked === 'auto' && !fromIds?.carries) idColumn = null;
   const ids: string[] = [];
   const tags: (string | null)[] = [];
   const replaced = splitExtras(v, before);
   v.index.forEach((id, i) => {
-    const key = prefixOf(id, i, targets, column);
+    const key = keys[i];
     const target = key === null ? null : targets[key];
     if (key !== null) n[key]++;
     const kept = tagsBefore?.[i] === EXTRA && !replaced[i];
-    ids.push(kept && idsBefore ? String(idsBefore[i]) : target ? id.slice(key!.length) : id);
+    ids.push(kept && idsBefore ? String(idsBefore[i]) : ((idColumn !== null ? fromIds!.out[i] : null) ?? (target ? id.slice(key!.length) : id)));
     tags.push(kept ? EXTRA : target === null ? null : target === EXTRA ? EXTRA : target.code);
   });
   const codes = [...new Set([...Object.values(targets).flatMap((t) => (t === null ? [] : [t === EXTRA ? EXTRA : t.code])), ...(tags.includes(EXTRA) ? [EXTRA] : [])])];
@@ -144,13 +190,23 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
   const times = new Map<string, number>();
   for (const id of ids) times.set(id, (times.get(id) ?? 0) + 1);
   const repeated = ids.filter((id) => times.get(id)! > 1);
-  // the prefix-free name column: each name without its mapped prefix (an extra too), not over a name column
+  // the prefix-free name column: each name without its mapped prefix (an extra too), not over a name column, unless
+  // that one is prefixed as the names are (then from it: `name_source`)
+  const keptCols = keptNames(v, before);
+  let nameSource: string | null = null;
+  let fromNames: (string | null)[] | null = null;
+  if (p.name_column && !keptCols.includes(GENE_NAME_COL)) {
+    for (const c of keptCols) {
+      const s = stripColumn(colOf(v, c)!.values, keys, targets, column);
+      if (s.carries) {
+        [nameSource, fromNames] = [c, s.out];
+        break;
+      }
+    }
+  }
   const names =
-    p.name_column && nameColumn(v, before) === GENE_NAME_COL
-      ? v.index.map((id, i) => {
-          const key = prefixOf(id, i, targets, column);
-          return key !== null && targets[key] ? stripPrefix(id, key) : id;
-        })
+    p.name_column && (!keptCols.length || nameSource !== null)
+      ? v.index.map((id, i) => fromNames?.[i] ?? (keys[i] !== null && targets[keys[i]!] ? stripPrefix(id, keys[i]!) : id))
       : null;
   v.cols = v.cols.filter((c) => c.name !== GENE_ID_COL && c.name !== GENOME_COL && !(names && c.name === GENE_NAME_COL));
   v.cols.push({ name: GENE_ID_COL, kind: 'text', dtype: 'object', values: ids });
@@ -166,6 +222,9 @@ export function splitRun(v: VarFrame, p: SplitParams | (Omit<SplitParams, 'prefi
     n_unmapped: tags.filter((t) => t === null).length,
     n_extra: tags.filter((t) => t === EXTRA).length,
     duplicates: { n: repeated.length, examples: [...new Set(repeated)].slice(0, 5) },
+    id_column: idColumn,
+    n_id_fallback: idColumn === null ? 0 : fromIds!.lacking,
+    name_source: names ? nameSource : null,
     added: [GENE_ID_COL, GENOME_COL, ...(names ? [GENE_NAME_COL] : [])],
   };
 }
@@ -210,6 +269,12 @@ export function prefixGenes(kind: MockPrefixes, n: number): PrefixGenes {
       return { index: [...range(n - 106, (i) => `GRCh38_${ensg(i)}`), ...range(106, (i) => `hg38_${ensg(i)}`)], columns: [] };
     case 'ownid':
       return { index: two(), columns: [{ name: GENE_ID_COL, values: range(n, (i) => `file-${i}`) }] };
+    case 'tenx':
+      // Cell Ranger read by symbols, the unique IDs in gene_ids; three genes have no usable ID there
+      return {
+        index: [...range(host, (i) => `GRCh38_SYN${i}`), ...range(tail, (i) => `Pf_SYN${i}`), 'YFP', 'tdTomato'],
+        columns: [{ name: 'gene_ids', values: [...range(host, (i) => (i < 3 ? `SYN${i}` : `GRCh38_${ensg(i)}`)), ...range(tail, (i) => `Pf_${pf(i)}`), 'YFP', 'tdTomato'] }],
+      };
     case 'reads': {
       const ids = [...range(host, ensg), ...range(tail, pf), 'YFP', 'tdTomato'];
       return {

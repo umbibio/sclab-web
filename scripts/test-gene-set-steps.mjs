@@ -35,7 +35,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { rowParams, plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel, files, genomeStore, geneTableSha, replayRefusal, FILES_TEXT } = U;
+const { rowParams, plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel, files, genomeStore, geneTableSha, replayRefusal, FILES_TEXT, MATCH_TEXT } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -339,6 +339,59 @@ const enText = rowParams(enEntry.step, enEntry.params);
 eq([enText.length < 2000, enText.includes('"genes"'), /collections=\[.*\(\d[\d,]* sets?\)/.test(enText)], [true, false, true], `History: Enrichment short (${enText.length} chars)`);
 const big = rowParams('Some step', { table: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, 'x'.repeat(20)])), ids: Array.from({ length: 500 }, (_, i) => i), note: 'y'.repeat(5000), n: 3 });
 eq(big, `table={300 keys}, ids=[500 items], note=${'y'.repeat(200)}…, n=3`, 'History: big values cut');
+
+// ---------------------------------------------------------------- "Match on" (sclab dev121's gene_key)
+for (const [name, sel] of [['gene_set_scores', GS], ['enrichment', EN]]) {
+  steps.sel = sel;
+  if (name === 'enrichment') {
+    enrichUi.setFrom(EN, 'lists');
+    enrichUi.toggleList(EN, 'gene_set:Mitochondrial');
+  }
+  await settle(sel);
+  steps.unsetValue(sel, 'gene_key'); // a replay above holds the column it recorded
+  await settle(sel);
+  const m = steps.panels[sel].match_on;
+  eq([m.set, m.total > 0, m.auto], [false, true, null], `${name}: Auto follows the genes (the var_names here)`);
+  const found = m.counts.find(([k]) => k === null)[1];
+  has(panelText(), `Match on ${MATCH_TEXT.auto} · var_names · ${found} of ${m.total}`, `${name}: Auto with its column and count`);
+  has(panelText(), `var_names (index) · ${found} of ${m.total}`, `${name}: the var_names option`);
+  has(panelText(), `gene_ids · 0 of ${m.total}`, `${name}: a column with its count`);
+  eq(steps.settingsChanged(sel) && steps.values[sel].gene_key !== null, false, `${name}: Auto`);
+
+  // a column chosen: held and sent; none of the genes in it: the run is refused, nothing recorded
+  steps.setValue(sel, 'gene_key', 'gene_ids');
+  await settle(sel);
+  eq([steps.panels[sel].match_on.set, steps.panels[sel].match_on.auto, steps.values[sel].gene_key], [true, null, 'gene_ids'], `${name}: held, Auto still the var_names`);
+  const before = MOCK_SUMMARY.history.length;
+  eq(await steps.run(sel), false, `${name}: no gene found`);
+  eq(MOCK_SUMMARY.history.length, before, `${name}: nothing recorded`);
+  const none = `0 of ${m.total} genes found · matched on gene_ids · try another Match on column`;
+  eq([steps.runs[sel].st, JSON.stringify(steps.runs[sel]).includes(none)], ['failed', true], `${name}: the error`);
+  has(panelText(), none, `${name}: in the panel`);
+
+  // Auto again: the column it resolves to is recorded, with the counts History leaves out
+  steps.unsetValue(sel, 'gene_key');
+  await settle(sel);
+  eq([steps.panels[sel].match_on.set, steps.values[sel].gene_key], [false, null], `${name}: unset`);
+  eq(await steps.run(sel), true, `${name}: runs on Auto`);
+  const entry = dataset.summary.history.at(-1);
+  eq([entry.params.gene_key, entry.params.n_listed, entry.params.n_matched], [null, m.total, found], `${name}: recorded`);
+  const shown = rowParams(entry.step, entry.params);
+  eq([shown.includes('gene_key'), shown.includes('n_listed'), shown.includes('n_matched')], [false, false, false], `${name}: History`);
+  eq(rowParams(entry.step, { ...entry.params, gene_key: 'symbol' }).includes('gene_key=symbol'), true, `${name}: History names a column`);
+
+  // a replay's panel shows the column recorded
+  await runtime.backend.call('session.replay', { entries: [{ ...entry, params: { ...entry.params, gene_key: 'symbol' } }] });
+  await steps.refreshPanel(sel);
+  eq([steps.panels[sel].match_on.set, steps.values[sel].gene_key], [true, 'symbol'], `${name}: replayed`);
+  steps.unsetValue(sel, 'gene_key');
+  await settle(sel);
+}
+{
+  // the workflow export leaves the column out (it names the data's)
+  const { toml } = await runtime.backend.call('workflow.export', { name: 'mine', values: { gene_set_scores: { gene_key: 'symbol' } } });
+  eq(toml.includes('gene_key'), false, 'workflow export');
+}
 
 console.log(`test-gene-set-steps: ${n} checks passed`);
 process.exit(0);

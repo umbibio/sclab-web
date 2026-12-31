@@ -56,10 +56,12 @@ import { parseLineage, type LineageRecord } from '../lineage';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, recordTables, tableProblem, validateGeneSet } from './mockGeneSets';
 import { mockEnrichmentDelete, mockEnrichmentReset, mockEnrichmentResults, mockEnrichmentRun, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { adaptEnrichment, filterStat, gsReason, gsRun, keptByFilters, MockStaged, pctValues } from './mockGeneSetSteps';
+import { bestKey, matchPanel, matchRun } from './mockMatchOn';
+import { MATCH_PARAM, MATCH_STEPS, MATCH_TEXT } from '../matchOn';
 import { merge as mergeGenomes, PRESETS, readDoc as readGenomesDoc } from '../genomes';
 import { genomeCodes } from '../geneInfoGenomes';
 import { MIXED_HUMAN, MOCK_HOST_PARASITE, mixedHumanId, urlMockGenes, urlMockPrefixes, type MockPrefixLayout } from './mockGeneSwitch';
-import { detectPrefixes, nameColumn, prefixGenes, splitRun } from './mockSplitGenomes';
+import { detectPrefixes, splitPreview, prefixGenes, splitRun } from './mockSplitGenomes';
 import { GENE_ID_COL, GENOME_COL, isSplit, SPLIT_STEP_TITLE, splitKind, suggestion, tagsGiven, type SplitParams } from '../splitGenomes';
 import { attach as attachAliases, blobText, fileName as fileNameOf, membersOf, readGeneInfo as readGeneInfoMock, sniff as sniffGeneInfo } from './mockGeneAliases';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, NO_MATCH, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
@@ -674,6 +676,7 @@ export const MOCK_STEPS: StepSchema[] = [
   STEP({ name: 'gene_set_scores', description: 'Gene set scores', label: 'Gene sets', short_label: 'Gene sets', category: 'processing', order: 15, pipeline: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Data', name: 'sets', label: 'Gene sets' }),
+      P({ type: 'Choice', name: 'gene_key', label: 'Match on', help: MATCH_TEXT.help, options: { source: 'dynamic' } }),
       P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'Layers' }, default: { source: 'CountsLayer' } }),
       P({ type: 'Data', name: 'reference', label: 'Reference' }),
       P({ type: 'Data', name: 'registry', label: 'Genome registry' }),
@@ -686,6 +689,7 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'method', label: 'Method', default: 'ora', options: ['ora', 'gsea'] }),
       P({ type: 'Data', name: 'collections', label: 'Gene-set collections' }),
       P({ type: 'Data', name: 'gene_lists', label: 'Gene lists' }),
+      P({ type: 'Choice', name: 'gene_key', label: 'Match on', help: MATCH_TEXT.help, options: { source: 'dynamic' } }),
       P({ type: 'Choice', name: 'de_key', label: 'DE result', omit_hidden: true }),
       P({ type: 'Choice', name: 'contrasts', label: 'Contrasts', multiple: true, default: [], omit_hidden: true }),
       P({ type: 'Choice', name: 'direction', label: 'Genes', default: 'both', options: ['both', 'up', 'down'], omit_hidden: true }),
@@ -1279,6 +1283,8 @@ export class MockBackend implements Backend {
   private custom: MockWorkflow[] = [MOCK_LAB];
   /** the last defaults per state key (a step's own values, or a further slot's) and param, see mockPanel */
   private panelMemory = new Map<string, Map<string, unknown>>();
+  /** "Match on" values the gene list steps hold (sent, or a replayed entry's), by step or slot */
+  private matchHeld = new Map<string, { value: string | null }>();
 
   private holds(when?: string) {
     return !when || (when === 'has_batches' ? this.batches : when === 'has_counts');
@@ -1756,29 +1762,41 @@ export class MockBackend implements Backend {
     const column = v.cols.find((c) => c.name === 'genome');
     const reference = user?.references?.find((r) => r.id === p.reference)?.components.map((c) => c.genome) ?? [];
     const rows = detectPrefixes(v.index.map(String), reg, column ? column.values.map((x) => (x == null ? null : String(x))) : null, reference);
-    return { rows, name_column: nameColumn(v as never, this.lastSplitParams()) };
+    return { rows, ...(rows.length ? splitPreview(v as never, rows, reg, this.lastSplitParams()) : {}) };
   }
 
   private lastSplitParams() {
     return MOCK_SUMMARY.history.findLast((e) => isSplit(e.step) && (e.status ?? 'success') === 'success')?.params ?? null;
   }
 
-  /** sclab.gene_sets.match_key: var gene_id when it and gene_genome came with the file or a split */
-  private matchKey(): string | null {
-    return splitKind(MOCK_SUMMARY) ? GENE_ID_COL : null;
+  /** sclab.gene_sets.match_key: of a gene list, the column most of it matches; without one, var gene_id when it and
+   *  gene_genome came with the file or a split */
+  private matchKey(genes?: string[]): string | null {
+    const split = !!splitKind(MOCK_SUMMARY);
+    return genes ? bestKey(this.vf(), genes, split) : split ? GENE_ID_COL : null;
   }
 
-  /** gene_sets.match: of `var_names` (a gene table's), else of the dataset's genes, on var gene_id where the steps
-   *  match it (the names returned stay var_names) */
-  private matchSets(p: { genes: string[]; var_names?: string[] | null; by_gene_id?: boolean }) {
+  /** gene_sets.match: of `var_names` (a gene table's), else of the dataset's genes, on var[key], the step's "Match on"
+   *  (absent: the column the list matches most; the names returned stay var_names) */
+  private matchSets(p: { genes: string[]; var_names?: string[] | null; by_gene_id?: boolean; key?: string | null }) {
     if (p.var_names) return matchGenes(p.genes, p.var_names);
     const f = this.vf();
     const index = f.index.map(String);
-    const key = p.by_gene_id === false ? null : this.matchKey();
+    const chosen = p.by_gene_id === false ? null : p.key === undefined ? this.matchKey(p.genes) : p.key;
+    const key = chosen && f.cols.some((c) => c.name === chosen) ? chosen : null;
     const ids = key ? f.cols.find((c) => c.name === key)!.values.map((x, i) => (x == null ? index[i] : String(x))) : index;
     const r = matchGenes(p.genes, ids);
     const hit = new Set(r.matched);
     return { matched: index.filter((_, i) => hit.has(ids[i])), unmatched: r.unmatched, ...(key ? { key } : {}) };
+  }
+
+  /** A gene list step's run: {gene_key, n_listed, n_matched}; ValueError when none of its genes is found */
+  private matchStep(step: string, params: Record<string, unknown>, own: string) {
+    const values = this.staged.resolve(params) ?? {};
+    if (MATCH_PARAM in values) this.matchHeld.set(own, { value: values[MATCH_PARAM] as string | null });
+    const r = matchRun(this.vf(), step, values, this.matchHeld.get(own), !!splitKind(MOCK_SUMMARY));
+    if (r.n_listed && !r.n_matched) throw valueError(MATCH_TEXT.none(r.n_listed, r.key));
+    return { gene_key: r.key, n_listed: r.n_listed, n_matched: r.n_matched };
   }
 
   /** the step split_genomes (mockSplitGenomes): var gene_id and gene_genome, and the History entry */
@@ -2747,6 +2765,7 @@ export class MockBackend implements Backend {
     this.cancelled = true;
     this.installed.clear();
     this.panelMemory.clear();
+    this.matchHeld.clear();
     return this.boot(onEvent);
   }
 
@@ -3270,6 +3289,7 @@ export class MockBackend implements Backend {
         this.lazy = false;
         // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
+        this.matchHeld.clear();
         this.useWorkflow(p.workflow);
         // the mock's content key (its content signature, mockLineage): a first line "#mock-content:<key>[ raw]" of the
         // file; " raw": a file with no History. read_adata makes the file's lineage record
@@ -3299,6 +3319,7 @@ export class MockBackend implements Backend {
         this.name = name;
         this.lazy = true;
         this.panelMemory.clear();
+        this.matchHeld.clear();
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS;
         // the store's matrices (the step Layer roles reads them, as rpc's lazy panel), nothing recorded
@@ -3366,7 +3387,7 @@ export class MockBackend implements Backend {
           const st = MOCK_STEPS.find((x) => x.name === s.step);
           const vals = Object.entries(p.values?.[ids[i]] ?? {}).filter(([k, v]) => {
             const q = st?.params.find((x) => x.name === k);
-            return q && v != null && !fromData(q);
+            return q && v != null && !fromData(q) && k !== MATCH_PARAM; // "Match on" names a var column: the data's
           });
           return vals.length ? { ...s, defaults: { ...(s.defaults ?? {}), ...Object.fromEntries(vals) } } : s;
         });
@@ -3465,9 +3486,14 @@ export class MockBackend implements Backend {
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const sent = p.params;
         p.params = this.staged.resolve(p.params);
+        if (MATCH_STEPS.includes(step.name)) {
+          if ((p.unset as string[] | undefined)?.includes(MATCH_PARAM)) this.matchHeld.delete(own);
+          if (p.params && MATCH_PARAM in p.params) this.matchHeld.set(own, { value: p.params[MATCH_PARAM] as string | null });
+        }
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
         if (step.name === 'gene_set_scores') panel.reason = gsReason(p.params ?? {}) ?? panel.reason;
         if (step.name === 'enrichment') adaptEnrichment(panel, p.params ?? {}, this.deList());
+        if (MATCH_STEPS.includes(step.name)) matchPanel(this.vf(), step.name, panel, p.params ?? {}, this.matchHeld.get(own), !!splitKind(MOCK_SUMMARY));
         // staged stubs answer as sent
         for (const [k, v] of Object.entries(sent ?? {})) if (Array.isArray(v) && v.some((x) => x && typeof x === 'object' && '$staged' in x) && panel.params[k]) panel.params[k] = { ...panel.params[k], value: v };
         if (step.name === GP) {
@@ -3591,8 +3617,8 @@ export class MockBackend implements Backend {
           if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
         }
         params = this.dev76.recorded(p.step, params); // a resource's file: `path_resource` (sclab dev76)
-        // sclab dev120: the column the gene lists matched on (a replay passes the recorded one)
-        if (p.step === 'gene_set_scores' || p.step === 'enrichment') params = { ...params, gene_key: params?.gene_key !== undefined ? params.gene_key : this.matchKey() };
+        // sclab dev121: the column "Match on" resolves to, the genes listed and found; none found: refused, as rpc
+        if (MATCH_STEPS.includes(p.step)) params = { ...params, ...this.matchStep(p.step, p.params ?? {}, p.slot && p.slot !== first ? `slot:${p.slot}` : p.step) };
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, time: new Date().toISOString(), shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
@@ -4301,9 +4327,13 @@ export class MockBackend implements Backend {
           // Attach gene info writes its columns again (its recorded params)
           if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
           // Split genomes applies its recorded rows as they are (nothing detected again)
-          if (isSplit(e.step)) this.splitStep({ ...(e.params ?? {}) } as unknown as SplitParams);
+          // (recorded before id_column: from var_names, as sclab's replay_params)
+          if (isSplit(e.step)) this.splitStep({ id_column: null, ...(e.params ?? {}) } as unknown as SplitParams);
           // Edit Dataset Info writes its fields again
           if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);
+          // a gene list step's panel then holds the column its entry recorded
+          const listStep = MATCH_STEPS.find((s) => s === e.step || MOCK_STEPS.find((x) => x.name === s)?.description === e.step);
+          if (listStep) this.matchHeld.set(listStep, { value: (e.params?.gene_key ?? null) as string | null });
         }
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
