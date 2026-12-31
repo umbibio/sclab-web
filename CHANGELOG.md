@@ -8,6 +8,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Fixed
+- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
+- .h5ad files written by anndata before 0.7 no longer fail at the size check when they have embeddings.
+
 ## 0.1.0-dev.67 · 2026-12-31
 
 ### Added
