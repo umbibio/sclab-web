@@ -9,6 +9,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ## Unreleased
 
 ### Added
+- Links can name their dataset: add title= to an ?open= or viewer #src= address, and copied links show a readable name= (and keep the title).
 - UMAP: Layout presets (Tightest to Loosest), and a hint saying how many neighbors the graph was built on.
 - UMAP: Keep alt-preset UMAPs runs several presets at once; each one but Default keeps its own embedding (UMAP · tight) beside the main UMAP.
 - Columns panel (Cells) lists the embeddings; select them to drop them (Drop embeddings, in History). UMAP's kept copies can be dropped from its panel too.

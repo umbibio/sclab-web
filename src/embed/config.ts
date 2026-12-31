@@ -20,8 +20,6 @@ export const DOTS_FRESH = 4;
  *  ("<n> groups · 100 at most", the app's words for its Split by limit). With Split by the app's own limits hold:
  *  8 values, 60 groups x values. Counted on the columns as read, whatever their kind (bounds.ts). */
 export const GENE_GROUPS_MAX = 100;
-/** characters of `title` */
-export const TITLE_MAX = 80;
 /** a picker with less room than this under its field opens from the top of the frame (px) */
 export const PICKER_MIN_BELOW = 150;
 /** a phone: a coarse pointer and a screen under this on its short side (px) */

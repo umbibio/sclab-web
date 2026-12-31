@@ -18,7 +18,7 @@
 import { fmtSize } from '../nb';
 import type { ExpressionInfo, LayerKind, LayerRole, LayerRoles } from '../backend/protocol';
 import { verdict } from '../ui/sizecheck/verdict';
-import { answersRedirect, followedResponse, LINK_GET, linkGet, linkHostRefusal, LinkRedirectError, mayRedirect, parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
+import { answersRedirect, followedResponse, LINK_GET, linkGet, linkHostRefusal, LinkRedirectError, mayRedirect, parseOpenArg, parseServerArg, parseTitle, readAddressArgs, serverHostList, URL_ARGS_TEXT as T, type LinkArgs, type LinkRole, type OpenFormat, type OpenRequest } from '../urlArgs';
 import { viewerMode } from '../viewer/mode';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
@@ -472,8 +472,22 @@ class UrlArgs {
       // a view link in the same address names the dataset as the file does: it applies first
       const applying = viewLinks.maybeApply();
       if (applying) await applying;
-      await datasets.setName(rec.id, plan.title.replace(/[/\\]/g, '-'));
+      const name = (t: string) => t.replace(/[/\\]/g, '-');
+      await datasets.setName(rec.id, name(plan.title));
+      const recorded = await recordedTitle();
+      if (recorded && datasets.currentId === rec.id) await datasets.setName(rec.id, name(recorded));
     }
+  }
+}
+
+/** The title the open data records in its dataset info, as plain text (it wins over the link's `title=`); null when it
+ *  records none, or it can't be read. */
+async function recordedTitle(): Promise<string | null> {
+  try {
+    const d = await runtime.backend.call('dataset_info.get', { by: null, columns: [] });
+    return typeof d.info.title === 'string' ? parseTitle(d.info.title) : null;
+  } catch {
+    return null;
   }
 }
 

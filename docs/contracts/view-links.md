@@ -9,9 +9,12 @@ The app's current address (a pinned address stays pinned), with the query parame
 then a fragment. The fragment is never sent to a server; the app never puts the view in the query (`?`).
 
 ```
-https://<app address>/#v=1&view=<payload>
+https://<app address>/#v=1&name=<dataset name>&view=<payload>
 ```
 
+- `name`: the dataset's name as shown (a title when it has one), URL-encoded, at most 60 characters (a longer one cut
+  with "…"), so a person can tell what a link is. For information only: it is never read, the payload is what counts,
+  and a link without it (as older ones are) reads the same. Left out when the name holds `://`.
 - `v`: the format version, an integer. This document describes versions 1 and 2
   (2: a selection with a `not`).
 - `view`: the payload, UTF-8 JSON in base64url (RFC 4648 §5, no padding).
@@ -63,7 +66,8 @@ from a kernel's memory, has none (`d.f` left out, no check).
 
 ## Never in a link
 
-- a path, a URL, a server address (the dataset is named by its display name only; a name with `://` is refused);
+- a path, a URL, a server address (the dataset is named by its display name only; a payload name with `://` is
+  refused; the viewer tier's `src` is the one address, beside the payload: `viewer.md`);
 - the query's `kernel` address and `token`;
 - a cell mask, cell indices or barcodes;
 - the zoom, the 3D camera, pinned views, History, results.

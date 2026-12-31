@@ -852,12 +852,32 @@ await runtime.boot();
   eq(datasets.current.name.startsWith('linkroles'), true, "the later datasets' titles not used");
 
   // a long title: cut at 80 characters in the dialog, the whole in its tooltip
-  const LONG = `${'Atlas '.repeat(20)}end`;
+  const LONG = `${'Atlas '.repeat(18)}end`;
   await linkTo(`open=${enc(URL2)}&title=${enc(LONG)}`);
   h = html(UrlArgsDialog);
   const shown = h.match(/data-url-arg-title=""[^>]*>([^<]*)</)?.[1] ?? '';
   eq([[...shown].length, shown.endsWith('…'), h.includes(`title="${LONG.trim()}"`)], [80, true, true], 'cut at 80, the whole title in its tooltip');
   urlArgs.dismiss();
+  eq((await linkTo(`open=${enc(URL2)}&title=${'y'.repeat(200)}`)).title, `${'y'.repeat(119)}…`, 'the title itself: at most 120, "…" the last');
+  urlArgs.dismiss();
+  // a title the data records in its dataset info wins over the link's
+  {
+    const call = runtime.backend.call;
+    runtime.backend.call = function (method, ...rest) {
+      if (method === 'dataset_info.get') return Promise.resolve({ info: { title: 'Recorded <atlas>' } });
+      return call.call(this, method, ...rest);
+    };
+    // an address not opened before (a known one takes its record's name)
+    const NEW = 'https://data.example.org/cxg/titled.h5ad';
+    answers.set(NEW, { status: 200, text: 'OK', len: 20_000_000 });
+    await linkTo(`open=${enc(NEW)}&title=Linked`);
+    prev = datasets.currentId;
+    await urlArgs.open();
+    if (dataset.pending) await openPending(null);
+    await opened(prev, 'recorded title');
+    await until(() => datasets.current.name === 'Recorded <atlas>', 'the recorded title, not the link’s');
+    runtime.backend.call = call;
+  }
   // basis naming the default embedding (X_umap here), as the key or without X_: shown and held, never emptied
   for (const basis of ['X_umap', 'umap']) {
     plots.main = { ...plots.main, data_key: 'metadata' }; // what the plot held before (the bug: it stayed)

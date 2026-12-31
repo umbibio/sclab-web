@@ -29,7 +29,7 @@
   import ViewerTopBar from './ViewerTopBar.svelte';
   import { python } from '../../viewer/python.svelte';
   import { selection } from '../../state/selection.svelte';
-  import { URL_ARGS_TEXT } from '../../urlArgs';
+  import { shortText, TITLE_SHOWN, URL_ARGS_TEXT } from '../../urlArgs';
 
   let { start = true }: { start?: boolean } = $props();
 
@@ -46,6 +46,8 @@
   });
 
   const embed = viewerMode.embed;
+  /** the link's title in "Open this dataset?", cut as the app's dialog cuts it (the whole in its tooltip) */
+  const shownTitle = (t: string) => shortText(t, TITLE_SHOWN);
   /** a Zarr by address: the layout from the first paint (the dataset still opening in JavaScript) */
   const early = $derived(viewer.firstPaint && viewer.phase === 'loading');
   const shown = $derived((ui.screen === 'workspace' && viewer.phase === 'ready') || early);
@@ -109,7 +111,12 @@
   {#if viewer.ask}
     <ViewerDialog id="vw-open-h5ad" title={URL_ARGS_TEXT.openTitle} width={440} onclose={() => void viewer.answer(false)}>
       <div class="lines" data-h5ad-ask>
-        <span class="mono">{viewer.ask.name}</span>
+        {#if viewer.ask.title}
+          <span data-h5ad-title title={viewer.ask.title.length > TITLE_SHOWN ? viewer.ask.title : undefined}>{shownTitle(viewer.ask.title)}</span>
+          <span class="mono muted">{viewer.ask.name}</span>
+        {:else}
+          <span class="mono">{viewer.ask.name}</span>
+        {/if}
         <span>{viewer.ask.size}</span>
         <span title={viewer.ask.url}>{URL_ARGS_TEXT.from}<span class="mono">{viewer.ask.host}</span></span>
         {#if viewer.ask.refused}<span class="refused" data-h5ad-refused>{viewer.ask.refused}</span>{/if}
@@ -343,6 +350,13 @@
   }
   .mono {
     font-family: var(--sc-font-mono);
+  }
+  .muted {
+    color: var(--sc-muted);
+  }
+  .lines > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .refused {
     color: var(--sc-danger-ink);
