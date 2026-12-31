@@ -1,7 +1,6 @@
 <!-- The address's `?open=` and `?server=` dialogs (state/urlArgs.svelte.ts; docs/contracts/url-args-viewer-ui.md §1a,
-     §1b), one at a time. "Open this dataset?": the link's title (body text, cut at 80 characters) over the file name
-     (monospace, muted), or the file name alone (monospace), its size, "From <host>" (the full address in
-     its tooltip), the link's roles muted ("Layer roles · X: log-normalized · raw: raw counts", layer names in monospace, the step's
+     §1b), one at a time. "Open this dataset?": the link's title (body text, one line) over "file name · host"
+     (monospace; LinkName.svelte), its size, "From <host>" (the full address in its tooltip), the link's roles muted ("Layer roles · X: log-normalized · raw: raw counts", layer names in monospace, the step's
      role names), more than one dataset in the link muted ("Only the first of 3 datasets opens for now"); Cancel / Open (off while a Zarr store is checked, after Open). A refused `?open`: why, Close only. "Connect to this server?": the host isn't on this
      site's list; Cancel / Continue, both secondary on purpose. Remote http: why, Close only. Escape, the close button,
      Cancel and Close drop the argument. Rendered at the end of <body>, its scrim over the visible viewport
@@ -9,15 +8,13 @@
 <script lang="ts">
   import { urlArgs } from '../../state/urlArgs.svelte';
   import { ROLE_LABELS } from '../../state/expression';
-  import { TITLE_SHOWN, URL_ARGS_TEXT as T } from '../../urlArgs';
+  import { URL_ARGS_TEXT as T } from '../../urlArgs';
   import Icon from '../Icon.svelte';
+  import LinkName from '../common/LinkName.svelte';
   import { portal, visualBoxStyle } from '../common/popover';
 
   const a = $derived(urlArgs.ask);
   const title = $derived(a ? (a.kind === 'open' || a.kind === 'open-refused' ? T.openTitle : T.serverTitle) : '');
-
-  /** the link's title, cut at TITLE_SHOWN characters (the whole text in its tooltip); plain text, never markup */
-  const shownTitle = (t: string) => ([...t].length > TITLE_SHOWN ? `${[...t].slice(0, TITLE_SHOWN - 1).join('')}…` : t);
 
   let first = $state<HTMLButtonElement | null>(null);
   $effect(() => first?.focus());
@@ -59,12 +56,7 @@
       </div>
       {#if a.kind === 'open'}
         <div class="body lines">
-          {#if a.title}
-            <span class="title" data-url-arg-title title={a.title.length > TITLE_SHOWN ? a.title : undefined}>{shownTitle(a.title)}</span>
-            <span class="mono muted" data-url-arg-name>{a.name}</span>
-          {:else}
-            <span class="mono name" data-url-arg-name>{a.name}</span>
-          {/if}
+          <LinkName title={a.title} name={a.name} host={a.host} />
           <span data-url-arg-size>{a.size}</span>
           <span data-url-arg-from title={a.url}>{T.from}<span class="mono">{a.host}</span></span>
           {#if a.roles?.length}
@@ -168,9 +160,6 @@
   .lines > span {
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  .name {
-    font-weight: var(--sc-fw-medium);
   }
   .muted {
     color: var(--sc-muted);

@@ -30,6 +30,7 @@
   import { python } from '../../viewer/python.svelte';
   import { selection } from '../../state/selection.svelte';
   import { URL_ARGS_TEXT } from '../../urlArgs';
+  import LinkName from '../common/LinkName.svelte';
 
   let { start = true }: { start?: boolean } = $props();
 
@@ -109,7 +110,7 @@
   {#if viewer.ask}
     <ViewerDialog id="vw-open-h5ad" title={URL_ARGS_TEXT.openTitle} width={440} onclose={() => void viewer.answer(false)}>
       <div class="lines" data-h5ad-ask>
-        <span class="mono">{viewer.ask.name}</span>
+        <LinkName title={viewer.ask.title} name={viewer.ask.name} host={viewer.ask.host} />
         <span>{viewer.ask.size}</span>
         <span title={viewer.ask.url}>{URL_ARGS_TEXT.from}<span class="mono">{viewer.ask.host}</span></span>
         {#if viewer.ask.refused}<span class="refused" data-h5ad-refused>{viewer.ask.refused}</span>{/if}
@@ -343,6 +344,10 @@
   }
   .mono {
     font-family: var(--sc-font-mono);
+  }
+  .lines > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .refused {
     color: var(--sc-danger-ink);

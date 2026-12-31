@@ -345,7 +345,9 @@ class Records {
       });
       // the data carries the entry's record from now on (its id; signed again)
       await this.sync(e.id, false);
-      if (r.name !== prevName) hooks.rename(prevName);
+      // a link's name for this open (`datasets.nameFromLink`) stays, and the entry takes it
+      if (r.titled) this.renamed(r);
+      else if (r.name !== prevName) hooks.rename(prevName);
       this.adoptCopy(r, e);
       if (recognized) {
         const info = { ...writableInfo(e.info ?? {}), ...(e.infoEdits ?? {}) };

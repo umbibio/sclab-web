@@ -6,7 +6,7 @@
 // data's download address (code_url, else the address it was loaded from). View only throughout (ui.viewOnly).
 import { datasetFileName, datasetUrl, doiUrl, figureFragment, type ViewerDataset, type ViewerFigure } from './config';
 import { viewerMode } from './mode';
-import { chooseSrc, H5AD_MAX_BYTES, headSize, signedSearchSrc, srcOf, type SrcChoice } from './source';
+import { chooseSrc, H5AD_MAX_BYTES, headSize, signedSearchSrc, srcOf, titleOf, type SrcChoice } from './source';
 import { addQuery, redactSigned } from './signed';
 import { captureMeta, type ZarrMeta } from './fetchGuard';
 import type { DatasetSource } from '../backend/protocol';
@@ -18,7 +18,7 @@ import { EMBED_TEXT } from '../../embed/text';
 import { devFetch, DEV_FIXTURE_HOST } from '../../embed/devFixtures';
 import type { FetchLike } from '../../../packages/anndata-zarr/src/index';
 import { plotDrawn } from '../plot/firstDraw';
-import { URL_ARGS_TEXT } from '../urlArgs';
+import { parseTitle, URL_ARGS_TEXT } from '../urlArgs';
 import { fmtSize } from '../nb';
 import { geneLabels } from '../state/geneLabels.svelte';
 import type { DatasetSummary } from '../backend/protocol';
@@ -85,7 +85,7 @@ class Viewer {
   /** the loading line has shown 5 s: "Still loading" */
   slow = $state(false);
   /** an .h5ad by address: "Open this dataset?" (its size, or the cap's refusal) */
-  ask = $state<{ name: string; host: string; url: string; size: string; refused: string } | null>(null);
+  ask = $state<{ name: string; host: string; url: string; size: string; refused: string; title?: string } | null>(null);
   /** a failure that Retry can't fix (blocked, unsupported, too large) */
   final = $state(false);
   /** an .h5ad by address: its size is being asked (before "Open this dataset?") */
@@ -128,7 +128,7 @@ class Viewer {
         if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(history.state, '', `${location.pathname}${moved.search}${moved.hash}`);
         loc = moved;
       }
-      const c = chooseSrc(srcOf(loc.hash, loc.search), viewerMode.config?.blocked_hosts ?? []);
+      const c = chooseSrc(srcOf(loc.hash, loc.search), viewerMode.config?.blocked_hosts ?? [], titleOf(loc.hash, loc.search));
       if (c.kind !== 'none') return this.startSrc(c);
       // no address: the configuration's datasets, Python as today
       this.lazy()?.usePython();
@@ -179,6 +179,7 @@ class Viewer {
       const sum = dataset.summary;
       if (c && sum) this.select(srcDataset(c, sum.n_obs, sum.n_vars));
       this.phase = 'ready';
+      if (c) void this.recordedTitle();
     } catch (e) {
       dataset.pending = null;
       dataset.error = null;
@@ -209,16 +210,22 @@ class Viewer {
 
   /** The tier's dataset by address (SPEC §3.1): checked (source.ts), then a Zarr opens in JavaScript at once, an
    *  .h5ad is asked first. */
-  private async startSrc(c: SrcChoice): Promise<void> {
-    viewLinks.start();
+  private async startSrc(choice: SrcChoice): Promise<void> {
+    let c = choice;
     tips.suppressed = true;
     ui.setViewOnly(true);
     if (c.kind === 'refused') return this.fail(c.text, true);
     if (c.kind === 'none') return;
+    // a configured dataset asked for by its address: viewer.json's title over the link's
+    const address = c.shown;
+    const listed = c.title ? this.datasets.find((d) => d.url && sameAddress(d.url, address)) : undefined;
+    if (listed) c = { ...c, title: listed.title };
     this.src = c;
     // the address as given (Copy link's `src`, unless signed); Python may stage it at its address for Python
-    viewerMode.setSrc(c.kind === 'zarr' ? addQuery(c.url, c.query) : c.url, { signed: c.signed, stage: [pyAddress(c.url)] });
+    viewerMode.setSrc(c.kind === 'zarr' ? addQuery(c.url, c.query) : c.url, { signed: c.signed, stage: [pyAddress(c.url)], name: c.name });
     this.select(srcDataset(c, 0, 0));
+    // once the address and its name are known: reading a view link clears the fragment but for `src=` and `title=`
+    viewLinks.start();
     if (c.kind === 'h5ad') return this.askH5ad(c);
     return this.openZarr(c);
   }
@@ -308,6 +315,20 @@ class Viewer {
     dataset.summary = mergeSummary(js, py);
     void results.reload();
     void geneLabels.refresh(true);
+    void this.recordedTitle();
+  }
+
+  /** A title the data records (its dataset info, which Python reads) wins over the link's `title=`. */
+  private async recordedTitle(): Promise<void> {
+    const c = this.src;
+    if (!c?.title) return;
+    try {
+      const d = await runtime.backend.call('dataset_info.get', { by: null, columns: [] });
+      const title = typeof d.info.title === 'string' ? parseTitle(d.info.title) : null;
+      if (title && this.src === c && this.ds) this.select({ ...this.ds, title });
+    } catch {
+      // not read: the link's title stays
+    }
   }
 
   /** An .h5ad by address: its size first (over the cap: refused), then "Open this dataset?". */
@@ -317,7 +338,7 @@ class Viewer {
     const h = await headSize(c.url, devFetch(), viewerMode.config?.blocked_hosts ?? []).finally(() => (this.checking = false));
     if (!h.ok) return this.fail(URL_ARGS_TEXT.cantReach(c.host, h.detail), !!h.final);
     const refused = h.bytes > H5AD_MAX_BYTES ? VIEWER_TEXT.tooLargeFile(fmtSize(h.bytes), fmtSize(H5AD_MAX_BYTES)) : '';
-    this.ask = { name: `${c.name}.h5ad`, host: c.host, url: c.shown, size: h.bytes > 0 ? fmtSize(h.bytes) : URL_ARGS_TEXT.sizeUnknown, refused };
+    this.ask = { name: `${c.name}.h5ad`, host: c.host, url: c.shown, size: h.bytes > 0 ? fmtSize(h.bytes) : URL_ARGS_TEXT.sizeUnknown, refused, ...(c.title ? { title: c.title } : {}) };
   }
 
   /** "Open this dataset?" answered: Open boots Python and reads it (today's flow); Cancel leaves the page empty. */
@@ -399,11 +420,23 @@ class Viewer {
 
 export const viewer = new Viewer();
 
+/** Whether two addresses name the same file or store (as URLs, trailing slashes aside). */
+function sameAddress(a: string, b: string): boolean {
+  const norm = (v: string) => {
+    try {
+      return new URL(v).href.replace(/\/+$/, '');
+    } catch {
+      return v;
+    }
+  };
+  return norm(a) === norm(b);
+}
+
 /** The tier's dataset as the viewer shows one: its name and address (About shows these until Python fills in). */
 function srcDataset(c: Extract<SrcChoice, { kind: 'zarr' | 'h5ad' }>, cells: number, genes: number): ViewerDataset {
   return {
     id: 'src',
-    title: c.name,
+    title: c.title ?? c.name,
     description_md: '',
     cells,
     genes,

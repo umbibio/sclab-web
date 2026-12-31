@@ -107,6 +107,8 @@ export interface DsRecord {
   savedHist: number | null;
   /** edit state while not current (the current one's follows its history) */
   edit: EditState;
+  /** named by a link's `title=` for this open: the records don't give it their entry's name */
+  titled?: boolean;
   /** the datasets a merge came from: the app's own record (ids, and names when merged), not sclab's History entry,
    *  whose parent names are the label column's values (editable in the merge dialog) */
   parents: { id: string; name: string }[] | null;
@@ -1315,6 +1317,15 @@ class Datasets {
     void records.opened(cur, { rename: (name) => void this.setName(cur.id, name), restoreInfo: (info) => this.restoreInfo(cur.id, info) });
     // the session follows its steps from here (a first open from the start page doesn't pass prepare)
     await this.sessionHooks.entered(cur, 'open');
+  }
+
+  /** A link's name for this open (`?open=…&title=`, or the title recorded in the data): it wins over the name the
+   *  records have, whether they find the dataset's entry before this or after. */
+  async nameFromLink(id: string, name: string) {
+    const r = this.rec(id);
+    if (!r || !name) return;
+    r.titled = true;
+    await this.setName(id, name);
   }
 
   /** A name given by the records (a recognized file keeps its entry's name; Save as a new name). */

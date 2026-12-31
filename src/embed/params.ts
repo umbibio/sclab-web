@@ -3,9 +3,10 @@
 // Every value is checked like a URL parameter: a known name, a string, a bounded length, an enum where there is one.
 // Pure (no DOM): tested by scripts/test-embed.mjs.
 import { decodeFragment, encodeFragment, LINK_V, type ViewLinkData } from '../lib/state/viewLink';
+import { parseTitle } from '../lib/urlArgs';
 import type { DistSpec, PlotControls } from '../lib/state/plots.svelte';
 import type { GenesOpts } from '../lib/state/genes';
-import { TITLE_MAX, GENES_MAX } from './config';
+import { GENES_MAX } from './config';
 import { parseCam, fmtCam, CAM_DEFAULT } from './cam';
 
 export const PLOTS = ['embedding', 'scatter', 'hist', 'density', 'violin', 'violins', 'strip', 'trend', 'dots'] as const;
@@ -28,6 +29,8 @@ const ENUMS: Partial<Record<Key, readonly string[]>> = { plot: PLOTS, fit: ['loe
 /** One value, or undefined when it can't be one: control characters out, bounded, enums exact. */
 export function cleanValue(k: Key, raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
+  // the displayed name, as `?open`'s (plain text, capped)
+  if (k === 'title') return parseTitle(raw) ?? undefined;
   // eslint-disable-next-line no-control-regex
   let v = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!v) return undefined;
@@ -36,7 +39,6 @@ export function cleanValue(k: Key, raw: unknown): string | undefined {
   const en = ENUMS[k];
   if (en) return en.includes(v) ? v : undefined;
   if (k === 'src' || k === 'full') return v.length <= MAX_ADDRESS ? v : undefined;
-  if (k === 'title') return [...v].slice(0, TITLE_MAX).join('');
   if (k === 'dims') {
     // two or three components, each from 1, none twice (the basis's own count is checked against the data: resolve.ts)
     const m = /^(\d{1,4}),(\d{1,4})(?:,(\d{1,4}))?$/.exec(v);
@@ -300,8 +302,8 @@ export function shownLink(s: Shown, name: string, from: ViewLinkData | null): Vi
   return { kind: 'plot', name, fp: '', plot: c, sel };
 }
 
-/** `v=1&view=<payload>` of a shown view. */
-export const linkFragment = (s: Shown, name: string, from: ViewLinkData | null) => encodeFragment(shownLink(s, name, from));
+/** `v=1&name=<dataset>&view=<payload>` of a shown view; `title`: the name it is shown under, when one was given. */
+export const linkFragment = (s: Shown, name: string, from: ViewLinkData | null, title?: string) => encodeFragment({ ...shownLink(s, name, from), ...(title ? { label: title } : {}) });
 
 /** Whether the short form says everything the payload would (no selection to pass on). */
 export const shortSays = (from: ViewLinkData | null) => !from?.sel;

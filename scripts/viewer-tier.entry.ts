@@ -18,7 +18,9 @@ export { python, needsPython, START_AFTER_FIRST_PLOT, HINT_REST_MS } from '../sr
 export { analyze, parseGenes, estimateText } from '../src/lib/viewer/analyze.svelte';
 export { LazyBackend } from '../src/lib/viewer/lazyBackend';
 export { JsReader, PASS } from '../src/lib/viewer/jsReader';
-export { chooseSrc, signedSearchSrc, srcOf } from '../src/lib/viewer/source';
+export { chooseSrc, signedSearchSrc, srcOf, titleOf } from '../src/lib/viewer/source';
+export { datasets } from '../src/lib/state/datasets.svelte';
+export { viewerPins } from '../src/lib/viewer/pins';
 export { plotDrawn } from '../src/lib/plot/firstDraw';
 export { Scatter3D as Renderer3D } from '../src/lib/plot/gl3d';
 export { default as Scatter3D } from '../src/lib/ui/plot/Scatter3D.svelte';
