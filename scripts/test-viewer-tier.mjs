@@ -1221,7 +1221,15 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
     eq([location.hash, viewer.src?.shown, viewer.ds?.title], [kept, src.includes('synthetic') ? H5 : SRC, src.includes('title=') ? decodeURIComponent(src.split('title=')[1]) : 'small-csc'], `${kept}: reloaded`);
     if (viewer.ask) await viewer.answer(false);
   }
+  // with the Layers roles too: kept in the address, and Copy link writes src, title, roles, name, v, view
+  const all = `#src=${SRC}&title=My%20atlas&roles=X:lognorm`;
+  await newPage(`${all}&${view}`);
+  eq([location.hash, !!viewLinks.pending], [all, true], 'a view link: src, title and roles kept in the address');
+  await newPage(location.hash);
+  const link = new URL(viewLinks.build({ kind: 'plot', controls: { color: 'cell_type' } }, false, '').url).hash;
+  ok(link.startsWith(`${all}&name=My%20atlas&v=1&view=`), `Copy link: src, title, roles, name, v, view (${link.slice(0, 120)})`);
   viewLinks.dismiss();
+  viewerMode.roles = '';
   Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
   section('reload after a view link');
 }
