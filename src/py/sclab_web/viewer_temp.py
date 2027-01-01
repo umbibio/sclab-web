@@ -19,6 +19,7 @@ page's life only. Never written: not to the data, browser storage, a file or His
 """
 from __future__ import annotations
 
+import sys
 import time
 
 from . import expression, rpc
@@ -33,6 +34,8 @@ SELECTION = "Selection"
 REST = "rest"
 PSEUDOBULK = {"limma": "pseudobulk_limma", "edger": "pseudobulk_edger", "deseq2": "pseudobulk_deseq2"}
 MIN_CELLS = 30  # sclab's min_cells_per_group: a smaller group is left out, also of "rest"
+# the two reasons the page names, as its not-tested lines say them (for the Log)
+_SAID = {"samples": "under 2 samples per side", "cells": f"under {MIN_CELLS} cells"}
 
 
 def _loaded(layer: str | None = None):
@@ -162,6 +165,16 @@ def _reason(text: str) -> str:
     return text.split("\n")[0].strip()
 
 
+def _log_skipped(skipped: list, asked: list, ref: str | None) -> None:
+    """A Log line per contrast left out, "group · reason", in the group order (a run with none tested keeps no result
+    to show them on)."""
+    why = {s["group"]: s["reason"] for s in skipped}
+    for k in asked:
+        if k in why:
+            parts = (k.removesuffix(f"_vs_{REST if ref is None else ref}"), _SAID.get(why[k], why[k]))
+            print(" · ".join(p for p in parts if p), file=sys.stderr)
+
+
 @rpc.method("viewer.temp_de")
 def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indices: list | None = None,
             group_key: str | None = None, condition_group: str | list | None = None, reference_group: str = REST,
@@ -250,6 +263,7 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
     why = {str(x["contrast"]): _reason(str(x["reason"])) for x in left}  # of those sent; listed in the group order
     skipped += [{"group": k, "reason": why[k]} for c in cond if (k := _contrast(c, ref)) in why]
     if pb and not len(entry["table"]["contrast"]):
+        _log_skipped(skipped, asked, ref)
         raise ValueError("No contrast could be tested")
     cites = list(((light.uns.get("sclab") or {}).get("citations")) or [])
     _SEQ[0] += 1

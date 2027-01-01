@@ -314,6 +314,29 @@ def test_cell_level_contrast_with_one_cell(h5ad, method):
     assert call("result.table", key=r["key"], group="Selection_vs_rest")["total"] == 0
 
 
+def test_pseudobulk_none_tested_logs_the_reasons(pb, monkeypatch, capsys):
+    """Every contrast left out: no result to show the reasons on, so a Log line each, "group · reason"."""
+    pytest.importorskip("pylimma")
+    from sclab.tools.differential_expression import _pseudobulk_pylimma as limma
+
+    def failing(model, design, cnd, ref, genes):
+        raise ValueError("no residual degrees of freedom\nmore")
+
+    monkeypatch.setattr(limma, "_top_table", failing)
+    capsys.readouterr()
+    message = fail("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type",
+                   sample_key="donor", condition_group=["NK", "T"],
+                   not_tested=[{"group": "B", "reason": "samples"}, {"group": "Mast", "reason": "cells"}])
+    assert message == "No contrast could be tested"
+    assert [x for x in capsys.readouterr().err.splitlines() if " · " in x] == [
+        "B · under 2 samples per side",
+        "Mast · under 30 cells",
+        "NK · test failed: no residual degrees of freedom",
+        "T · test failed: no residual degrees of freedom",
+    ]
+    assert call("results.list") == []
+
+
 def test_pseudobulk_model_fit_that_fails(pb, monkeypatch):
     """A model sclab can't fit: its words start with "model fit failed: " (the page's line goes by that)."""
     pytest.importorskip("pylimma")
