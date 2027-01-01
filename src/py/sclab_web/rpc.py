@@ -4086,7 +4086,7 @@ def _find_results() -> list[dict]:
         ref = str(p.get("reference_group", "rest"))
         expected = [f"{c}_vs_{ref}" for c in (p.get("condition_group") or []) if str(c) != ref]
         skipped = [{"group": c, "reason": None} for c in expected if c not in tested]
-        if key in temp and "contrasts" in temp[key]:  # a viewer pseudobulk run: every contrast asked, why left out
+        if key in temp:  # a viewer run: every contrast asked, why left out
             expected, skipped = temp[key]["contrasts"], temp[key]["skipped"]
         identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
         if key in temp:

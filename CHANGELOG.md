@@ -23,6 +23,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Pseudobulk DE with a Samples column: a contrast with fewer than 2 samples on a side is left out and marked not tested, and the others run (the run used to fail).
 - Pseudobulk DE no longer copies the whole dataset, so it needs less memory.
 - Viewer: a pseudobulk contrast that can't be fitted or tested is listed as not tested, with the reason in the line's tooltip.
+- Viewer: a Wilcoxon or t-test contrast with fewer than 2 cells on a side shows that reason in the "Not tested" tooltip and is counted in the run's message.
 
 ### Fixed
 - .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say), and Layer roles then analyzes them. A 0.7 file's data stays in the file until then, as a newer one's (genes aren't plotted before); files of 0.6 and older are read whole into memory.

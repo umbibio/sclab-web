@@ -10,9 +10,9 @@ page's life only. Never written: not to the data, browser storage, a file or His
   ("rest" or a group). ``method``: "wilcoxon", "t-test", or a pseudobulk port ("limma", "edger", "deseq2"), which needs
   the raw counts ``layer`` and a ``sample_key`` column; the page sends only the contrasts with 2 samples per side and
   30 cells, and lists the others in ``not_tested`` (kept with the result). A contrast sent that sclab then leaves out
-  is listed too, with sclab's reason ("samples", "cells" or its words). A dataset opened lazily (a Zarr in view
-  only) is loaded first (dataset.load). The result is listed by results.list (first, ``temporary: true``) and read by
-  result.table / result.volcano / result.dotplot under its key.
+  (any method: its ``skipped=`` list) is listed too, with sclab's reason ("samples", "cells" or its words). A dataset
+  opened lazily (a Zarr in view only) is loaded first (dataset.load). The result is listed by results.list (first,
+  ``temporary: true``) and read by result.table / result.volcano / result.dotplot under its key.
 - ``viewer.temp_score``: sclab.tools.score_genes on the genes found; returns the score as buffer ``values``
   (float32), which the page keeps (the column is never added to the dataset).
 - ``viewer.temp_discard``: forgets a temporary result.
@@ -20,12 +20,12 @@ page's life only. Never written: not to the data, browser storage, a file or His
 from __future__ import annotations
 
 import time
-import warnings
 
 from . import expression, rpc
 
-# key -> {"entry": {"params", "table"}, "name", "time", "n_cells", "secs", "citations", and for a pseudobulk run
-# "contrasts" (every contrast asked for, in group order), "skipped" ({group, reason}), "samples" (contrast -> [n, n])}
+# key -> {"entry": {"params", "table"}, "name", "time", "n_cells", "secs", "citations",
+# "contrasts" (every contrast asked for, in group order), "skipped" ({group, reason}),
+# "samples" (contrast -> [n, n]; pseudobulk only, else empty)}
 TEMP: dict[str, dict] = {}
 _SEQ = [0]
 TEMP_PREFIX = "temporary:"
@@ -152,31 +152,14 @@ def _contrast(cond: str, ref: str | None) -> str:
     return f"{cond}_vs_{REST if ref is None else ref}"
 
 
-# the message of sclab.tools.differential_expression's one warning about the pseudobulk contrasts it left out (dev127):
-# "Skipped contrasts: <contrast> (<reason>); ..." (it takes no ``skipped`` list itself, unlike the pseudobulk functions)
-_SKIPPED = "Skipped contrasts: "
-
-
-def _skip_reasons(messages: list[str], contrasts: list[str]) -> dict[str, str]:
-    """sclab's reason for each of ``contrasts`` it warned about: "cells" and "samples" as the page names those two,
-    else sclab's words (the first line)."""
-    out = {}
-    for message in messages:
-        if not message.startswith(_SKIPPED):
-            continue
-        body = "; " + message[len(_SKIPPED):]
-        # where each contrast's entry starts (reasons have "; " of their own, so found by name)
-        starts = sorted((at, k) for k in contrasts if (at := body.find(f"; {k} (")) >= 0)
-        for i, (at, k) in enumerate(starts):
-            end = starts[i + 1][0] if i + 1 < len(starts) else len(body)
-            reason = body[at + len(k) + 4 : end].removesuffix(")")
-            if reason == "group not present after filtering":
-                out[k] = "cells"
-            elif "sample(s) from sample_key=" in reason:
-                out[k] = "samples"
-            else:
-                out[k] = reason.split("\n")[0].strip()
-    return out
+def _reason(text: str) -> str:
+    """sclab's reason for a contrast it left out: "cells" and "samples" as the page names those two of the pseudobulk
+    methods, else sclab's words (the first line)."""
+    if text == "group not present after filtering":
+        return "cells"
+    if "sample(s) from sample_key=" in text:
+        return "samples"
+    return text.split("\n")[0].strip()
 
 
 @rpc.method("viewer.temp_de")
@@ -218,7 +201,7 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
             cond = [str(c) for c in condition_group]
         else:
             cond = [c for c in cats if c != ref]
-    samples, skipped, asked = {}, [], None
+    samples, skipped = {}, []
     if pb:
         if not sample_key:
             raise ValueError("Choose a Samples column")
@@ -254,32 +237,26 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
     else:
         light = _light(adata, layer)
         light.obs[key_col] = groups
+        asked = [_contrast(c, ref) for c in cond]
     n_cells = int(pd.Series(groups).isin(cond).sum())
     t0 = time.perf_counter()
     kw = {"sample_key": sample_key} if pb else {}
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.filterwarnings("always", message=_SKIPPED)  # the others as filtered here
-        differential_expression(light, key_col, method=pb or method, condition_group=cond, reference_group=ref,
-                                layer=layer or ("X" if pb else None), key_added="temp", **kw)
-    for w in caught:  # shown as they are (the Log)
-        warnings.showwarning(w.message, w.category, w.filename, w.lineno)
+    left: list = []  # sclab's {"contrast", "reason"} of those it leaves out (no warning)
+    differential_expression(light, key_col, method=pb or method, condition_group=cond, reference_group=ref,
+                            layer=layer or ("X" if pb else None), key_added="temp", skipped=left, **kw)
     entry = light.uns["temp"]
     if rpc._raw_matrix(adata, layer or "X") is not None:  # not a layer of the data: the Code has to make it
         entry = {**entry, "params": {**entry["params"], "from_raw": True}}
-    if pb:  # the contrasts sclab left out of those sent, with its reason
-        tested = set(map(str, entry["table"]["contrast"]))
-        left = [k for c in run if (k := _contrast(c, ref)) not in tested]
-        why = _skip_reasons([str(w.message) for w in caught], left)
-        skipped += [{"group": k, "reason": why.get(k)} for k in left]
-        if not tested:
-            raise ValueError("No contrast could be tested")
+    why = {str(x["contrast"]): _reason(str(x["reason"])) for x in left}  # of those sent; listed in the group order
+    skipped += [{"group": k, "reason": why[k]} for c in cond if (k := _contrast(c, ref)) in why]
+    if pb and not len(entry["table"]["contrast"]):
+        raise ValueError("No contrast could be tested")
     cites = list(((light.uns.get("sclab") or {}).get("citations")) or [])
     _SEQ[0] += 1
     key = f"{TEMP_PREFIX}{_SEQ[0]}"
     TEMP[key] = {"entry": entry, "name": name, "n_cells": n_cells, "citations": cites,
-                 "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "secs": round(time.perf_counter() - t0, 2)}
-    if pb:
-        TEMP[key].update(contrasts=asked, skipped=skipped, samples=samples)
+                 "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "secs": round(time.perf_counter() - t0, 2),
+                 "contrasts": asked, "skipped": skipped, "samples": samples}
     return {"key": key, "name": name, "n_cells": n_cells, "samples": samples, "not_tested": skipped}
 
 
