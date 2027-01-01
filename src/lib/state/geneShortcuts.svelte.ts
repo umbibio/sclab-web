@@ -5,7 +5,7 @@
 // Violin / Strip picks wait 200 ms so quick picks plot the last one only); + adds, Remove deletes (and does not plot),
 // a drag or the keyboard (util/reorder: Space, ← →, Space) reorders. The list logic lives in genes.ts (scPick, scMove, ...).
 import { dataset } from './dataset.svelte';
-import { nValues, scLabel, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
+import { catColumns, nValues, SC_MAX, scLabel, scLoad, scMatches, scMissing, scMove, scNewId, scPick, scSave, scShown, scTitle, type Shortcut, type ShortcutKind } from './genes';
 import { KeyReorder } from './keyReorder.svelte';
 import { plots } from './plots.svelte';
 import { isMac, modLabel } from '../util/keys';
@@ -26,6 +26,12 @@ class GeneShortcuts {
   /** the keyboard reorder (a body focused: Space picks it up, ← → move it, Space or Enter drops it, Esc cancels) */
   readonly kbd = new KeyReorder('x', (t) => (this.live = t));
 
+  /** The shortcuts as the open dataset shows them (genes.ts scShown); `list` is what is saved. */
+  get shown(): Shortcut[] {
+    const s = dataset.summary;
+    return s ? scShown(this.list, s.obs.map((o) => o.name), catColumns(s)) : this.list;
+  }
+
   private set(list: Shortcut[], live = '') {
     this.list = list;
     scSave(store(), list);
@@ -44,10 +50,18 @@ class GeneShortcuts {
 
   /** A choice in a submenu: `target` the shortcut ('' for the + menu: the first choice adds one). Returns its id. */
   pick(target: string, kind: ShortcutKind, field: 'col' | 'split', col: string): string | null {
-    const r = scPick(this.list, target, kind, field, col, this.defCat(), (c) => nValues(dataset.summary, c));
+    // from the shortcut as shown; only the one picked is written to the saved list
+    const r = scPick(this.shown, target, kind, field, col, this.defCat(), (c) => nValues(dataset.summary, c));
     if (!r) return null;
-    this.set(r.list, r.live);
-    return r.id;
+    const next = r.list.find((x) => x.id === r.id)!;
+    if (this.list.some((x) => x.id === target)) {
+      this.set(this.list.map((x) => (x.id === target ? next : x)), r.live);
+      return target;
+    }
+    if (this.list.length >= SC_MAX) return null;
+    const id = scNewId(this.list);
+    this.set([...this.list, { ...next, id }], r.live);
+    return id;
   }
 
   /** ms a Violin / Strip pick waits before it plots (a later pick replaces it); tests set it. */
@@ -65,7 +79,7 @@ class GeneShortcuts {
   flushPlot() {
     const id = this.plotId;
     this.cancelPlot();
-    const sc = this.list.find((x) => x.id === id);
+    const sc = this.shown.find((x) => x.id === id);
     if (sc) this.go(sc, false);
   }
 
@@ -90,20 +104,23 @@ class GeneShortcuts {
     );
   }
 
-  /** Move shortcut `id` to index `to`: "Moved to position 2 of 4". */
+  /** Move shortcut `id` to index `to` of those shown: "Moved to position 2 of 4". */
   move(id: string, to: number): boolean {
-    const out = scMove(this.list, id, to);
+    const shown = this.shown;
+    const at = this.list.findIndex((x) => x.id === shown[to]?.id);
+    const out = at < 0 ? null : scMove(this.list, id, at);
     if (!out) return false;
-    this.set(out, `Moved to position ${to + 1} of ${out.length}`);
+    this.set(out, `Moved to position ${to + 1} of ${shown.length}`);
     return true;
   }
 
   /** A key on shortcut `id`'s body for the keyboard reorder: true if it was the pattern's (the caller prevents its
    *  default). The drop moves the shortcut. */
   reorderKey(id: string, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; repeat?: boolean }): boolean {
-    const i = this.list.findIndex((x) => x.id === id);
+    const shown = this.shown;
+    const i = shown.findIndex((x) => x.id === id);
     if (i < 0) return false;
-    return !!this.kbd.onKey(id, e, { index: i, count: this.list.length, label: scLabel(this.list[i]) }, (_from, to) => {
+    return !!this.kbd.onKey(id, e, { index: i, count: shown.length, label: scLabel(shown[i]) }, (_from, to) => {
       this.move(id, to);
     });
   }

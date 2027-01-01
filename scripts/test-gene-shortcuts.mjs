@@ -46,6 +46,16 @@ const eq = (got, want, what) => {
 const sc = (id, kind, col, split = '') => ({ id, kind, col, split });
 const ids = (l) => l.map((x) => x.id);
 
+// ================================================================ the default shortcut on data without leiden
+{
+  const both = G.SC_DEF;
+  eq(G.scShown(both, ['leiden', 'sample'], ['sample', 'leiden']), both, 'data with leiden: the defaults as they are');
+  eq(G.scShown(both, ['sample', 'stage'], ['stage', 'sample']), [sc('s1', 'violin', 'stage'), both[1]], 'no leiden: the first categorical column');
+  eq(G.scShown(both, ['total_counts'], []), [both[1]], 'no categorical column: no "by" shortcut');
+  const mine = [sc('s1', 'strip', 'leiden'), sc('s3', 'violin', 'leiden'), sc('s1', 'violin', 'leiden', 'condition')];
+  eq(G.scShown(mine, ['stage'], ['stage']), mine, 'shortcuts of your own stay as they are (dimmed)');
+}
+
 // ================================================================ the saved list
 eq(G.scLoad(null), G.SC_DEF, 'nothing saved: Violins by leiden, Along pseudotime');
 {
@@ -434,6 +444,27 @@ const all = views.items.map((v) => v.spec);
 await runtime.backend.call('views.save', { views: all });
 const back = (await runtime.backend.call('views.load', {})).views;
 eq([back.length, back.filter((v) => v.source === 'genes').length, back.map((v) => v.id)], [all.length, all.length, all.map((v) => v.id)], 'saved and loaded with their order');
+
+// a dataset without leiden: the default shortcut shows its first category; the saved list keeps "leiden"
+{
+  saved.clear();
+  geneShortcuts.reload();
+  const full = dataset.summary;
+  dataset.summary = { ...full, obs: full.obs.filter((o) => o.name !== 'leiden') };
+  const first = G.catColumns(dataset.summary)[0];
+  eq([geneShortcuts.shown.map((x) => x.col), geneShortcuts.list.map((x) => x.col), geneShortcuts.missing(geneShortcuts.shown[0])], [[first, 'pseudotime'], ['leiden', 'pseudotime'], ''], 'shown with the first category, not missing');
+  geneShortcuts.pick('s2', 'trend', 'col', 'total_counts');
+  eq(geneShortcuts.list.map((x) => x.col), ['leiden', 'total_counts'], 'editing another shortcut leaves the default as saved');
+  geneShortcuts.pick('s1', 'strip', 'col', first);
+  eq(geneShortcuts.list[0], sc('s1', 'strip', first), 'editing the default saves what it shows');
+  saved.clear();
+  geneShortcuts.reload();
+  dataset.summary = { ...full, obs: full.obs.filter((o) => o.kind !== 'categorical' && o.kind !== 'bool') };
+  eq(ids(geneShortcuts.shown), ['s2'], 'no categorical column: only the trend');
+  eq([geneShortcuts.pick('', 'trend', 'col', 'total_counts'), ids(geneShortcuts.list)], ['s3', ['s1', 's2', 's3']], 'an added one: a new id, the hidden default kept');
+  eq([geneShortcuts.move('s3', 0), ids(geneShortcuts.list), ids(geneShortcuts.shown)], [true, ['s1', 's3', 's2'], ['s3', 's2']], 'moved among those shown');
+  dataset.summary = full;
+}
 
 console.log(`\n${n} checks passed`);
 process.exit(0);

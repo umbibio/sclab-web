@@ -33,6 +33,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: genes of a dense X can be plotted once Python has started; until then the plot says it is waiting.
 - Viewer: a result's settings line wraps instead of cutting the layer name, and names pseudobulk methods as the form does.
 - Downloaded scripts no longer list packages that aren't installed in their header.
+- The gene shortcut "by leiden" uses the first categorical column on data without a leiden column (hidden when there is none).
 
 ## 0.1.0-dev.67 · 2026-12-31
 
