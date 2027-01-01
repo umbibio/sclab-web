@@ -95,6 +95,39 @@ def test_lazy_zarr_is_loaded_first(tmp_path):
     assert r["n_cells"] == 30 and call("dataset.summary")["lazy"] is False
 
 
+@pytest.mark.parametrize("stored", ["csc_matrix layer", "csc copy"])
+def test_no_x_store_reads_and_analyzes_a_layer_by_its_own_layout(tmp_path, stored):
+    """A URL store with no X and no roles (nothing to analyze yet): a layer held by gene draws as it is; the default and
+    X still ask for roles; an analysis loads the store with the layer it reads."""
+    a = _adata()
+    lognorm = a.X.tocsc()
+    a.layers["lognorm"] = lognorm if stored == "csc_matrix layer" else a.X.tocsr()
+    a.layers["rows"] = a.X.tocsr()  # by cell only: not read while view only
+    a.obs["depth"] = np.arange(a.n_obs, dtype=float)
+    a.X = None
+    p = str(tmp_path / "nox.zarr")
+    a.write_zarr(p)
+    if stored == "csc copy":
+        import zarr
+        from anndata.io import write_elem
+
+        write_elem(zarr.open_group(p, use_consolidated=False)["layers/lognorm"], "csc", lognorm)
+        zarr.consolidate_metadata(p)
+    call("dataset.view", path=p, name="nox.zarr", format="zarr", analyze=None)
+    assert call("dataset.summary")["roles_pending"] is True
+    assert call("plot.color", gene="v0", layer="lognorm")["layer"] == "lognorm"
+    strips = call("genes.by_group", gene="v0", groupby="grp", layer="lognorm", n_points=20)
+    assert strips["state"] == "ok" and strips["layer"] == "lognorm" and strips["groups"][0]["n"] == 30
+    assert strips["groups"][0]["mean"] == pytest.approx(float(lognorm[:30, 0].toarray().mean()), rel=1e-5)
+    assert call("genes.trend", gene="v0", x_key="depth", layer="lognorm")["state"] == "ok"
+    for unread in ({}, {"layer": "X"}, {"layer": "rows"}):
+        assert fail("plot.color", gene="v0", **unread) == "Set layer roles first"
+    assert call("viewer.temp_score", name="s", genes=["v0", "v1"], layer="lognorm")["n"] == 120
+    assert "roles_pending" not in call("dataset.summary")
+    r = call("viewer.temp_de", name="sel", layer="lognorm", indices=list(range(30)))
+    assert r["n_cells"] == 30
+
+
 # ---------------------------------------------------------------- pseudobulk (the ports are installed in the browser build)
 
 METHODS = {"limma": "pylimma", "edger": "edgepython", "deseq2": "pydeseq2"}

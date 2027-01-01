@@ -303,6 +303,12 @@ selects: `Plot and test with` (gene colour, Genes, a gene on an axis, dot plots,
   roles`).
 - A gene plot with no layer it can read shows why, with a `Layers` button: no X and no pick, or (view only) a layer
   without a gene-indexed copy.
+- View only, each layer is readable by its own layout: a gene-indexed layer (a `csc` copy, or itself a csc_matrix) is
+  read whatever X is (dense, too large, absent), by the reader and by Python (`rpc._lazy_gene`; for a layer that is
+  itself csc_matrix, which sclab's reader doesn't look at, the web layer reads the column).
+- No X and no roles: the store stays view only until an analysis, which loads it with the layer it reads as the one
+  analyzed (`viewer_temp._loaded`). Python's `Set layer roles first` is never shown here: an error says
+  `Set layers first`, and no toast repeats it at the opening (`lazyBackend.ts`).
 
 ### Pseudobulk DE
 

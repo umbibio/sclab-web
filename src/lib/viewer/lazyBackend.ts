@@ -14,10 +14,12 @@
 // Any other dataset (an .h5ad, a listed file): `python` mode, the app's usual flow (the Boot screen, then Python).
 import type { Backend, CallOptions } from '../backend/backend';
 import { BackendError, type BackendEvent, type DatasetSummary, type EnvInfo, type Method, type ParamsOf, type ResultOf } from '../backend/protocol';
+import { SET_ROLES_FIRST } from '../state/expression';
 import type { S3Auth } from '../storage/s3auth';
 import { JS_ENV, JS_METHODS, PASS, UNTIL_PYTHON, type JsReader } from './jsReader';
 import { devPy } from './python.svelte';
 import type { ViewerStage } from './fetchGuard';
+import { VIEWER_TEXT } from './text';
 
 export type PyPhase = 'idle' | 'starting' | 'ready' | 'failed';
 
@@ -35,6 +37,18 @@ export interface PyState {
 
 /** What Python reads the store from: the address, or (the dev server) the fixture it stands for. */
 export type PyAddress = (url: string) => string;
+
+/** Python's "Set layer roles first" (nothing chosen to analyze) is about a step the viewer doesn't have: an error says
+ *  it in the viewer's words (Layers is where a layer is chosen), and the opening says nothing (Layers shows it). */
+const viewerResult = <T>(r: T): T => {
+  const s = r as { open_warnings?: unknown } | null;
+  if (!s || typeof s !== 'object' || !Array.isArray(s.open_warnings)) return r;
+  return { ...s, open_warnings: s.open_warnings.filter((w) => w !== SET_ROLES_FIRST) } as T;
+};
+const viewerError = (e: unknown): never => {
+  if (!(e instanceof Error) || e.message !== SET_ROLES_FIRST) throw e;
+  throw new BackendError({ type: (e as { type?: string }).type ?? 'LookupError', message: VIEWER_TEXT.setLayersFirst });
+};
 
 /** Boot phases as a share of "Starting Python · n%": the download most of it, then Python and sclab, then the store. */
 function pctOf(e: Extract<BackendEvent, { type: 'boot' }>, prev: number): number {
@@ -187,7 +201,7 @@ export class LazyBackend implements Backend {
   private async viaPython<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions, need = false): Promise<ResultOf<M>> {
     if ((this.mode === 'python' || need) && this.state.phase !== 'ready') await this.start();
     else await this.whenReady();
-    return this.py!.call(method, params, opts);
+    return this.py!.call(method, params, opts).then(viewerResult, viewerError);
   }
 
   cancel() {

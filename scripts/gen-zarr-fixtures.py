@@ -9,6 +9,7 @@
 #   small-plain-v2                       anndata.write_zarr in zarr v2 (consolidated .zmetadata)
 #   small-dense                          anndata.write_zarr with a dense X
 #   small-noemb                          x="csc" without obsm
+#   small-layers                         no X: a CSC layer "lognorm" (genes read from it) and a CSR one "counts" (not)
 #   small-3d                             x="csc" with a 3-component X_umap3d beside X_umap (2) and X_pca (20): 3D embeddings
 #   small-3d.h5ad                        the same data as an .h5ad file, for the app's 3D plot (opened with its file picker)
 #   evil-*                               the malicious set: copies of small-csc with edited metadata or chunks
@@ -323,6 +324,20 @@ def main():
         print("size", n, "written")
 
 
+def no_x_layers(out: str, gene: str = "gene1"):
+    """No X: the layers' own layouts say which are read by gene."""
+    a = make(2000, 300, seed=1)
+    a.layers["lognorm"] = a.X.tocsc()
+    a.layers["counts"] = a.X.expm1().tocsr()
+    a.X = None
+    p = os.path.join(out, "small-layers.zarr")
+    shutil.rmtree(p, ignore_errors=True)
+    a.write_zarr(p)
+    column = a.layers["lognorm"][:, a.var_names.get_loc(gene)].toarray().ravel()
+    with open(p[: -len(".zarr")] + ".expected.json", "w") as f:
+        json.dump({"gene": gene, "layer": "lognorm", "values": [float(v) for v in column]}, f)
+
+
 def small(out: str, genes: list[str]):
     a = make(2000, 300, seed=1)
     for x in ("csc", "none", "both"):
@@ -354,6 +369,7 @@ def small(out: str, genes: list[str]):
     write_expected(p, genes)
     # the same data as a file, for the app (its file picker): its 3D plot beside the embed's
     a3.write_h5ad(os.path.join(out, "small-3d.h5ad"))
+    no_x_layers(out)
     evil(out, os.path.join(out, "small-csc.zarr"))
     print("small stores:", out)
 

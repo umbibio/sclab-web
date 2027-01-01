@@ -259,5 +259,5 @@ export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 
 // ---------------------------------------------------------------- cell text
 
-// fmtNum and fmtCell live in cellText.ts (no app state: the embed's dot plot uses them too)
-export { fmtNum, fmtCell } from './cellText';
+// fmtNum, fmtCell and fmtNarrow live in cellText.ts (no app state: the embed's dot plot uses them too)
+export { fmtNum, fmtCell, fmtNarrow } from './cellText';

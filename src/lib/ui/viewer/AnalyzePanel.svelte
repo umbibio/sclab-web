@@ -78,11 +78,11 @@
   });
   /** no layer holds raw counts: the pseudobulk methods are off */
   const noCounts = $derived(!!viewerLayers.facts && !viewerLayers.names.some((n) => viewerLayers.kind(n) === 'counts'));
+  /** "Reads counts · raw counts": once the layer's kind is known (a link's roles, or Python) */
   const reads = $derived.by(() => {
     const l = A.layer;
-    if (!l) return '';
-    const k = viewerLayers.kind(l);
-    return T.reads(l, k ? T.kinds[k] : '');
+    const k = l ? viewerLayers.kind(l) : null;
+    return l && k ? T.reads(l, T.kinds[k]) : '';
   });
   const scaled = $derived(A.form === 'de' && !pb && viewerLayers.plot.layer && viewerLayers.kind(viewerLayers.plot.layer) === 'scaled' ? viewerLayers.plot.layer : null);
 
@@ -215,20 +215,23 @@
     {#if pb}
       <div class="method">
         <label class="lab"
-          ><span class="labrow">{T.samples}{#if !A.sampleTouched && suggested.length === 1}<span class="tag sug" data-az-suggested>{SUGGESTED}</span>{/if}</span>
-          <select class="field" data-sc="field" name="az-samples" value={A.sample} onchange={(e) => A.chooseSample(e.currentTarget.value)}>
-            <option value="" disabled>{T.chooseColumn}</option>
-            {#if suggested.length > 1}
-              <optgroup label={T.suggestedGroup}>
-                {#each columns.filter((c) => suggested.includes(c.name)) as c (c.name)}<option value={c.name}>{T.sampleOption(c.name, c.n)}</option>{/each}
-              </optgroup>
-              <optgroup label={T.columnsGroup}>
-                {#each columns.filter((c) => !suggested.includes(c.name)) as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
-              </optgroup>
-            {:else}
-              {#each columns as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
-            {/if}
-          </select>
+          >{T.samples}
+          <span class="picked">
+            <select class="field" data-sc="field" name="az-samples" value={A.sample} onchange={(e) => A.chooseSample(e.currentTarget.value)}>
+              <option value="" disabled>{T.chooseColumn}</option>
+              {#if suggested.length > 1}
+                <optgroup label={T.suggestedGroup}>
+                  {#each columns.filter((c) => suggested.includes(c.name)) as c (c.name)}<option value={c.name}>{T.sampleOption(c.name, c.n)}</option>{/each}
+                </optgroup>
+                <optgroup label={T.columnsGroup}>
+                  {#each columns.filter((c) => !suggested.includes(c.name)) as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
+                </optgroup>
+              {:else}
+                {#each columns as c (c.name)}<option value={c.name} disabled={c.off}>{c.off ? T.sameAsGroupBy(c.name) : T.sampleOption(c.name, c.n)}</option>{/each}
+              {/if}
+            </select>
+            {#if !A.sampleTouched && suggested.length === 1}<span class="tag sug" data-az-suggested>{SUGGESTED}</span>{/if}
+          </span>
         </label>
         <p class="line cap sc-num" role="status" title={countLine ? T.countTip : undefined} data-az-count>{countLine}</p>
       </div>
@@ -251,7 +254,7 @@
   {#each notTested as l (l.text)}<p class="line warn" role="status" title={l.title} data-az-nottested>{l.text}</p>{/each}
   {#if scaled}<p class="line warn" data-az-scaled>{T.scaledWarn(scaled)}</p>{/if}
 
-  <p class="line est" class:long={long && !tooBig} data-az-estimate>{estimate}{#if tooBig && inApp} · <OpenInApp kind="link" />{/if}</p>
+  <p class="line est" class:long={long && !tooBig} data-az-estimate>{estimate}{#if tooBig && inApp}{' · '}<OpenInApp kind="link" />{/if}</p>
   {#if A.dropped || loadFailed}
     <div class="row" data-az-failed>
       <span class="grow fail">{loadFailed ? T.cantLoad(PACKAGE[loadFailed.method], loadFailed.detail) : T.needsPy}</span>
@@ -272,14 +275,14 @@
       >
         {#if A.queued}<span class="spin" aria-hidden="true"><Icon name="loader-circle" size={14} /></span>{A.queued === 'package' && pb ? T.loadingPkg(PACKAGE[pb]) : T.startingPy}{:else}{T.run}{/if}
       </button>
-      {#if off && !tooBig && !pyOff && !A.queued}
+      {#if off && !pyOff && !A.queued}
         <span class="muted" id="az-off" data-az-off>
           {#if off === T.setLayersFirst}
             <button type="button" class="link" data-sc="link" onclick={openLayers}>{off}</button>
           {:else if layersOff}
             {off.slice(0, off.lastIndexOf(T.layersLink))}<button type="button" class="link" data-sc="link" onclick={openLayers}>{T.layersLink}</button>
           {:else}
-            {off}{#if tooBig && inApp} · <OpenInApp kind="link" />{/if}
+            {off}{#if tooBig && inApp}{' · '}<OpenInApp kind="link" />{/if}
           {/if}
         </span>
       {:else if offWhy}
@@ -423,11 +426,15 @@
   .warn {
     color: var(--sc-warn-ink);
   }
-  .labrow {
+  /* a select with its tag after it */
+  .picked {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--sc-s-2);
+  }
+  .picked select {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .link {
     padding: 0;

@@ -463,6 +463,11 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   eq(analyze.offReason(dataset.summary, 0), '', 'Run is on');
   const az = html(AnalyzePanel);
   has(az, 'data-az-suggested', 'the Suggested tag');
+  ok(az.indexOf('data-az-suggested') > az.indexOf('</select>', az.indexOf('name="az-samples"')), 'the tag after the Samples select');
+  const facts = viewerLayers.facts;
+  viewerLayers.facts = null;
+  hasnt(html(AnalyzePanel), 'data-az-reads', 'kinds not known yet: no "Reads" line (never one without its kind)');
+  viewerLayers.facts = facts;
   has(az, 'Reads counts · raw counts', 'the layer read');
   ok(/\d+ contrasts · \d+( to \d+)? samples per side/.test(az), 'the count line');
   hasnt(az, 'name="az-layer"', 'no Layer select of its own');
@@ -487,6 +492,13 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   await until(() => analyze.loadFailed, 'the package fails to load');
   ok(!analyze.queued, 'the queued run dropped');
   has(html(AnalyzePanel), 'load pylimma · No wheel', 'said in place of Run');
+  const { packageDetail } = U;
+  eq(
+    [packageDetail('The following error occurred while loading pylimma:; Failed to fetch'), packageDetail('The following error occurred while loading pylimma:\nTypeError: Failed to fetch.'), packageDetail('Could not install pylimma'), packageDetail('The following error occurred while loading pylimma:')],
+    ['Failed to fetch', 'Failed to fetch', 'Could not install pylimma', ''],
+    'a package error is one fragment',
+  );
+  eq([T.cantLoad('pylimma', 'Failed to fetch'), T.cantLoad('pylimma', '')], ["Can't load pylimma · Failed to fetch", "Can't load pylimma"], 'its line');
   layersStub.loadFail = false;
   analyze.retry();
   await until(() => analyze.hasPackage('limma'), 'Retry loads it');
@@ -839,7 +851,15 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   const panel = html(AnalyzePanel);
   dataset.summary = keep;
   const est = /data-az-estimate[^>]*>([^<]*)</.exec(panel)?.[1];
-  eq([est, panel.includes('data-az-off'), panel.includes('Open in sclab')], [T.tooLargeAnalyze, false, false], 'the estimate line says the refusal, once, without Open in sclab');
+  const off = /data-az-off[^>]*>([\s\S]*?)<\/span>/.exec(panel)?.[1].replace(/<!--.*?-->/g, '').trim();
+  eq([est, off, panel.includes('Open in sclab')], [T.tooLargeAnalyze, T.tooLargeAnalyze, false], 'the refusal on the estimate line and beside Run; no app address, no link');
+  viewer.appUrl = 'https://app.example.org';
+  viewer.everDrawn = true;
+  dataset.summary = { ...keep, ...big };
+  const linked = html(AnalyzePanel).replace(/<!--.*?-->/g, '');
+  dataset.summary = keep;
+  viewer.appUrl = '';
+  eq(linked.split(`${T.tooLargeAnalyze} · <a `).length - 1, 2, 'with the app’s address: " · Open in sclab" after both, spaced on each side');
   section('Analyze’s memory estimate');
 }
 
@@ -1344,6 +1364,49 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   const fromRaw = { ...ran, params: { ...ran.params, layer: 'raw', from_raw: true } };
   has(U.resultKind(fromRaw).code(fromRaw, 'T_vs_rest', null), 'adata.layers["raw"] = adata.raw[:, adata.var_names].X', 'adata.raw read: the Code makes the layer');
   section('pseudobulk counting and the Open in sclab link');
+}
+
+// ---------------------------------------------------------------- each layer by its own layout, the retired words, numbers
+
+{
+  // no X: a CSC layer "lognorm" and a CSR one "counts" (scripts/gen-zarr-fixtures.py)
+  const o = await openDataset(`${HOST}small-layers.zarr`, 'data.example.org', { blocked: [] });
+  ok(o.ok, 'a store with no X opens');
+  const js = new JsReader(o.ds, `${HOST}small-layers.zarr`, 'small-layers');
+  eq([o.ds.summary.genes, o.ds.summary.layers, o.ds.summary.layerNames.sort()], ['none', ['lognorm'], ['counts', 'lognorm']], 'no gene of X; one layer held by gene');
+  eq([js.readLayer('lognorm'), js.readLayer('counts'), js.readLayer('X'), js.readLayer(null)], ['lognorm', null, null, null], 'readable as listed, whatever X is');
+  const want = JSON.parse(readFileSync(join(FIX, 'small-layers.expected.json'), 'utf8'));
+  const color = await js.call('plot.color', { gene: want.gene, layer: want.layer });
+  eq([color.kind, color.layer], ['numeric', 'lognorm'], 'a gene of the layer draws in JavaScript');
+  ok(Math.abs(color.range[1] - Math.max(...want.values)) < 1e-5, `its values (${color.range[1]})`);
+  ok((await js.call('plot.color', { gene: want.gene, layer: 'counts' })) === U.PASS, 'the CSR layer: Python’s');
+  const by = await js.call('genes.by_group', { gene: want.gene, layer: 'lognorm', groupby: 'cell_type', n_points: 0 });
+  eq([by.state, by.layer], ['ok', 'lognorm'], 'and the Genes tab’s violins');
+
+  // Python's "Set layer roles first" names a step the viewer doesn't have
+  const lb = new LazyBackend(() => ({
+    boot: async () => ({}),
+    subscribe: () => () => {},
+    setS3Auth() {},
+    async call(method) {
+      if (method === 'dataset.open') return { open_warnings: ['Set layer roles first', 'another warning'] };
+      throw Object.assign(new Error('Set layer roles first'), { type: 'LookupError' });
+    },
+  }));
+  lb.usePython();
+  eq((await lb.call('dataset.open', {})).open_warnings, ['another warning'], 'no toast for it at the opening');
+  const said = await lb.call('plot.color', { gene: 'g' }).then(() => '', (e) => [e.message, e.type]);
+  eq(said, [T.setLayersFirst, 'LookupError'], 'an error says it in the viewer’s words');
+
+  eq(T.tooLargeFile('2.0\u00a0GB', '1.0\u00a0GB'), 'Too large for the viewer · 2\u00a0GB · limit 1\u00a0GB', 'no trailing .0 in the size limit');
+  has(T.tooLargeFile('1.4\u00a0GB', '1.0\u00a0GB'), '1.4\u00a0GB', 'other decimals stay');
+  const { fmtNarrow } = U;
+  eq(
+    [fmtNarrow(126.3456, 'num'), fmtNarrow(-108.5001, 'num'), fmtNarrow(89.16, 'num'), fmtNarrow(1234.5, 'num'), fmtNarrow(1.6e-23, 'p')],
+    ['126', '-109', '89.16', '1,235', '1.6e-23'],
+    'a narrow number column: whole from 100',
+  );
+  section('layers by their own layout; the viewer’s words and numbers');
 }
 
 // ---------------------------------------------------------------- the reader's time to the first plot

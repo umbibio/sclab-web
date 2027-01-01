@@ -10,6 +10,9 @@ export const clockText = (secs: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+/** "1.0 GB" as "1 GB". */
+const whole = (size: string) => size.replace(/\.0(?=\s)/, '');
+
 /** The words (designer's spec §3–4 verbatim; the rest in the house style, docs/contracts/viewer.md). */
 export const VIEWER_TEXT = {
   about: 'About',
@@ -45,7 +48,7 @@ export const VIEWER_TEXT = {
   notOpened: 'Not opened',
   blockedHost: (host: string) => `Can't show data from ${host} · this host is blocked`,
   unsupported: 'Unsupported file type · use Zarr or .h5ad',
-  tooLargeFile: (size: string, cap: string) => `Too large for the viewer · ${size} · limit ${cap}`,
+  tooLargeFile: (size: string, cap: string) => `Too large for the viewer · ${whole(size)} · limit ${whole(cap)}`,
   /** the plot area until the first plot draws (the embed's loading state, SPEC §2.6) */
   loading: (host: string) => `Loading · ${host}`,
   stillLoading: (host: string) => `Still loading · ${host} is slow`,
@@ -172,7 +175,7 @@ export const VIEWER_TEXT = {
   countTip: 'Pseudobulk samples · one per sample and group',
   loadsFirst: (pkg: string, mb: string) => ` · ${pkg} loads first, ${mb}${NB}MB`,
   loadingPkg: (pkg: string) => `Loading ${pkg}…`,
-  cantLoad: (pkg: string, detail: string) => `Can't load ${pkg} · ${detail}`,
+  cantLoad: (pkg: string, detail: string) => `Can't load ${pkg}${detail ? ` · ${detail}` : ''}`,
   needsLog: 'Needs log-normalized data · see Layers',
   needsRaw: 'Needs raw counts · see Layers',
   chooseSamples: 'Choose a Samples column',

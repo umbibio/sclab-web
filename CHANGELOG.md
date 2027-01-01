@@ -19,6 +19,10 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
 - Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
 
+### Fixed
+- Viewer: a gene is read from a gene-indexed layer even when X is dense, large or absent.
+- Viewer: datasets without X can be analyzed with the Layers picks.
+
 ## 0.1.0-dev.67 · 2026-12-31
 
 ### Added

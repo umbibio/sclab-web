@@ -1423,18 +1423,45 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
 
     if why := _lazy_no_matrix():  # nothing holds the values (an x="none" preview): no roles would help
         raise LookupError(why)
-    if expression.pending(adata):  # view only for want of layer roles: an .h5ad has no gene-major copies
+    # view only for want of layer roles: only a layer asked for by name that the store holds by gene is read (each
+    # layer by its own layout); an .h5ad has no gene-major copies
+    pending = expression.pending(adata)
+    if pending and (layer in (None, "X") or not _by_gene(layer)):
         raise LookupError(expression.SET_ROLES_FIRST)
     j = _gene_index(adata, gene)  # by position: var_names may be a promoted column, not the store's index
     lay = layer or _gene_layer(adata)
     for cand in (lay, "X") if layer is None and lay != "X" else (lay,):
+        src = _view_name(cand)
         try:
-            src = _view_name(cand)
             v = gene_values(S.store, j, None if src == "X" else src)
         except KeyError:  # no gene-major copy of it in the store
-            continue
+            if src == "X" or not _csc_layer(src):
+                continue
+            from anndata.io import sparse_dataset
+
+            v = sparse_dataset(S.store["layers"][src])[:, j : j + 1].toarray().ravel()
         return cand, np.ascontiguousarray(v, dtype=np.float32)
     raise LookupError(f"{_LOAD_FIRST} · {lay} can't be read in view only")
+
+
+def _csc_layer(layer: str) -> bool:
+    """Whether the Zarr store's ``layers/<layer>`` is itself column-major (anndata's write of a csc_matrix layer, which
+    sclab's gene_values doesn't look at: it reads ``layers/<layer>/csc``)."""
+    import zarr
+
+    g = S.store
+    if not isinstance(g, zarr.Group) or "layers" not in g or layer not in g["layers"]:
+        return False
+    enc = g["layers"][layer].attrs.get("encoding-type")
+    return (enc.decode() if isinstance(enc, bytes) else enc) == "csc_matrix"
+
+
+def _by_gene(layer: str) -> bool:
+    """Whether a gene of this layer reads from the Zarr store without loading it."""
+    import zarr
+
+    g, src = S.store, _view_name(layer)
+    return src != "X" and isinstance(g, zarr.Group) and (f"layers/{src}/csc" in g or _csc_layer(src))
 
 
 # ---------------------------------------------------------------- steps
@@ -5694,6 +5721,21 @@ def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, di
     return lay, label, v, None
 
 
+def _genes_source(adata, gene: str, lay: str, values):
+    """(adata, layer) for sclab's expression_by_group / expression_trend of ``gene`` from the matrix ``lay``. View
+    only, a layer stored as a csc_matrix itself (sclab reads only ``layers/<layer>/csc``): the values already read, as
+    a one-gene AnnData of the same cells."""
+    if _lazy_store() is None:
+        return adata, None if lay == "X" else lay
+    src = _view_name(lay)
+    if src == "X" or f"layers/{src}/csc" in S.store or not _csc_layer(src):
+        return adata, None if src == "X" else src
+    import anndata as ad
+    import pandas as pd
+
+    return ad.AnnData(X=values.reshape(-1, 1), obs=adata.obs, var=pd.DataFrame(index=[gene])), None
+
+
 def _genes_cells(adata, cells: str | None, selection: dict | None):
     """The cells of the tab as a boolean mask (None: all cells). ``cells`` "selection" takes ``selection`` (a recorded
     selection, see GP's cells_selection); a missing column or stale mask raises."""
@@ -5844,8 +5886,8 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_by_group
 
-    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
-    res = expression_by_group(adata, gene, groupby, layer=None if src == "X" else src, mask=mask, n_grid=int(n_grid),
+    data, src = _genes_source(adata, gene, lay, v)
+    res = expression_by_group(data, gene, groupby, layer=src, mask=mask, n_grid=int(n_grid),
                               expr_threshold=float(expr_threshold), **({"split_by": split_by} if split_by else {}))
     groups = res["groups"]
     n_cells = int(adata.n_obs if mask is None else mask.sum())
@@ -5970,7 +6012,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     lay, label, v, miss = _genes_scope(adata, gene, layer)
     if miss:
         return {**miss, "x_key": x_key}
-    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
+    data, src = _genes_source(adata, gene, lay, v)
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_trend
 
@@ -5988,7 +6030,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     spline = {"roughness": float(roughness), "period": period, "seed": int(seed)} if fit == "spline" or period is not None else {}
 
     def trend(fit_):
-        return expression_trend(adata, gene, x_key, layer=None if src == "X" else src, mask=mask, bins=int(bins), binning=binning,
+        return expression_trend(data, gene, x_key, layer=src, mask=mask, bins=int(bins), binning=binning,
                                 fit=fit_, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold), **spline)
 
     spline_note = None

@@ -21,3 +21,9 @@ export function fmtCell(v: string | number | null, format: CellFormat, units?: s
   if (format === 'int') return Math.round(v).toLocaleString('en-US');
   return fmtNum(v);
 }
+
+/** A compact table's number columns are 52px: a number from 100 is whole ("126", not a clipped "126.34"). */
+export function fmtNarrow(v: string | number | null, format: CellFormat, units?: string | null): string {
+  if (format === 'num' && typeof v === 'number' && Math.abs(v) >= 100 && Math.abs(v) < 1000) return v.toFixed(0);
+  return fmtCell(v, format, units);
+}

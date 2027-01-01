@@ -33,12 +33,16 @@ PSEUDOBULK = {"limma": "pseudobulk_limma", "edger": "pseudobulk_edger", "deseq2"
 MIN_CELLS = 30  # sclab's min_cells_per_group: a smaller group is left out, also of "rest"
 
 
-def _loaded():
-    """The open dataset with its matrix read (a lazily opened store is loaded in place first)."""
+def _loaded(layer: str | None = None):
+    """The open dataset with its matrix read (a lazily opened store is loaded in place first). View only for want of
+    layer roles (no X): the layer the run reads, the page's pick, is the one analyzed."""
     if rpc.S.adata is None:
         raise RuntimeError("No dataset is open")
     if rpc._lazy_store() is not None:
-        rpc.dataset_load()
+        if expression.pending(rpc.S.adata) and layer not in (None, "", "X"):
+            rpc.dataset_load(analyze=layer)
+        else:
+            rpc.dataset_load()
     rpc._need_loaded()
     return rpc.S.adata
 
@@ -155,7 +159,7 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
     from sclab.tools.differential_expression import differential_expression
 
     pb = PSEUDOBULK.get(method)
-    adata = _loaded()
+    adata = _loaded(layer)
     if pb and not layer:
         raise ValueError("Choose the raw counts layer")
     layer = _layer(adata, layer)
@@ -250,7 +254,7 @@ def temp_score(genes: list, name: str, layer: str | None = None):
     from sclab.tools import score_genes
 
     rpc._BUFFERS.clear()
-    adata = _loaded()
+    adata = _loaded(layer)
     layer = _layer(adata, layer)
     names = set(map(str, adata.var_names))
     found = [str(g) for g in dict.fromkeys(genes) if str(g) in names]

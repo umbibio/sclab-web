@@ -53,6 +53,13 @@ export const REST = 'rest';
 
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0] || 'Error';
 
+/** Why a package didn't load, as one fragment: what is left once Pyodide's "The following error occurred while loading
+ *  x:" and an error's class name are dropped ("Failed to fetch"; '' when nothing else was said). */
+export function packageDetail(message: string): string {
+  const fragments = message.split(/\n|; /).map((l) => l.replace(/^(?:The following error occurred while loading [\w.-]+:\s*)?(?:\w*Error: )?/, '').trim().replace(/[.:]$/, ''));
+  return fragments.find(Boolean) ?? '';
+}
+
 /** Split pasted genes: lines, commas, spaces, tabs; duplicates once. */
 export function parseGenes(text: string): string[] {
   return [...new Set(text.split(/[\s,;]+/).map((g) => g.trim()).filter(Boolean))];
@@ -254,7 +261,7 @@ class Analyze {
     try {
       await runtime.backend.call('viewer.load_method', { method });
     } catch (e) {
-      this.loadFailed = { method, detail: firstLine(e) };
+      this.loadFailed = { method, detail: packageDetail(toErrorInfo(e).message) };
       return false;
     }
     const gen = this.pythonGen;
@@ -432,8 +439,7 @@ class Analyze {
     const stopped = this.closing || (e instanceof BackendError && e.type === 'Stopped') || toErrorInfo(e).type === 'Stopped';
     const line = firstLine(e);
     if (stopped) toasts.push('info', T.stopped(name));
-    // sclab's own words for no layer, as the viewer says it (§1.7)
-    else toasts.push('error', T.failed(line.startsWith('Set layer roles first') ? T.setLayersFirst : line));
+    else toasts.push('error', T.failed(line));
   }
 
   private deJob(nGroups: number): () => Promise<void> {
