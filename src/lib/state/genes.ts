@@ -216,6 +216,14 @@ export const SC_DEF: Shortcut[] = [
   { id: 's1', kind: 'violin', col: 'leiden', split: '' },
   { id: 's2', kind: 'trend', col: 'pseudotime', split: '' },
 ];
+/** The list as the open data shows it (`cols`: its obs columns, `cats`: the categorical ones): the default Violins by
+ *  leiden takes the first categorical column when the data has no leiden, and is left out when it has none. Any other
+ *  shortcut with a missing column stays, dimmed. */
+export function scShown(list: Shortcut[], cols: readonly string[], cats: readonly string[]): Shortcut[] {
+  const def = SC_DEF[0];
+  if (cols.includes(def.col)) return list;
+  return list.flatMap((x) => (x.id === def.id && x.kind === def.kind && x.col === def.col && !x.split ? (cats.length ? [{ ...x, col: cats[0] }] : []) : [x]));
+}
 export const SC_KINDS: [ShortcutKind, string][] = [
   ['violin', 'Violin'],
   ['strip', 'Strip'],

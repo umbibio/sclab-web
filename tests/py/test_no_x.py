@@ -134,7 +134,7 @@ def test_h5ad_load_cancel_then_retry(tmp_path, monkeypatch):
     f = rpc.S.store
     read = sio._read_x_and_layers
 
-    def cancel(group, progress):
+    def cancel(*_args, **_kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(sio, "_read_x_and_layers", cancel)

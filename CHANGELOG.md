@@ -19,15 +19,21 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: Analyze has no Layer field of its own; it reads the Layers picks.
 - Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
 - Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
+- Uses sclab 0.5.0.dev129; kernel backends need that version or newer.
+- Pseudobulk DE with a Samples column: a contrast with fewer than 2 samples on a side is left out and marked not tested, and the others run (the run used to fail).
+- Pseudobulk DE no longer copies the whole dataset, so it needs less memory.
+- Viewer: a pseudobulk contrast that can't be fitted or tested is listed with the reason.
 
 ### Fixed
-- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
+- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say), and Layer roles then analyzes them. A 0.7 file's data stays in the file until then, as a newer one's (genes aren't plotted before); files of 0.6 and older are read whole into memory.
 - .h5ad files written by anndata before 0.7 no longer fail at the size check when they have embeddings.
 - Datasets with "/" in a name (a Visium library in uns, an embedding, a metadata column) can be saved again. In the saved file "/" reads %2F for other tools; this app restores the names.
 - Viewer: a gene is read from a gene-indexed layer even when X is dense, large or absent.
 - Viewer: datasets without X can be analyzed with the Layers picks.
 - Viewer: genes of a dense X can be plotted once Python has started; until then the plot says it is waiting.
 - Viewer: a result's settings line wraps instead of cutting the layer name, and names pseudobulk methods as the form does.
+- Downloaded scripts no longer list packages that aren't installed in their header.
+- The gene shortcut "by leiden" uses the first categorical column on data without a leiden column (hidden when there is none).
 
 ## 0.1.0-dev.67 · 2026-12-31
 

@@ -197,7 +197,7 @@
       rowW,
       chipFull: Math.min(chipFullW || 0, chipCap),
       chipCount: Math.min(chipCountW || 0, chipFullW || 0),
-      widths: shortOn ? geneShortcuts.list.map((sc) => scBodyW(textW(scShort(sc), false))) : [],
+      widths: shortOn ? geneShortcuts.shown.map((sc) => scBodyW(textW(scShort(sc), false))) : [],
       leadW: Math.ceil(textW(geneLabels.short(gsGene), geneLabels.keepMono(gsGene)) + textW(' by', false)) + SC_LEAD_GAP,
       group: shortOn,
     });

@@ -168,7 +168,7 @@ Layers, pseudobulk DE and Open in sclab (`layouts/specs/viewer-first-slice.md` �
 | Run | `Loading pylimma…` · `Can't load pylimma · <detail>` + `Retry` |
 | Run is off | `Set layers first` · `Needs log-normalized data · see Layers` · `Needs raw counts · see Layers` · `Choose a Samples column` · `Needs a sample column · this dataset has none` · `T cell has 12 cells · needs 30` · `Each side needs 2 samples · T cell has 1` · `… · T cell has 1, rest has 1` · `No contrast has 2 samples per side` |
 | a warning | `X is scaled · fold changes aren't meaningful` |
-| not tested | `Under 2 samples per side · not tested: B cell, pDC` · `Under 30 cells · not tested: Mast cell` · `Not tested: NK` · ` and 2 more` · toast ` · 2 contrasts not tested` |
+| not tested | `Under 2 samples per side · not tested: B cell, pDC` · `Under 30 cells · not tested: Mast cell` · `Not tested: NK` · another of sclab's reasons `Model fit failed: … · not tested: NK` · ` and 2 more` · toast ` · 2 contrasts not tested` |
 | Open in sclab | `Open in sclab ↗` · `Opens this dataset in the full app · the view is carried` · `… · temporary results aren't carried` · `Can't open in sclab · signed address` · `Open in sclab` (after `Too large to analyze in the browser · `) |
 
 ## Embed: redirects

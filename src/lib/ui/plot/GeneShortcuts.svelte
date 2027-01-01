@@ -39,7 +39,7 @@
 
   const ICON: Record<ShortcutKind, IconName> = { violin: 'mark-violin', strip: 'mark-strip', trend: 'mark-trend' };
 
-  const list = $derived(geneShortcuts.list);
+  const list = $derived(geneShortcuts.shown);
   const s = $derived(dataset.summary);
   const splitOk = $derived(!!runtime.env?.genes_split);
 
@@ -78,7 +78,7 @@
   const q = $derived(menu?.q.trim().toLowerCase() ?? '');
   const match = (c: string) => !q || c.toLowerCase().includes(q);
   const gBy = $derived(cur ? cur.col : geneShortcuts.defCat());
-  const full = $derived(list.length >= SC_MAX);
+  const full = $derived(geneShortcuts.list.length >= SC_MAX);
 
   function place() {
     const a = wrap?.querySelector<HTMLElement>(`[data-gss-anchor="${CSS.escape(anchor)}"]`);
@@ -302,7 +302,7 @@
 {#snippet check(on: boolean)}<span class="ck">{#if on}<Icon name="check" size={14} />{/if}</span>{/snippet}
 
 <div class="gss" class:dragging={!!drag?.on} bind:this={wrap} role="group" aria-label="Shortcuts">
-  {#if lead && gene && shown.length}<span class="lead" data-gss-lead="1"><span class:mono={geneLabels.keepMono(gene)} title={geneLabels.tip(gene)}>{geneLabels.short(gene)}</span> by</span>{/if}
+  {#if lead && gene && shown.some((sc) => !geneShortcuts.missing(sc))}<span class="lead" data-gss-lead="1"><span class:mono={geneLabels.keepMono(gene)} title={geneLabels.tip(gene)}>{geneLabels.short(gene)}</span> by</span>{/if}
   {#each shown as sc, i (sc.id)}
     {@const miss = geneShortcuts.missing(sc)}
     {@const on = geneShortcuts.pressed(sc)}

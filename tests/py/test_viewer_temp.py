@@ -252,3 +252,64 @@ def test_pseudobulk_refusals(pb):
     assert "can't be the Group by" in fail("viewer.temp_de", layer="counts", sample_key="cell_type", **base)
     assert "No contrast" in fail("viewer.temp_de", layer="counts", sample_key="donor", **{**base, "condition_group": "B"})
     assert call("results.list") == []
+
+
+def test_pseudobulk_not_tested_agrees_with_sclab(pb, monkeypatch):
+    """What the page and viewer_temp leave out is what sclab would; a contrast sent that sclab then leaves out is listed
+    with its reason."""
+    pytest.importorskip("pylimma")
+    from sclab.tools.differential_expression import pseudobulk_pylimma
+
+    from sclab_web import viewer_temp
+
+    a = _pb_adata()
+    a = a[a.obs["donor"].notna()]
+    light = ad.AnnData(X=a.layers["counts"], obs=a.obs[["cell_type", "donor"]].copy(), var=pd.DataFrame(index=a.var_names))
+    skipped: list = []
+    tested = pseudobulk_pylimma(light, "cell_type", condition_group=["B", "Mast", "NK", "T"], layer="X",
+                                sample_key="donor", skipped=skipped)
+    assert set(tested) == {"NK_vs_rest", "T_vs_rest"}
+    assert {s["contrast"] for s in skipped} == {"B_vs_rest", "Mast_vs_rest"}
+
+    # viewer_temp's own count off (everything sent to sclab): sclab's reasons, in the page's words
+    monkeypatch.setattr(viewer_temp, "_sides", lambda groups, samples, cond, ref: {c: (100, 4, 100, 4) for c in cond})
+    r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor")
+    assert r["not_tested"] == [{"group": "B_vs_rest", "reason": "samples"}, {"group": "Mast_vs_rest", "reason": "cells"}]
+    assert call("results.list")[0]["skipped"] == r["not_tested"]
+
+
+def test_pseudobulk_contrast_that_fails(pb, monkeypatch):
+    """A contrast sclab can't test for another reason: its words, and the warning still reaches the Log."""
+    pytest.importorskip("pylimma")
+    from sclab.tools.differential_expression import _pseudobulk_pylimma as limma
+
+    top = limma._top_table
+
+    def failing(model, design, cnd, ref, genes):
+        if cnd.endswith("NK"):
+            raise ValueError("no residual degrees of freedom")
+        return top(model, design, cnd, ref, genes)
+
+    monkeypatch.setattr(limma, "_top_table", failing)
+    with pytest.warns(UserWarning, match="Skipped contrasts: NK_vs_rest"):
+        r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
+                 condition_group=["NK", "T"])
+    assert r["not_tested"] == [{"group": "NK_vs_rest", "reason": "test failed: no residual degrees of freedom"}]
+    assert call("result.table", key=r["key"], group="T_vs_rest")["total"] > 0
+    assert "No contrast could be tested" in fail("viewer.temp_de", name="NK", method="limma", layer="counts",
+                                                 group_key="cell_type", sample_key="donor", condition_group="NK")
+
+
+@pytest.mark.parametrize("groups,tested", [(["B", "T"], ["T_vs_rest"]), (["B"], [])], ids=["some", "all"])
+def test_app_de_leaves_out_a_contrast_without_samples(pb, groups, tested):
+    """The DE step with a sample column (sclab dev127): B has one sample, so it is left out, not an error."""
+    pytest.importorskip("pylimma")
+    with pytest.warns(UserWarning, match="Skipped contrasts: B_vs_rest"):
+        call("step.run", step="differential_expression",
+             params={"groupby": "cell_type", "method": "pseudobulk_limma", "groups": groups, "sample_key": "donor"})
+    (info,) = call("results.list")
+    assert info["groups"] == [f"{g}_vs_rest" for g in groups]
+    assert info["skipped"] == [{"group": "B_vs_rest", "reason": None}]
+    for g in tested:
+        assert call("result.table", key=info["key"], group=g)["total"] > 0
+    assert call("result.table", key=info["key"], group="B_vs_rest")["total"] == 0

@@ -143,7 +143,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
     not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). View only with the data in
-    memory (an .h5ad of anndata < 0.8): sclab is told there are no counts and fills no X, as for a lazy read. Never on
+    memory (an .h5ad of anndata < 0.7): sclab is told there are no counts and fills no X, as for a lazy read. Never on
     an X of None otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles,
     None when they name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform
     layer are added to it."""
@@ -208,7 +208,7 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
                   format: str | None = None):
     """Read ``path`` and build its Session with the layer roles (sclab_web.expression.plan): given ones applied before
     the Session; none, the recorded ones (a file saved with them); no matrix to analyze: view only, read lazily
-    (S.store: the open file), or whole for an .h5ad of anndata < 0.8, which can't be (no S.store). ``read``: the reader
+    (S.store: the open file), or whole for an .h5ad of anndata < 0.7, which can't be (no S.store). ``read``: the reader
     (sclab's read_adata). ``format``: "zarr" for a Zarr store whatever
     its name (sclab dev103's ``format=``), else None (by the suffix)."""
     from sclab.io import read_adata
@@ -222,13 +222,12 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
     kw = {"max_barcodes": cap} if cap else {}
     if plan["analyze"] is None:
         adata = store = None
-        if fmt or not expression.old_h5ad(path):
-            try:
-                adata, store = expression.read_lazy(path, file_name, fmt)
-            except ValueError as e:
-                if fmt or expression.SCLAB_OLD_LAYOUT not in str(e):
-                    raise
-        if store is None:  # anndata < 0.8: the whole file in memory, view only all the same
+        try:
+            adata, store = expression.read_lazy(path, file_name, fmt)
+        except ValueError as e:
+            if fmt or expression.SCLAB_OLD_LAYOUT not in str(e):
+                raise
+        if store is None:  # anndata < 0.7: the whole file in memory, view only all the same
             _check_h5ad_matrix(path)
             adata = read_adata(path, file_name=file_name, **kw)
         elif why := _no_matrix(store):
@@ -1125,7 +1124,6 @@ def dataset_summary():
 # sclab's reason for a step (or a read) that needs X loaded (sclab._io.LOAD_FIRST)
 _LOAD_FIRST = "Load the data into memory first"
 _SPARSE = ("csr_matrix", "csc_matrix")
-_NO_X = "No expression matrix · the file has no X and no layers"
 
 
 def _is_zarr(path) -> bool:
@@ -1166,13 +1164,12 @@ def _no_matrix(group) -> str | None:
 
 
 def _check_h5ad_matrix(path: str) -> None:
-    """:func:`_no_matrix`'s refusal for an .h5ad about to be read whole (ValueError). In sclab's words, said here:
-    its peek_sclab can't read anndata < 0.7's compound obs."""
+    """:func:`_no_matrix`'s refusal for an .h5ad about to be read whole (ValueError)."""
     import h5py
 
     with h5py.File(path, "r") as f:
-        if not _x_and_layers(f):
-            raise ValueError(_NO_X)
+        if why := _no_matrix(f):
+            raise ValueError(why)
 
 
 def _lazy_no_matrix() -> str | None:
@@ -1227,7 +1224,8 @@ def _x_and_layers(group) -> dict:
 
 def _arrays_of(elem) -> list:
     """The arrays an element's values live in: a sparse matrix's three, or itself."""
-    enc = elem.attrs.get("encoding-type")
+    # anndata 0.7 wrote dense arrays without an encoding-type
+    enc = elem.attrs.get("encoding-type", "array" if hasattr(elem, "shape") else None)
     if enc in _SPARSE:
         return [elem[k] for k in ("data", "indices", "indptr")]
     return [elem] if enc == "array" else []
