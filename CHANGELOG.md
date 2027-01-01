@@ -8,6 +8,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+## 0.1.0-dev.68 · 2027-01-01
+
 ### Added
 - Links can name their dataset: add title= to an ?open= or viewer #src= address, and copied links show a readable name= (and keep the title).
 - Viewer: Layers (Plot and Analyze tabs) picks the layer gene plots and cell-level tests read and the raw counts layer, for this page only. Links can set both with `roles=`.
