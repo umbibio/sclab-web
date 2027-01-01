@@ -169,8 +169,8 @@ sclab-web-mockups/embed-viewer/SPEC.md §3.1, §3.3, §3.4, §3.10. Same build a
 - `title=<name>` beside `src` (`#src=<address>&title=PBMC%203k`; the embed's `title` too): the dataset's displayed
   name in place of the file name (top bar, About, the Boot screen, `Open this dataset?` with `<file name> · <host>` under it, `url-args.md`).
   Plain text as `?open`'s (`url-args.md`): trimmed, white space collapsed, control characters out, at most 120
-  characters with "…"; never markup. A title the data records in its dataset info wins (read by Python once it is
-  ready; the embed doesn't read it), as does `viewer.json`'s `title` for a listed dataset asked for by its `url`. The
+  characters with "…"; never markup. It wins over a title the data records in its dataset info;
+  `viewer.json`'s `title` for a listed dataset asked for by its `url` wins over it. The
   name only: the dataset's id, the record's name (what a view link's payload matches), the fingerprint and the pinned
   views' storage key don't change. Copy link, the address bar and the full-view and Explore links carry `title=` when
   the name differs from the address's file name (`.zarr` / `.h5ad` aside), in the order `src`, `title`, `roles`, `name`,

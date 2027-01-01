@@ -114,6 +114,9 @@ them. Troubleshoot's count line names them (`2 sessions`).
 | the current dataset's copy | after 20 s without input or job (`COPY_IDLE_MS`), at most every 3 min (`COPY_GAP_MS`); at once after Start over, a cell-mask Keep / Drop / Label, or `Changed outside the app` (no replay can follow those); before a switch and on the last Unload (the switcher's own writes) |
 | `Saving session…` | a write lasting over 2 s (`SAVING_SHOW_MS`) |
 
+Data waiting for its layer roles (view only: no matrix to analyze yet) gets no copy, on Unload or a switch either, like
+a view-only Zarr: it is reopened from its source. Its first copy is due once the step Layer roles has run.
+
 A failed copy is retried after the next 20 s idle; one warning toast per failure kind (`Not enough browser storage ·
 …` + Manage storage, the folder's texts + Allow access / Choose folder…, `Not saved · the disk is full`, `Not saved ·
 <reason>` + Retry). Copies go through the worker's queue, so a step started during a write waits for it.

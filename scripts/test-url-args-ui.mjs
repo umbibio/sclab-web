@@ -893,7 +893,7 @@ await runtime.boot();
   }
   eq((await linkTo(`open=${enc(URL2)}&title=${'y'.repeat(200)}`)).title, `${'y'.repeat(119)}…`, 'the title itself: at most 120, "…" the last');
   urlArgs.dismiss();
-  // a title the data records in its dataset info wins over the link's
+  // the link's title wins over a title the data records in its dataset info
   {
     const call = runtime.backend.call;
     runtime.backend.call = function (method, ...rest) {
@@ -907,7 +907,11 @@ await runtime.boot();
     await urlArgs.open();
     if (dataset.pending) await openPending(null);
     await opened(prev, 'recorded title');
-    await until(() => datasets.current.name === 'Recorded <atlas>', 'the recorded title, not the link’s');
+    await until(() => datasets.current.name === 'Linked', 'the link’s title');
+    await new Promise((r) => setTimeout(r, 20)); // nothing reads the recorded one over it afterwards
+    eq(datasets.current.name, 'Linked', 'the link’s title, not the recorded one');
+    const frag = viewLinks.encode({ kind: 'plot', controls: plots.mainControls }, false, '').frag;
+    ok(frag.startsWith('v=1&name=Linked&view='), `a copied view link names it by the link’s title (${frag.slice(0, 60)})`);
     runtime.backend.call = call;
   }
   // a file this browser knows: the link's title wins over the record's name, whether the record is found before the

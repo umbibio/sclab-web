@@ -1319,7 +1319,7 @@ class Datasets {
     await this.sessionHooks.entered(cur, 'open');
   }
 
-  /** A link's name for this open (`?open=…&title=`, or the title recorded in the data): it wins over the name the
+  /** A link's name for this open (`?open=…&title=`): it wins over the name the
    *  records have, whether they find the dataset's entry before this or after. */
   async nameFromLink(id: string, name: string) {
     const r = this.rec(id);
@@ -1364,10 +1364,10 @@ class Datasets {
   }
 
   /** The current dataset must be written to browser storage before it leaves memory: it changed since opened or
-   *  exported, it has no source (a merge), or its copy is older than it. A Zarr in view only never changed. A kernel:
-   *  never (it stays live there). */
+   *  exported, it has no source (a merge), or its copy is older than it. A Zarr in view only never changed, nor does
+   *  one waiting for its layer roles (Python writes no copy of it). A kernel: never (it stays live there). */
   private mustWrite(r: DsRecord): boolean {
-    if (dataset.lazy || this.noStore || this.readOnly) return false;
+    if (dataset.lazy || dataset.rolesPending || this.noStore || this.readOnly) return false;
     const n = doneLen(dataset.summary?.history);
     return this.editOf(r) === 'Modified' || !r.source || (r.copy != null && r.copyHist !== n);
   }
@@ -1375,7 +1375,7 @@ class Datasets {
   /** The current dataset differs from its stored copy (a session's idle copy is due): steps since the copy, a History
    *  replaced, or no copy yet of one changed since opened (or with no source to read again). */
   copyDirty(r: DsRecord): boolean {
-    if (r.id !== this.currentId || dataset.lazy || this.noStore || this.readOnly) return false;
+    if (r.id !== this.currentId || dataset.lazy || dataset.rolesPending || this.noStore || this.readOnly) return false;
     if (r.copy != null && !this.copyGone(r)) return r.copyHist !== doneLen(dataset.summary?.history);
     return this.editOf(r) === 'Modified' || !r.source;
   }
@@ -1384,7 +1384,7 @@ class Datasets {
    *  place). Throws as the write does. */
   async saveCopy(r: DsRecord, first = false): Promise<void> {
     // `first`: its first copy, changed or not (a session's dataset with no copy yet)
-    const can = r.id === this.currentId && !dataset.lazy && !this.noStore && !this.readOnly;
+    const can = r.id === this.currentId && !dataset.lazy && !dataset.rolesPending && !this.noStore && !this.readOnly;
     if (!(first ? can && r.copy == null : this.copyDirty(r))) return;
     await this.writeCopy(r);
   }
@@ -2215,7 +2215,7 @@ class Datasets {
 
   /** Unload writes `r`'s browser copy first: the current one, with none yet, where browser storage is used. */
   private copiedOnUnload(r: DsRecord): boolean {
-    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy && !this.readOnly;
+    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy && !dataset.rolesPending && !this.readOnly;
   }
 
   /** Remove (one or several): always asks. */

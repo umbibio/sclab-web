@@ -784,6 +784,8 @@ class Sessions {
     const r = datasets.current;
     if (!a || this.held || this.writing || !r || !this.enabled) return;
     if (runtime.status !== 'ready' || steps.busy || queue.keys.length || dataset.pending || dataset.opening || datasets.dialog || this.replaying) return;
+    // view only until its layer roles: no copy (reopened from its source); its first one is due once they are set
+    if (dataset.rolesPending) return;
     // its first copy: at once (no copy yet: a reload would have nothing to resume)
     // (not while steps are offered on it: the copy would claim them)
     const due = this.firstCopy.has(r.id) && r.copy == null;

@@ -1216,7 +1216,7 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   await fresh(`#src=${SRC}&title=small-csc.zarr`);
   eq(viewerMode.srcFragment(), `src=${SRC}`, 'a title that is the file name: not written');
 
-  // a title the data records wins (Python reads the dataset info); without title= nothing changes
+  // the link's title wins over one the data records (Python reads the dataset info); without title= nothing changes
   const call = StubPy.prototype.call;
   StubPy.prototype.call = function (method, params) {
     if (method === 'dataset_info.get') {
@@ -1227,8 +1227,12 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   };
   await fresh(`#src=${SRC}&title=Linked`);
   await python.need();
-  await until(() => viewer.ds.title === 'Recorded atlas', 'the recorded title');
-  eq([viewerMode.srcFragment(), recName()], [`src=${SRC}&title=Recorded%20atlas`, 'small-csc'], 'shown and written; the record’s name unchanged');
+  await sleep(20);
+  eq([viewer.ds.title, viewerMode.srcFragment(), recName()], ['Linked', `src=${SRC}&title=Linked`, 'small-csc'], 'the link’s title shown and written; the record’s name unchanged');
+  ok(hashOf().startsWith(`#src=${SRC}&title=Linked&name=Linked&v=1&view=`), 'Copy link: title= and name= are the link’s');
+  viewer.appUrl = 'https://app.example.org';
+  eq(new URL(viewer.appHref().split('#')[0]).searchParams.get('title'), 'Linked', 'Open in sclab passes the link’s title on');
+  viewer.appUrl = '';
   await fresh(`#src=${SRC}`);
   await python.need();
   await sleep(20);
