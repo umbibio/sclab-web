@@ -22,7 +22,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Uses sclab 0.5.0.dev129; kernel backends need that version or newer.
 
 ### Fixed
-- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
+- .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say), and Layer roles then analyzes them. A 0.7 file's data stays in the file until then, as a newer one's (genes aren't plotted before); files of 0.6 and older are read whole into memory.
 - .h5ad files written by anndata before 0.7 no longer fail at the size check when they have embeddings.
 - Datasets with "/" in a name (a Visium library in uns, an embedding, a metadata column) can be saved again. In the saved file "/" reads %2F for other tools; this app restores the names.
 - Viewer: a gene is read from a gene-indexed layer even when X is dense, large or absent.

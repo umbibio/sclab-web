@@ -1,6 +1,7 @@
-"""An .h5ad written by anndata < 0.8 (no encoding-type on its root) can't be read lazily: a view-only open reads it
-whole and is view only all the same. Both old layouts, written here with h5py: 0.7's (a group per element, categories
-under __categories) and 0.6's (obs, var and obsm compound datasets, h5sparse_format, raw.X). Synthetic data."""
+""".h5ad files of older anndata (no encoding-type on the root), written here with h5py. 0.7's layout (a group per
+element, categories under __categories) is read lazily like today's (sclab dev129), 0.7 .zarr stores too; 0.6's (obs,
+var and obsm compound datasets, h5sparse_format, raw.X) can't be, so a view-only open reads it whole and is view only
+all the same. Synthetic data."""
 
 from __future__ import annotations
 
@@ -132,48 +133,99 @@ def _open_view(path):
 
 @pytest.mark.parametrize("environment", ["browser", "kernel"])
 @pytest.mark.parametrize("writer,sparse", LAYOUTS, ids=IDS)
-def test_view_only_reads_the_whole_file(tmp_path, monkeypatch, environment, writer, sparse):
+def test_view_only(tmp_path, monkeypatch, environment, writer, sparse):
+    """0.7: view only with the data left in the file; 0.6: the whole file read. Both: Layer roles, then analyses."""
     monkeypatch.setattr(rpc.S, "environment", environment)
+    lazy = writer is write_07
     path = _write(tmp_path, writer, sparse)
-    assert expression.old_h5ad(path)
     info = call("dataset.inspect", path=path)  # the size check: shape, matrices, embeddings from the old layout
     assert (info["format"], info["n_obs"], info["n_vars"], info["obsm"]) == ("h5ad", N, M, ["X_umap"])
     assert [m["name"] for m in info["matrices"]] == ["X"]
 
     s = _open_view(path)
-    assert s["roles_pending"] is True and s["lazy"] is False and "load_bytes" not in s
-    assert rpc.S.store is None and rpc.S.session.bytes_to_load is None
-    a = rpc.S.adata
     xs, counts, umap = _data()
+    a = rpc.S.adata
+    assert s["roles_pending"] is True and s["lazy"] is False  # "lazy" is a Zarr to Load: this waits for Layer roles
     assert a.shape == (N, M) and [k for k in a.layers.keys() if k is not None] == []  # nothing made by sclab
-    np.testing.assert_array_equal(a.X.toarray() if sp.issparse(a.X) else a.X, xs)
     assert s["x_sparse"] is sparse and [o["key"] for o in s["obsm"]] == ["X_umap"]
-    assert call("dataset.live")["datasets"][0]["lazy"] is False
-    assert call("dataset.bytes")["bytes"] >= xs.size * 4 // (2 if sparse else 1)
+    assert {c["name"]: c["kind"] for c in s["obs"]}["group"] == "categorical"
 
-    # browsing: coordinates, obs, a gene's values from memory
+    # browsing: coordinates and obs; a gene's values only from a file read whole (an .h5ad has no gene-major copy)
     assert call("plot.coords", data_key="X_umap", x=0, y=1)
     assert call("obs.table", offset=0, limit=10)
-    color = call("plot.color", gene="g1")
-    np.testing.assert_allclose(rpc._BUFFERS["values"], xs[:, 1])
-    assert color["layer"] == "X"
-    assert call("genes.by_group", gene="g1", groupby="group")["groups"]
+    if lazy:
+        assert rpc.S.store is not None and a.X is None and rpc.S.session.bytes_to_load
+        assert fail("plot.color", gene="g1")["message"] == expression.SET_ROLES_FIRST
+    else:
+        assert rpc.S.store is None and rpc.S.session.bytes_to_load is None
+        np.testing.assert_array_equal(a.X.toarray() if sp.issparse(a.X) else a.X, xs)
+        assert call("dataset.bytes")["bytes"] >= xs.size * 4 // (2 if sparse else 1)
+        color = call("plot.color", gene="g1")
+        np.testing.assert_allclose(rpc._BUFFERS["values"], xs[:, 1])
+        assert color["layer"] == "X"
+        assert call("genes.by_group", gene="g1", groupby="group")["groups"]
 
     # everything but Layer roles waits for it
     for step in ("qc", "preprocess", "neighbors"):
         assert call("step.panel_state", step=step)["reason"] == expression.SET_ROLES_FIRST, step
     assert fail("step.run", step="neighbors")["message"] == expression.SET_ROLES_FIRST
-    assert fail("snapshot.write", path=str(tmp_path / "s.h5ad"))["message"] == expression.SET_ROLES_FIRST
 
     # Layer roles, then analyze
     call("step.run", step=expression.ROLES_STEP, params=ROLES)
     a = rpc.S.adata
-    assert rpc.S.session.dataset.counts_layer == "raw" and a.X is a.layers["raw"]
+    assert rpc.S.store is None and rpc.S.session.dataset.counts_layer == "raw" and a.X is a.layers["raw"]
+    np.testing.assert_array_equal(a.X.toarray() if sp.issparse(a.X) else a.X, counts)
     s = call("dataset.summary")
-    assert not s.get("roles_pending") and s["expression"]["analyze"] == "raw"
+    assert not s.get("roles_pending") and s["expression"]["analyze"] == "raw" and s["lazy"] is False
+    assert call("dataset.live")["datasets"][0]["lazy"] is False
+    assert list(a.obs["group"].cat.categories) == ["a", "b"]
     call("step.run", step="preprocess", params={})
     call("step.run", step="pca", params={"n_comps": 5})
     assert rpc.S.adata.obsm["X_pca"].shape == (N, 5)
+
+
+def test_cancelled_load_of_a_07_file(tmp_path, monkeypatch):
+    """Cancel while Layer roles loads it: still view only, the file open; Apply again loads it."""
+    import sclab._io as sio
+
+    _open_view(_write(tmp_path, write_07, True))
+    f = rpc.S.store
+    read = sio._read_x_and_layers
+
+    def cancel(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sio, "_read_x_and_layers", cancel)
+    assert fail("step.run", step=expression.ROLES_STEP, params=ROLES)["type"] == "Cancelled"
+    assert f.id.valid and rpc.S.store is f and rpc.S.adata.X is None
+    monkeypatch.setattr(sio, "_read_x_and_layers", read)
+    call("step.run", step=expression.ROLES_STEP, params=ROLES)
+    assert not f.id.valid and rpc.S.store is None and rpc.S.adata.X is not None
+
+
+@pytest.mark.parametrize("sparse", [False, True], ids=["dense", "sparse"])
+def test_07_zarr_view_only(tmp_path, sparse):
+    zarr = pytest.importorskip("zarr")
+    xs, counts, umap = _data()
+    path = str(tmp_path / "old.zarr")
+    new = ad.AnnData(X=sp.csr_matrix(xs) if sparse else xs, obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                     var=pd.DataFrame(index=[f"g{i}" for i in range(M)]))
+    new.obsm["X_umap"] = umap
+    new.write_zarr(path)
+    g = zarr.open_group(path, mode="r+", use_consolidated=False)
+    for node in (g, g["X"]) if not sparse else (g,):  # as 0.7: no encoding on the root, none on a dense array
+        for k in ("encoding-type", "encoding-version"):
+            del node.attrs[k]
+    zarr.consolidate_metadata(path)
+
+    info = call("dataset.inspect", path=path)
+    assert (info["n_obs"], info["n_vars"], [m["name"] for m in info["matrices"]]) == (N, M, ["X"])
+    assert info["load_bytes"] >= (N * M * 4 if not sparse else 1)
+    s = _open_view(path)
+    assert s["roles_pending"] is True and rpc.S.store is not None and rpc.S.adata.X is None
+    call("step.run", step=expression.ROLES_STEP, params={"roles": {"X": "scaled"}, "analyze": "X"})
+    a = rpc.S.adata
+    np.testing.assert_array_equal(a.X.toarray() if sp.issparse(a.X) else a.X, xs)
 
 
 def _state():
@@ -192,8 +244,9 @@ def _state():
             {k: dense(a.layers[k]) for k in a.layers.keys() if k is not None}, dense(a.X))
 
 
-def test_as_a_new_format_view_only_open(tmp_path):
-    """The same data written by today's anndata (read lazily) and by 0.7's layout (read whole) end up the same."""
+@pytest.mark.parametrize("writer", [write_06, write_07], ids=["0.6", "0.7"])
+def test_as_a_new_format_view_only_open(tmp_path, writer):
+    """The same data written by today's anndata and by an old layout end up the same."""
     xs, counts, umap = _data()
     new = ad.AnnData(X=sp.csr_matrix(xs), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
                      var=pd.DataFrame(index=[f"g{i}" for i in range(M)]))
@@ -204,25 +257,18 @@ def test_as_a_new_format_view_only_open(tmp_path):
     new.write_h5ad(tmp_path / "new" / "old.h5ad")
     _open_view(str(tmp_path / "new" / "old.h5ad"))
     assert rpc.S.store is not None
-    lazy = _state()
+    today = _state()
     call("dataset.close")
-    _open_view(_write(tmp_path, write_07, True))
-    assert rpc.S.store is None
-    whole = _state()
-    assert whole[0] == lazy[0]
-    assert whole[1] == lazy[1]
-    assert whole[2] == lazy[2]
-    assert whole[3].keys() == lazy[3].keys()
-    for k in whole[3]:
-        np.testing.assert_allclose(whole[3][k], lazy[3][k])
-    np.testing.assert_allclose(whole[4], lazy[4])
-
-
-def test_the_message_is_a_safety_net(tmp_path, monkeypatch):
-    path = _write(tmp_path, write_07, True)
-    monkeypatch.setattr(expression, "old_h5ad", lambda p: False)  # not told apart before: sclab refuses the lazy read
-    assert _open_view(path)["roles_pending"] is True
-    assert rpc.S.store is None
+    _open_view(_write(tmp_path, writer, True))
+    assert (rpc.S.store is None) is (writer is write_06)
+    old = _state()
+    assert old[0] == today[0]
+    assert old[1] == today[1]
+    assert old[2] == today[2]
+    assert old[3].keys() == today[3].keys()
+    for k in old[3]:
+        np.testing.assert_allclose(old[3][k], today[3][k])
+    np.testing.assert_allclose(old[4], today[4])
 
 
 @pytest.mark.parametrize("writer,sparse", LAYOUTS, ids=IDS)
@@ -241,11 +287,11 @@ def test_no_x_only_layers(tmp_path, monkeypatch, environment):
         _sparse_07(f, "layers/c", counts)
         _sparse_07(f, "layers/lc", np.log1p(counts))
     s = _open_view(path)
-    assert s["roles_pending"] is True and s["x_dtype"] == "none"
+    assert s["roles_pending"] is True and rpc.S.store is not None
     assert rpc.S.adata.X is None and set(s["layers"]) == {"c", "lc"}
     assert fail("plot.color", gene="g1")["message"] == expression.SET_ROLES_FIRST
-    if environment == "kernel":  # a copy stays view only too
-        call("dataset.duplicate", name="copy")
+    if environment == "kernel":  # as a newer file: no copy of data still in the file
+        assert fail("dataset.duplicate", name="copy")["message"] == "Load the data into memory first"
     call("step.run", step=expression.ROLES_STEP, params={"roles": {"c": "counts", "lc": "lognorm"}, "analyze": "lc"})
     a = rpc.S.adata
     assert a.X is a.layers["lc"] and rpc.S.session.dataset.counts_layer == "c"
@@ -259,10 +305,14 @@ def test_no_matrix_at_all_is_refused(tmp_path, writer):
     assert rpc.S.session is None
 
 
-def test_viewer_temporary_analyses(tmp_path):
+@pytest.mark.parametrize("writer", [write_06, write_07], ids=["0.6", "0.7"])
+def test_viewer_temporary_analyses(tmp_path, writer):
     """The viewer opens through dataset.open: view only, its analyses wait for layer roles; an X open runs them."""
-    _open_view(_write(tmp_path, write_07, True))
+    _open_view(_write(tmp_path, writer, True))
     assert fail("viewer.temp_de", name="de", indices=list(range(30)))["message"] == expression.SET_ROLES_FIRST
+    if writer is write_07:  # a Layers pick: as a newer file, the run loads it and analyzes that matrix
+        r = call("viewer.temp_score", genes=["g1", "g2"], name="s", layer="raw")
+        assert r["n"] == N and r["found"] == ["g1", "g2"] and rpc.S.store is None and rpc.S.adata.X is not None
     call("dataset.close")
-    call("dataset.open", path=_write(tmp_path, write_07, True, name="counts.h5ad"), name="counts.h5ad")
+    call("dataset.open", path=_write(tmp_path, writer, True, name="counts.h5ad"), name="counts.h5ad")
     assert call("viewer.temp_de", name="de", indices=list(range(30)))["n_cells"] == 30
