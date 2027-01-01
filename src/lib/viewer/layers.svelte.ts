@@ -48,7 +48,8 @@ class ViewerLayers {
       userPlot: this.userPlot,
       userCounts: this.userCounts,
       used: this.used,
-      readable: s?.lazy && !this.loaded ? (this.store?.readable ?? null) : null,
+      // view only: what the reader reads by gene, and once Python has said so what it does (a dense X, by column)
+      readable: s?.lazy && !this.loaded && this.store ? [...this.store.readable, ...(this.facts?.by_gene ?? [])] : null,
     };
   });
   readonly plot = $derived(pickPlot(this.context));
@@ -72,6 +73,10 @@ class ViewerLayers {
   testsOnly(name: string | null): boolean {
     return testsOnly(this.context, name);
   }
+  /** "tests only" as said on the page: once it is known what Python reads (or that it didn't start) */
+  saysTestsOnly(name: string | null): boolean {
+    return (!!this.facts || this.context.failed) && this.testsOnly(name);
+  }
   misfit(name: string | null): string {
     return name ? roleMisfit(this.context, name) : '';
   }
@@ -82,13 +87,15 @@ class ViewerLayers {
   }
 
   /** Why a gene can't be drawn from `layer` (a plot's own, else the pick): the two lines and whether Layers helps;
-   *  null when it can. */
+   *  null when it can. Until Python has said what it reads, a layer the reader can't is waited for, not refused. */
   block(layer: string | null | undefined): { title: string; why: string; button: boolean } | null {
     if (!viewerMode.on || this.noMatrix) return null;
     const lay = layer ?? this.plot.layer;
     if (!lay) return this.waiting ? { title: T.waitingPy, why: '', button: false } : { title: T.setLayersFirst, why: T.noXWhy, button: true };
-    if (this.testsOnly(lay)) return { title: T.noCopyTitle, why: T.noCopyWhy(lay), button: true };
-    return null;
+    if (!this.testsOnly(lay)) return null;
+    if (python.failed) return { title: T.needsPy, why: '', button: true };
+    if (!this.facts && !this.readFailed) return { title: T.waitingPy, why: T.needsPyFor(lay), button: false };
+    return { title: T.noCopyTitle, why: T.noCopyWhy(lay), button: true };
   }
 
   /** The popover, from a tab's "Layers" button or link: the tab brought to the front, the popover open. */
@@ -155,7 +162,7 @@ layerPick.current = () => (viewerMode.on ? viewerLayers.plot.layer : null);
 layerPick.options = () => {
   if (!viewerMode.on) return null;
   const xn = dataset.summary?.x_name;
-  return viewerLayers.names.map((v) => ({ v, label: `${v === 'X' && xn ? `X · ${xn}` : v}${viewerLayers.testsOnly(v) ? T.testsOnlySuffix : ''}` }));
+  return viewerLayers.names.map((v) => ({ v, label: `${v === 'X' && xn ? `X · ${xn}` : v}${viewerLayers.saysTestsOnly(v) ? T.testsOnlySuffix : ''}` }));
 };
 layerPick.link = () => {
   if (!viewerMode.on) return null;

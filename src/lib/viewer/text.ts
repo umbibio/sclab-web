@@ -149,6 +149,7 @@ export const VIEWER_TEXT = {
   noRawCounts: 'No raw counts in this dataset',
   kindsFailed: "Needs Python · it didn't start",
   noXWhy: 'This dataset has no X · choose the layer gene plots read',
+  needsPyFor: (layer: string) => `Gene plots from ${layer} need Python · about 20${NB}s`,
   noCopyTitle: 'Gene plots need a gene-indexed copy',
   noCopyWhy: (layer: string) => `${layer} has none · choose another in Layers`,
   layersLink: 'Layers',

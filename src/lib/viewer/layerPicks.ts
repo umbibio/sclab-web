@@ -133,7 +133,10 @@ const unread = (c: PickContext): Caption => ({ text: c.failed ? T.kindsFailed : 
 
 export function plotCaption(c: PickContext, p: Pick): Caption {
   if (p.misfit) return { text: p.misfit, tone: 'amber' };
-  if (testsOnly(c, p.layer)) return { text: T.testsOnlyCaption, tone: 'amber' };
+  if (testsOnly(c, p.layer)) {
+    // not refused before Python has said what it reads
+    return c.facts || c.failed ? { text: T.testsOnlyCaption, tone: 'amber' } : unread(c);
+  }
   if (!c.facts && p.source === null) return unread(c);
   return sourceCaption(p);
 }

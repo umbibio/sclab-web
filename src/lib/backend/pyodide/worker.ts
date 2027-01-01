@@ -1467,7 +1467,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
     emit({ type: 'progress', label: 'Reading metadata' }, id);
-    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params) });
+    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params), ...(params.dense_genes ? { dense_genes: true } : {}) });
   }
   return call(method, params);
 }

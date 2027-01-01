@@ -50,3 +50,4 @@ export { rolesOf } from '../src/lib/viewer/source';
 export { default as LayersRow } from '../src/lib/ui/viewer/LayersRow.svelte';
 export { default as ResultHeader } from '../src/lib/ui/results/ResultHeader.svelte';
 export { kindOf as resultKind } from '../src/lib/state/resultKinds';
+export { default as LayerBlock } from '../src/lib/ui/viewer/LayerBlock.svelte';

@@ -128,6 +128,38 @@ def test_no_x_store_reads_and_analyzes_a_layer_by_its_own_layout(tmp_path, store
     assert r["n_cells"] == 30
 
 
+def test_viewer_reads_a_gene_of_a_dense_matrix_by_column(tmp_path, monkeypatch):
+    """A dense X has no gene-major copy: view only, the full app asks to load; the viewer reads the gene's column (under
+    a cap), for colors, violins and trends, and says which matrices it reads."""
+    a = _adata()
+    dense = a.X.toarray()
+    a.layers["lognorm"] = a.X.tocsc()
+    a.layers["rows"] = a.X.tocsr()
+    a.obs["depth"] = np.arange(a.n_obs, dtype=float)
+    a.X = dense
+    p = str(tmp_path / "dense.zarr")
+    a.write_zarr(p)
+    # analyze="X": as a URL opens (a local path's roles are read from the matrices, and "X" may then name a layer)
+    call("dataset.view", path=p, name="dense.zarr", format="zarr", analyze="X")  # the full app
+    assert "can't be read in view only" in fail("plot.color", gene="v0", layer="X")
+    assert call("viewer.layers")["by_gene"] == ["lognorm"]
+    call("dataset.close")
+
+    call("dataset.view", path=p, name="dense.zarr", format="zarr", analyze="X", dense_genes=True)
+    assert call("viewer.layers")["by_gene"] == ["X", "lognorm"]
+    color = call("plot.color", gene="v0", layer="X")
+    assert color["layer"] == "X" and color["range"][1] == pytest.approx(float(dense[:, 0].max()), rel=1e-6)
+    strips = call("genes.by_group", gene="v0", groupby="grp", layer="X", n_points=20)
+    assert strips["state"] == "ok" and strips["groups"][0]["mean"] == pytest.approx(float(dense[:30, 0].mean()), rel=1e-5)
+    assert call("genes.trend", gene="v0", x_key="depth", layer="X")["state"] == "ok"
+    assert "can't be read in view only" in fail("plot.color", gene="v0", layer="rows")  # by cell only
+    assert call("dataset.summary")["lazy"] is True
+
+    monkeypatch.setattr(rpc, "_DENSE_GENE_MAX_BYTES", 100)  # a column of chunks over the cap
+    assert call("viewer.layers")["by_gene"] == ["lognorm"]
+    assert "can't be read in view only" in fail("plot.color", gene="v0", layer="X")
+
+
 # ---------------------------------------------------------------- pseudobulk (the ports are installed in the browser build)
 
 METHODS = {"limma": "pylimma", "edger": "edgepython", "deseq2": "pydeseq2"}

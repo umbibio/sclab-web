@@ -115,7 +115,7 @@
       <select class="field" data-sc="field" id="{uid}-plot" name="layers-plot" aria-describedby="{uid}-plot-cap" bind:this={first} value={plot.layer ?? ''} onchange={(e) => pickPlot(e.currentTarget.value)}>
         {#if plot.layer === null}<option value="" disabled selected>{T.chooseLayer}</option>{/if}
         {#each viewerLayers.names as n (n)}
-          <option value={n}>{viewerLayers.option(n)}{viewerLayers.testsOnly(n) ? T.testsOnlySuffix : ''}</option>
+          <option value={n}>{viewerLayers.option(n)}{viewerLayers.saysTestsOnly(n) ? T.testsOnlySuffix : ''}</option>
         {/each}
       </select>
       {@render caption(captions[0], `${uid}-plot-cap`)}

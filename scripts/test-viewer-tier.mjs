@@ -329,6 +329,7 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   const stage = py.calls.find(([m]) => m === 'dataset.stage')[1];
   eq([stage.source.url, stage.source.format], [SRC, 'zarr'], 'Python opens the same store as Zarr');
   eq(py.calls.map(([m]) => m).slice(0, 3), ['dataset.stage', 'dataset.inspect', 'dataset.view'], 'stage, inspect, view');
+  eq(py.calls.find(([m]) => m === 'dataset.view')[1].dense_genes, true, 'a gene of a dense matrix is read too');
   eq(dataset.summary.x_name, 'log1p', 'Python’s summary merged');
   eq(plotData.dataId(), id0, 'the same data id: nothing read again');
   eq(dataset.summary.obs.map((c) => c.name), s.obs.map((c) => c.name), 'the same columns');
@@ -527,6 +528,51 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   has(header, 'sample · 4 vs 20 samples', 'samples per side');
   has(header, 'Under 2 samples per side · not tested: b', 'what was not tested');
   has(header, 'aria-label="Export"', 'Export in the viewer');
+  // the settings line: the method as the form names it, wrapped, never cut
+  const line = (method) => {
+    const h = html(ResultHeader, {
+      size: 'compact',
+      info: { key: 'temporary:2', kind: 'de', name: 'DE · cell_type', temporary: true, n_rows: 10, groups: ['a_vs_rest'], identities: [], columns: [], time: null, params: { group_key: 'cell_type', method, layer: 'counts_of_a_long_layer_name', sample_key: 'donor' }, samples: { a_vs_rest: [4, 13] }, skipped: [] },
+    });
+    const m = /<p class="([^"]*)"[^>]*data-result-settings[^>]*>([\s\S]*?)<\/p>/.exec(h);
+    return [m?.[2].trim(), /\bwhole\b/.test(m?.[1] ?? ''), h.includes('donor · 4 vs 13 samples')];
+  };
+  eq(line('pseudobulk_limma'), ['cell_type · vs rest · limma · counts_of_a_long_layer_name', true, true], 'limma, on a wrapping line, the samples on their own');
+  eq([line('pseudobulk_edger')[0].split(' · ')[2], line('pseudobulk_deseq2')[0].split(' · ')[2], line('wilcoxon')[0].split(' · ')[2]], ['edgeR', 'DESeq2', 'wilcoxon'], 'the other methods');
+
+  // before Python, a pick the reader can't read (a dense X) is waited for, not refused
+  {
+    const { LayerBlock } = U;
+    const keep = [dataset.summary, viewerLayers.store, viewerLayers.facts, python.phase, viewerLayers.loaded];
+    viewerLayers.loaded = false; // view only: no analysis has read the matrices
+    dataset.summary = { ...keep[0], lazy: true, x_dtype: 'float32', layers: ['counts_log1p', 'spliced'] };
+    viewerLayers.store = { readable: ['counts_log1p'], noMatrix: '' };
+    viewerLayers.facts = null;
+    python.phase = 'starting';
+    const waiting = { title: T.waitingPy, why: 'Gene plots from X need Python · about 20\u00a0s', button: false };
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['X', waiting], 'Waiting for Python, no button');
+    const shown = html(LayerBlock, { block: waiting });
+    has(shown, 'Waiting for Python', 'the heading');
+    hasnt(shown, '<button', 'no button');
+    python.phase = 'ready';
+    eq(viewerLayers.block(null), waiting, 'Python ready, the layers not read yet: still waiting');
+    const said = {
+      layers: [{ name: 'X', kind: 'other', negative: true }, { name: 'counts_log1p', kind: 'lognorm' }, { name: 'spliced', kind: 'counts' }],
+      has_x: true, x_ref: null, roles: {}, suggested: {}, unscaled: 'X', no_matrix: null, by_gene: ['X', 'counts_log1p'],
+    };
+    viewerLayers.facts = said;
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['counts_log1p', null], 'X never picked: the pick moves to counts_log1p');
+    viewerLayers.userPlot = 'X';
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['X', null], 'X picked by the user: kept, and drawn from X (Python reads it)');
+    viewerLayers.facts = { ...said, by_gene: ['counts_log1p'] };
+    eq(viewerLayers.block(null), { title: T.noCopyTitle, why: T.noCopyWhy('X'), button: true }, 'Python can’t read it either: the dead end');
+    eq(viewerLayers.block('spliced')?.title, T.noCopyTitle, 'and for a layer by cell only');
+    viewerLayers.userPlot = null;
+    viewerLayers.facts = null;
+    python.phase = 'failed';
+    eq(viewerLayers.block(null), { title: T.needsPy, why: '', button: true }, 'Python didn’t start: said so, with Layers');
+    [dataset.summary, viewerLayers.store, viewerLayers.facts, python.phase, viewerLayers.loaded] = keep;
+  }
   analyze.reset();
   viewerLayers.reset();
   layersStub.facts = {};

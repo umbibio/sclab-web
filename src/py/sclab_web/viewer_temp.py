@@ -50,9 +50,10 @@ def _loaded(layer: str | None = None):
 @rpc.method("viewer.layers")
 def layers():
     """``{"layers": [{"name", "kind", "negative"?, "raw"?, "hint"?}], "has_x", "x_ref", "roles", "suggested",
-    "unscaled", "no_matrix"}``: each matrix's detected kind ("counts", "lognorm", "lognorm_reversible", "other"),
+    "unscaled", "no_matrix", "by_gene"}``: each matrix's detected kind ("counts", "lognorm", "lognorm_reversible", "other"),
     the roles recorded on the dataset and those inferred from names and content, the layer genes are read from by
-    default (sclab's unscaled layer, else X), the layer X is a reference to, and why there is no matrix at all."""
+    default (sclab's unscaled layer, else X), the layer X is a reference to, why there is no matrix at all, and (view
+    only) the matrices a gene reads from without loading."""
     adata = rpc._adata()
     none = {"layers": [], "has_x": False, "x_ref": None, "roles": {}, "suggested": {}, "unscaled": "X", "no_matrix": None}
     if rpc._lazy_store() is not None and (why := rpc._lazy_no_matrix()):
@@ -68,6 +69,7 @@ def layers():
         "roles": (note or {}).get("roles") or {},
         "suggested": info["roles"],
         "unscaled": rpc._gene_layer(adata),
+        **({"by_gene": [e["name"] for e in info["layers"] if rpc._by_gene(e["name"])]} if rpc._lazy_store() is not None else {}),
     }
 
 

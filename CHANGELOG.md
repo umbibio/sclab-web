@@ -22,6 +22,8 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 ### Fixed
 - Viewer: a gene is read from a gene-indexed layer even when X is dense, large or absent.
 - Viewer: datasets without X can be analyzed with the Layers picks.
+- Viewer: genes of a dense X can be plotted once Python has started; until then the plot says it is waiting.
+- Viewer: a result's settings line wraps instead of cutting the layer name, and names pseudobulk methods as the form does.
 
 ## 0.1.0-dev.67 · 2026-12-31
 

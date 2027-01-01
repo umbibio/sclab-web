@@ -222,6 +222,8 @@ export interface ViewerLayerFacts {
   suggested: LayerRoles;
   unscaled: string;
   no_matrix: string | null;
+  /** view only: the matrices Python reads a gene of without loading */
+  by_gene?: string[];
 }
 
 export interface LayerKind {
@@ -2227,7 +2229,7 @@ export interface Methods {
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
    *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
-  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean } & ExpressionChoice; result: DatasetSummary };
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean; /** the viewer: a gene is also read from a dense matrix, by column */ dense_genes?: boolean } & ExpressionChoice; result: DatasetSummary };
   /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
    *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
    *  session (`lazy: false`). */

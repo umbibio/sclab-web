@@ -12,6 +12,7 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { groupParts, kindOf } from '../../state/resultKinds';
   import { notTestedLines } from '../../viewer/notTested';
+  import { isPseudobulk, METHOD_NAME } from '../../viewer/pseudobulk';
   import { VIEWER_TEXT as T } from '../../viewer/text';
   import { PE_TEXT } from '../../periodic';
   import { results } from '../../state/results.svelte';
@@ -39,6 +40,11 @@
     const key = info.params.sample_key;
     const n = info.samples?.[results.view(info.key)?.group ?? info.groups[0]];
     return info.temporary && key && n ? `${String(key)} · ${T.countLine(n[0], n[1])}` : '';
+  });
+  /** the settings line; the viewer names a pseudobulk method as its form does ("limma", not "pseudobulk_limma") */
+  const settings = $derived.by(() => {
+    const m = String(info.params.method ?? '').replace(/^pseudobulk_/, '');
+    return kind.summary(viewer && isPseudobulk(m) ? { ...info, params: { ...info.params, method: METHOD_NAME[m] } } : info);
   });
   const notTested = $derived(info.temporary ? notTestedLines(info.skipped.map((s) => ({ group: groupParts(s.group).cnd, reason: s.reason }))) : []);
 
@@ -218,9 +224,9 @@
     {/if}
   </div>
   {#if samples && full}
-    <p class="summary">{kind.summary(info)} · <span title={T.countTip} data-result-samples>{samples}</span></p>
+    <p class="summary" class:whole={viewer}>{settings} · <span title={T.countTip} data-result-samples>{samples}</span></p>
   {:else}
-    <p class="summary" title={kind.summary(info)}>{kind.summary(info)}</p>
+    <p class="summary" class:whole={viewer} title={settings} data-result-settings>{settings}</p>
     {#if samples}<p class="summary whole" title={T.countTip} data-result-samples>{samples}</p>{/if}
   {/if}
   {#each notTested as l (l.text)}<p class="stale" title={l.title} data-result-nottested>{l.text}</p>{/each}
@@ -280,9 +286,10 @@
   .full .summary {
     padding-right: 0;
   }
-  /* the samples are never cut */
+  /* the samples, and in the viewer the settings (a layer's name), wrap and are never cut */
   .summary.whole {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .stale {
     font-size: var(--sc-fs-sm);

@@ -1305,12 +1305,13 @@ def _need_loaded():
 
 @method("dataset.view")
 def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True,
-                 roles: dict | None = None, analyze=expression.AUTO, format: str | None = None):
+                 roles: dict | None = None, analyze=expression.AUTO, format: str | None = None, dense_genes: bool = False):
     """Open a Zarr store lazily (see above) at ``path``: a local folder or an http(s) URL, whatever its name (read with
     sclab's ``format="zarr"``, dev103; ``format``: None or "zarr", both read it as one). View only
     until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``roles``, ``analyze``: as
     dataset.open, applied by dataset.load (unless it gets its own). No matrix to analyze (no X, nothing chosen or
-    recorded): view only until the step Layer roles names one."""
+    recorded): view only until the step Layer roles names one. ``dense_genes`` (the viewer): while view only, a gene is
+    also read from a dense matrix, by column."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
@@ -1332,6 +1333,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.session._web_roles = plan  # for dataset.load
         # the names as Load gives them (X: the analyzed matrix), for the reads while view only
         S.session._web_view = expression.view_names(plan, "X" in S.store, _store_layers(S.store))
+        S.session._web_dense_genes = bool(dense_genes)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -1435,11 +1437,9 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
         try:
             v = gene_values(S.store, j, None if src == "X" else src)
         except KeyError:  # no gene-major copy of it in the store
-            if src == "X" or not _csc_layer(src):
+            v = _own_gene(src, j)
+            if v is None:
                 continue
-            from anndata.io import sparse_dataset
-
-            v = sparse_dataset(S.store["layers"][src])[:, j : j + 1].toarray().ravel()
         return cand, np.ascontiguousarray(v, dtype=np.float32)
     raise LookupError(f"{_LOAD_FIRST} · {lay} can't be read in view only")
 
@@ -1456,12 +1456,53 @@ def _csc_layer(layer: str) -> bool:
     return (enc.decode() if isinstance(enc, bytes) else enc) == "csc_matrix"
 
 
-def _by_gene(layer: str) -> bool:
-    """Whether a gene of this layer reads from the Zarr store without loading it."""
+# what one gene of a dense matrix may fetch, decoded: its column of chunks
+_DENSE_GENE_MAX_BYTES = 256_000_000
+
+
+def _dense(src: str):
+    """The Zarr store's dense matrix ``src`` ("X" or a layer) when a gene of it may be read by column (the viewer:
+    dataset.view's ``dense_genes``) and that fetches at most ``_DENSE_GENE_MAX_BYTES``; else None."""
     import zarr
 
-    g, src = S.store, _view_name(layer)
-    return src != "X" and isinstance(g, zarr.Group) and (f"layers/{src}/csc" in g or _csc_layer(src))
+    g = S.store
+    if not getattr(S.session, "_web_dense_genes", False) or not isinstance(g, zarr.Group):
+        return None
+    if src == "X":
+        m = g["X"] if "X" in g else None
+    else:
+        m = g["layers"][src] if "layers" in g and src in g["layers"] else None
+    if not isinstance(m, zarr.Array) or m.ndim != 2:
+        return None
+    return m if m.shape[0] * m.chunks[1] * m.dtype.itemsize <= _DENSE_GENE_MAX_BYTES else None
+
+
+def _own_gene(src: str, j: int):
+    """Column ``j`` of a matrix sclab's gene_values doesn't read: a layer stored as a csc_matrix itself, or a dense
+    matrix (``_dense``); else None."""
+    import numpy as np
+
+    if src != "X" and _csc_layer(src):
+        from anndata.io import sparse_dataset
+
+        return sparse_dataset(S.store["layers"][src])[:, j : j + 1].toarray().ravel()
+    m = _dense(src)
+    return None if m is None else np.asarray(m[:, j])
+
+
+def _sclab_reads(src: str) -> bool:
+    """Whether sclab's own view-only gene reads take the matrix ``src``: a gene-major copy (X's, or X itself)."""
+    return _gene_columns(S.store) if src == "X" else f"layers/{src}/csc" in S.store
+
+
+def _by_gene(layer: str) -> bool:
+    """Whether a gene of this matrix ("X" or a layer) reads from the Zarr store without loading it."""
+    import zarr
+
+    if not isinstance(S.store, zarr.Group):
+        return False
+    src = _view_name(layer)
+    return _sclab_reads(src) or (src != "X" and _csc_layer(src)) or _dense(src) is not None
 
 
 # ---------------------------------------------------------------- steps
@@ -5723,12 +5764,12 @@ def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, di
 
 def _genes_source(adata, gene: str, lay: str, values):
     """(adata, layer) for sclab's expression_by_group / expression_trend of ``gene`` from the matrix ``lay``. View
-    only, a layer stored as a csc_matrix itself (sclab reads only ``layers/<layer>/csc``): the values already read, as
-    a one-gene AnnData of the same cells."""
+    only, a matrix sclab doesn't read a gene of (``_own_gene``): the values already read, as a one-gene AnnData of the
+    same cells."""
     if _lazy_store() is None:
         return adata, None if lay == "X" else lay
     src = _view_name(lay)
-    if src == "X" or f"layers/{src}/csc" in S.store or not _csc_layer(src):
+    if _sclab_reads(src):
         return adata, None if src == "X" else src
     import anndata as ad
     import pandas as pd

@@ -302,7 +302,14 @@ selects: `Plot and test with` (gene colour, Genes, a gene on an axis, dot plots,
   drops that pair (`Not in this dataset: …`); a value that isn't valid is dropped whole (`Ignored from the link:
   roles`).
 - A gene plot with no layer it can read shows why, with a `Layers` button: no X and no pick, or (view only) a layer
-  without a gene-indexed copy.
+  without a gene-indexed copy that Python doesn't read either.
+- Until Python has said what it reads, a layer the reader can't read is waited for, not refused: `Waiting for
+  Python` / `Gene plots from <layer> need Python · about 20 s`, no button, no `tests only`. Then a pick the user never
+  made moves to the suggested layer; the user's pick is kept and drawn. Python didn't start: `Needs Python · it didn't
+  start` with `Layers`.
+- A dense matrix (X or a layer) has no gene-indexed copy; view only, Python reads a gene of it by column for the
+  viewer (`dataset.view`'s `dense_genes`), up to 256 MB decoded per gene (its column of chunks). `viewer.layers` lists
+  what Python reads (`by_gene`).
 - View only, each layer is readable by its own layout: a gene-indexed layer (a `csc` copy, or itself a csc_matrix) is
   read whatever X is (dense, too large, absent), by the reader and by Python (`rpc._lazy_gene`; for a layer that is
   itself csc_matrix, which sclab's reader doesn't look at, the web layer reads the column).
@@ -322,7 +329,8 @@ Python ports (pylimma, edgepython, pydeseq2) on the Raw counts layer, with a req
 - The method's package is loaded on first use from the build's own wheels (`viewer.load_method`, the worker's
   optional-feature loader); the estimate says its size until then, and `Can't load <package> · …` with Retry when it
   fails.
-- A result's header shows the samples per side of the contrast shown.
+- A result's header shows the samples per side of the contrast shown. Its settings line wraps and names the method
+  as the form does: `cell_type · vs rest · limma · counts`, then `donor · 4 vs 13 samples`.
 
 ### Result export and Open in sclab
 
