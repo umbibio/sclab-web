@@ -19,6 +19,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: Analyze has no Layer field of its own; it reads the Layers picks.
 - Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
 - Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
+- Uses sclab 0.5.0.dev129; kernel backends need that version or newer.
 
 ### Fixed
 - .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
@@ -28,6 +29,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: datasets without X can be analyzed with the Layers picks.
 - Viewer: genes of a dense X can be plotted once Python has started; until then the plot says it is waiting.
 - Viewer: a result's settings line wraps instead of cutting the layer name, and names pseudobulk methods as the form does.
+- Downloaded scripts no longer list packages that aren't installed in their header.
 
 ## 0.1.0-dev.67 · 2026-12-31
 
