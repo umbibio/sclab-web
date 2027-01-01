@@ -258,7 +258,7 @@ def temp_de(name: str, method: str = "wilcoxon", layer: str | None = None, indic
     t0 = time.perf_counter()
     kw = {"sample_key": sample_key} if pb else {}
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+        warnings.filterwarnings("always", message=_SKIPPED)  # the others as filtered here
         differential_expression(light, key_col, method=pb or method, condition_group=cond, reference_group=ref,
                                 layer=layer or ("X" if pb else None), key_added="temp", **kw)
     for w in caught:  # shown as they are (the Log)
