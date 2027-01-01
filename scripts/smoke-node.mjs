@@ -435,7 +435,7 @@ a.write_h5ad("/data/pca.h5ad")
     throw new Error(`missing workflow: ${JSON.stringify({ missing: wl.missing, active: wl.active?.key, n: noPlugin.history.length })}`);
   console.log('workflow not installed here: opened with', wl.active.name);
 }
-// an .h5ad written by anndata < 0.8 (no encoding-type on its root; here 0.6's compound obs/var/obsm) can't be read
+// an .h5ad written by anndata < 0.7 (here 0.6's compound obs/var/obsm) can't be read
 // lazily: view only all the same, read whole; a gene's values, then Layer roles and Preprocess
 {
   await py.runPythonAsync(`
@@ -464,7 +464,7 @@ with h5py.File("/data/old.h5ad", "w") as f:
   const after = await call('dataset.summary');
   if (after.roles_pending || after.history.map((h) => h.step).join() !== 'set_layer_roles,Preprocess')
     throw new Error(`old h5ad after Layer roles: ${JSON.stringify([after.roles_pending, after.history.map((h) => h.step)])}`);
-  lap(`anndata < 0.8: view only, then ${after.expression.text} (${mb()})`);
+  lap(`anndata < 0.7: view only, then ${after.expression.text} (${mb()})`);
   // keys with "/" (a Visium library id, an obsm key): anndata refuses them; the copy writes them renamed and reads them back
   await py.runPythonAsync(`
 from sclab_web import rpc as _r
@@ -477,5 +477,32 @@ _a.obsm["X/spatial"] = _a.obsm["X_umap"].copy()
   const lib = py.runPython('list(_r.S.adata.uns["spatial"])[0]');
   if (lib !== 'lib/1' || !back.obsm.some((o) => o.key === 'X/spatial')) throw new Error(`keys with "/": ${JSON.stringify([lib, back.obsm])}`);
   console.log('keys with "/": saved and read back');
+}
+// an .h5ad written by anndata 0.7 (no encoding-type on its root or on dense arrays) is read lazily, view only until
+// the layer roles, as a newer one
+{
+  await py.runPythonAsync(`
+import h5py, numpy as np
+counts = np.random.default_rng(0).poisson(1.0, (200, 60)).astype(np.float32)
+counts[:, 0] += 1
+x = ((counts - counts.mean(0)) / (counts.std(0) + 1e-6)).astype(np.float32)
+with h5py.File("/data/old07.h5ad", "w") as f:
+    f.create_dataset("X", data=x)
+    for key, names in (("obs", [f"c{i}" for i in range(200)]), ("var", [f"g{i}" for i in range(60)])):
+        g = f.create_group(key)
+        g.attrs.update({"encoding-type": "dataframe", "encoding-version": "0.1.0", "_index": "_index"})
+        g.attrs.create("column-order", [], shape=(0,), dtype=h5py.string_dtype())
+        g.create_dataset("_index", data=np.array(names, dtype=object), dtype=h5py.string_dtype())
+    f.create_dataset("layers/counts", data=counts)
+`);
+  const info = await call('dataset.inspect', { path: '/data/old07.h5ad' });
+  const s = await call('dataset.open', { path: '/data/old07.h5ad', name: 'old07.h5ad', roles: {}, analyze: null });
+  const lazy = py.runPython('from sclab_web import rpc as _r; _r.S.store is not None and _r.S.adata.X is None');
+  if (info.n_obs !== 200 || !s.roles_pending || !lazy) throw new Error(`0.7 h5ad view only: ${JSON.stringify([info.n_obs, s.roles_pending, lazy])}`);
+  await call('step.run', { step: 'set_layer_roles', params: { roles: { X: 'scaled', counts: 'counts' }, analyze: 'counts' } });
+  await call('step.run', { step: 'preprocess', params: {} });
+  const after = await call('dataset.summary');
+  if (after.roles_pending || after.n_obs !== 200) throw new Error(`0.7 h5ad after Layer roles: ${JSON.stringify([after.roles_pending, after.n_obs])}`);
+  lap(`anndata 0.7: view only with the file left open, then ${after.expression.text} (${mb()})`);
 }
 console.log('SMOKE OK');

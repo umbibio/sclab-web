@@ -143,7 +143,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
     not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). View only with the data in
-    memory (an .h5ad of anndata < 0.8): sclab is told there are no counts and fills no X, as for a lazy read. Never on
+    memory (an .h5ad of anndata < 0.7): sclab is told there are no counts and fills no X, as for a lazy read. Never on
     an X of None otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles,
     None when they name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform
     layer are added to it."""
