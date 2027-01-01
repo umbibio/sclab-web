@@ -191,7 +191,10 @@ export const VIEWER_TEXT = {
   notTestedSamples: (names: string) => `Under 2 samples per side · not tested: ${names}`,
   notTestedCells: (names: string) => `Under 30 cells · not tested: ${names}`,
   notTested: (names: string) => `Not tested: ${names}`,
-  notTestedWhy: (why: string, names: string) => `${why} · not tested: ${names}`,
+  notTestedFit: (names: string) => `Model fit failed · not tested: ${names}`,
+  notTestedTest: (names: string) => `Test failed · not tested: ${names}`,
+  /** a row of those two lines' tooltip */
+  notTestedRow: (group: string, reason: string) => `${group} · ${reason}`,
   notTestedTail: (n: number) => ` · ${int(n)} ${n === 1 ? 'contrast' : 'contrasts'} not tested`,
   andMore: (n: number) => ` and ${int(n)} more`,
 

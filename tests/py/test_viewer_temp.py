@@ -300,6 +300,25 @@ def test_pseudobulk_contrast_that_fails(pb, monkeypatch):
                                                  group_key="cell_type", sample_key="donor", condition_group="NK")
 
 
+def test_pseudobulk_model_fit_that_fails(pb, monkeypatch):
+    """A model sclab can't fit: its words start with "model fit failed: " (the page's line goes by that)."""
+    pytest.importorskip("pylimma")
+    from sclab.tools.differential_expression import _pseudobulk_pylimma as limma
+
+    fit = limma._fit_voom_model
+
+    def failing(aggr, design, *args):
+        if "NK" in design.columns:
+            raise ValueError("singular matrix")
+        return fit(aggr, design, *args)
+
+    monkeypatch.setattr(limma, "_fit_voom_model", failing)
+    with pytest.warns(UserWarning, match="Skipped contrasts: NK_vs_rest"):
+        r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
+                 condition_group=["NK", "T"])
+    assert r["not_tested"] == [{"group": "NK_vs_rest", "reason": "model fit failed: singular matrix"}]
+
+
 @pytest.mark.parametrize("groups,tested", [(["B", "T"], ["T_vs_rest"]), (["B"], [])], ids=["some", "all"])
 def test_app_de_leaves_out_a_contrast_without_samples(pb, groups, tested):
     """The DE step with a sample column (sclab dev127): B has one sample, so it is left out, not an error."""
