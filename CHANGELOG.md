@@ -10,6 +10,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Fixed
 - A link's title= names the dataset again, also when the file records a title of its own (dev.68 showed the file's).
+- A file open view only until Layer roles no longer shows "Not saved · Set layer roles first", and can be unloaded: there is nothing to save until its layer roles are set.
 
 ## 0.1.0-dev.68 · 2027-01-01
 

@@ -1163,5 +1163,69 @@ let firstId = '';
   section('17. a saved plot tab stays one tab through Replay (and Discard)');
 }
 
+// ================================================================ 18. view only until Layer roles: no copy, no "Not saved"
+{
+  const closeAll = async () => {
+    if (datasets.current) {
+      await datasets.doUnload([datasets.current.id]);
+      await until(() => idle(), 'unloaded');
+    }
+    datasets.toStartPage();
+    sessions.watch();
+    await until(() => !sessions.active && !sessions.held, 'closed');
+  };
+  await closeAll();
+  sessions.saveError = null;
+  ui.screen = 'picker';
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/unnamed.h5ad' });
+  dataset.pending.expression = { ...dataset.pending.expression, analyze: null };
+  await U.openPending(null);
+  await until(() => idle() && datasets.current?.name === 'unnamed' && datasets.current.entry, 'opened view only');
+  sessions.watch();
+  await until(() => sessions.active, 'its session');
+  await records.idle();
+  eq([dataset.rolesPending, !!dataset.lazy], [true, false], 'an .h5ad waiting for its layer roles (not a lazy Zarr)');
+  const cur = datasets.current;
+  const said = toasts.msgs.length;
+  // as long after as the idle copy waits
+  const clock = sessions.clock;
+  sessions.clock = () => clock() + 10 * SESSION_TIMING.COPY_GAP_MS;
+  sessions.tick();
+  await new Promise((r) => setTimeout(r, 30));
+  await sessions.copyNow();
+  eq([cur.copy, sessions.saveError, sessions.saveState, toasts.msgs.slice(said).map((m) => m.text)], [null, null, 'saved', []], 'no copy tried: nothing says Not saved');
+  eq(datasets.copyDirty(cur), false, 'nothing to write');
+  // Unload: no copy to write first, so nothing stops it
+  await datasets.doUnload([cur.id]);
+  await until(() => idle(), 'unloaded');
+  eq([datasets.current, toasts.msgs.slice(said).filter((m) => /Can't unload/.test(m.text)).length], [undefined, 0], 'unloads');
+  sessions.clock = clock;
+
+  // its layer roles set: the first copy at once
+  await closeAll();
+  ui.screen = 'picker';
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/unnamed2.h5ad' });
+  dataset.pending.expression = { ...dataset.pending.expression, analyze: null };
+  await U.openPending(null);
+  await until(() => idle() && datasets.current?.name === 'unnamed2' && datasets.current.entry, 'opened view only');
+  sessions.watch();
+  await until(() => sessions.active, 'its session');
+  await records.idle();
+  sessions.tick();
+  const rolesItem = steps.items.find((i) => i.step.name === 'set_layer_roles');
+  steps.pick(rolesItem.key);
+  await until(() => !!steps.panels[rolesItem.key], 'Layer roles panel');
+  steps.setValue(rolesItem.key, 'roles', { lc: 'lognorm', c: 'counts' });
+  steps.setValue(rolesItem.key, 'analyze', 'lc');
+  eq(await steps.run(rolesItem.key), true, 'Apply');
+  await until(() => idle(), 'applied');
+  eq(dataset.rolesPending, false, 'no longer view only');
+  sessions.tick();
+  await until(() => datasets.current.copy != null, 'its first copy, without waiting for the app to be idle');
+  eq(sessions.saveError, null, 'saved');
+  await closeAll();
+  section('18. view only until Layer roles: no copy, no "Not saved"');
+}
+
 console.log(`sessions: ${n} checks passed`);
 process.exit(0);

@@ -4241,6 +4241,8 @@ export class MockBackend implements Backend {
         break;
       case 'snapshot.save':
         if (p.dir === 'datasets') {
+          // as the real snapshot.write: no copy of data waiting for its layer roles
+          if (this.rolesPending()) throw new BackendError({ type: 'RuntimeError', message: SET_ROLES_FIRST });
           await this.work(1200, 'Saving to browser storage', opts);
           // `?savefail=room|folder` (sessions' save errors): every copy fails so
           if (this.saveFail === 'room') throw new BackendError({ type: 'QuotaExceededError', message: 'not enough browser storage' });
