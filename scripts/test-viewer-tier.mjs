@@ -1391,10 +1391,17 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   ok(pb.pseudobulkNeed('limma', shape).secs < 5 && pb.pseudobulkNeed('limma', { ...shape, cells: 1e6, genes: 30000 }).bytes > ANALYZE_MAX_BYTES, 'limma: small is quick; a large one over the cap');
   const lines = U.notTestedLines([{ group: 'B', reason: 'samples' }, { group: 'Mast', reason: 'cells' }, { group: 'NK', reason: null }]);
   eq(lines.map((l) => l.text), ['Under 2 samples per side · not tested: B', 'Under 30 cells · not tested: Mast', 'Not tested: NK'], 'one line per reason');
-  const why = `test failed: ${'x'.repeat(120)}`;
-  const own = U.notTestedLines([{ group: 'B', reason: 'model fit failed: singular matrix' }, { group: 'NK', reason: 'model fit failed: singular matrix' }, { group: 'T', reason: why }]);
-  eq([own[0].text, own[0].title], ['Model fit failed: singular matrix · not tested: B, NK', 'model fit failed: singular matrix · not tested: B, NK'], "sclab's own reason, in the same form");
-  eq([own[1].text, own[1].title], [`Test failed: ${'x'.repeat(66)}… · not tested: T`, `${why} · not tested: T`], 'a long one cut, whole in the tooltip');
+  const own = U.notTestedLines([
+    { group: 'NK', reason: 'model fit failed: singular matrix' },
+    { group: 'T', reason: 'test failed: no residual degrees of freedom' },
+    { group: 'pDC', reason: 'model fit failed: SVD did not converge' },
+  ]);
+  eq(own.map((l) => l.text), ['Model fit failed · not tested: NK, pDC', 'Test failed · not tested: T'], "a fit or a test that failed: a line each, sclab's reason not in it");
+  eq(own.map((l) => l.title), ['NK · model fit failed: singular matrix\npDC · model fit failed: SVD did not converge', 'T · test failed: no residual degrees of freedom'], "sclab's reasons in the tooltip, a row per group");
+  const odd = U.notTestedLines([{ group: 'NK', reason: 'something new' }, { group: 'T', reason: null }]);
+  eq(odd.map((l) => [l.text, l.title]), [['Not tested: NK, T', 'NK · something new\nT']], 'words that are neither: Not tested, the words in the tooltip');
+  const many = U.notTestedLines([...Array(7)].map((_, i) => ({ group: `g${i}`, reason: 'test failed: no' })))[0];
+  ok(many.text.endsWith('g4 and 2 more') && many.title.split('\n').length === 7, 'the tooltip has every group');
   const seven = U.notTestedLines([...Array(7)].map((_, i) => ({ group: i ? `g${i}` : 'x'.repeat(60), reason: 'samples' })))[0];
   ok(seven.text.endsWith(' and 2 more') && seven.text.includes(`${'x'.repeat(39)}…`) && seven.title.includes('x'.repeat(60)), 'five names, each cut; the tooltip has all');
   const info = (params) => ({ params });
