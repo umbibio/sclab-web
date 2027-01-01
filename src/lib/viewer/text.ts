@@ -191,6 +191,7 @@ export const VIEWER_TEXT = {
   notTestedSamples: (names: string) => `Under 2 samples per side · not tested: ${names}`,
   notTestedCells: (names: string) => `Under 30 cells · not tested: ${names}`,
   notTested: (names: string) => `Not tested: ${names}`,
+  notTestedWhy: (why: string, names: string) => `${why} · not tested: ${names}`,
   notTestedTail: (n: number) => ` · ${int(n)} ${n === 1 ? 'contrast' : 'contrasts'} not tested`,
   andMore: (n: number) => ` and ${int(n)} more`,
 
