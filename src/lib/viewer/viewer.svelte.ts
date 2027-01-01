@@ -22,7 +22,7 @@ import { EMBED_TEXT } from '../../embed/text';
 import { devFetch, DEV_FIXTURE_HOST } from '../../embed/devFixtures';
 import type { FetchLike } from '../../../packages/anndata-zarr/src/index';
 import { plotDrawn } from '../plot/firstDraw';
-import { parseTitle, URL_ARGS_TEXT } from '../urlArgs';
+import { URL_ARGS_TEXT } from '../urlArgs';
 import { fmtSize } from '../nb';
 import { geneLabels } from '../state/geneLabels.svelte';
 import type { DatasetSummary } from '../backend/protocol';
@@ -224,7 +224,6 @@ class Viewer {
       const sum = dataset.summary;
       if (c && sum) this.select(srcDataset(c, sum.n_obs, sum.n_vars));
       this.phase = 'ready';
-      if (c) void this.recordedTitle();
     } catch (e) {
       dataset.pending = null;
       dataset.error = null;
@@ -362,20 +361,6 @@ class Viewer {
     dataset.summary = mergeSummary(js, py);
     void results.reload();
     void geneLabels.refresh(true);
-    void this.recordedTitle();
-  }
-
-  /** A title the data records (its dataset info, which Python reads) wins over the link's `title=`. */
-  private async recordedTitle(): Promise<void> {
-    const c = this.src;
-    if (!c?.title) return;
-    try {
-      const d = await runtime.backend.call('dataset_info.get', { by: null, columns: [] });
-      const title = typeof d.info.title === 'string' ? parseTitle(d.info.title) : null;
-      if (title && this.src === c && this.ds) this.select({ ...this.ds, title });
-    } catch {
-      // not read: the link's title stays
-    }
   }
 
   /** An .h5ad by address: its size first (over the cap: refused), then "Open this dataset?". */

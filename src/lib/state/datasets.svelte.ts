@@ -1319,7 +1319,7 @@ class Datasets {
     await this.sessionHooks.entered(cur, 'open');
   }
 
-  /** A link's name for this open (`?open=…&title=`, or the title recorded in the data): it wins over the name the
+  /** A link's name for this open (`?open=…&title=`): it wins over the name the
    *  records have, whether they find the dataset's entry before this or after. */
   async nameFromLink(id: string, name: string) {
     const r = this.rec(id);

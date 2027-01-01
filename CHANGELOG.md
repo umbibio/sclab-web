@@ -8,6 +8,9 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ## Unreleased
 
+### Fixed
+- A link's title= names the dataset again, also when the file records a title of its own (dev.68 showed the file's).
+
 ## 0.1.0-dev.68 · 2027-01-01
 
 ### Added
