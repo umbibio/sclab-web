@@ -4,6 +4,7 @@ lazily opened Zarr is loaded first. Synthetic data."""
 from __future__ import annotations
 
 import json
+import warnings
 
 import anndata as ad
 import numpy as np
@@ -279,7 +280,7 @@ def test_pseudobulk_not_tested_agrees_with_sclab(pb, monkeypatch):
 
 
 def test_pseudobulk_contrast_that_fails(pb, monkeypatch):
-    """A contrast sclab can't test for another reason: its words, and the warning still reaches the Log."""
+    """A contrast sclab can't test for another reason: its words."""
     pytest.importorskip("pylimma")
     from sclab.tools.differential_expression import _pseudobulk_pylimma as limma
 
@@ -291,13 +292,49 @@ def test_pseudobulk_contrast_that_fails(pb, monkeypatch):
         return top(model, design, cnd, ref, genes)
 
     monkeypatch.setattr(limma, "_top_table", failing)
-    with pytest.warns(UserWarning, match="Skipped contrasts: NK_vs_rest"):
-        r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
-                 condition_group=["NK", "T"])
+    r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
+             condition_group=["NK", "T"])
     assert r["not_tested"] == [{"group": "NK_vs_rest", "reason": "test failed: no residual degrees of freedom"}]
     assert call("result.table", key=r["key"], group="T_vs_rest")["total"] > 0
     assert "No contrast could be tested" in fail("viewer.temp_de", name="NK", method="limma", layer="counts",
                                                  group_key="cell_type", sample_key="donor", condition_group="NK")
+
+
+@pytest.mark.parametrize("method", ["wilcoxon", "t-test"])
+def test_cell_level_contrast_with_one_cell(h5ad, method):
+    """A cell-level test leaves out a side under 2 cells: listed with sclab's words, no warning."""
+    call("dataset.open", path=h5ad, name="d.h5ad")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        r = call("viewer.temp_de", name="one", method=method, indices=[0])
+    assert not [w for w in caught if "Skipped contrasts" in str(w.message)]
+    assert r["not_tested"] == [{"group": "Selection_vs_rest", "reason": "fewer than 2 cells on a side"}]
+    (info,) = call("results.list")
+    assert info["groups"] == ["Selection_vs_rest"] and info["skipped"] == r["not_tested"]
+    assert call("result.table", key=r["key"], group="Selection_vs_rest")["total"] == 0
+
+
+def test_pseudobulk_none_tested_logs_the_reasons(pb, monkeypatch, capsys):
+    """Every contrast left out: no result to show the reasons on, so a Log line each, "group · reason"."""
+    pytest.importorskip("pylimma")
+    from sclab.tools.differential_expression import _pseudobulk_pylimma as limma
+
+    def failing(model, design, cnd, ref, genes):
+        raise ValueError("no residual degrees of freedom\nmore")
+
+    monkeypatch.setattr(limma, "_top_table", failing)
+    capsys.readouterr()
+    message = fail("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type",
+                   sample_key="donor", condition_group=["NK", "T"],
+                   not_tested=[{"group": "B", "reason": "samples"}, {"group": "Mast", "reason": "cells"}])
+    assert message == "No contrast could be tested"
+    assert [x for x in capsys.readouterr().err.splitlines() if " · " in x] == [
+        "B · under 2 samples per side",
+        "Mast · under 30 cells",
+        "NK · test failed: no residual degrees of freedom",
+        "T · test failed: no residual degrees of freedom",
+    ]
+    assert call("results.list") == []
 
 
 def test_pseudobulk_model_fit_that_fails(pb, monkeypatch):
@@ -313,9 +350,8 @@ def test_pseudobulk_model_fit_that_fails(pb, monkeypatch):
         return fit(aggr, design, *args)
 
     monkeypatch.setattr(limma, "_fit_voom_model", failing)
-    with pytest.warns(UserWarning, match="Skipped contrasts: NK_vs_rest"):
-        r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
-                 condition_group=["NK", "T"])
+    r = call("viewer.temp_de", name="DE", method="limma", layer="counts", group_key="cell_type", sample_key="donor",
+             condition_group=["NK", "T"])
     assert r["not_tested"] == [{"group": "NK_vs_rest", "reason": "model fit failed: singular matrix"}]
 
 
