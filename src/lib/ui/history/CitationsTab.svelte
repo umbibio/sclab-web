@@ -6,6 +6,7 @@
      buttons Copy reference and Copy BibTeX, shown on hover or focus (always on touch). The Download menu follows
      FrameTools' CSV menu: arrow keys, Escape in the window capture phase, a pointer outside closes it. -->
 <script lang="ts">
+  import { VIEWER_TEXT } from '../../viewer/text';
   import { tick } from 'svelte';
   import type { CitationEntry } from '../../backend';
   import { CIT, citations, refLink, splitAtYear } from '../../state/citations.svelte';
@@ -78,6 +79,7 @@
   <li id="cite-{e.key}" class="ref" class:hl={citations.focusKey === e.key} data-cite={e.key}>
     <div class="main">
       <p class="text">{head}{#if e.kind === 'preprint'}<span class="tag">{CIT.preprint}</span>{/if}{tail}</p>
+      {#if e.used_by.length && e.used_by.every((u) => u.temporary)}<span class="tag" data-cite-temporary>{VIEWER_TEXT.temporary}</span>{/if}
       {#if link}
         <a class="link" href={link.href} target="_blank" rel="noopener">{link.text}</a>
       {/if}

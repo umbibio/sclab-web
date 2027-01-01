@@ -64,6 +64,8 @@ export interface StartOverColumn {
 /** One History run that recorded a reference (sclab_web.citations): `index` its History index, or null for a merged
  *  dataset's parent's run (`parent` names the parent); `option` what distinguishes the run (HVG methods, a flavor). */
 export interface CitationUse {
+  /** the viewer tier: a temporary analysis' use (`step` is its name) */
+  temporary?: boolean;
   index: number | null;
   parent: string | null;
   step: string;
@@ -208,6 +210,21 @@ export type LayerRole = 'counts' | 'lognorm' | 'scaled' | 'ignore';
 
 /** {matrix name ("X": the file's X): role} */
 export type LayerRoles = Record<string, LayerRole>;
+
+/** The viewer tier's Layers: each matrix's detected kind (a sample of rows), the roles recorded on the dataset and those
+ *  inferred (`suggested`), the layer genes are read from by default (`unscaled`), the layer X is a reference to
+ *  (`x_ref`: X then has no row of its own), and why there is no matrix at all (`no_matrix`, sclab's words). */
+export interface ViewerLayerFacts {
+  layers: { name: string; kind: 'counts' | 'lognorm' | 'lognorm_reversible' | 'other'; negative?: boolean; raw?: boolean; hint?: 'name' | 'content' }[];
+  has_x: boolean;
+  x_ref: string | null;
+  roles: LayerRoles;
+  suggested: LayerRoles;
+  unscaled: string;
+  no_matrix: string | null;
+  /** view only: the matrices Python reads a gene of without loading */
+  by_gene?: string[];
+}
 
 export interface LayerKind {
   /** the layer's name; "X" for the file's X (listed first when the file has one) */
@@ -621,8 +638,11 @@ export interface ResultInfo {
   time: string | null;
   /** every contrast, in params order: "3_vs_rest", "B_vs_A" (skipped ones included) */
   groups: string[];
-  /** contrasts the params asked for but the table lacks (pseudobulk: too few cells); reason null when unknown */
+  /** contrasts the params asked for but the table lacks (pseudobulk: too few cells); reason null when unknown, "cells" or
+   *  "samples" for a viewer pseudobulk run (under 30 cells, under 2 samples per side) */
   skipped: { group: string; reason: string | null }[];
+  /** a viewer pseudobulk run: samples per side of each tested contrast, [condition, reference] */
+  samples?: Record<string, [number, number]>;
   /** cell identities when the DE ran per identity, else [] */
   identities: string[];
   n_rows: number;
@@ -2209,7 +2229,7 @@ export interface Methods {
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
    *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
-  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean } & ExpressionChoice; result: DatasetSummary };
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean; /** the viewer: a gene is also read from a dense matrix, by column */ dense_genes?: boolean } & ExpressionChoice; result: DatasetSummary };
   /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
    *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
    *  session (`lazy: false`). */
@@ -2347,12 +2367,18 @@ export interface Methods {
   'packages.list': { params: Record<string, never>; result: PackageList };
   /** Results in the open dataset. */
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
+  /** The viewer tier's Layers (src/py/sclab_web/viewer_temp.py): what X, each layer and adata.raw hold, and the roles. */
+  'viewer.layers': { params: Record<string, never>; result: ViewerLayerFacts };
+  /** The viewer tier: load a pseudobulk method's packages from the bundle (the worker; the browser only). */
+  'viewer.load_method': { params: { method: 'limma' | 'edger' | 'deseq2' }; result: Record<string, unknown> };
   /** The viewer tier's temporary DE (SPEC §3.3; src/py/sclab_web/viewer_temp.py): the selected cells (`indices`) vs the
-   *  rest, or a group of `group_key` (`condition_group`, null: every group) vs `reference_group` ("rest" or a group).
-   *  A lazily opened store is loaded first. Kept in this page only; listed first by results.list (`temporary`). */
+   *  rest, or a group of `group_key` (`condition_group`: a group, several, or null for every group) vs `reference_group`
+   *  ("rest" or a group). `method`: wilcoxon, t-test, or limma / edger / deseq2 (pseudobulk: raw counts `layer`,
+   *  `sample_key`, and the contrasts the page left out in `not_tested`). A lazily opened store is loaded first. Kept in
+   *  this page only; listed first by results.list (`temporary`). */
   'viewer.temp_de': {
-    params: { name: string; method?: string; layer?: string | null; indices?: number[]; group_key?: string; condition_group?: string | null; reference_group?: string };
-    result: { key: string; name: string; n_cells: number };
+    params: { name: string; method?: string; layer?: string | null; indices?: number[]; group_key?: string; condition_group?: string | string[] | null; reference_group?: string; sample_key?: string; not_tested?: { group: string; reason: string }[] };
+    result: { key: string; name: string; n_cells: number; samples: Record<string, [number, number]>; not_tested: { group: string; reason: string | null }[] };
   };
   /** A temporary gene list score: buffer `values` (float32, one per cell), never added to the dataset. */
   'viewer.temp_score': { params: { genes: string[]; name: string; layer?: string | null }; result: { name: string; found: string[]; missing: string[]; n: number; values: Float32Array } };
@@ -2391,7 +2417,7 @@ export interface Methods {
    *  transferred. LookupError "column 'x' missing". In view only from the store's gene-major copies; a pseudobulk
    *  result (log2-CPM) or a layer without a copy: RuntimeError "Load the data into memory first · ...". */
   'result.dotplot': {
-    params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null; max_padj?: number | null };
+    params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null; max_padj?: number | null; layer?: string };
     result: DotPlotData;
   };
   /** Keep a DE result's dot plot Rows choice in the dataset (uns["sclab"]["dot_rows"]; no History entry); {}: all

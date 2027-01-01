@@ -237,7 +237,9 @@ const optional = {};
 for (const [feature, opt] of Object.entries(OPTIONAL)) {
   const names = [...(opt.pyodide ?? []).map(depName), ...Object.keys(opt.nodeps ?? {})];
   const extraKeys = [...closure(names)].filter((k) => !needed.has(k));
-  optional[feature] = { packages: names, bytes: extraKeys.reduce((s, k) => s + fileBytes(k), 0) };
+  // per package: the page counts a file two features share once (the viewer's "loads first, n MB")
+  const files = Object.fromEntries(extraKeys.map((k) => [k, fileBytes(k)]));
+  optional[feature] = { packages: names, bytes: extraKeys.reduce((s, k) => s + files[k], 0), files };
 }
 const runtimeBytes = [...runtime, 'sclab-lock.json'].reduce((s, f) => s + statSync(join(out, f)).size, 0);
 const loadBytes = [...needed].reduce((s, k) => s + fileBytes(k), 0);

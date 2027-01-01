@@ -12,13 +12,14 @@ import { genomeStore } from './genomes.svelte';
 import { plots } from './plots.svelte';
 import { plotPresets } from './plotPresets.svelte';
 import { resultViews } from './resultViews.svelte';
-import { groupLabel, kindOf, type ColumnSpec, type FigureSpec } from './resultKinds';
+import { groupLabel, groupParts, kindOf, type ColumnSpec, type FigureSpec } from './resultKinds';
 import { SvelteMap } from 'svelte/reactivity';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { geneLabels } from './geneLabels.svelte';
 import { geneCsvCols, geneCsvVals } from './geneLabels';
 import { viewerMode } from '../viewer/mode';
+import { pickedLayer } from './layerPick';
 
 /** The gene label columns a result table adds after Gene (docs/contracts/gene-names.md §6), by name: ID (names from a
  *  column; shown until hidden) and Description (off until shown). Not the result's own columns. */
@@ -54,13 +55,27 @@ export interface ResultViewState {
   gene: string | null;
 }
 
+/** The method as a temporary table's file name says it */
+const FILE_METHODS: Record<string, string> = { pseudobulk_limma: 'limma', pseudobulk_edger: 'edgeR', pseudobulk_deseq2: 'DESeq2' };
+
+/** The viewer tier's temporary DE table (viewer-first-slice.md §3): `<dataset>-de-<column>-<group>-vs-<reference>-
+ *  <method>-temporary.csv`, a selection `<dataset>-de-selection-vs-rest-…`; the temporary key is never in it. */
+export function temporaryCsvName(datasetName: string, info: Pick<ResultInfo, 'params'>, group: string): string {
+  const { cnd, ref } = groupParts(group);
+  const col = String(info.params.group_key ?? '');
+  const method = String(info.params.method ?? '');
+  const who = col === 'Selection' && cnd === 'Selection' ? ['selection', 'vs', ref] : [col, cnd, 'vs', ref];
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '-').replace(/-+/g, '-');
+  return `${[datasetName, 'de', ...who, FILE_METHODS[method] ?? method, 'temporary'].map(clean).join('-').replace(/-+/g, '-')}.csv`;
+}
+
 /** The genes of a dot plot: the top N per contrast among those passing the result's adj. p cut-off (`padj`; null: no
  *  limit), or a list. */
 export type DotGenes = { top: number; padj: number | null } | { custom: string[] };
 
 /** Identity of a dot plot's numbers (cache and "last shown" key). */
 export const dotTag = (key: string, identity: string | null, groupby: string | null, genes: DotGenes) =>
-  [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}@${genes.padj ?? 'all'}` : `c:${genes.custom.join(',')}`].join('|');
+  [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}@${genes.padj ?? 'all'}` : `c:${genes.custom.join(',')}`, pickedLayer(null) ?? ''].join('|');
 
 /** A dot plot's groups (all with cells, before any Rows choice) and their cells: by result, identity and column. */
 export const dotGroupsTag = (key: string, identity: string | null, column: string) => `${key}|${identity ?? ''}|${column}`;
@@ -514,7 +529,8 @@ class Results {
     const id = dotTag(key, identity, groupby, genes);
     let p = this.dotCache.get(id);
     if (!p) {
-      p = runtime.backend.call('result.dotplot', { key, identity, groupby, ...('top' in genes ? { top: genes.top, max_padj: genes.padj } : { genes: genes.custom }) });
+      const layer = pickedLayer(null); // the viewer's Layers pick
+      p = runtime.backend.call('result.dotplot', { key, identity, groupby, ...(layer ? { layer } : {}), ...('top' in genes ? { top: genes.top, max_padj: genes.padj } : { genes: genes.custom }) });
       this.dotCache.set(id, p);
       p.catch(() => this.dotCache.delete(id));
     }
@@ -569,7 +585,8 @@ class Results {
       }
       const text = [head.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
       const part = [info.key, v.group, v.identity].filter((x) => x !== null && x !== '').join('.');
-      saveText(`${baseName(dataset.summary?.name)}.${part}.csv`, text, 'text/csv');
+      const name = baseName(dataset.summary?.name);
+      saveText(info.temporary ? temporaryCsvName(name, info, v.group) : `${name}.${part}.csv`, text, 'text/csv');
       toasts.push('info', `Exported ${groupLabel(v.group)} · ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'}`);
     } catch (e) {
       const err = toErrorInfo(e);

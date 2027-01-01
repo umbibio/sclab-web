@@ -8,7 +8,7 @@
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { plots } from '../../state/plots.svelte';
-  import { fmtCell, groupParts, kindOf } from '../../state/resultKinds';
+  import { fmtCell, fmtNarrow, groupParts, kindOf } from '../../state/resultKinds';
   import { GENE_CUR_COL, GENE_DESC_COL, GENE_ID_COL, PAGE, results, type ResultViewState } from '../../state/results.svelte';
   import { GENE_ID_TEXT } from '../../state/geneLabels';
   import { geneLabels } from '../../state/geneLabels.svelte';
@@ -216,7 +216,7 @@
         w: full ? (c.wf ?? c.w) : c.w,
         right: i > 0,
         mono: gene,
-        text: (v) => fmtCell(v, c.format, info.periodic?.t_units),
+        text: (v) => (full ? fmtCell : fmtNarrow)(v, c.format, info.periodic?.t_units),
       };
       if (!gene) {
         out.push(col);

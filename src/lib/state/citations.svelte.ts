@@ -121,6 +121,7 @@ class Citations {
 
   /** A chip's text: the run's step label (as History shows it) and its option; a parent's run starts with its name. */
   chipLabel(u: CitationUse): string {
+    if (u.temporary) return u.step; // the viewer's temporary analysis: its name
     return CIT.chip(steps.historyLabel(u.step, u.slot, u.slot_label), u.option, u.parent);
   }
 

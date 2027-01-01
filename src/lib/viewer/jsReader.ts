@@ -131,11 +131,10 @@ export class JsReader {
     }
     return this.names.get(gene) ?? null;
   }
-  /** The layer a gene is read from here ('X', or a layer with a gene-major copy); null: Python's (another layer, or the
-   *  default unscaled one, which only uns says). */
+  /** The layer a gene is read from here, each by its own layout: 'X' (also the default) when X is read by gene, a
+   *  layer with a gene-major copy whatever X is (dense, too large, absent); null: Python's. */
   readLayer(layer: string | null | undefined): string | null {
-    if (this.s.genes !== 'gene-major' && this.s.genes !== 'cell-ordered') return null;
-    if (!layer || layer === 'X') return 'X';
+    if (!layer || layer === 'X') return this.s.genes === 'gene-major' || this.s.genes === 'cell-ordered' ? 'X' : null;
     return this.s.layers.includes(layer) ? layer : null;
   }
   gene(j: number, layer: string): Promise<Float32Array> {
@@ -162,12 +161,12 @@ export class JsReader {
       name: this.name,
       n_obs: s.nObs,
       n_vars: s.nVars,
-      x_dtype: 'float32',
+      x_dtype: s.x.kind === 'none' ? 'none' : 'float32',
       x_sparse: s.x.kind === 'csr' || s.x.kind === 'csc',
       x_name: null,
       obs: this.obsColumns(),
       var_columns: [...s.symbolColumns],
-      layers: [...s.layers],
+      layers: [...s.layerNames],
       obsm: s.embeddings.map((e) => ({ key: e.key, width: e.dims })),
       obsp: [],
       uns_keys: [],

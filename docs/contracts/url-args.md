@@ -83,6 +83,13 @@ Cancel drops it (nothing opens). Then:
 | neither key (or not Zarr JSON) | an address without `.zarr`: checked as a file (below); refused when it isn't one either: "Not a Zarr store · no zarr.json or .zmetadata at this address" |
 | another HTTP status, blocked, no answer in 8 s | the same check as a file for an address without `.zarr`; refused when it isn't one either: "Can't reach <host> · <status>", "… · Blocked or no answer · server must allow this site (CORS)", "… · No answer" |
 
+### `roles=` on the viewer's `#src=`
+
+The viewer's tier takes `roles=` beside `#src=` (the query as a fallback; also beside `?dataset=<id>`), with the
+grammar and checks of `?open`'s `roles` (below; `parseRoles`): `#src=<address>&roles=X:lognorm,counts:counts`. It is
+not removed from the address: it stays, and Copy link keeps it as written in the fragment. It sets the viewer's
+Layers picks for the page ([viewer.md](viewer.md), Layers), at once, before Python; nothing is written to the data.
+
 ### The same rule for `#src=` (the embed and the viewer)
 
 A `#src=` dataset (`embed.html`, and the viewer's tier, [viewer.md](viewer.md)) follows redirects by the same rule,

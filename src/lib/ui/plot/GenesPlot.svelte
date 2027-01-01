@@ -68,6 +68,9 @@
   import { viewLinks } from '../../state/viewLinks.svelte';
   import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import { geneLabels } from '../../state/geneLabels.svelte';
+  import { pickedLayer } from '../../state/layerPick';
+  import { viewerLayers } from '../../viewer/layers.svelte';
+  import LayerBlock from '../viewer/LayerBlock.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
   import { geneHitName } from '../../state/geneLabels';
@@ -82,6 +85,8 @@
   const nums = $derived(numColumns(s));
   const layers = $derived(layerOptions(s));
   const layer = $derived(tab.layer ?? defaultLayer(s));
+  /** the viewer tier: the genes have no layer to be read from (Layers) */
+  const layerBlock = $derived(tab.gene ? viewerLayers.block(tab.layer) : null);
   const splitOk = $derived(!!runtime.env?.genes_split);
   const sel = $derived(selection.current);
   const selN = $derived(sel?.count ?? 0);
@@ -182,8 +187,8 @@
 
   /** the request (without the selection's param), as a key: data changes only */
   const req = $derived.by(() => {
-    if (blocked) return null;
-    return genesRequest(tab, isCat ? 'cat' : 'num', splitOk, logByDefault(tab.x), PTS_MAX);
+    if (blocked || layerBlock) return null;
+    return genesRequest({ ...tab, layer: pickedLayer(tab.layer) }, isCat ? 'cat' : 'num', splitOk, logByDefault(tab.x), PTS_MAX);
   });
   const reqKey = $derived(req ? JSON.stringify([req, onSel ? (sel ? selSig(sel) : '') : '']) : '');
 
@@ -708,6 +713,8 @@
           {tip}
         />
       {/if}
+    {:else if layerBlock}
+      <LayerBlock block={layerBlock} />
     {:else if blocked?.k === 'empty'}
       <div class="center">
         <Icon name="search" size={24} style="color:var(--sc-muted)" />

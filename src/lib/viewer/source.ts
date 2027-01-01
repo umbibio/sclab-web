@@ -5,7 +5,7 @@
 // download); anything else is refused with the viewer's words. Pure: no page, no network.
 import { checkAddress } from '../../../packages/anndata-zarr/src/index';
 import { cleanValue, KEYS, readParams } from '../../embed/params';
-import { LinkRedirectError, URL_ARGS_TEXT, mayRedirect, parseOpenArg, parseTitle, redirectFetch, type LinkAsk } from '../urlArgs';
+import { LinkRedirectError, URL_ARGS_TEXT, mayRedirect, parseOpenArg, parseRoles, parseTitle, redirectFetch, type LinkAsk, type LinkRole } from '../urlArgs';
 import { isSigned, queryOf, withoutQuery } from './signed';
 import { VIEWER_TEXT as T } from './text';
 
@@ -30,7 +30,7 @@ interface Shown {
 }
 
 /** Names that are the viewer's own after `src` in a fragment (the embed's, a view link's, the app's). */
-const OWN = new Set<string>([...KEYS, 'v', 'view', 'dataset', 'embed', 'py']);
+const OWN = new Set<string>([...KEYS, 'v', 'view', 'dataset', 'embed', 'py', 'roles']);
 
 /** The `&`-part at `i` is the viewer's own, so an address written as is ends before it. `name` only as a view link's
  *  (`name=…&v=1&view=…`): an address's own query may have one. */
@@ -82,6 +82,18 @@ const shownOf = (url: string): Shown => {
   const signed = isSigned(url);
   return { signed, shown: signed ? withoutQuery(url) : url };
 };
+
+/** The link's layer roles (`roles=`, viewer-first-slice.md §1.6; the fragment, the query as a fallback): the pairs (null:
+ *  none, or not valid: `bad`), and the fragment's part as written, which the address keeps. `?open`'s grammar. */
+export function rolesOf(hash: string, search: string): { pairs: [string, LinkRole][] | null; bad: boolean; fragment: string } {
+  const part = (s: string) => s.replace(/^[#?]/, '').split('&').find((p) => p.startsWith('roles='));
+  const own = part(hash);
+  const given = own ?? part(search);
+  if (given === undefined) return { pairs: null, bad: false, fragment: '' };
+  const value = new URLSearchParams(given).get('roles') ?? '';
+  const pairs = value ? parseRoles(value) : null;
+  return { pairs, bad: !pairs, fragment: pairs && own ? own : '' };
+}
 
 /** `name` without a trailing `.zarr` / `.h5ad` (the dataset's name as the app gives it). */
 const stem = (name: string) => name.replace(/\.(zarr|h5ad)$/i, '') || name;

@@ -14,6 +14,9 @@ build carries only the app's code and the two JSON files. Without the settings, 
 - Each is an absolute `https://…/` folder URL (`http` for local use), without query or fragment. Anything else fails
   the build. Each is optional: an unset one means the build's own `pyodide/`.
 - `manifest.json` and `sclab-lock.json` always come from the build's `pyodide/`: they differ per build.
+  A manifest's `optional.<feature>` is `{packages, bytes, files}`: the download beyond boot, and its bytes per lock
+  package (`files`), so that the viewer counts a package two features share once. Builds without `files` count all of
+  `bytes`.
 - With both set, `dist/pyodide/` holds only those two files. With one set, it holds everything.
 - The kernel build (`npm run build:kernel`) ignores them.
 

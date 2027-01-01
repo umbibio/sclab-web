@@ -37,6 +37,7 @@
     "smoke:dataset-info": "node scripts/smoke-dataset-info.mjs",
     "smoke:genomes": "node scripts/smoke-genomes.mjs",
     "smoke:split-genomes": "node scripts/smoke-split-genomes.mjs",
+    "smoke:pseudobulk": "node scripts/smoke-pseudobulk.mjs",
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:plot-views": "node scripts/test-plot-views.mjs",

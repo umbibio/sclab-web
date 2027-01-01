@@ -12,6 +12,7 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync } fro
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runnerImport } from 'vite';
 import { rpcReply } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,7 +26,8 @@ const check = (cond, what) => {
 };
 
 const { loadViewerConfig, datasetUrl } = await import(pathToFileURL(join(root, 'src/lib/viewer/config.ts')).href);
-const { VIEWER_CALLS } = await import(pathToFileURL(join(root, 'src/lib/viewer/mode.ts')).href);
+// through Vite: mode.ts imports app modules by specifiers without an extension, which node alone doesn't resolve
+const { VIEWER_CALLS } = (await runnerImport(join(root, 'src/lib/viewer/mode.ts'), { configFile: false, logLevel: 'error' })).module;
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {

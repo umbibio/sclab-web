@@ -10,6 +10,9 @@ export const clockText = (secs: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+/** "1.0 GB" as "1 GB". */
+const whole = (size: string) => size.replace(/\.0(?=\s)/, '');
+
 /** The words (designer's spec §3–4 verbatim; the rest in the house style, docs/contracts/viewer.md). */
 export const VIEWER_TEXT = {
   about: 'About',
@@ -45,7 +48,7 @@ export const VIEWER_TEXT = {
   notOpened: 'Not opened',
   blockedHost: (host: string) => `Can't show data from ${host} · this host is blocked`,
   unsupported: 'Unsupported file type · use Zarr or .h5ad',
-  tooLargeFile: (size: string, cap: string) => `Too large for the viewer · ${size} · limit ${cap}`,
+  tooLargeFile: (size: string, cap: string) => `Too large for the viewer · ${whole(size)} · limit ${whole(cap)}`,
   /** the plot area until the first plot draws (the embed's loading state, SPEC §2.6) */
   loading: (host: string) => `Loading · ${host}`,
   stillLoading: (host: string) => `Still loading · ${host} is slow`,
@@ -72,9 +75,6 @@ export const VIEWER_TEXT = {
   reference: 'Reference',
   rest: 'Rest',
   method: 'Method',
-  layer: 'Layer',
-  /** invented: the Layer field's first choice (Python's default layer, as a gene is colored) */
-  defaultLayer: 'Default',
   genes: 'Genes',
   name: 'Name',
   run: 'Run',
@@ -89,7 +89,7 @@ export const VIEWER_TEXT = {
   chooseGroup: 'Choose a group',
   pasteFirst: 'Paste genes first',
   noGenesFound: 'No genes found in this dataset',
-  // SPEC §3.3 ends it "· Open in sclab": that button comes with pass 2 (no interim string in the SPEC)
+  /** SPEC §3.3: with an app address it ends "· Open in sclab", a link (openInSclabTail) */
   tooLargeAnalyze: 'Too large to analyze in the browser',
   // the stored-results browser (§3.5): empty, and the temporary group
   noStoredResults: 'No stored results in this dataset',
@@ -126,4 +126,78 @@ export const VIEWER_TEXT = {
   keepRunning: 'Keep running',
   closeRestart: 'Close and restart',
   stopped: (name: string) => `Stopped · ${name}`,
+
+  // Layers (viewer-first-slice.md §1), verbatim
+  layersButton: (name: string) => `Layers · ${name}`,
+  layersNotSet: 'not set',
+  layersWaiting: 'waiting for Python',
+  layersNone: 'none',
+  layersTip: (plot: string, counts: string | null) => `Plot and test with ${plot} · raw counts: ${counts ?? 'none'}`,
+  setLayersFirst: 'Set layers first',
+  layersTitle: 'Layers',
+  layersScope: 'This page only · never saved',
+  plotAndTest: 'Plot and test with',
+  rawCounts: 'Raw counts',
+  noneOption: 'None',
+  chooseLayer: 'Choose a layer',
+  kinds: { counts: 'raw counts', lognorm: 'log-normalized', scaled: 'scaled', other: 'other' },
+  testsOnlySuffix: ' · tests only',
+  fromLink: 'From the link',
+  fromDataset: 'From the dataset',
+  testsOnlyCaption: 'Tests only · gene plots need a gene-indexed copy',
+  pseudobulkNeedCounts: 'limma, edgeR and DESeq2 need raw counts',
+  noRawCounts: 'No raw counts in this dataset',
+  kindsFailed: "Needs Python · it didn't start",
+  noXWhy: 'This dataset has no X · choose the layer gene plots read',
+  needsPyFor: (layer: string) => `Gene plots from ${layer} need Python · about 20${NB}s`,
+  noCopyTitle: 'Gene plots need a gene-indexed copy',
+  noCopyWhy: (layer: string) => `${layer} has none · choose another in Layers`,
+  layersLink: 'Layers',
+
+  // Analyze › DE: the pseudobulk ports (§2), verbatim
+  cellLevel: 'Cell-level',
+  pseudobulkGroup: 'Pseudobulk · Python ports',
+  needsRawSuffix: ' · needs raw counts',
+  methodCaption: {
+    limma: 'Pseudobulk · Python port · pylimma (limma-voom)',
+    edger: 'Pseudobulk · Python port · edgepython (quasi-likelihood F-test)',
+    deseq2: 'Pseudobulk · Python port · pydeseq2 (Wald test)',
+  },
+  reads: (layer: string, kind: string) => `Reads ${layer}${kind ? ` · ${kind}` : ''}`,
+  samples: 'Samples',
+  chooseColumn: 'Choose a column',
+  sampleOption: (column: string, n: number) => `${column} · ${int(n)} samples`,
+  sameAsGroupBy: (column: string) => `${column} · same as Group by`,
+  suggestedGroup: 'Suggested',
+  columnsGroup: 'Columns',
+  countLine: (a: number, b: number) => `${int(a)} vs ${int(b)} samples`,
+  countContrasts: (n: number, lo: number, hi: number) => `${int(n)} contrasts · ${lo === hi ? int(lo) : `${int(lo)} to ${int(hi)}`} samples per side`,
+  withoutSample: (n: number) => ` · ${int(n)} cells without a sample left out`,
+  countTip: 'Pseudobulk samples · one per sample and group',
+  loadsFirst: (pkg: string, mb: string) => ` · ${pkg} loads first, ${mb}${NB}MB`,
+  loadingPkg: (pkg: string) => `Loading ${pkg}…`,
+  cantLoad: (pkg: string, detail: string) => `Can't load ${pkg}${detail ? ` · ${detail}` : ''}`,
+  needsLog: 'Needs log-normalized data · see Layers',
+  needsRaw: 'Needs raw counts · see Layers',
+  chooseSamples: 'Choose a Samples column',
+  noSampleColumn: 'Needs a sample column · this dataset has none',
+  fewCells: (side: string, n: number) => `${side} has ${int(n)} cells · needs 30`,
+  fewSamples: (side: string, n: number) => `Each side needs 2 samples · ${side} has ${n}`,
+  fewSamplesBoth: (a: string, na: number, b: string, nb: number) => `Each side needs 2 samples · ${a} has ${na}, ${b} has ${nb}`,
+  noContrast: 'No contrast has 2 samples per side',
+  selectionSide: 'Selection',
+  restSide: 'Rest',
+  scaledWarn: (layer: string) => `${layer} is scaled · fold changes aren't meaningful`,
+  notTestedSamples: (names: string) => `Under 2 samples per side · not tested: ${names}`,
+  notTestedCells: (names: string) => `Under 30 cells · not tested: ${names}`,
+  notTested: (names: string) => `Not tested: ${names}`,
+  notTestedTail: (n: number) => ` · ${int(n)} ${n === 1 ? 'contrast' : 'contrasts'} not tested`,
+  andMore: (n: number) => ` and ${int(n)} more`,
+
+  // Open in sclab (SPEC §3.8; viewer-first-slice.md §4)
+  openInApp: 'Open in sclab ↗',
+  openInAppTip: 'Opens this dataset in the full app · the view is carried',
+  openInAppTemp: "Opens this dataset in the full app · temporary results aren't carried",
+  openInAppSigned: "Can't open in sclab · signed address",
+  openInAppTail: 'Open in sclab',
 };

@@ -24,7 +24,9 @@
 //     that turns Analyze off;
 //   - signed addresses (SPEC §3.12): opened, never linked (Copy link off), About without the query and "signed",
 //     Python's load source and the bug report without the signature; a query of the address's own kept as written;
-//   - refusals on a plain page (no Boot screen), the Results tab's empty state, the failure lines.
+//   - refusals on a plain page (no Boot screen), the Results tab's empty state, the failure lines;
+//   - the viewer's first slice (viewer-first-slice.md): the Layers picks and their row, pseudobulk in Analyze (Samples,
+//     counting, Run off, a package that fails to load, what is sent), Open in sclab, the temporary result's header.
 // Also prints the reader's time to the first plot's data on the fixtures (no network, no rendering).
 //
 //   node scripts/test-viewer-tier.mjs
@@ -148,6 +150,8 @@ const lastToast = () => toasts.msgs[toasts.msgs.length - 1]?.text;
 const gate = { mode: 'ok', release: null };
 /** a run held until released (temp_de / temp_score) */
 const runGate = { hold: false, release: null };
+/** the layer kinds Python says ({}: none) and whether a method's package loads */
+const layersStub = { facts: {}, loadFail: false };
 const made = [];
 const PY_SUMMARY = (s) => ({ ...s, x_name: 'log1p', uns_keys: ['sclab'], layers: [...s.layers, 'scaled'], var_columns: [...s.var_columns, 'gene_ids'], history: [], lazy: true });
 
@@ -184,6 +188,11 @@ class StubPy {
         return [];
       case 'dataset.bytes':
         return { bytes: 1000 };
+      case 'viewer.layers':
+        return layersStub.facts;
+      case 'viewer.load_method':
+        if (layersStub.loadFail) throw Object.assign(new Error('No wheel\nmore'), { type: 'InstallFailed' });
+        return {};
       case 'viewer.temp_de':
       case 'viewer.temp_score': {
         if (runGate.hold) {
@@ -193,7 +202,7 @@ class StubPy {
             runGate.release = () => (this.pending.delete(p), r());
           });
         }
-        if (method === 'viewer.temp_de') return { key: 'temporary:1', name: params.name, n_cells: 2000 };
+        if (method === 'viewer.temp_de') return { key: 'temporary:1', name: params.name, n_cells: 2000, samples: {}, not_tested: params.not_tested ?? [] };
         const values = new Float32Array(2000).map((_, i) => i / 2000);
         return { name: params.name, found: params.genes, missing: [], n: 2000, values };
       }
@@ -320,6 +329,7 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   const stage = py.calls.find(([m]) => m === 'dataset.stage')[1];
   eq([stage.source.url, stage.source.format], [SRC, 'zarr'], 'Python opens the same store as Zarr');
   eq(py.calls.map(([m]) => m).slice(0, 3), ['dataset.stage', 'dataset.inspect', 'dataset.view'], 'stage, inspect, view');
+  eq(py.calls.find(([m]) => m === 'dataset.view')[1].dense_genes, true, 'a gene of a dense matrix is read too');
   eq(dataset.summary.x_name, 'log1p', 'Python’s summary merged');
   eq(plotData.dataId(), id0, 'the same data id: nothing read again');
   eq(dataset.summary.obs.map((c) => c.name), s.obs.map((c) => c.name), 'the same columns');
@@ -427,6 +437,146 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   await until(() => python.ready && made.at(-1).calls.some(([m]) => m === 'dataset.view'), 'the store reopened');
   ok(viewer.phase === 'ready' && dataset.summary.n_obs === 2000, 'the views stay');
   section('Close and restart');
+}
+
+// ---------------------------------------------------------------- Layers, pseudobulk and Open in sclab on the page
+
+{
+  const { viewerLayers, LayersRow, ResultHeader } = U;
+  viewerLayers.reset();
+  layersStub.facts = {
+    layers: [{ name: 'X', kind: 'lognorm' }, { name: 'counts', kind: 'counts' }],
+    has_x: true, x_ref: null, roles: {}, suggested: { counts: 'counts' }, unscaled: 'X', no_matrix: null,
+  };
+  await viewerLayers.load();
+  eq([viewerLayers.plot.layer, viewerLayers.counts.layer], ['X', 'counts'], 'the picks');
+  const row = html(LayersRow);
+  has(row, 'data-layers-button', 'the Layers row');
+  has(row, 'title="Plot and test with X · raw counts: counts"', 'its tooltip');
+
+  analyze.reset();
+  analyze.compare = 'groups';
+  analyze.groupBy = 'cell_type';
+  analyze.group = '\u0000all';
+  analyze.method = 'limma';
+  await analyze.readColumns();
+  eq([analyze.suggested, analyze.sample], [['sample'], 'sample'], 'the one sample-like column, preselected');
+  eq(analyze.offReason(dataset.summary, 0), '', 'Run is on');
+  const az = html(AnalyzePanel);
+  has(az, 'data-az-suggested', 'the Suggested tag');
+  ok(az.indexOf('data-az-suggested') > az.indexOf('</select>', az.indexOf('name="az-samples"')), 'the tag after the Samples select');
+  const facts = viewerLayers.facts;
+  viewerLayers.facts = null;
+  hasnt(html(AnalyzePanel), 'data-az-reads', 'kinds not known yet: no "Reads" line (never one without its kind)');
+  viewerLayers.facts = facts;
+  has(az, 'Reads counts · raw counts', 'the layer read');
+  ok(/\d+ contrasts · \d+( to \d+)? samples per side/.test(az), 'the count line');
+  hasnt(az, 'name="az-layer"', 'no Layer select of its own');
+
+  analyze.chooseSample('');
+  eq(analyze.offReason(dataset.summary, 0), T.chooseSamples, 'Samples is required');
+  analyze.chooseSample('sample');
+  viewerLayers.userCounts = null;
+  eq(analyze.offReason(dataset.summary, 0), T.needsRaw, 'Raw counts None');
+  viewerLayers.userCounts = undefined;
+  analyze.method = 'wilcoxon';
+  viewerLayers.userPlot = 'counts';
+  eq(analyze.offReason(dataset.summary, 0), T.needsLog, 'a cell-level test on raw counts');
+  viewerLayers.userPlot = null;
+  analyze.method = 'limma';
+
+  const calls = () => made.flatMap((b) => b.calls);
+  const runs = () => calls().filter(([m]) => m === 'viewer.temp_de');
+  const before = runs().length;
+  layersStub.loadFail = true;
+  analyze.run(12);
+  await until(() => analyze.loadFailed, 'the package fails to load');
+  ok(!analyze.queued, 'the queued run dropped');
+  has(html(AnalyzePanel), 'load pylimma · No wheel', 'said in place of Run');
+  const { packageDetail } = U;
+  eq(
+    [packageDetail('The following error occurred while loading pylimma:; Failed to fetch'), packageDetail('The following error occurred while loading pylimma:\nTypeError: Failed to fetch.'), packageDetail('Could not install pylimma'), packageDetail('The following error occurred while loading pylimma:')],
+    ['Failed to fetch', 'Failed to fetch', 'Could not install pylimma', ''],
+    'a package error is one fragment',
+  );
+  eq([T.cantLoad('pylimma', 'Failed to fetch'), T.cantLoad('pylimma', '')], ["Can't load pylimma · Failed to fetch", "Can't load pylimma"], 'its line');
+  layersStub.loadFail = false;
+  analyze.retry();
+  await until(() => analyze.hasPackage('limma'), 'Retry loads it');
+  analyze.run(12);
+  await until(() => !analyze.running && runs().length > before, 'ran');
+  const sent = runs().at(-1)[1];
+  eq([sent.method, sent.layer, sent.sample_key, sent.group_key, sent.reference_group, Array.isArray(sent.condition_group)], ['limma', 'counts', 'sample', 'cell_type', 'rest', true], 'the run: the Raw counts pick, the Samples column, the contrasts that can run');
+
+  eq(viewer.appHref(), '', 'no app address in the build: no link');
+  viewer.appUrl = 'https://app.example.org';
+  viewer.everDrawn = true;
+  const href = viewer.appHref();
+  ok(href.startsWith(`https://app.example.org/?open=${SRC}&roles=X:lognorm,counts:counts#v=1&name=small-csc&view=`), `the dataset, the picks and the view: ${href}`);
+  has(html(ViewerApp, { start: false }), 'data-open-app="top"', 'the button in the top bar');
+  viewerMode.signed = true;
+  eq(viewer.appHref(), '', 'a signed address is passed nowhere');
+  has(html(ViewerApp, { start: false }), 't open in sclab · signed address', 'the button off with its reason');
+  viewerMode.signed = false;
+  viewer.appUrl = '';
+  hasnt(html(ViewerApp, { start: false }), 'data-open-app', 'unset: no button');
+
+  const header = html(ResultHeader, {
+    size: 'compact',
+    info: { key: 'temporary:1', kind: 'de', name: 'DE · cell_type', temporary: true, n_rows: 10, groups: ['a_vs_rest', 'b_vs_rest'], identities: [], columns: [], time: null, params: { group_key: 'cell_type', method: 'pseudobulk_limma', layer: 'counts', sample_key: 'sample' }, samples: { a_vs_rest: [4, 20] }, skipped: [{ group: 'b_vs_rest', reason: 'samples' }] },
+  });
+  has(header, 'sample · 4 vs 20 samples', 'samples per side');
+  has(header, 'Under 2 samples per side · not tested: b', 'what was not tested');
+  has(header, 'aria-label="Export"', 'Export in the viewer');
+  // the settings line: the method as the form names it, wrapped, never cut
+  const line = (method) => {
+    const h = html(ResultHeader, {
+      size: 'compact',
+      info: { key: 'temporary:2', kind: 'de', name: 'DE · cell_type', temporary: true, n_rows: 10, groups: ['a_vs_rest'], identities: [], columns: [], time: null, params: { group_key: 'cell_type', method, layer: 'counts_of_a_long_layer_name', sample_key: 'donor' }, samples: { a_vs_rest: [4, 13] }, skipped: [] },
+    });
+    const m = /<p class="([^"]*)"[^>]*data-result-settings[^>]*>([\s\S]*?)<\/p>/.exec(h);
+    return [m?.[2].trim(), /\bwhole\b/.test(m?.[1] ?? ''), h.includes('donor · 4 vs 13 samples')];
+  };
+  eq(line('pseudobulk_limma'), ['cell_type · vs rest · limma · counts_of_a_long_layer_name', true, true], 'limma, on a wrapping line, the samples on their own');
+  eq([line('pseudobulk_edger')[0].split(' · ')[2], line('pseudobulk_deseq2')[0].split(' · ')[2], line('wilcoxon')[0].split(' · ')[2]], ['edgeR', 'DESeq2', 'wilcoxon'], 'the other methods');
+
+  // before Python, a pick the reader can't read (a dense X) is waited for, not refused
+  {
+    const { LayerBlock } = U;
+    const keep = [dataset.summary, viewerLayers.store, viewerLayers.facts, python.phase, viewerLayers.loaded];
+    viewerLayers.loaded = false; // view only: no analysis has read the matrices
+    dataset.summary = { ...keep[0], lazy: true, x_dtype: 'float32', layers: ['counts_log1p', 'spliced'] };
+    viewerLayers.store = { readable: ['counts_log1p'], noMatrix: '' };
+    viewerLayers.facts = null;
+    python.phase = 'starting';
+    const waiting = { title: T.waitingPy, why: 'Gene plots from X need Python · about 20\u00a0s', button: false };
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['X', waiting], 'Waiting for Python, no button');
+    const shown = html(LayerBlock, { block: waiting });
+    has(shown, 'Waiting for Python', 'the heading');
+    hasnt(shown, '<button', 'no button');
+    python.phase = 'ready';
+    eq(viewerLayers.block(null), waiting, 'Python ready, the layers not read yet: still waiting');
+    const said = {
+      layers: [{ name: 'X', kind: 'other', negative: true }, { name: 'counts_log1p', kind: 'lognorm' }, { name: 'spliced', kind: 'counts' }],
+      has_x: true, x_ref: null, roles: {}, suggested: {}, unscaled: 'X', no_matrix: null, by_gene: ['X', 'counts_log1p'],
+    };
+    viewerLayers.facts = said;
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['counts_log1p', null], 'X never picked: the pick moves to counts_log1p');
+    viewerLayers.userPlot = 'X';
+    eq([viewerLayers.plot.layer, viewerLayers.block(null)], ['X', null], 'X picked by the user: kept, and drawn from X (Python reads it)');
+    viewerLayers.facts = { ...said, by_gene: ['counts_log1p'] };
+    eq(viewerLayers.block(null), { title: T.noCopyTitle, why: T.noCopyWhy('X'), button: true }, 'Python can’t read it either: the dead end');
+    eq(viewerLayers.block('spliced')?.title, T.noCopyTitle, 'and for a layer by cell only');
+    viewerLayers.userPlot = null;
+    viewerLayers.facts = null;
+    python.phase = 'failed';
+    eq(viewerLayers.block(null), { title: T.needsPy, why: '', button: true }, 'Python didn’t start: said so, with Layers');
+    [dataset.summary, viewerLayers.store, viewerLayers.facts, python.phase, viewerLayers.loaded] = keep;
+  }
+  analyze.reset();
+  viewerLayers.reset();
+  layersStub.facts = {};
+  section('Layers, pseudobulk, Open in sclab');
 }
 
 // ---------------------------------------------------------------- hints, on a backend of their own
@@ -747,7 +897,15 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   const panel = html(AnalyzePanel);
   dataset.summary = keep;
   const est = /data-az-estimate[^>]*>([^<]*)</.exec(panel)?.[1];
-  eq([est, panel.includes('data-az-off'), panel.includes('Open in sclab')], [T.tooLargeAnalyze, false, false], 'the estimate line says the refusal, once, without Open in sclab');
+  const off = /data-az-off[^>]*>([\s\S]*?)<\/span>/.exec(panel)?.[1].replace(/<!--.*?-->/g, '').trim();
+  eq([est, off, panel.includes('Open in sclab')], [T.tooLargeAnalyze, T.tooLargeAnalyze, false], 'the refusal on the estimate line and beside Run; no app address, no link');
+  viewer.appUrl = 'https://app.example.org';
+  viewer.everDrawn = true;
+  dataset.summary = { ...keep, ...big };
+  const linked = html(AnalyzePanel).replace(/<!--.*?-->/g, '');
+  dataset.summary = keep;
+  viewer.appUrl = '';
+  eq(linked.split(`${T.tooLargeAnalyze} · <a `).length - 1, 2, 'with the app’s address: " · Open in sclab" after both, spaced on each side');
   section('Analyze’s memory estimate');
 }
 
@@ -1129,7 +1287,23 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
     eq([location.hash, viewer.src?.shown, viewer.ds?.title], [kept, src.includes('synthetic') ? H5 : SRC, src.includes('title=') ? decodeURIComponent(src.split('title=')[1]) : 'small-csc'], `${kept}: reloaded`);
     if (viewer.ask) await viewer.answer(false);
   }
+  // with the Layers roles too: kept in the address, and Copy link writes src, title, roles, name, v, view
+  const all = `#src=${SRC}&title=My%20atlas&roles=X:lognorm`;
+  await newPage(`${all}&${view}`);
+  eq([location.hash, !!viewLinks.pending], [all, true], 'a view link: src, title and roles kept in the address');
+  await newPage(location.hash);
+  const link = new URL(viewLinks.build({ kind: 'plot', controls: { color: 'cell_type' } }, false, '').url).hash;
+  ok(link.startsWith(`${all}&name=My%20atlas&v=1&view=`), `Copy link: src, title, roles, name, v, view (${link.slice(0, 120)})`);
+  // Open in sclab passes the title on, as text (none without title=: the page checks above)
+  viewer.appUrl = 'https://app.example.org';
+  const opened = () => viewer.appHref().split('#')[0];
+  eq(opened(), `https://app.example.org/?open=${SRC}&title=My%20atlas&roles=X:lognorm`, 'Open in sclab carries the #src title');
+  await newPage(`#src=${SRC}&title=${encodeURIComponent('<b>A & B</b> ' + 'x'.repeat(200))}`);
+  const passed = new URL(opened()).searchParams.get('title');
+  ok(passed === viewer.ds.title && passed.startsWith('<b>A & B</b> x') && passed.length === 120 && passed.endsWith('…'), `the title as shown: plain text, capped (${passed})`);
+  viewer.appUrl = '';
   viewLinks.dismiss();
+  viewerMode.roles = '';
   Object.assign(location, { search: '', hash: `#src=${SRC}`, href: `${ORIGIN}/#src=${SRC}` });
   section('reload after a view link');
 }
@@ -1150,6 +1324,135 @@ const pyCalls = () => made.flatMap((b) => b.calls.map(([m]) => m));
   ok(!(createBackend('') instanceof LazyBackend), 'a listed viewer without by_address: as before');
   viewerMode.clear();
   section("the app's path");
+}
+
+// ---------------------------------------------------------------- Layers (viewer-first-slice.md §1): the picks
+
+{
+  const { picks } = U;
+  const ctx = (o) => ({ names: ['X'], facts: null, failed: false, link: [], userPlot: null, userCounts: undefined, used: null, readable: null, ...o });
+  const facts = (layers, o = {}) => ({ layers, has_x: layers.some((l) => l.name === 'X'), x_ref: null, roles: {}, suggested: {}, unscaled: 'X', no_matrix: null, ...o });
+  const L = (name, kind, o = {}) => ({ name, kind, ...o });
+  const both = (c) => [picks.pickPlot(c).layer, picks.pickPlot(c).source, picks.pickCounts(c).layer];
+  const plotSays = (c) => picks.plotCaption(c, picks.pickPlot(c)).text;
+  const countsSays = (c) => picks.countsCaption(c, picks.pickCounts(c)).text;
+  eq(both(ctx({})), ['X', null, null], 'before Python: X, no raw counts');
+  eq(plotSays(ctx({ names: [] })), T.waitingPy, 'no X, no roles: waits for Python');
+  eq(countsSays(ctx({ failed: true })), T.kindsFailed, "Python didn't start");
+  eq(both(ctx({ facts: facts([L('X', 'lognorm')]) })), ['X', 'suggested', null], 'only X log-normalized: Raw counts None');
+  eq(both(ctx({ facts: facts([L('X', 'counts')], { suggested: { X: 'counts' } }) })), ['X', 'suggested', 'X'], 'only X raw counts: both');
+  const scaled = facts([L('X', 'other', { negative: true }), L('counts_log1p', 'lognorm'), L('counts', 'counts'), L('spliced', 'counts')], { unscaled: 'counts_log1p', suggested: { counts: 'counts' } });
+  eq(both(ctx({ names: ['X', 'counts_log1p', 'counts', 'spliced'], facts: scaled })), ['counts_log1p', 'suggested', 'counts'], 'X scaled with an unscaled layer');
+  const two = ctx({ facts: facts([L('X', 'lognorm'), L('a', 'counts'), L('b', 'counts')]) });
+  eq([picks.pickCounts(two).layer, countsSays(two)], [null, T.pseudobulkNeedCounts], 'two whole-number layers, none named: None');
+  eq(countsSays(ctx({ facts: facts([L('X', 'lognorm')]) })), T.noRawCounts, 'no raw counts');
+  const link = [['counts_log1p', 'lognorm'], ['counts', 'counts']];
+  const before = ctx({ names: ['counts_log1p', 'counts'], link });
+  eq([both(before), plotSays(before)], [['counts_log1p', 'link', 'counts'], T.fromLink], 'the link’s roles, before Python');
+  const wrong = ctx({ names: ['X', 'counts'], link: [['X', 'counts']], facts: facts([L('X', 'lognorm'), L('counts', 'counts')]) });
+  eq([picks.pickCounts(wrong).layer, picks.pickCounts(wrong).misfit], ['X', "counts doesn't fit X · not whole numbers"], 'a link role the content contradicts: kept, said');
+  eq(both(ctx({ names: ['X', 'counts'], link, userPlot: 'X', userCounts: null, facts: facts([L('X', 'lognorm'), L('counts', 'counts')]) })), ['X', 'user', null], 'the user’s picks first');
+  ok(picks.testsOnly(ctx({ readable: ['X'] }), 'spliced') && !picks.testsOnly(ctx({ readable: null }), 'spliced'), 'tests only: view only');
+  eq(U.rolesOf('#src=https://x/a.zarr&roles=X:lognorm,counts:counts', '').pairs, [['X', 'lognorm'], ['counts', 'counts']], 'roles= in the fragment');
+  const r = [U.rolesOf('#src=https://x/a.zarr', '?roles=counts:counts').fragment, U.rolesOf('#roles=nope:x', '').bad, U.rolesOf('', '').pairs];
+  eq(r, ['', true, null], 'the query as a fallback; not valid; none');
+  section('Layers picks');
+}
+
+// ---------------------------------------------------------------- pseudobulk counting and Open in sclab (pure)
+
+{
+  const { pb, openInApp: app } = U;
+  for (const s of ['sample', 'donor_id', 'Patient.ID', 'orig.ident', 'batch', 'mouse-1']) ok(pb.isSampleName(s), `sample-like: ${s}`);
+  for (const s of ['cell_type', 'leiden', 'sampled_by_x', 'condition']) ok(!pb.isSampleName(s), `not sample-like: ${s}`);
+  // groups T (40 + 40), B (60, one donor), Mast (20); 5 cells without a sample
+  const g = [];
+  const s = [];
+  const add = (group, donor, k) => {
+    for (let i = 0; i < k; i++) (g.push(group), s.push(donor));
+  };
+  add(0, 0, 40);
+  add(0, 1, 40);
+  add(1, 0, 60);
+  add(2, 0, 10);
+  add(2, 1, 10);
+  add(0, -1, 5);
+  const groups = { codes: g, names: ['T', 'B', 'Mast'] };
+  const donors = { codes: s, names: ['d0', 'd1'] };
+  const counted = pb.countContrasts(groups, donors, [0, 1, 2], null);
+  eq(counted.contrasts.map((c) => [c.group, c.samples, c.refSamples, c.why]), [['T', 2, 1, 'samples'], ['B', 1, 2, 'samples'], ['Mast', 2, 3, 'cells']], 'vs rest: (sample, group) pairs, small groups left out of the rest');
+  eq(counted.withoutSample, 5, 'cells without a sample');
+  eq(pb.countContrasts(groups, donors, [0], 1).contrasts[0].why, 'samples', 'vs a group');
+  const bundle = { pylimma: { bytes: 8.6e6, files: { statsmodels: 8e6, pylimma: 6e5 } }, edgepython: { bytes: 8.3e6, files: { statsmodels: 8e6, edgepython: 3e5 } }, old: { bytes: 7 } };
+  const loads = [pb.bytesToLoad(bundle, 'edgepython', []), pb.bytesToLoad(bundle, 'edgepython', ['pylimma']), pb.bytesToLoad(bundle, 'pylimma', ['pylimma']), pb.bytesToLoad(bundle, 'old', ['pylimma'])];
+  eq(loads, [8.3e6, 3e5, 0, 7], 'a shared file counts once; without file sizes, all of it');
+  const shape = { cells: 2000, genes: 2000, sparse: true, groups: 2, samples: 4, contrasts: 1 };
+  eq(pb.pseudobulkNeed('deseq2', shape).secs, 40, 'DESeq2: 40 s at least');
+  ok(pb.pseudobulkNeed('limma', shape).secs < 5 && pb.pseudobulkNeed('limma', { ...shape, cells: 1e6, genes: 30000 }).bytes > ANALYZE_MAX_BYTES, 'limma: small is quick; a large one over the cap');
+  const lines = U.notTestedLines([{ group: 'B', reason: 'samples' }, { group: 'Mast', reason: 'cells' }, { group: 'NK', reason: null }]);
+  eq(lines.map((l) => l.text), ['Under 2 samples per side · not tested: B', 'Under 30 cells · not tested: Mast', 'Not tested: NK'], 'one line per reason');
+  const seven = U.notTestedLines([...Array(7)].map((_, i) => ({ group: i ? `g${i}` : 'x'.repeat(60), reason: 'samples' })))[0];
+  ok(seven.text.endsWith(' and 2 more') && seven.text.includes(`${'x'.repeat(39)}…`) && seven.title.includes('x'.repeat(60)), 'five names, each cut; the tooltip has all');
+  const info = (params) => ({ params });
+  eq(U.temporaryCsvName('example atlas', info({ group_key: 'cell_type', method: 'pseudobulk_limma' }), 'T cell_vs_rest'), 'example-atlas-de-cell_type-T-cell-vs-rest-limma-temporary.csv', 'a temporary table’s name');
+  eq(U.temporaryCsvName('d', info({ group_key: 'Selection', method: 'pseudobulk_edger' }), 'Selection_vs_rest'), 'd-de-selection-vs-rest-edgeR-temporary.csv', 'a selection’s');
+  const addresses = ['https://app.example.org/sclab/', '', undefined, 'javascript:alert(1)', 'https://a.example.org/?x=1'].map((a) => app.appAddress(a));
+  eq(addresses, ['https://app.example.org/sclab', '', '', '', ''], 'the app’s address from the build');
+  eq(app.rolesValue([{ layer: 'X', fits: true, role: 'lognorm' }, { layer: 'c', fits: false, role: 'counts' }], [['c', 'ignore']]), 'X:lognorm', 'the picks whose kind fits');
+  eq(app.rolesValue([{ layer: null, fits: false, role: 'lognorm' }], [['c', 'ignore'], ['a,b', 'counts']]), 'c:ignore', 'else the link’s own');
+  const base = { app: 'https://app.example.org', open: 'https://data.example.org/a b.zarr', title: 'A & B', roles: 'X:lognorm' };
+  eq(app.appLink({ ...base, views: ['v=1&view=abc'] }), 'https://app.example.org/?open=https://data.example.org/a%20b.zarr&title=A%20%26%20B&roles=X:lognorm#v=1&view=abc', 'the link');
+  eq(app.appLink({ ...base, views: [`v=1&view=${'x'.repeat(8000)}`, 'v=1&view=short'] }).split('#')[1], 'v=1&view=short', 'over 8000: the selection goes first');
+  ok(!app.appLink({ ...base, views: [`v=1&view=${'x'.repeat(8000)}`, null] }).includes('#'), 'then the view');
+  const ran = { kind: 'de', temporary: true, key: 'temporary:1', params: { group_key: 'cell_type', condition_group: ['T'], reference_group: 'rest', method: 'pseudobulk_limma', layer: 'counts', sample_key: 'donor' } };
+  const code = U.resultKind({ ...ran, kind: 'de' }).code(ran, 'T_vs_rest', null);
+  has(code, 'differential_expression(adata, "cell_type", method="pseudobulk_limma", layer="counts", sample_key="donor", condition_group=["T"], reference_group=None, key_added="de")', 'Code writes the call');
+  const fromRaw = { ...ran, params: { ...ran.params, layer: 'raw', from_raw: true } };
+  has(U.resultKind(fromRaw).code(fromRaw, 'T_vs_rest', null), 'adata.layers["raw"] = adata.raw[:, adata.var_names].X', 'adata.raw read: the Code makes the layer');
+  section('pseudobulk counting and the Open in sclab link');
+}
+
+// ---------------------------------------------------------------- each layer by its own layout, the retired words, numbers
+
+{
+  // no X: a CSC layer "lognorm" and a CSR one "counts" (scripts/gen-zarr-fixtures.py)
+  const o = await openDataset(`${HOST}small-layers.zarr`, 'data.example.org', { blocked: [] });
+  ok(o.ok, 'a store with no X opens');
+  const js = new JsReader(o.ds, `${HOST}small-layers.zarr`, 'small-layers');
+  eq([o.ds.summary.genes, o.ds.summary.layers, o.ds.summary.layerNames.sort()], ['none', ['lognorm'], ['counts', 'lognorm']], 'no gene of X; one layer held by gene');
+  eq([js.readLayer('lognorm'), js.readLayer('counts'), js.readLayer('X'), js.readLayer(null)], ['lognorm', null, null, null], 'readable as listed, whatever X is');
+  const want = JSON.parse(readFileSync(join(FIX, 'small-layers.expected.json'), 'utf8'));
+  const color = await js.call('plot.color', { gene: want.gene, layer: want.layer });
+  eq([color.kind, color.layer], ['numeric', 'lognorm'], 'a gene of the layer draws in JavaScript');
+  ok(Math.abs(color.range[1] - Math.max(...want.values)) < 1e-5, `its values (${color.range[1]})`);
+  ok((await js.call('plot.color', { gene: want.gene, layer: 'counts' })) === U.PASS, 'the CSR layer: Python’s');
+  const by = await js.call('genes.by_group', { gene: want.gene, layer: 'lognorm', groupby: 'cell_type', n_points: 0 });
+  eq([by.state, by.layer], ['ok', 'lognorm'], 'and the Genes tab’s violins');
+
+  // Python's "Set layer roles first" names a step the viewer doesn't have
+  const lb = new LazyBackend(() => ({
+    boot: async () => ({}),
+    subscribe: () => () => {},
+    setS3Auth() {},
+    async call(method) {
+      if (method === 'dataset.open') return { open_warnings: ['Set layer roles first', 'another warning'] };
+      throw Object.assign(new Error('Set layer roles first'), { type: 'LookupError' });
+    },
+  }));
+  lb.usePython();
+  eq((await lb.call('dataset.open', {})).open_warnings, ['another warning'], 'no toast for it at the opening');
+  const said = await lb.call('plot.color', { gene: 'g' }).then(() => '', (e) => [e.message, e.type]);
+  eq(said, [T.setLayersFirst, 'LookupError'], 'an error says it in the viewer’s words');
+
+  eq(T.tooLargeFile('2.0\u00a0GB', '1.0\u00a0GB'), 'Too large for the viewer · 2\u00a0GB · limit 1\u00a0GB', 'no trailing .0 in the size limit');
+  has(T.tooLargeFile('1.4\u00a0GB', '1.0\u00a0GB'), '1.4\u00a0GB', 'other decimals stay');
+  const { fmtNarrow } = U;
+  eq(
+    [fmtNarrow(126.3456, 'num'), fmtNarrow(-108.5001, 'num'), fmtNarrow(89.16, 'num'), fmtNarrow(1234.5, 'num'), fmtNarrow(1.6e-23, 'p')],
+    ['126', '-109', '89.16', '1,235', '1.6e-23'],
+    'a narrow number column: whole from 100',
+  );
+  section('layers by their own layout; the viewer’s words and numbers');
 }
 
 // ---------------------------------------------------------------- the reader's time to the first plot

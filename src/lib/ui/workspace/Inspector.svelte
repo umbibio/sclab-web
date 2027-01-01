@@ -8,6 +8,7 @@
   import { onDestroy } from 'svelte';
   import { ANALYZE_TAB, INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import AnalyzePanel from '../viewer/AnalyzePanel.svelte';
+  import LayersRow from '../viewer/LayersRow.svelte';
   import { python } from '../../viewer/python.svelte';
   import { analyze } from '../../viewer/analyze.svelte';
   import { VIEWER_TEXT } from '../../viewer/text';
@@ -122,6 +123,9 @@
 
 {#snippet body(tab: ITab)}
   <div class="body" class:fill={tab === 'results'}>
+    {#if viewerMode.on && (tab === 'plot' || tab === 'analyze')}
+      <LayersRow />
+    {/if}
     {#if tab === 'step'}
       <StepPanel />
     {:else if tab === 'results'}

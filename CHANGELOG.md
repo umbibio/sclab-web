@@ -10,11 +10,24 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 
 ### Added
 - Links can name their dataset: add title= to an ?open= or viewer #src= address, and copied links show a readable name= (and keep the title).
+- Viewer: Layers (Plot and Analyze tabs) picks the layer gene plots and cell-level tests read and the raw counts layer, for this page only. Links can set both with `roles=`.
+- Viewer: Analyze DE has limma, edgeR and DESeq2 (pseudobulk, sclab's Python ports), with a required Samples column; each method's package loads on first use.
+- Viewer: Export on results (CSV).
+- Viewer: Open in sclab ↗ opens the dataset, its layer roles and the view in the full app (builds that set the app's address).
+
+### Changed
+- Viewer: Analyze has no Layer field of its own; it reads the Layers picks.
+- Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
+- Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
 
 ### Fixed
 - .h5ad files written by anndata before 0.8 open again when they open view only (a file with scaled or unlogged data, say): the whole file is read into memory, and Layer roles then analyzes it.
 - .h5ad files written by anndata before 0.7 no longer fail at the size check when they have embeddings.
 - Datasets with "/" in a name (a Visium library in uns, an embedding, a metadata column) can be saved again. In the saved file "/" reads %2F for other tools; this app restores the names.
+- Viewer: a gene is read from a gene-indexed layer even when X is dense, large or absent.
+- Viewer: datasets without X can be analyzed with the Layers picks.
+- Viewer: genes of a dense X can be plotted once Python has started; until then the plot says it is waiting.
+- Viewer: a result's settings line wraps instead of cutting the layer name, and names pseudobulk methods as the form does.
 
 ## 0.1.0-dev.67 · 2026-12-31
 

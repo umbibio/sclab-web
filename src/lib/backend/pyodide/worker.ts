@@ -1418,6 +1418,12 @@ async function route(id: number, method: string, params: any): Promise<string | 
     if (!params.feature) throw { type: 'Unsupported', message: 'Custom installs · kernel only' } satisfies BackendErrorInfo;
     return installFeature(id, params.feature);
   }
+  // the viewer's pseudobulk methods: their package, from this build's own wheels, on first use
+  if (method === 'viewer.load_method') {
+    const feature = ({ limma: 'pylimma', edger: 'edgepython', deseq2: 'pydeseq2' } as Record<string, string>)[params.method];
+    if (!feature) throw { type: 'ValueError', message: `Unknown method ${params.method}` } satisfies BackendErrorInfo;
+    return installFeature(id, feature);
+  }
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir, params.meta, params.place));
   if (method === 'snapshot.restore') {
@@ -1461,7 +1467,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
     emit({ type: 'progress', label: 'Reading metadata' }, id);
-    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params) });
+    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...fmtParam(staged), ...exprParams(params), ...(params.dense_genes ? { dense_genes: true } : {}) });
   }
   return call(method, params);
 }

@@ -1353,12 +1353,13 @@ def _need_loaded():
 
 @method("dataset.view")
 def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True,
-                 roles: dict | None = None, analyze=expression.AUTO, format: str | None = None):
+                 roles: dict | None = None, analyze=expression.AUTO, format: str | None = None, dense_genes: bool = False):
     """Open a Zarr store lazily (see above) at ``path``: a local folder or an http(s) URL, whatever its name (read with
     sclab's ``format="zarr"``, dev103; ``format``: None or "zarr", both read it as one). View only
     until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``roles``, ``analyze``: as
     dataset.open, applied by dataset.load (unless it gets its own). No matrix to analyze (no X, nothing chosen or
-    recorded): view only until the step Layer roles names one."""
+    recorded): view only until the step Layer roles names one. ``dense_genes`` (the viewer): while view only, a gene is
+    also read from a dense matrix, by column."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
@@ -1380,6 +1381,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.session._web_roles = plan  # for dataset.load
         # the names as Load gives them (X: the analyzed matrix), for the reads while view only
         S.session._web_view = expression.view_names(plan, "X" in S.store, _store_layers(S.store))
+        S.session._web_dense_genes = bool(dense_genes)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -1472,18 +1474,84 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
 
     if why := _lazy_no_matrix():  # nothing holds the values (an x="none" preview): no roles would help
         raise LookupError(why)
-    if expression.pending(adata):  # view only for want of layer roles: an .h5ad has no gene-major copies
+    # view only for want of layer roles: only a layer asked for by name that the store holds by gene is read (each
+    # layer by its own layout); an .h5ad has no gene-major copies
+    pending = expression.pending(adata)
+    if pending and (layer in (None, "X") or not _by_gene(layer)):
         raise LookupError(expression.SET_ROLES_FIRST)
     j = _gene_index(adata, gene)  # by position: var_names may be a promoted column, not the store's index
     lay = layer or _gene_layer(adata)
     for cand in (lay, "X") if layer is None and lay != "X" else (lay,):
+        src = _view_name(cand)
         try:
-            src = _view_name(cand)
             v = gene_values(S.store, j, None if src == "X" else src)
         except KeyError:  # no gene-major copy of it in the store
-            continue
+            v = _own_gene(src, j)
+            if v is None:
+                continue
         return cand, np.ascontiguousarray(v, dtype=np.float32)
     raise LookupError(f"{_LOAD_FIRST} · {lay} can't be read in view only")
+
+
+def _csc_layer(layer: str) -> bool:
+    """Whether the Zarr store's ``layers/<layer>`` is itself column-major (anndata's write of a csc_matrix layer, which
+    sclab's gene_values doesn't look at: it reads ``layers/<layer>/csc``)."""
+    import zarr
+
+    g = S.store
+    if not isinstance(g, zarr.Group) or "layers" not in g or layer not in g["layers"]:
+        return False
+    enc = g["layers"][layer].attrs.get("encoding-type")
+    return (enc.decode() if isinstance(enc, bytes) else enc) == "csc_matrix"
+
+
+# what one gene of a dense matrix may fetch, decoded: its column of chunks
+_DENSE_GENE_MAX_BYTES = 256_000_000
+
+
+def _dense(src: str):
+    """The Zarr store's dense matrix ``src`` ("X" or a layer) when a gene of it may be read by column (the viewer:
+    dataset.view's ``dense_genes``) and that fetches at most ``_DENSE_GENE_MAX_BYTES``; else None."""
+    import zarr
+
+    g = S.store
+    if not getattr(S.session, "_web_dense_genes", False) or not isinstance(g, zarr.Group):
+        return None
+    if src == "X":
+        m = g["X"] if "X" in g else None
+    else:
+        m = g["layers"][src] if "layers" in g and src in g["layers"] else None
+    if not isinstance(m, zarr.Array) or m.ndim != 2:
+        return None
+    return m if m.shape[0] * m.chunks[1] * m.dtype.itemsize <= _DENSE_GENE_MAX_BYTES else None
+
+
+def _own_gene(src: str, j: int):
+    """Column ``j`` of a matrix sclab's gene_values doesn't read: a layer stored as a csc_matrix itself, or a dense
+    matrix (``_dense``); else None."""
+    import numpy as np
+
+    if src != "X" and _csc_layer(src):
+        from anndata.io import sparse_dataset
+
+        return sparse_dataset(S.store["layers"][src])[:, j : j + 1].toarray().ravel()
+    m = _dense(src)
+    return None if m is None else np.asarray(m[:, j])
+
+
+def _sclab_reads(src: str) -> bool:
+    """Whether sclab's own view-only gene reads take the matrix ``src``: a gene-major copy (X's, or X itself)."""
+    return _gene_columns(S.store) if src == "X" else f"layers/{src}/csc" in S.store
+
+
+def _by_gene(layer: str) -> bool:
+    """Whether a gene of this matrix ("X" or a layer) reads from the Zarr store without loading it."""
+    import zarr
+
+    if not isinstance(S.store, zarr.Group):
+        return False
+    src = _view_name(layer)
+    return _sclab_reads(src) or (src != "X" and _csc_layer(src)) or _dense(src) is not None
 
 
 # ---------------------------------------------------------------- steps
@@ -3682,7 +3750,9 @@ def citations_list(hosted: dict | None = None):
     """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``.
     ``hosted``: the app's hosted gene tables by file fingerprint ({sha256: {id, name, source, license, citation, url}},
     from Files): the ones Attach gene info read are listed under Data."""
-    return citations.listing(_adata(), hosted)
+    from . import viewer_temp
+
+    return citations.listing(_adata(), hosted, viewer_temp.citations())
 
 
 @method("dataset.example")
@@ -3697,7 +3767,9 @@ def dataset_example(id: str, name: str, source: str, source_url: str, license: s
 @method("citations.export")
 def citations_export(format: str = "bibtex", hosted: dict | None = None):
     """All of them as one ``bibtex``, ``ris`` or ``text`` string, in the tab's order (``hosted`` as citations.list)."""
-    return citations.export(_adata(), format, hosted)
+    from . import viewer_temp
+
+    return citations.export(_adata(), format, hosted, viewer_temp.citations())
 
 
 @method("session.code")
@@ -4015,7 +4087,9 @@ def _find_results() -> list[dict]:
         # contrasts the params asked for but the table lacks (pseudobulk skips groups with too few cells)
         ref = str(p.get("reference_group", "rest"))
         expected = [f"{c}_vs_{ref}" for c in (p.get("condition_group") or []) if str(c) != ref]
-        skipped = [c for c in expected if c not in tested]
+        skipped = [{"group": c, "reason": None} for c in expected if c not in tested]
+        if key in temp and "contrasts" in temp[key]:  # a viewer pseudobulk run: every contrast asked, why left out
+            expected, skipped = temp[key]["contrasts"], temp[key]["skipped"]
         identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
         if key in temp:
             hid, rec = None, {"created": temp[key]["time"]}
@@ -4030,8 +4104,9 @@ def _find_results() -> list[dict]:
             # ISO end time of the history entry that wrote it, when known
             "time": (hist[hid].get("time") if hid is not None else None) or (rec or {}).get("created"),
             # every contrast in params order (tested ones first if params give none)
-            "groups": [c for c in expected if c in tested or c in skipped] + [c for c in tested if c not in expected],
-            "skipped": [{"group": c, "reason": None} for c in skipped],
+            "groups": [c for c in expected if c in tested or any(k["group"] == c for k in skipped)] + [c for c in tested if c not in expected],
+            "skipped": skipped,
+            **({"samples": temp[key]["samples"]} if key in temp and temp[key].get("samples") else {}),
             "identities": identities,
             "n_rows": int(len(t)),
             "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
@@ -4401,7 +4476,8 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     uniq = list(dict.fromkeys(names))
 
     layer = p.get("layer") or "X"
-    if layer != "X" and layer not in _view_layers(adata):  # also the store's while view only
+    raw = None if lazy else _raw_matrix(adata, layer)
+    if layer != "X" and layer not in _view_layers(adata) and raw is None:  # also the store's while view only
         layer = _gene_layer(adata)
     cpm = str(p.get("method", "")).startswith("pseudobulk")
     cik = p.get("cell_identity_key")
@@ -4415,7 +4491,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     mean = np.zeros((len(names), 0), dtype=np.float32)
     frac = mean
     if uniq:
-        if not cpm and not subset:
+        if not cpm and not subset and raw is None:
             try:
                 df = group_summary(adata, uniq, groupby, layer=_view_name(layer) if lazy else layer)
             except KeyError as e:
@@ -4429,7 +4505,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
             if lazy:
                 sub = _lazy_columns(adata, uniq, layer)
             else:
-                X = adata.X if layer == "X" else adata.layers[layer]
+                X = adata.X if layer == "X" else raw if raw is not None else adata.layers[layer]
                 sub = X[:, var.get_indexer(uniq)]
             sub = sp.csr_matrix(sub, dtype=np.float64) if sp.issparse(sub) else np.asarray(sub, dtype=np.float64)
             if cpm:
@@ -5547,15 +5623,25 @@ def _gene_layer(adata) -> str:
         return "X"
 
 
+def _raw_matrix(adata, layer: str):
+    """adata.raw's matrix when ``layer`` is its row (expression.raw_name: the viewer's Layers lists it) and its genes are
+    X's; else None."""
+    if layer == "X" or layer in adata.layers or getattr(adata, "raw", None) is None:
+        return None
+    name, _ = expression.mem_raw(adata)
+    return adata.raw.X if name == layer else None
+
+
 def _gene_values(adata, gene: str, layer: str):
     """One gene's values in every cell, float32. Reads the gene's column without slicing a view."""
     import numpy as np
     import scipy.sparse as sp
 
     j = _gene_index(adata, gene)
-    if layer != "X" and layer not in adata.layers:
+    raw = _raw_matrix(adata, layer)
+    if layer != "X" and layer not in adata.layers and raw is None:
         raise LookupError(f"layer '{layer}' missing")
-    X = adata.X if layer == "X" else adata.layers[layer]
+    X = adata.X if layer == "X" else raw if raw is not None else adata.layers[layer]
     if X is None:
         raise LookupError(expression.SET_ROLES_FIRST if expression.pending(adata) else "X missing")
     if sp.issparse(X):
@@ -5715,7 +5801,7 @@ def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, di
         only = hvg is not None and bool(hvg.all())  # reduced to the HVGs (Keep only HVGs)
         why = f"the data holds the {adata.n_vars:,} HVGs only" if only else None
         return lay, label, None, _genes_miss("gene", f"{gene} not in the data", why, gene=gene, layer=lay, layer_label=label, hvg_only=only)
-    if lay != "X" and lay not in adata.layers and not lazy:
+    if lay != "X" and lay not in adata.layers and not lazy and _raw_matrix(adata, lay) is None:
         return lay, label, None, _genes_miss("layer", f"layer '{lay}' missing", None, gene=gene, layer=lay, layer_label=label)
     if lazy:
         lay, v = _lazy_gene(adata, gene, layer)  # LookupError "Load the data into memory first · ..."
@@ -5723,6 +5809,21 @@ def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, di
     else:
         v = _gene_values(adata, gene, lay)
     return lay, label, v, None
+
+
+def _genes_source(adata, gene: str, lay: str, values):
+    """(adata, layer) for sclab's expression_by_group / expression_trend of ``gene`` from the matrix ``lay``. View
+    only, a matrix sclab doesn't read a gene of (``_own_gene``): the values already read, as a one-gene AnnData of the
+    same cells."""
+    if _lazy_store() is None:
+        return adata, None if lay == "X" else lay
+    src = _view_name(lay)
+    if _sclab_reads(src):
+        return adata, None if src == "X" else src
+    import anndata as ad
+    import pandas as pd
+
+    return ad.AnnData(X=values.reshape(-1, 1), obs=adata.obs, var=pd.DataFrame(index=[gene])), None
 
 
 def _genes_cells(adata, cells: str | None, selection: dict | None):
@@ -5875,8 +5976,8 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_by_group
 
-    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
-    res = expression_by_group(adata, gene, groupby, layer=None if src == "X" else src, mask=mask, n_grid=int(n_grid),
+    data, src = _genes_source(adata, gene, lay, v)
+    res = expression_by_group(data, gene, groupby, layer=src, mask=mask, n_grid=int(n_grid),
                               expr_threshold=float(expr_threshold), **({"split_by": split_by} if split_by else {}))
     groups = res["groups"]
     n_cells = int(adata.n_obs if mask is None else mask.sum())
@@ -6001,7 +6102,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     lay, label, v, miss = _genes_scope(adata, gene, layer)
     if miss:
         return {**miss, "x_key": x_key}
-    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
+    data, src = _genes_source(adata, gene, lay, v)
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_trend
 
@@ -6019,7 +6120,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     spline = {"roughness": float(roughness), "period": period, "seed": int(seed)} if fit == "spline" or period is not None else {}
 
     def trend(fit_):
-        return expression_trend(adata, gene, x_key, layer=None if src == "X" else src, mask=mask, bins=int(bins), binning=binning,
+        return expression_trend(data, gene, x_key, layer=src, mask=mask, bins=int(bins), binning=binning,
                                 fit=fit_, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold), **spline)
 
     spline_note = None

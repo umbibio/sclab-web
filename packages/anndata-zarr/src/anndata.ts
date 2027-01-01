@@ -58,6 +58,8 @@ export interface Summary {
   genes: GeneAccess;
   /** layers with a gene-major copy, besides X */
   layers: string[];
+  /** every layer, readable or not, in the store's order */
+  layerNames: string[];
   /** var columns that hold gene symbols (gene-names.md §5's names, present and of strings) */
   symbolColumns: string[];
   /** nodes the reader refused at open, and why (a codec off the allowlist, a size over a cap) */
@@ -207,6 +209,7 @@ export class Dataset {
       x: { kind: 'none', geneMajor: false, cellOrderedBytes: 0 },
       genes: 'none',
       layers: [],
+      layerNames: [],
       symbolColumns: [],
       refused: refusedList,
     };
@@ -264,6 +267,7 @@ export class Dataset {
     // gene-major layers (a full store's layers/<name>/csc, or a csc_matrix layer)
     for (const [p, n] of s.nodes) {
       const m = /^layers\/([^/]+)$/.exec(p);
+      if (m && n.kind !== 'refused') summary.layerNames.push(m[1]);
       if (!m || n.kind !== 'group') continue;
       if (cscOk(s, p, nObs, nVars || null) || cscOk(s, `${p}/csc`, nObs, nVars || null)) summary.layers.push(m[1]);
     }

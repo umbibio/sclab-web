@@ -78,6 +78,31 @@ export const groupLabel = (group: string) => group.replace('_vs_', ' vs ');
 
 const q = (s: string) => JSON.stringify(s);
 
+/** `differential_expression(...)` as a temporary result ran it (method, layer and, pseudobulk, the Samples column). */
+function deCall(info: ResultInfo): string[] {
+  const p = info.params;
+  const lit = (v: unknown) => (v === null || v === undefined ? 'None' : Array.isArray(v) ? `[${v.map((x) => q(String(x))).join(', ')}]` : q(String(v)));
+  const ref = p.reference_group === 'rest' ? null : p.reference_group;
+  const args = [
+    'adata',
+    q(String(p.group_key)),
+    `method=${lit(p.method)}`,
+    ...(p.layer ? [`layer=${lit(p.layer)}`] : []),
+    ...(p.sample_key ? [`sample_key=${lit(p.sample_key)}`] : []),
+    `condition_group=${lit(p.condition_group)}`,
+    `reference_group=${lit(ref)}`,
+    'key_added="de"',
+  ];
+  return [
+    'from sclab.tools.differential_expression import differential_expression',
+    '',
+    // adata.raw, offered as a layer: the data has none of that name
+    ...(p.from_raw ? [`adata.layers[${lit(p.layer)}] = adata.raw[:, adata.var_names].X`] : []),
+    ...(p.group_key === 'Selection' ? ['# adata.obs["Selection"]: "Selection" for the selected cells, "rest" for the others'] : []),
+    `differential_expression(${args.join(', ')})`,
+  ];
+}
+
 const DE: KindSpec = {
   label: 'Differential expression',
   unit: ['gene', 'genes'],
@@ -117,7 +142,9 @@ const DE: KindSpec = {
     return parts.filter(Boolean).join(' · ');
   },
   code(info, group, identity) {
-    const rows = [`df = adata.uns[${q(info.key)}]["table"]`, `df = df[df["contrast"] == ${q(group)}]`];
+    // the viewer's temporary result is in no dataset: the call that computes it, then its table
+    const rows = info.temporary ? [...deCall(info), `df = adata.uns["de"]["table"]`] : [`df = adata.uns[${q(info.key)}]["table"]`];
+    rows.push(`df = df[df["contrast"] == ${q(group)}]`);
     if (identity !== null) rows.push(`df = df[df["cell_identity"] == ${q(identity)}]`);
     return rows.join('\n') + '\n';
   },
@@ -232,5 +259,5 @@ export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 
 // ---------------------------------------------------------------- cell text
 
-// fmtNum and fmtCell live in cellText.ts (no app state: the embed's dot plot uses them too)
-export { fmtNum, fmtCell } from './cellText';
+// fmtNum, fmtCell and fmtNarrow live in cellText.ts (no app state: the embed's dot plot uses them too)
+export { fmtNum, fmtCell, fmtNarrow } from './cellText';
