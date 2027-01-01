@@ -19,7 +19,7 @@ Releases before 0.1.0-dev.65: see the git tags (`v*`).
 - Viewer: Analyze has no Layer field of its own; it reads the Layers picks.
 - Viewer: genes are read from the same layer before and after Python starts (the Layers pick).
 - Viewer: views pinned on a dataset opened by address are kept per address (they were shared by all of them; the old ones go to the first address you open).
-- Uses sclab 0.5.0.dev129; kernel backends need that version or newer.
+- Uses sclab 0.5.0.dev130; kernel backends need that version or newer.
 - Pseudobulk DE with a Samples column: a contrast with fewer than 2 samples on a side is left out and marked not tested, and the others run (the run used to fail).
 - Pseudobulk DE no longer copies the whole dataset, so it needs less memory.
 - Viewer: a pseudobulk contrast that can't be fitted or tested is listed as not tested, with the reason in the line's tooltip.
